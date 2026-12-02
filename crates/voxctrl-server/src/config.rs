@@ -61,21 +61,90 @@ pub struct ServerConfig {
 /// downloaded and loaded at startup only when this is on.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
+///
+/// Only the keys that differ from the defaults are written back to the file,
+/// so `--voice-isolation on` leaves a one-line section and a later release's
+/// better default is not pinned by a value nobody chose.
 pub struct VoiceIsolationConfig {
     pub enabled: bool,
     /// Run the model on the GPU when this server was built with a GPU
     /// provider (CUDA or WebGPU); otherwise, and if it fails to start, on
     /// the CPU.
+    #[serde(skip_serializing_if = "is_true")]
     pub gpu: bool,
     /// `auto` (the default: `fp32` on a GPU, `int8` on the CPU), `int8`
     /// (74 MB), `int8-full`, `fp16` or `fp32` (94 MB).
+    #[serde(skip_serializing_if = "is_auto_precision")]
     pub precision: String,
-    /// CPU threads one isolation may use; 0 lets ONNX Runtime choose.
+    /// CPU threads one isolation may use; 0 (the default) uses this
+    /// machine's cores, at most 4. Isolation runs before the speech model,
+    /// not beside it, so the cores are free when it needs them.
+    #[serde(skip_serializing_if = "is_zero")]
     pub threads: usize,
-    /// Isolate live-text passes too, not only dictations. Each live pass
-    /// isolates the whole recording so far, so on a slow CPU this can be
-    /// turned off to keep live text quick; dictations are always isolated.
-    pub live: bool,
+    /// Isolate live-text passes too, not only dictations: `auto` (the
+    /// default) only when the model runs on a GPU, `true` or `false`. Each
+    /// live pass isolates the whole recording so far, which on a CPU keeps it
+    /// busy for as long as someone talks and slows their dictation down.
+    /// Dictations are always isolated.
+    #[serde(skip_serializing_if = "is_auto_live")]
+    pub live: LiveIsolation,
+}
+
+/// Whether live-text passes are isolated: `live = "auto" | true | false`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LiveIsolation {
+    /// Only when the model runs on a GPU.
+    #[default]
+    Auto,
+    On,
+    Off,
+}
+
+impl LiveIsolation {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "1" | "true" | "yes" | "on" => Some(Self::On),
+            "0" | "false" | "no" | "off" => Some(Self::Off),
+            _ => None,
+        }
+    }
+
+    /// Whether live passes are isolated, given where the model runs.
+    pub fn applies(self, on_gpu: bool) -> bool {
+        match self {
+            Self::Auto => on_gpu,
+            Self::On => true,
+            Self::Off => false,
+        }
+    }
+}
+
+impl Serialize for LiveIsolation {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Auto => s.serialize_str("auto"),
+            Self::On => s.serialize_bool(true),
+            Self::Off => s.serialize_bool(false),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for LiveIsolation {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Bool(bool),
+            Text(String),
+        }
+        match Raw::deserialize(d)? {
+            Raw::Bool(true) => Ok(Self::On),
+            Raw::Bool(false) => Ok(Self::Off),
+            Raw::Text(t) => Self::parse(&t)
+                .ok_or_else(|| serde::de::Error::custom(format!("live must be \"auto\", true or false, got \"{t}\""))),
+        }
+    }
 }
 
 /// The precisions the model comes in, as `precision` spells them.
@@ -83,8 +152,24 @@ pub const ISOLATION_PRECISIONS: [&str; 5] = ["auto", "int8", "int8-full", "fp16"
 
 impl Default for VoiceIsolationConfig {
     fn default() -> Self {
-        Self { enabled: false, gpu: true, precision: "auto".into(), threads: 1, live: true }
+        Self { enabled: false, gpu: true, precision: "auto".into(), threads: 0, live: LiveIsolation::Auto }
     }
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
+}
+
+fn is_zero(v: &usize) -> bool {
+    *v == 0
+}
+
+fn is_auto_precision(v: &String) -> bool {
+    v == "auto"
+}
+
+fn is_auto_live(v: &LiveIsolation) -> bool {
+    *v == LiveIsolation::Auto
 }
 
 fn isolation_untouched(cfg: &VoiceIsolationConfig) -> bool {
@@ -370,7 +455,9 @@ impl ServerConfig {
                 .with_context(|| format!("VOXCTRL_SERVER_VOICE_ISOLATION_THREADS must be a whole number, got '{v}'"))?;
         }
         if let Some(v) = var("VOXCTRL_SERVER_VOICE_ISOLATION_LIVE") {
-            self.voice_isolation.live = parse_bool("VOXCTRL_SERVER_VOICE_ISOLATION_LIVE", &v)?;
+            self.voice_isolation.live = LiveIsolation::parse(&v).with_context(|| {
+                format!("VOXCTRL_SERVER_VOICE_ISOLATION_LIVE must be auto, true or false, got '{v}'")
+            })?;
         }
         Ok(())
     }
@@ -518,7 +605,13 @@ mod tests {
             ServerConfig::from_toml_str("[voice_isolation]\nenabled = true\nprecision = \"fp32\"\n").unwrap();
         assert_eq!(
             from_file.voice_isolation,
-            VoiceIsolationConfig { enabled: true, gpu: true, precision: "fp32".into(), threads: 1, live: true }
+            VoiceIsolationConfig {
+                enabled: true,
+                gpu: true,
+                precision: "fp32".into(),
+                threads: 0,
+                live: LiveIsolation::Auto
+            }
         );
         from_file.validate().unwrap();
         let saved = toml::to_string_pretty(&from_file).unwrap();
@@ -536,9 +629,43 @@ mod tests {
             .unwrap();
         assert_eq!(
             from_env.voice_isolation,
-            VoiceIsolationConfig { enabled: true, gpu: false, precision: "int8-full".into(), threads: 2, live: false }
+            VoiceIsolationConfig {
+                enabled: true,
+                gpu: false,
+                precision: "int8-full".into(),
+                threads: 2,
+                live: LiveIsolation::Off
+            }
         );
         from_env.validate().unwrap();
+    }
+
+    #[test]
+    fn switching_isolation_on_writes_one_line() {
+        let mut cfg = ServerConfig::default();
+        cfg.voice_isolation.enabled = true;
+        let saved = toml::to_string_pretty(&cfg).unwrap();
+        let section = saved.split("[voice_isolation]").nth(1).unwrap().trim();
+        assert_eq!(section.lines().next().unwrap(), "enabled = true", "{saved}");
+        assert!(!section.contains("threads") && !section.contains("live"), "{saved}");
+        assert_eq!(ServerConfig::from_toml_str(&saved).unwrap().voice_isolation, cfg.voice_isolation);
+    }
+
+    #[test]
+    fn live_isolation_is_auto_true_or_false() {
+        for (text, want) in
+            [("\"auto\"", LiveIsolation::Auto), ("true", LiveIsolation::On), ("false", LiveIsolation::Off)]
+        {
+            let cfg = ServerConfig::from_toml_str(&format!("[voice_isolation]\nlive = {text}\n")).unwrap();
+            assert_eq!(cfg.voice_isolation.live, want, "{text}");
+            let saved = toml::to_string_pretty(&cfg).unwrap();
+            assert_eq!(ServerConfig::from_toml_str(&saved).unwrap().voice_isolation.live, want, "{saved}");
+        }
+        assert!(ServerConfig::from_toml_str("[voice_isolation]\nlive = \"sometimes\"\n").is_err());
+        assert!(LiveIsolation::Auto.applies(true));
+        assert!(!LiveIsolation::Auto.applies(false));
+        assert!(LiveIsolation::On.applies(false));
+        assert!(!LiveIsolation::Off.applies(true));
     }
 
     #[test]

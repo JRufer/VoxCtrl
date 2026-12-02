@@ -79,8 +79,8 @@ ENVIRONMENT (each overrides the config file):
     VOXCTRL_SERVER_VOICE_ISOLATION   true = keep only each client's enrolled voice
     VOXCTRL_SERVER_VOICE_ISOLATION_GPU         false = keep voice isolation on the CPU
     VOXCTRL_SERVER_VOICE_ISOLATION_PRECISION   auto | int8 | int8-full | fp16 | fp32
-    VOXCTRL_SERVER_VOICE_ISOLATION_THREADS     CPU threads per isolation (0 = auto)
-    VOXCTRL_SERVER_VOICE_ISOLATION_LIVE        false = don't isolate live-text passes
+    VOXCTRL_SERVER_VOICE_ISOLATION_THREADS     CPU threads per isolation (0 = cores, up to 4)
+    VOXCTRL_SERVER_VOICE_ISOLATION_LIVE        auto (GPU only) | true | false: isolate live text
     VOXCTRL_SERVER_TLS               true = encrypt connections (HTTPS only);
                                      clients connect with the pairing code
     VOXCTRL_SERVER_PUBLIC_HOST       Name or IP address clients reach this
@@ -228,10 +228,11 @@ async fn prepare_isolation(cfg: &config::VoiceIsolationConfig) -> Result<(isolat
     {
         let model = isolation::VoxLock::prepare(cfg).await?;
         let described = model.describe();
+        let live = cfg.live.applies(model.on_gpu());
         let isolation = isolation::Isolation::new(
             Arc::new(model),
             isolation::SampleStore::new(isolation::SampleStore::default_root()),
-            cfg.live,
+            live,
         );
         Ok((isolation, described))
     }
