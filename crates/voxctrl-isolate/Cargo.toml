@@ -1,0 +1,34 @@
+[package]
+name = "voxctrl-isolate"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Voice isolation: keep one enrolled speaker's voice and remove the others (VoxLock on ONNX Runtime)"
+
+# The model is VoxLock (https://github.com/arbazsiddiqui/voxlock), Apache-2.0,
+# downloaded at runtime from a pinned Hugging Face revision; nothing of it is
+# committed here. See docs/voice-isolation.md for its notices.
+[dependencies]
+ort = { version = "2.0.0-rc.15" }
+voxctrl-ort = { workspace = true }
+anyhow = { workspace = true }
+serde = { workspace = true }
+tracing = { workspace = true }
+reqwest = { workspace = true }
+futures-util = { workspace = true }
+tokio = { workspace = true }
+sha2 = { workspace = true }
+
+[features]
+default = []
+# GPU execution providers, mirroring voxctrl-inference's Parakeet features.
+# Cargo unifies `ort`'s features across the build, so the app and the server
+# turn these on alongside their own GPU features.
+cuda = ["ort/cuda"]
+coreml = ["ort/coreml"]
+webgpu = ["ort/webgpu"]
+
+[dev-dependencies]
+tempfile = { workspace = true }
+serde_json = { workspace = true }

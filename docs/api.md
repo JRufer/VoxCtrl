@@ -602,6 +602,45 @@ interface AudioDeviceInfo {
 
 ---
 
+#### Voice isolation
+
+Settings → Audio → Voice Isolation. See [Voice Isolation](./voice-isolation.md).
+
+| Command | Does |
+|---|---|
+| `get_voice_isolation_status() → VoiceIsolationStatus` | The sample's report, whether isolation is on, the speech server's answer, the model and GPU state |
+| `record_voice_sample() → SampleReport` | Records 20 s from the configured microphone, emitting `voice-sample-progress`. Keeps the sample only when `problems` is empty; replaces the server's copy when isolation is on |
+| `cancel_voice_sample() → void` | Stops a recording early |
+| `delete_voice_sample() → VoiceIsolationStatus` | Forgets the sample and turns isolation off (here and on the server) |
+| `set_voice_isolation(enabled) → VoiceIsolationStatus` | Turns isolation on or off and saves the setting at once. On refuses without a good sample, downloads the model for local engines, and gives a speech server the sample; if any of that fails, the setting stays off and the error says why |
+
+```typescript
+interface SampleReport {
+  seconds: number;
+  speech_seconds: number;   // needs at least 8
+  speech_dbfs: number;      // needs at least -42
+  snr_db: number;
+  clipped_share: number;    // at most 0.002
+  problems: string[];       // empty = adequate; otherwise what to change, for the user
+}
+
+interface VoiceIsolationStatus {
+  sample: SampleReport | null;
+  enabled: boolean;
+  uses_server: boolean;
+  server_available: boolean | null;  // the server has isolation on
+  server_enrolled: boolean | null;   // it holds this client's sample
+  server_error: string | null;
+  model_ready: boolean;              // the local model is downloaded
+  gpu_backend: string | null;        // "CUDA" | "WebGPU" | "CoreML"
+  device: string | null;             // where the local model runs, once loaded
+  record_secs: number;
+  min_speech_secs: number;
+}
+```
+
+---
+
 ### OpenAI API (LLM post-processing)
 
 #### `test_openai(endpoint: string, apiKey: string | null, timeoutSecs: number) → OpenAiTestResult`
@@ -859,6 +898,10 @@ await listen<number>('audio-level', (event) => {
   updateVuMeter(event.payload);
 });
 ```
+
+### `voice-sample-progress`
+Emitted about ten times a second while `record_voice_sample` runs:
+`{ seconds, total, level }` (seconds recorded, seconds to record, level 0–1).
 
 ### `live-transcript`
 Emitted a few times a second while recording, **only when the overlay shows

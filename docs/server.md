@@ -899,6 +899,21 @@ Things to know:
 - The server logs how long each request took, its size and which engine and
   voice were asked for, never the text.
 
+### Voice isolation on the server
+
+The server can transcribe only each user's own voice, removing other people
+talking nearby. Turn it on with one command (or
+`VOXCTRL_SERVER_VOICE_ISOLATION=true` in Docker's `.env`) and restart:
+
+```bash
+voxctrl-server --voice-isolation on
+```
+
+Each user then records a voice sample in the app (**Settings → Audio → Voice
+Isolation**) and turns the switch on; the app sends the sample to the server.
+It runs on the GPU in GPU builds. Everything else, including the settings,
+the API and the model's licenses, is in [Voice Isolation](./voice-isolation.md).
+
 ### AI processing through the server
 
 AI processing is the optional step where a hotkey sends what you dictated to a
@@ -1389,11 +1404,14 @@ keyboard. Before changing an endpoint, see
 | `GET /v1/voices` | Yes, plus client id | The voices this client has uploaded |
 | `PUT /v1/voices/{name}` | Yes, plus client id | Upload or replace a voice (multipart: `audio`, optional `transcript`, `fingerprint`) |
 | `DELETE /v1/voices/{name}` | Yes, plus client id | Remove a voice |
+| `GET /v1/voice-sample` | Yes, plus client id | Voice isolation: `{"available", "enrolled", "seconds"}` for this client |
+| `PUT /v1/voice-sample` | Yes, plus client id | Enroll this client's voice: multipart `audio`, a 3–30 s WAV |
+| `DELETE /v1/voice-sample` | Yes, plus client id | Forget this client's voice sample |
 
 The voice endpoints, and speech with an uploaded voice, need an
 `X-VoxCtrl-Client` header of 16 to 64 hex digits naming the client.
 
-`GET /health` also reports `"cleanup"`, `"tts"` and `"llm"` as `true` or `false`. `/v1/cleanup` is
+`GET /health` also reports `"cleanup"`, `"tts"`, `"llm"` and `"voice_isolation"` as `true` or `false`. With voice isolation on, each transcription response carries an `X-VoxCtrl-Isolation` header saying what was done ([details](./voice-isolation.md#where-it-runs)). `/v1/cleanup` is
 VoxCtrl's own and not part of the OpenAI API.
 
 `GET /health` says which apps the server works with (from 0.9.19):

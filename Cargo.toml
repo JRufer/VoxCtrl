@@ -20,12 +20,13 @@ members = [
     "crates/voxctrl-llm-sidecar",
     "crates/voxctrl-server",
     "crates/voxctrl-pairing",
+    "crates/voxctrl-isolate",
     "src-tauri",
 ]
 resolver = "2"
 
 [workspace.package]
-version = "0.9.24"
+version = "0.9.25"
 edition = "2021"
 authors = ["VoxCtrl Contributors"]
 license = "MIT"
@@ -131,6 +132,7 @@ voxctrl-hotkeys  = { path = "crates/voxctrl-hotkeys" }
 voxctrl-audio    = { path = "crates/voxctrl-audio" }
 voxctrl-inference = { path = "crates/voxctrl-inference" }
 voxctrl-ort      = { path = "crates/voxctrl-ort" }
+voxctrl-isolate  = { path = "crates/voxctrl-isolate" }
 voxctrl-tts      = { path = "crates/voxctrl-tts", default-features = false }
 voxctrl-pairing  = { path = "crates/voxctrl-pairing" }
 voxctrl-server   = { path = "crates/voxctrl-server", default-features = false }

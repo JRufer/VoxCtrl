@@ -45,6 +45,7 @@ VoxCtrl/
     ├── voxctrl-hotkeys/    # Global shortcuts (XDG portal / evdev / Windows hook / D-Bus)
     ├── voxctrl-inference/  # whisper.cpp/Moonshine/Parakeet/Remote STT + post-processing
     ├── voxctrl-ort/        # The one ONNX Runtime environment the ONNX engines (Moonshine, Parakeet, Inflect-Micro) share
+    ├── voxctrl-isolate/    # Voice isolation: VoxLock target-speaker extraction on ONNX Runtime (enroll a voice, keep only it); pinned model download; `cuda`/`webgpu`/`coreml` features
     ├── voxctrl-routing/    # OutputTarget + HotkeyBinding data models, 11-target router
     ├── voxctrl-inject/     # Text delivery: paste (with clipboard restore) or type; key sending per platform
     ├── voxctrl-clipboard/  # Full-format clipboard backup/restore (Windows / X11 / Wayland)
@@ -58,7 +59,7 @@ VoxCtrl/
     ├── voxctrl-bugreport/  # Diagnostic collection, allowlist redaction, telemetry-free reporting
     ├── voxctrl-pairing/    # Pairing codes and certificate pinning between the app and an encrypted server
     ├── voxctrl-llm-sidecar/# Vulkan-accelerated llama.cpp sidecar for S1-mini dictation cleanup
-    └── voxctrl-server/     # Headless speech server: OpenAI-compatible HTTP API over voxctrl-inference, plus S1-mini cleanup (`/v1/cleanup`) text-to-speech (`/v1/audio/speech`) and clients' uploaded voices (`/v1/voices`), and AI processing passed on to a language model service (`/v1/chat/completions`)
+    └── voxctrl-server/     # Headless speech server: OpenAI-compatible HTTP API over voxctrl-inference, plus S1-mini cleanup (`/v1/cleanup`) text-to-speech (`/v1/audio/speech`) and clients' uploaded voices (`/v1/voices`), voice isolation per client (`/v1/voice-sample`), and AI processing passed on to a language model service (`/v1/chat/completions`)
 ```
 
 `voxctrl-server` is a separate binary, not part of the desktop app. It depends

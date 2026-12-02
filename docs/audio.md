@@ -9,6 +9,7 @@
 - Resample from the hardware rate to 16 kHz (Whisper's required input rate)
 - Compute RMS levels for the VU meter and VAD noise gate
 - Suppress background noise with RNNoise when `audio.noise_suppression` is on
+- Record the 20-second voice sample that [voice isolation](voice-isolation.md) learns your voice from (`voxctrl_audio::voice_sample`: `record` opens its own stream on the configured microphone and resamples to 16 kHz; `assess` judges it: at least 8 s of speech above −42 dBFS, under 0.2% clipped samples)
 - Support two streaming modes: dynamic (on-demand) and always-on
 
 ---

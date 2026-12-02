@@ -43,6 +43,12 @@ services:
       VOXCTRL_SERVER_LLM_ENDPOINT: ${VOXCTRL_SERVER_LLM_ENDPOINT:-}
       VOXCTRL_SERVER_LLM_MODEL: ${VOXCTRL_SERVER_LLM_MODEL:-}
       VOXCTRL_SERVER_LLM_API_KEY: ${VOXCTRL_SERVER_LLM_API_KEY:-}
+      # true = keep only each client's enrolled voice before transcribing, so
+      # other people talking nearby are not typed (VoxLock, 74 MB download).
+      # Clients record their voice sample in Settings → Audio. See
+      # docs/voice-isolation.md.
+      VOXCTRL_SERVER_VOICE_ISOLATION: ${VOXCTRL_SERVER_VOICE_ISOLATION:-}
+      VOXCTRL_SERVER_VOICE_ISOLATION_LIVE: ${VOXCTRL_SERVER_VOICE_ISOLATION_LIVE:-}
       # true = encrypt connections (HTTPS only); clients pair with the code
       # from `docker exec voxctrl-server voxctrl-server --pairing-code`.
       VOXCTRL_SERVER_TLS: ${VOXCTRL_SERVER_TLS:-}
