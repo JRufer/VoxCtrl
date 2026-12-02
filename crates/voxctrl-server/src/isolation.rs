@@ -221,7 +221,16 @@ impl Isolation {
             return (audio, Outcome::Stopped);
         }
         let _dictation = (!live).then(|| Waiting::new(&self.dictations));
-        match self.model.isolate(&voice, &audio, &stop) {
+        let started = std::time::Instant::now();
+        let outcome = self.model.isolate(&voice, &audio, &stop);
+        // Durations only, never content: this log stays on disk.
+        tracing::info!(
+            "Voice isolation of {:.1}s of audio ({}) took {} ms",
+            audio.len() as f32 / audio::TARGET_RATE as f32,
+            if live { "live pass" } else { "dictation" },
+            started.elapsed().as_millis()
+        );
+        match outcome {
             Ok(isolated) => {
                 let level = audio::rms(&isolated);
                 if level < NOT_YOU_RATIO * audio::rms(&audio) {
@@ -272,18 +281,30 @@ impl VoxLock {
         if !model::is_downloaded(&dir, precision) {
             model::download(&dir, precision).await.context("Could not download the voice isolation model")?;
         }
-        let threads = cfg.threads;
+        let threads = match cfg.threads {
+            // Isolation runs before the speech model, not beside it: the cores
+            // are free while it runs. Past 4 the model gains little, and past
+            // the core count it loses.
+            0 => std::thread::available_parallelism().map_or(1, |n| n.get()).min(4),
+            n => n,
+        };
         let isolator =
             tokio::task::spawn_blocking(move || voxctrl_isolate::Isolator::load(&dir, precision, threads, gpu))
                 .await
                 .context("The voice isolation loading task stopped unexpectedly")?
                 .context("Could not load the voice isolation model")?;
+        tracing::debug!("Voice isolation uses {threads} CPU thread(s)");
         Ok(Self(isolator, precision.name()))
     }
 
     /// Where the model runs and at what precision, for the startup log.
     pub fn describe(&self) -> String {
         format!("{} on {}", self.1, self.0.device())
+    }
+
+    /// Whether the model runs on a GPU.
+    pub fn on_gpu(&self) -> bool {
+        self.0.device() != "CPU"
     }
 }
 

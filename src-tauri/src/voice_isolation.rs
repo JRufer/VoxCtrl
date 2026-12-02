@@ -108,7 +108,10 @@ mod local {
         let mut local = LOCAL.lock().unwrap_or_else(|p| p.into_inner());
         if local.isolator.as_ref().is_none_or(|(_, g)| *g != gpu) {
             let dir = voxctrl_isolate::model::model_dir(&models_root());
-            let isolator = voxctrl_isolate::Isolator::load(&dir, precision(gpu), 0, gpu)?;
+            // As many threads as cores, at most 4: isolation finishes before
+            // the speech model starts, so the cores are free.
+            let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(4);
+            let isolator = voxctrl_isolate::Isolator::load(&dir, precision(gpu), threads, gpu)?;
             tracing::info!("Voice isolation model loaded on {}", isolator.device());
             local.isolator = Some((Arc::new(isolator), gpu));
             local.voice = None;

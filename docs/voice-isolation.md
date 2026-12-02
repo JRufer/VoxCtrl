@@ -113,7 +113,9 @@ CPU and the startup log says so. In the app, **Run voice isolation on the
 GPU** (shown when the build has a GPU provider) turns it off.
 
 On one CPU core, isolation takes about a third of the recording's length
-(a 12-second dictation adds about 4 seconds on a laptop-class CPU). On a GPU,
+(a 12-second dictation adds about 4 seconds on a laptop-class CPU); the server
+and the app use up to 4 cores, which roughly halves that on 2 cores and more
+on 4. On a GPU,
 VoxLock's own measurements put it at about 40 times faster than real time.
 
 ## Server settings
@@ -123,8 +125,8 @@ VoxLock's own measurements put it at about 40 times faster than real time.
 enabled = false      # the switch
 gpu = true           # use this build's GPU provider when it has one
 precision = "auto"   # auto | int8 | int8-full | fp16 | fp32
-threads = 1          # CPU threads per isolation; 0 = let ONNX Runtime choose
-live = true          # also isolate live-text passes
+threads = 0          # CPU threads per isolation; 0 = this machine's cores, up to 4
+live = "auto"        # isolate live-text passes: "auto" (only on a GPU), true or false
 ```
 
 | Key | Environment variable |
@@ -135,10 +137,27 @@ live = true          # also isolate live-text passes
 | `threads` | `VOXCTRL_SERVER_VOICE_ISOLATION_THREADS` |
 | `live` | `VOXCTRL_SERVER_VOICE_ISOLATION_LIVE` |
 
-Each live-text pass isolates the whole recording so far. On a slow CPU, set
-`live = false` to keep live text quick; dictations are always isolated. A
-dictation that arrives while a live pass is isolating stops that pass, so a
-dictation never waits behind live text.
+Each live-text pass isolates the whole recording so far, which on a CPU keeps
+the server busy for as long as someone talks and slows their dictation down.
+So by default (`live = "auto"`) live text is isolated only when the model runs
+on a GPU. On a CPU, live text shows everything heard, and the final transcript
+is isolated. A dictation that arrives while a live pass is isolating stops
+that pass, so a dictation never waits behind live text.
+
+Only the keys you change are written to `server.toml`, so `--voice-isolation
+on` leaves a one-line section. A file written by 0.9.25's `--voice-isolation
+on` also has `threads = 1` and `live = true`. Delete those two lines to get
+the faster defaults.
+
+**Speed on a CPU.** Isolation uses up to 4 cores and runs before the speech
+model, not beside it. Each request's isolation time is logged:
+
+```
+Voice isolation of 37.4s of audio (dictation) took 7898 ms
+```
+
+That is on a 2-core machine; with 4 cores it takes about half as long. A GPU
+build is much faster still.
 
 A server built without the `voice-isolation` feature (it is on by default)
 refuses to start with `enabled = true` and says why.
