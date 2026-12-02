@@ -6,6 +6,7 @@
   import { config, configDirty } from "../../stores/config";
 
   import CustomSelect from "./CustomSelect.svelte";
+  import VoiceIsolation from "./VoiceIsolation.svelte";
 
   let { cfg = $bindable() } = $props<{ cfg: AppConfig }>();
   function markDirty() {
@@ -195,6 +196,11 @@
         bind:value={cfg.audio.gain} onchange={markDirty} />
       <span class="val">{cfg.audio.gain.toFixed(1)}×</span>
     </label>
+  </div>
+
+  <div class="field-group">
+    <h3>Voice Isolation</h3>
+    <VoiceIsolation bind:cfg />
   </div>
 </section>
 

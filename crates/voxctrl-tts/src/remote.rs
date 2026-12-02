@@ -436,6 +436,81 @@ pub fn sync_voices(link: &ServerLink, local: &[LocalVoice]) -> Result<VoiceSync>
     Ok(report)
 }
 
+// ── Voice isolation ───────────────────────────────────────────────────────────
+
+/// `/v1/voice-sample` for a speech endpoint.
+fn voice_sample_url(endpoint: &str) -> String {
+    let base = speech_url(endpoint);
+    let base = base.strip_suffix("/audio/speech").unwrap_or(&base);
+    format!("{base}/voice-sample")
+}
+
+/// What a server says about voice isolation for this client.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct ServerVoiceSample {
+    /// The server has voice isolation turned on.
+    pub available: bool,
+    /// It holds this client's voice sample.
+    pub enrolled: bool,
+}
+
+/// Whether the server isolates voices, and whether it has this client's
+/// sample. A server from before voice isolation answers "not available".
+/// Blocking.
+pub fn voice_sample_status(link: &ServerLink) -> Result<ServerVoiceSample> {
+    let http = client(link, Duration::from_secs(10))?;
+    let response = signed(http.get(voice_sample_url(&link.endpoint)), link)
+        .send()
+        .context("Could not reach the server to check voice isolation")?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(ServerVoiceSample::default());
+    }
+    let status = response.status();
+    let body = response.bytes().unwrap_or_default();
+    if !status.is_success() {
+        return Err(reply_error("The server did not say whether it isolates voices", status, &body));
+    }
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+    let flag = |key: &str| value.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
+    Ok(ServerVoiceSample { available: flag("available"), enrolled: flag("enrolled") })
+}
+
+/// Give the server this client's voice sample (a 16 kHz mono WAV), so it
+/// isolates this client's dictation. Blocking.
+pub fn put_voice_sample(link: &ServerLink, wav: Vec<u8>) -> Result<()> {
+    anyhow::ensure!(!link.client_id.trim().is_empty(), "This computer has no client id to send a voice sample under.");
+    let http = client(link, Duration::from_secs(60))?;
+    let part = reqwest::blocking::multipart::Part::bytes(wav).file_name("voice-sample.wav").mime_str("audio/wav")?;
+    let form = reqwest::blocking::multipart::Form::new().part("audio", part);
+    let response = signed(http.put(voice_sample_url(&link.endpoint)), link)
+        .multipart(form)
+        .send()
+        .context("Could not send your voice sample to the server")?;
+    let status = response.status();
+    let body = response.bytes().unwrap_or_default();
+    if !status.is_success() {
+        return Err(reply_error("The server did not accept your voice sample", status, &body));
+    }
+    Ok(())
+}
+
+/// Remove this client's voice sample from the server, so it stops
+/// isolating. A server without voice isolation has nothing to remove.
+/// Blocking.
+pub fn delete_voice_sample(link: &ServerLink) -> Result<()> {
+    let http = client(link, Duration::from_secs(10))?;
+    let response = signed(http.delete(voice_sample_url(&link.endpoint)), link)
+        .send()
+        .context("Could not reach the server to remove your voice sample")?;
+    let status = response.status();
+    if status.is_success() || status == reqwest::StatusCode::NOT_FOUND || status == reqwest::StatusCode::NOT_IMPLEMENTED
+    {
+        return Ok(());
+    }
+    let body = response.bytes().unwrap_or_default();
+    Err(reply_error("The server did not remove your voice sample", status, &body))
+}
+
 fn interpret_status(status: u16, body: &[u8]) -> ServerTtsStatus {
     match status {
         200 => {
@@ -525,6 +600,8 @@ mod tests {
     fn voice_urls_sit_beside_the_speech_url() {
         assert_eq!(voices_url("http://box:8787/v1", None), "http://box:8787/v1/voices");
         assert_eq!(voices_url("http://box:8787", Some("my voice")), "http://box:8787/v1/voices/my%20voice");
+        assert_eq!(voice_sample_url("http://box:8787/v1"), "http://box:8787/v1/voice-sample");
+        assert_eq!(voice_sample_url("https://box:8787/v1/audio/transcriptions"), "https://box:8787/v1/voice-sample");
     }
 
     #[test]

@@ -70,7 +70,8 @@ async fn process_remote_transcription(
                     // user said is lost: the fallback engine transcribes it
                     // and the result is delivered as any local dictation is.
                     tracing::warn!("Remote speech engine failed ({e:#}); transcribing with the fallback engine");
-                    let _ = inference_tx.send(ctx.request(audio, false, session_id));
+                    let cfg = state.config.lock().await.data.clone();
+                    send_final(cfg, &inference_tx, ctx.request(audio, false, session_id));
                 }
                 RemoteFailure::Report => {
                     let e = e.context(
@@ -130,6 +131,30 @@ async fn process_remote_transcription(
         // matches it to replace this recording's live text with the final
         // transcript, and per-app cleanup styling looks the focused app up by it.
         session_id,
+    });
+}
+
+/// Hand a finished recording to the local engine, with only the user's voice
+/// left in it when voice isolation is on (`crate::voice_isolation`).
+///
+/// Isolation takes a moment (about a third of the recording's length on one
+/// CPU core, much less on a GPU), so it runs on a thread of its own: the
+/// audio thread goes straight back to listening for the next recording.
+/// Live-text passes are not isolated here; with the speech server, the
+/// server isolates those too.
+fn send_final(
+    cfg: voxctrl_config::AppConfig,
+    inference_tx: &crossbeam_channel::Sender<voxctrl_inference::InferenceRequest>,
+    mut req: voxctrl_inference::InferenceRequest,
+) {
+    if !crate::voice_isolation::applies_locally(&cfg) {
+        let _ = inference_tx.send(req);
+        return;
+    }
+    let tx = inference_tx.clone();
+    std::thread::spawn(move || {
+        req.audio = crate::voice_isolation::isolate_for_local(&cfg, std::mem::take(&mut req.audio));
+        let _ = tx.send(req);
     });
 }
 
@@ -403,9 +428,10 @@ pub fn spawn_audio_coordinator(
                     }
                 } else {
                     if !accumulated_audio.is_empty() {
-                        let req = ctx.request(std::mem::take(&mut accumulated_audio), false, session_id);
+                        let audio = std::mem::take(&mut accumulated_audio);
                         state_for_audio.set_processing(true);
-                        let _ = inference_tx.send(req);
+                        let cfg = state_for_audio.config.blocking_lock().data.clone();
+                        send_final(cfg, &inference_tx, ctx.request(audio, false, session_id));
                     }
                 }
                 was_recording = false;

@@ -50,6 +50,45 @@ pub struct ServerConfig {
     /// a server in a container cannot do.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub public_host: String,
+    /// Keep only the enrolled user's voice before transcribing. Off by
+    /// default; left out of a file the server writes while it is untouched.
+    #[serde(skip_serializing_if = "isolation_untouched")]
+    pub voice_isolation: VoiceIsolationConfig,
+}
+
+/// Voice isolation: before the speech model runs, remove every voice but the
+/// one a client enrolled (docs/voice-isolation.md). The model (VoxLock) is
+/// downloaded and loaded at startup only when this is on.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct VoiceIsolationConfig {
+    pub enabled: bool,
+    /// Run the model on the GPU when this server was built with a GPU
+    /// provider (CUDA or WebGPU); otherwise, and if it fails to start, on
+    /// the CPU.
+    pub gpu: bool,
+    /// `auto` (the default: `fp32` on a GPU, `int8` on the CPU), `int8`
+    /// (74 MB), `int8-full`, `fp16` or `fp32` (94 MB).
+    pub precision: String,
+    /// CPU threads one isolation may use; 0 lets ONNX Runtime choose.
+    pub threads: usize,
+    /// Isolate live-text passes too, not only dictations. Each live pass
+    /// isolates the whole recording so far, so on a slow CPU this can be
+    /// turned off to keep live text quick; dictations are always isolated.
+    pub live: bool,
+}
+
+/// The precisions the model comes in, as `precision` spells them.
+pub const ISOLATION_PRECISIONS: [&str; 5] = ["auto", "int8", "int8-full", "fp16", "fp32"];
+
+impl Default for VoiceIsolationConfig {
+    fn default() -> Self {
+        Self { enabled: false, gpu: true, precision: "auto".into(), threads: 1, live: true }
+    }
+}
+
+fn isolation_untouched(cfg: &VoiceIsolationConfig) -> bool {
+    *cfg == VoiceIsolationConfig::default()
 }
 
 /// Encryption between clients and this server.
@@ -176,6 +215,7 @@ impl Default for ServerConfig {
             tls: TlsConfig::new_install(),
             llm: LlmConfig::default(),
             public_host: String::new(),
+            voice_isolation: VoiceIsolationConfig::default(),
         }
     }
 }
@@ -314,6 +354,24 @@ impl ServerConfig {
         if let Some(v) = var("VOXCTRL_SERVER_CLEANUP_GPU") {
             self.cleanup.gpu = parse_bool("VOXCTRL_SERVER_CLEANUP_GPU", &v)?;
         }
+        if let Some(v) = var("VOXCTRL_SERVER_VOICE_ISOLATION") {
+            self.voice_isolation.enabled = parse_bool("VOXCTRL_SERVER_VOICE_ISOLATION", &v)?;
+        }
+        if let Some(v) = var("VOXCTRL_SERVER_VOICE_ISOLATION_GPU") {
+            self.voice_isolation.gpu = parse_bool("VOXCTRL_SERVER_VOICE_ISOLATION_GPU", &v)?;
+        }
+        if let Some(v) = var("VOXCTRL_SERVER_VOICE_ISOLATION_PRECISION") {
+            self.voice_isolation.precision = v.trim().to_ascii_lowercase();
+        }
+        if let Some(v) = var("VOXCTRL_SERVER_VOICE_ISOLATION_THREADS") {
+            self.voice_isolation.threads = v
+                .trim()
+                .parse()
+                .with_context(|| format!("VOXCTRL_SERVER_VOICE_ISOLATION_THREADS must be a whole number, got '{v}'"))?;
+        }
+        if let Some(v) = var("VOXCTRL_SERVER_VOICE_ISOLATION_LIVE") {
+            self.voice_isolation.live = parse_bool("VOXCTRL_SERVER_VOICE_ISOLATION_LIVE", &v)?;
+        }
         Ok(())
     }
 
@@ -327,6 +385,13 @@ impl ServerConfig {
         }
         if self.max_upload_mb == 0 {
             bail!("max_upload_mb must be at least 1");
+        }
+        if !ISOLATION_PRECISIONS.contains(&self.voice_isolation.precision.as_str()) {
+            bail!(
+                "voice_isolation.precision must be one of {}, got '{}'",
+                ISOLATION_PRECISIONS.join(", "),
+                self.voice_isolation.precision
+            );
         }
         self.bind
             .parse::<std::net::SocketAddr>()
@@ -439,6 +504,55 @@ mod tests {
                 timeout_secs: 60,
             }
         );
+    }
+
+    #[test]
+    fn voice_isolation_is_off_until_asked_for() {
+        let defaults = ServerConfig::default();
+        assert!(!defaults.voice_isolation.enabled);
+        // An untouched section is not written out.
+        let saved = toml::to_string_pretty(&defaults).unwrap();
+        assert!(!saved.contains("voice_isolation"), "{saved}");
+
+        let from_file =
+            ServerConfig::from_toml_str("[voice_isolation]\nenabled = true\nprecision = \"fp32\"\n").unwrap();
+        assert_eq!(
+            from_file.voice_isolation,
+            VoiceIsolationConfig { enabled: true, gpu: true, precision: "fp32".into(), threads: 1, live: true }
+        );
+        from_file.validate().unwrap();
+        let saved = toml::to_string_pretty(&from_file).unwrap();
+        assert_eq!(ServerConfig::from_toml_str(&saved).unwrap().voice_isolation, from_file.voice_isolation);
+
+        let mut from_env = ServerConfig::default();
+        from_env
+            .apply_env(env(&[
+                ("VOXCTRL_SERVER_VOICE_ISOLATION", "on"),
+                ("VOXCTRL_SERVER_VOICE_ISOLATION_PRECISION", " INT8-full "),
+                ("VOXCTRL_SERVER_VOICE_ISOLATION_THREADS", "2"),
+                ("VOXCTRL_SERVER_VOICE_ISOLATION_LIVE", "false"),
+                ("VOXCTRL_SERVER_VOICE_ISOLATION_GPU", "off"),
+            ]))
+            .unwrap();
+        assert_eq!(
+            from_env.voice_isolation,
+            VoiceIsolationConfig { enabled: true, gpu: false, precision: "int8-full".into(), threads: 2, live: false }
+        );
+        from_env.validate().unwrap();
+    }
+
+    #[test]
+    fn a_bad_voice_isolation_setting_is_reported_by_name() {
+        let mut cfg = ServerConfig::default();
+        cfg.voice_isolation.precision = "int4".into();
+        let err = cfg.validate().unwrap_err().to_string();
+        assert!(err.contains("voice_isolation.precision"), "{err}");
+
+        let err = ServerConfig::default()
+            .apply_env(env(&[("VOXCTRL_SERVER_VOICE_ISOLATION_THREADS", "many")]))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("VOXCTRL_SERVER_VOICE_ISOLATION_THREADS"), "{err}");
     }
 
     #[test]

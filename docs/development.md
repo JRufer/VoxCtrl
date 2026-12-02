@@ -71,6 +71,7 @@ VoxCtrl/
 │   ├── voxctrl-hotkeys/
 │   ├── voxctrl-inference/
 │   ├── voxctrl-ort/        # Shared ONNX Runtime environment
+│   ├── voxctrl-isolate/    # Voice isolation (VoxLock); model tests need VOXCTRL_ISOLATE_MODEL_DIR
 │   ├── voxctrl-routing/
 │   ├── voxctrl-inject/     # Paste-or-type delivery; key sending per platform
 │   ├── voxctrl-clipboard/  # Full-format clipboard backup/restore

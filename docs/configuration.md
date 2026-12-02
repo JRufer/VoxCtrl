@@ -67,7 +67,9 @@ Full schema with defaults:
     "noise_suppression": false,
     "gain": 1.0,
     "dynamic_stream": true,
-    "max_recording_secs": 600
+    "max_recording_secs": 600,
+    "voice_isolation": false,
+    "voice_isolation_gpu": true
   },
   "ui": {
     "show_overlay": true,
@@ -266,6 +268,8 @@ The `.en` variants are English-only but slightly faster. `large-v3-turbo` is a d
 | `gain` | float | `1.0` | Microphone amplification multiplier |
 | `dynamic_stream` | bool | `true` | Open mic on-demand (true) vs. always-on (false) |
 | `max_recording_secs` | integer | `600` | The longest one recording may run, in seconds. At the limit it stops as if the shortcut had been released: what was said is transcribed and a notification says why. `0` = no limit. Settings → Audio → Longest recording sets it in minutes. A held shortcut that is never released stops after 2 minutes regardless |
+| `voice_isolation` | bool | `false` | Transcribe only your own voice, learned from the voice sample recorded in Settings → Audio → Voice Isolation (stored as `~/.local/share/voxctrl/voice-sample.wav`). The switch there saves it at once and is disabled until a good sample exists. With the speech server as engine, the server isolates and the sample is sent to it; see [voice-isolation.md](voice-isolation.md) |
+| `voice_isolation_gpu` | bool | `true` | Run voice isolation on the GPU when the build has a GPU provider (CUDA, WebGPU or CoreML); falls back to the CPU if it cannot start |
 
 **VAD threshold note:** The threshold maps as `rms_gate = (1.0 - vad_threshold) * 0.006`. At 0.5 (default), the gate threshold is 0.003 RMS. At 1.0 (maximum sensitivity), there is no gate (0.0 RMS). At 0.0 (minimum sensitivity), the gate is 0.006 RMS.
 

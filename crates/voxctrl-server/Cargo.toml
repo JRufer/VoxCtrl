@@ -21,6 +21,7 @@ voxctrl-config    = { workspace = true }
 # Synthesis only: without `playback` no sound-card library is linked.
 voxctrl-tts       = { workspace = true }
 voxctrl-inference = { workspace = true }
+voxctrl-isolate   = { workspace = true, optional = true }
 tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -62,15 +63,22 @@ tower = { version = "0.5", features = ["util"] }
 # run whatever model a client was using locally. ONNX Runtime is fetched at
 # build time; use `--no-default-features` for a whisper.cpp-only build that
 # needs no network access to compile.
-default = ["moonshine", "parakeet"]
+default = ["moonshine", "parakeet", "voice-isolation"]
 moonshine = ["voxctrl-inference/moonshine"]
 parakeet = ["voxctrl-inference/parakeet"]
+# Voice isolation (VoxLock on ONNX Runtime): keep only an enrolled user's
+# voice. Off at run time until `[voice_isolation] enabled = true`.
+voice-isolation = ["dep:voxctrl-isolate"]
+# Voice isolation on the GPU without the speech engine's GPU features. The
+# Parakeet/Moonshine GPU features above turn these on too.
+voice-isolation-cuda = ["voice-isolation", "voxctrl-isolate/cuda"]
+voice-isolation-webgpu = ["voice-isolation", "voxctrl-isolate/webgpu"]
 # GPU offload, mirroring the app's feature names. `vulkan` accelerates
 # whisper.cpp on any vendor's GPU with only the host Vulkan driver; `cuda`
 # needs the CUDA toolkit at build and run time.
 vulkan = ["voxctrl-inference/vulkan"]
 cuda = ["voxctrl-inference/cuda"]
-moonshine-cuda = ["voxctrl-inference/moonshine-cuda"]
-parakeet-cuda = ["voxctrl-inference/parakeet-cuda"]
-moonshine-webgpu = ["voxctrl-inference/moonshine-webgpu"]
-parakeet-webgpu = ["voxctrl-inference/parakeet-webgpu"]
+moonshine-cuda = ["voxctrl-inference/moonshine-cuda", "voxctrl-isolate?/cuda"]
+parakeet-cuda = ["voxctrl-inference/parakeet-cuda", "voxctrl-isolate?/cuda"]
+moonshine-webgpu = ["voxctrl-inference/moonshine-webgpu", "voxctrl-isolate?/webgpu"]
+parakeet-webgpu = ["voxctrl-inference/parakeet-webgpu", "voxctrl-isolate?/webgpu"]

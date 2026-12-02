@@ -93,6 +93,10 @@ export interface AudioConfig {
   dynamic_stream: boolean;
   /** The longest one recording may run, in seconds; 0 for no limit. */
   max_recording_secs: number;
+  /** Keep only the user's own voice (needs a recorded voice sample). */
+  voice_isolation: boolean;
+  /** Run voice isolation on the GPU when this build has one. */
+  voice_isolation_gpu: boolean;
 }
 
 export interface UiConfig {
@@ -307,6 +311,8 @@ const defaultConfig: AppConfig = {
     gain: 1.0,
     dynamic_stream: true,
     max_recording_secs: 600,
+    voice_isolation: false,
+    voice_isolation_gpu: true,
   },
   ui: {
     show_overlay: true,
