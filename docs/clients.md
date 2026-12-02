@@ -52,12 +52,14 @@ trigger for the checklist below.
 | 8 | A bare host typed by a user means `http://<host>:8787/v1`; the default port is 8787 | `src/lib/Settings/server-setup.ts` (`normalizeServerAddress`); `crates/voxctrl-inference/src/remote_openai.rs` (`normalize_*_url`) | VoxCtrl Keys (completes addresses the same way) |
 | 9 | Live text is done by sending the recording so far to `/v1/audio/transcriptions` repeatedly, one request at a time. There is no separate live endpoint | [Live text and server load](./server.md#live-text-and-server-load) | VoxCtrl Keys |
 | 10 | The server handles one transcription at a time. A request without `X-VoxCtrl-Purpose: live` is a dictation and is queued; from 0.9.20 at most 8 wait, and past that the answer is `503` with `Retry-After` in the usual error envelope. A request with the header (a live-text clip) runs only when nothing else is running or waiting, else gets `503` at once | `crates/voxctrl-server/src/engine.rs` (`Gate`, `MAX_WAITING_DICTATIONS`); `http.rs` (`purpose`) | VoxCtrl Keys (marks its live clips from 0.1.2, treats `503` on one as skipped and on a dictation as "Server busy" with Retry); the VoxCtrl app (marks its live passes) |
+| 11 | Voice isolation (from 0.9.25): `GET`/`PUT`/`DELETE /v1/voice-sample` with the key and `X-VoxCtrl-Client` (16–64 hex digits). `GET` answers `{"available", "enrolled", "seconds"}`; `PUT` takes multipart part `audio` (WAV, 3–30 s) and answers 200 or a 400 whose `message` is shown as is; `DELETE` answers 200, and 404/501 from a server without isolation are not errors. A transcription carrying the `X-VoxCtrl-Client` of an enrolled client is isolated; a recording with only other voices comes back with empty `text`. `/health` reports `voice_isolation` | `http.rs` (`voice_sample_*`, `CLIENT_HEADER`, `ISOLATION_HEADER`); `crates/voxctrl-server/src/isolation.rs` | VoxCtrl Keys (from 0.3.0: settings, and every request while its switch is on); the VoxCtrl app |
 
 VoxCtrl Keys does **not** use `/v1/cleanup`, `/v1/chat/completions`,
-`/v1/audio/speech`, `/v1/voices` or `/v1/voice-sample`, and does not send
-`X-VoxCtrl-Client`, so its dictations are not voice-isolated yet: voice
-isolation applies to a transcription only when it names an enrolled client.
-The VoxCtrl app sends `X-VoxCtrl-Client` on every transcription from 0.9.25.
+`/v1/audio/speech` or `/v1/voices`. From Keys 0.3.0 it uses
+`/v1/voice-sample` and sends `X-VoxCtrl-Client` (a random id it makes) on
+every request while its "Only transcribe my voice" switch is on, and not
+otherwise. The VoxCtrl app sends `X-VoxCtrl-Client` on every transcription
+from 0.9.25.
 It reads `contract` from `/health` (from Keys 0.1.2) but not `min_client`,
 which is about the desktop app.
 Those can change without affecting it.

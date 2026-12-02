@@ -12,6 +12,7 @@ on until you have recorded a good sample.
 
 - [Turn it on in the app](#turn-it-on-in-the-app)
 - [Turn it on on a VoxCtrl server](#turn-it-on-on-a-voxctrl-server)
+- [On the phone (VoxCtrl Keys)](#on-the-phone-voxctrl-keys)
 - [Where it runs](#where-it-runs)
 - [GPU acceleration](#gpu-acceleration)
 - [Server settings](#server-settings)
@@ -80,6 +81,15 @@ Each client's sample is kept on the server in
 under the data volume). A client can only read, use or remove its own sample.
 Turning isolation off on the server keeps the stored samples, so turning it
 back on needs no new recordings.
+
+### On the phone (VoxCtrl Keys)
+
+[VoxCtrl Keys](https://github.com/JRufer/voxctrl-keys) 0.3.0 and newer has the
+same feature in its settings: **Voice isolation → Record voice sample**, then
+**Only transcribe my voice**. The keyboard records the sample on the phone,
+checks it with the same thresholds, and sends it to the server when the switch
+is turned on. The sample is never stored on the phone, so turning the switch
+off and on again means recording a new one.
 
 ## Where it runs
 
