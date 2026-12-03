@@ -7,6 +7,7 @@
   import { listen } from "@tauri-apps/api/event";
   import type { AppConfig } from "../../stores/config";
   import { config, configDirty } from "../../stores/config";
+  import VxIcon from "../ui/VxIcon.svelte";
 
   let { cfg = $bindable() } = $props<{ cfg: AppConfig }>();
 
@@ -140,168 +141,342 @@
   }
 </script>
 
-<div class="voice-isolation">
-  <label class="field">
-    <span>Voice isolation (only transcribe my voice)</span>
-    <input
-      type="checkbox"
-      checked={status?.enabled ?? cfg.audio.voice_isolation}
-      disabled={!adequate || busy || recording}
-      onchange={(e) => toggle(e.currentTarget.checked)}
-    />
-  </label>
-  <p class="hint">
-    Removes other people's voices, and most background noise, before your speech is transcribed. Someone can
-    talk nearby, or a TV can play, and only what you say is typed. It learns your voice from a short
-    recording, so the switch turns on once you have recorded a good sample below.
-    {#if status?.uses_server}
-      With the speech server, the server does the isolating: your sample is sent to it when you turn this on,
-      and removed from it when you turn this off.
-    {/if}
-  </p>
-
-  {#if status?.uses_server && status.server_available === false}
-    <p class="note warn">
-      Your speech server does not have voice isolation turned on. On the server, run
-      <code>voxctrl-server --voice-isolation on</code> (or set <code>VOXCTRL_SERVER_VOICE_ISOLATION=true</code> in
-      Docker) and restart it.
-    </p>
-  {:else if status?.server_error}
-    <p class="note warn">Could not ask the speech server: {status.server_error}</p>
-  {/if}
-
-  <div class="sample-card">
-    <div class="sample-head">
-      <span class="sample-title">Your voice sample</span>
-      {#if report && report.problems.length === 0}
-        <span class="pill ok">Good: {report.speech_seconds.toFixed(0)} s of speech</span>
-      {:else if report}
-        <span class="pill bad">Not good enough</span>
-      {:else}
-        <span class="pill">Not recorded</span>
-      {/if}
-    </div>
-
-    <ol class="steps">
-      <li>Sit where you usually dictate, with the microphone where it usually is.</li>
-      <li>Press <b>Record</b> and read the passage below aloud, at your normal speaking volume and pace.</li>
-      <li>Keep talking for the whole {Math.round(total)} seconds. If you finish the passage early, keep going in your own words; short pauses are fine.</li>
-      <li>Make sure nobody else is talking and nothing is playing while you record.</li>
-    </ol>
-    <blockquote class="passage">{PASSAGE}</blockquote>
-
-    {#if recording}
-      <div class="rec">
-        <span class="rec-dot"></span>
-        <div class="rec-bar"><div class="rec-fill" style="width: {Math.min(100, (progress / total) * 100)}%"></div></div>
-        <span class="rec-time">{Math.max(0, Math.ceil(total - progress))} s</span>
-      </div>
-      <div class="level"><div class="level-fill" style="width: {Math.round(level * 100)}%"></div></div>
-      <div class="buttons">
-        <button class="btn-action small" onclick={stop}>Stop early</button>
-      </div>
+<div class="vx-card" class:vx-on={status?.enabled}>
+  <div class="vx-card-head">
+    <h3 class="vx-card-title"><VxIcon name="shield" size={14} /> Voice Isolation</h3>
+    {#if status?.enabled}
+      <span class="vx-pill good"><VxIcon name="check" size={12} /> On</span>
+    {:else if adequate}
+      <span class="vx-pill">Off</span>
     {:else}
-      <div class="buttons">
-        <button class="btn-action small primary" onclick={record} disabled={busy}>
-          {status?.sample ? "Record again" : "Record voice sample"}
-        </button>
-        {#if status?.sample}
-          <button class="btn-action small danger" onclick={removeSample} disabled={busy}>Delete sample</button>
-        {/if}
-      </div>
-    {/if}
-
-    {#if report && report.problems.length > 0}
-      <ul class="problems">
-        {#each report.problems as p}<li>{p}</li>{/each}
-      </ul>
-      {#if lastReport}
-        <p class="hint">This recording was not kept{status?.sample ? "; your previous sample is still used" : ""}.</p>
-      {/if}
+      <span class="vx-pill warn">Needs a voice sample</span>
     {/if}
   </div>
 
-  {#if status?.gpu_backend}
-    <label class="field">
-      <span>Run voice isolation on the GPU ({status.gpu_backend})</span>
-      <input type="checkbox" bind:checked={cfg.audio.voice_isolation_gpu} onchange={markDirty} />
+  <div class="vx-card-body">
+    <label class="vx-row" class:disabled={!adequate || busy || recording}>
+      <div class="vx-row-copy">
+        <span class="vx-row-label">Only transcribe my voice</span>
+        <span class="vx-row-hint">
+          Removes other people's voices, and most background noise, before your speech is transcribed. Someone can
+          talk nearby, or a TV can play, and only what you say is typed. It learns your voice from a short
+          recording, so the switch turns on once you have recorded a good sample below.
+          {#if status?.uses_server}
+            With the speech server, the server does the isolating: your sample is sent to it when you turn this on,
+            and removed from it when you turn this off.
+          {/if}
+        </span>
+      </div>
+      <input
+        type="checkbox"
+        checked={status?.enabled ?? cfg.audio.voice_isolation}
+        disabled={!adequate || busy || recording}
+        onchange={(e) => toggle(e.currentTarget.checked)}
+      />
     </label>
-  {/if}
-  {#if status?.enabled && !status.uses_server}
-    <p class="hint">
-      {#if status.device}Running on {status.device}.{:else if !status.model_ready}The model (74–94 MB) is downloaded when you turn this on.{:else}Runs on {cfg.audio.voice_isolation_gpu && status.gpu_backend ? status.gpu_backend : "the CPU"} from your next dictation.{/if}
-    </p>
-  {/if}
 
-  {#if error}
-    <p class="note warn">{error}</p>
-  {/if}
+    {#if status?.uses_server && status.server_available === false}
+      <div class="vx-banner warn notice" role="status">
+        <VxIcon name="alert" size={15} />
+        <span>
+          <strong>Your speech server does not have voice isolation turned on.</strong> On the server, run
+          <code>voxctrl-server --voice-isolation on</code> (or set <code>VOXCTRL_SERVER_VOICE_ISOLATION=true</code> in
+          Docker) and restart it.
+        </span>
+      </div>
+    {:else if status?.server_error}
+      <div class="vx-banner warn notice" role="status">
+        <VxIcon name="alert" size={15} />
+        <span><strong>Could not ask the speech server:</strong> {status.server_error}</span>
+      </div>
+    {/if}
+
+    <div class="sample">
+      <div class="sample-head">
+        <span class="sample-title">Your voice sample</span>
+        {#if report && report.problems.length === 0}
+          <span class="vx-pill good">Good · {report.speech_seconds.toFixed(0)} s of speech</span>
+        {:else if report}
+          <span class="vx-pill bad">Not good enough</span>
+        {:else}
+          <span class="vx-pill">Not recorded</span>
+        {/if}
+      </div>
+
+      <ol class="steps">
+        <li>Sit where you usually dictate, with the microphone where it usually is.</li>
+        <li>Press <b>Record</b> and read the passage below aloud, at your normal speaking volume and pace.</li>
+        <li>Keep talking for the whole {Math.round(total)} seconds. If you finish the passage early, keep going in your own words; short pauses are fine.</li>
+        <li>Make sure nobody else is talking and nothing is playing while you record.</li>
+      </ol>
+      <blockquote class="passage">{PASSAGE}</blockquote>
+
+      {#if recording}
+        <div class="rec">
+          <span class="rec-dot"></span>
+          <span class="rec-label">Recording</span>
+          <div class="rec-bar"><div class="rec-fill" style="width: {Math.min(100, (progress / total) * 100)}%"></div></div>
+          <span class="rec-time">{Math.max(0, Math.ceil(total - progress))} s</span>
+        </div>
+        <div class="level"><div class="level-fill" style="width: {Math.round(level * 100)}%"></div></div>
+        <div class="buttons">
+          <button class="vx-btn vx-sm" onclick={stop}><VxIcon name="stop" size={13} /> Stop early</button>
+        </div>
+      {:else}
+        <div class="buttons">
+          <button class="vx-btn vx-sm vx-primary" onclick={record} disabled={busy}>
+            <VxIcon name="mic" size={13} />
+            {status?.sample ? "Record again" : "Record voice sample"}
+          </button>
+          {#if status?.sample}
+            <button class="vx-btn vx-sm vx-danger" onclick={removeSample} disabled={busy}>
+              <VxIcon name="trash" size={13} /> Delete sample
+            </button>
+          {/if}
+        </div>
+      {/if}
+
+      {#if report && report.problems.length > 0}
+        <div class="vx-banner bad notice" role="status">
+          <VxIcon name="x-circle" size={15} />
+          <div>
+            <ul class="problems">
+              {#each report.problems as p}<li>{p}</li>{/each}
+            </ul>
+            {#if lastReport}
+              <span class="problems-foot">This recording was not kept{status?.sample ? "; your previous sample is still used" : ""}.</span>
+            {/if}
+          </div>
+        </div>
+      {/if}
+    </div>
+
+    {#if status?.gpu_backend}
+      <label class="vx-row">
+        <div class="vx-row-copy">
+          <span class="vx-row-label">Run on the GPU ({status.gpu_backend})</span>
+          <span class="vx-row-hint">Faster isolation, especially for long dictations.</span>
+        </div>
+        <input type="checkbox" bind:checked={cfg.audio.voice_isolation_gpu} onchange={markDirty} />
+      </label>
+    {/if}
+    {#if status?.enabled && !status.uses_server}
+      <p class="device">
+        <VxIcon name="cpu" size={13} />
+        {#if status.device}Running on {status.device}.{:else if !status.model_ready}The model (74–94 MB) is downloaded when you turn this on.{:else}Runs on {cfg.audio.voice_isolation_gpu && status.gpu_backend ? status.gpu_backend : "the CPU"} from your next dictation.{/if}
+      </p>
+    {/if}
+
+    {#if error}
+      <div class="vx-banner bad notice" role="alert">
+        <VxIcon name="alert" size={15} />
+        <span>{error}</span>
+      </div>
+    {/if}
+  </div>
 </div>
 
-<style lang="postcss">
-  @reference "../../app.css";
+<style>
+  .vx-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--vx-line-subtle);
+    cursor: pointer;
+  }
+  .vx-row:last-child {
+    border-bottom: none;
+    padding-bottom: 2px;
+  }
+  .vx-row.disabled {
+    cursor: default;
+  }
+  .vx-row-copy {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .vx-row-label {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--vx-txt-0);
+  }
+  .vx-row-hint {
+    font-size: 12px;
+    line-height: 1.48;
+    color: var(--vx-txt-2);
+  }
 
-  .voice-isolation {
-    @apply flex flex-col gap-3;
+  .notice {
+    margin: 10px 0 2px;
   }
-  .note {
-    @apply text-[11px] leading-relaxed rounded px-3 py-2;
+  .notice :global(svg) {
+    flex: none;
+    margin-top: 1px;
   }
-  .note.warn {
-    @apply bg-[#ff6d00]/10 text-[#ffb37a] border border-[#ff6d00]/30;
+  .vx-banner.warn :global(svg) {
+    color: var(--vx-warn);
   }
-  .note code {
-    @apply font-mono text-[10.5px];
+  .vx-banner.bad :global(svg) {
+    color: var(--vx-bad);
   }
-  .sample-card {
-    @apply flex flex-col gap-2.5 rounded border border-white/10 bg-black/20 p-3.5;
+  code {
+    background: var(--vx-bg-0);
+    color: var(--vx-cyan-1);
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-family: var(--vx-mono);
+    font-size: 11px;
+    border: 1px solid var(--vx-line);
+    white-space: nowrap;
+  }
+
+  /* Recessed sub-panel, same treatment as the Audio tab's level monitor. */
+  .sample {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin: 12px 0;
+    padding: 14px 16px;
+    background: var(--vx-bg-0);
+    border: 1px solid var(--vx-line);
+    border-radius: 8px;
   }
   .sample-head {
-    @apply flex items-center justify-between;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
   }
   .sample-title {
-    @apply text-[13px] font-semibold text-[var(--text)];
-  }
-  .pill {
-    @apply text-[10.5px] font-mono uppercase tracking-wide px-2 py-0.5 rounded bg-white/10 text-[var(--text-muted)];
-  }
-  .pill.ok {
-    @apply bg-[#39ff14]/15 text-[#7dff63];
-  }
-  .pill.bad {
-    @apply bg-[#ff6d00]/15 text-[#ffb37a];
+    font-family: var(--vx-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--vx-txt-2);
   }
   .steps {
-    @apply list-decimal pl-5 text-[11.5px] leading-relaxed text-[var(--text-muted)];
+    margin: 0;
+    padding-left: 20px;
+    list-style: decimal;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--vx-txt-1);
+  }
+  .steps li::marker {
+    font-family: var(--vx-mono);
+    color: var(--vx-cyan-2);
+  }
+  .steps b {
+    color: var(--vx-txt-0);
+    font-weight: 600;
   }
   .passage {
-    @apply text-[12.5px] leading-relaxed text-[var(--text)] border-l-2 border-[var(--color-accent-blue)] pl-3 italic;
+    margin: 0;
+    padding: 10px 14px;
+    border-left: 2px solid var(--vx-cyan-0);
+    border-radius: 0 6px 6px 0;
+    background: var(--vx-cyan-bg);
+    font-size: 13px;
+    line-height: 1.6;
+    font-style: italic;
+    color: var(--vx-txt-0);
   }
-  .buttons {
-    @apply flex gap-2;
-  }
+
   .rec {
-    @apply flex items-center gap-2;
+    display: flex;
+    align-items: center;
+    gap: 10px;
   }
   .rec-dot {
-    @apply w-2 h-2 rounded-full bg-[#ff3b30] animate-pulse;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--vx-bad);
+    box-shadow: 0 0 8px rgba(244, 99, 110, 0.6);
+    animation: rec-pulse 1.2s ease-in-out infinite;
+  }
+  .rec-label {
+    font-family: var(--vx-mono);
+    font-size: 10.5px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--vx-bad);
   }
   .rec-bar {
-    @apply flex-1 h-1.5 bg-white/10 rounded overflow-hidden;
+    flex: 1;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--vx-bg-3);
+    overflow: hidden;
   }
   .rec-fill {
-    @apply h-full bg-[var(--color-accent-blue)] transition-[width] duration-100;
+    height: 100%;
+    background: var(--vx-cyan-0);
+    box-shadow: 0 0 6px rgba(34, 212, 239, 0.35);
+    transition: width 100ms linear;
   }
   .rec-time {
-    @apply text-[11px] font-mono text-[var(--text-muted)] w-8 text-right;
+    min-width: 34px;
+    text-align: right;
+    font-family: var(--vx-mono);
+    font-size: 12px;
+    color: var(--vx-cyan-1);
+    font-variant-numeric: tabular-nums;
   }
   .level {
-    @apply h-1 bg-white/5 rounded overflow-hidden;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--vx-bg-3);
+    overflow: hidden;
   }
   .level-fill {
-    @apply h-full bg-[#39ff14] transition-[width] duration-75;
+    height: 100%;
+    background: var(--vx-good);
+    transition: width 75ms linear;
   }
+  @keyframes rec-pulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.35;
+    }
+  }
+
+  .buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .buttons :global(svg) {
+    flex: none;
+  }
+
   .problems {
-    @apply list-disc pl-5 text-[11.5px] leading-relaxed text-[#ffb37a];
+    margin: 0;
+    padding-left: 18px;
+    list-style: disc;
+  }
+  .problems-foot {
+    display: block;
+    margin-top: 4px;
+    color: var(--vx-txt-2);
+  }
+
+  .device {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 4px 0 2px;
+    font-family: var(--vx-mono);
+    font-size: 11.5px;
+    color: var(--vx-txt-2);
   }
 </style>

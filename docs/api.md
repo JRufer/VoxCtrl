@@ -604,7 +604,7 @@ interface AudioDeviceInfo {
 
 #### Voice isolation
 
-Settings → Audio → Voice Isolation. See [Voice Isolation](./voice-isolation.md).
+Settings → Audio Input → Voice Isolation. See [Voice Isolation](./voice-isolation.md).
 
 | Command | Does |
 |---|---|

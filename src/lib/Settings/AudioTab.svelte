@@ -234,10 +234,7 @@
     </div>
   </div>
 
-  <div class="field-group">
-    <h3>Voice Isolation</h3>
-    <VoiceIsolation bind:cfg />
-  </div>
+  <VoiceIsolation bind:cfg />
 </section>
 
 <style>
