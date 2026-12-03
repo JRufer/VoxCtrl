@@ -1,28 +1,61 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
+  import type { AppConfig } from "../../stores/config";
+  import { config, configDirty } from "../../stores/config";
   import type { OutputTarget, HotkeyBinding } from "./routing-types";
   import { newOutputTarget } from "./routing-types";
   import TargetEditorModal from "./TargetEditorModal.svelte";
+  import CustomSelect from "./CustomSelect.svelte";
+  import VxIcon from "../ui/VxIcon.svelte";
+
+  let { cfg = $bindable() } = $props<{ cfg?: AppConfig }>();
+
+  let activeCfg = $derived(cfg ?? $config);
+
+  function markDirty() {
+    if (cfg) config.set(cfg);
+    else config.set($config);
+    configDirty.set(true);
+  }
+
+  const PASTE_SHORTCUT_OPTIONS = [
+    { value: "auto", label: "Automatic (recommended)" },
+    { value: "ctrl+v", label: "Ctrl+V" },
+    { value: "ctrl+shift+v", label: "Ctrl+Shift+V" },
+    { value: "shift+insert", label: "Shift+Insert" },
+  ];
+
+  let pasteSupport = $state<{ supported: boolean; reason: string | null }>({
+    supported: true,
+    reason: null,
+  });
 
   let targets = $state<OutputTarget[]>([]);
   let bindings = $state<HotkeyBinding[]>([]);
+  let actionError = $state<string | null>(null);
 
-  // Modals state
   let editingTarget = $state<OutputTarget | null>(null);
   let isEditingTargetNew = $state(false);
   let originalTargetId = $state<string | null>(null);
   let confirmDeleteTargetId = $state<string | null>(null);
 
   onMount(async () => {
-    targets = await invoke<OutputTarget[]>("get_targets");
-    bindings = await invoke<HotkeyBinding[]>("get_bindings");
+    targets = (await invoke<OutputTarget[]>("get_targets")) ?? [];
+    bindings = (await invoke<HotkeyBinding[]>("get_bindings")) ?? [];
+    try {
+      const support = await invoke<{ supported: boolean; reason: string | null }>("paste_support");
+      if (support && typeof support.supported === "boolean") {
+        pasteSupport = support;
+      }
+    } catch {
+      // Optional in standalone unit tests
+    }
   });
 
   async function persistTargets() {
     try {
       await invoke("save_targets", { targets });
-      console.log("Targets auto-saved successfully!");
     } catch (e) {
       console.error("Failed to save targets:", e);
     }
@@ -31,28 +64,24 @@
   async function persistBindings() {
     try {
       await invoke("save_bindings", { bindings });
-      console.log("Bindings auto-saved successfully!");
     } catch (e) {
       console.error("Failed to save bindings:", e);
     }
   }
 
-  // --- CRUD Output Commands ---
   function addNewTarget() {
+    actionError = null;
     isEditingTargetNew = true;
     editingTarget = newOutputTarget();
   }
 
   function editTarget(tgt: OutputTarget) {
+    actionError = null;
     isEditingTargetNew = false;
     originalTargetId = tgt.id;
     const clone = JSON.parse(JSON.stringify(tgt));
-    if (!clone.processing) {
-      clone.processing = {};
-    }
-    if (!clone.file_mode) {
-      clone.file_mode = "append";
-    }
+    if (!clone.processing) clone.processing = {};
+    if (!clone.file_mode) clone.file_mode = "append";
     editingTarget = clone;
   }
 
@@ -67,10 +96,9 @@
     if (isEditingTargetNew) {
       targets = [...targets, editingTarget];
     } else {
-      // Update bindings that point to the old ID
       if (originalTargetId && originalTargetId !== editingTarget.id) {
         let bindingsChanged = false;
-        bindings = bindings.map(b => {
+        bindings = bindings.map((b) => {
           let updated = false;
           let newTargetIds = b.target_ids ? [...b.target_ids] : [b.target_id];
           for (let i = 0; i < newTargetIds.length; i++) {
@@ -91,7 +119,7 @@
         }
       }
 
-      targets = targets.map(t => t.id === originalTargetId ? editingTarget! : t);
+      targets = targets.map((t) => (t.id === originalTargetId ? editingTarget! : t));
     }
     editingTarget = null;
     originalTargetId = null;
@@ -99,91 +127,176 @@
   }
 
   async function deleteTarget(id: string) {
-    const usedBy = bindings.filter(b => {
-      const ids = b.target_ids && b.target_ids.length > 0 ? b.target_ids : [b.target_id];
-      return ids.includes(id);
-    }).map(b => b.label || b.id);
+    actionError = null;
+    const usedBy = bindings
+      .filter((b) => {
+        const ids = b.target_ids && b.target_ids.length > 0 ? b.target_ids : [b.target_id];
+        return ids.includes(id);
+      })
+      .map((b) => b.label || b.id);
     if (usedBy.length > 0) {
-      alert(`Cannot delete target. It is currently being used by hotkeys: ${usedBy.join(", ")}`);
+      actionError = `Cannot delete target — it is currently used by hotkeys: ${usedBy.join(", ")}`;
       return;
     }
-    targets = targets.filter(t => t.id !== id);
+    targets = targets.filter((t) => t.id !== id);
     await persistTargets();
   }
 </script>
 
 <section class="targets-section">
-  <div class="section-header">
+  <div class="vx-page-head">
     <div>
-      <h2>Output Commands</h2>
-      <p class="description">Define routing destinations where transcribed text is typed, copied, piped, or sent over network sockets.</p>
+      <span class="vx-eyebrow">// control &amp; ui · output commands</span>
+      <h2 class="vx-page-title">Output Commands</h2>
+      <p class="vx-page-sub">
+        Control how transcribed text is delivered to apps, files, sockets, webhooks, or conversational LLMs.
+      </p>
     </div>
+    <button type="button" class="vx-btn vx-primary" onclick={addNewTarget}>
+      <VxIcon name="plus" size={14} /> Add New Output Command
+    </button>
   </div>
 
-  <p class="usage-note">
-    <strong>Saying a command by name.</strong> Start dictation and say
-    <em>“Hey Vox,”</em> (or <em>“VoxCtrl”</em> / <em>“Vox Control”</em>), then the command's name, then what you want to send — for
-    example <em>“Hey Vox, notes, remember to call the plumber”</em> or <em>“VoxCtrl notes, remember to call the plumber”</em> routes
-    <em>remember to call the plumber</em> to the command named <strong>notes</strong>.
-    Everything after the name is the text. Natural phrasing works too
-    (<em>“Hey Vox, add this to my notes: …”</em>). Say nothing of the sort and
-    dictation goes wherever your hotkey already points.
-  </p>
+  {#if activeCfg?.features}
+    <div class="vx-card">
+      <div class="vx-card-head">
+        <h3 class="vx-card-title"><VxIcon name="send" size={14} /> Text Delivery &amp; Voice Routing</h3>
+      </div>
+      <div class="vx-card-body">
+        <label class="vx-row">
+          <div class="vx-row-copy">
+            <span class="vx-row-label">Paste text instead of typing it</span>
+            <span class="vx-row-hint">
+              {#if !pasteSupport.supported && pasteSupport.reason}
+                {pasteSupport.reason}
+              {:else}
+                Sends each transcription as one paste and restores your full clipboard afterwards, avoiding stray keystrokes when no field is focused.
+              {/if}
+            </span>
+          </div>
+          {#if pasteSupport.supported}
+            <input type="checkbox" bind:checked={activeCfg.features.paste_instead_of_typing} onchange={markDirty} />
+          {:else}
+            <input type="checkbox" checked={false} disabled />
+          {/if}
+        </label>
 
-  <button class="btn-add-wide" onclick={addNewTarget}>
-    ＋ Add New Output Command
-  </button>
+        <div class="vx-row">
+          <div class="vx-row-copy">
+            <span class="vx-row-label">Paste shortcut</span>
+            <span class="vx-row-hint">
+              Automatic uses <code>Ctrl+V</code>, switching to <code>Ctrl+Shift+V</code> in terminals and <code>Shift+Insert</code> in Windows consoles.
+            </span>
+          </div>
+          <div class="select-slot">
+            <CustomSelect
+              bind:value={activeCfg.features.paste_shortcut}
+              options={PASTE_SHORTCUT_OPTIONS}
+              disabled={!pasteSupport.supported || !activeCfg.features.paste_instead_of_typing}
+              onchange={markDirty}
+            />
+          </div>
+        </div>
+
+        <label class="vx-row">
+          <div class="vx-row-copy">
+            <span class="vx-row-label">Recognise commands while you're still speaking</span>
+            <span class="vx-row-hint">
+              Transcribes the first few seconds early so a command like “Hey Vox, say …” shows its overlay and starts loading the voice before you release the hotkey.
+            </span>
+          </div>
+          <input type="checkbox" bind:checked={activeCfg.features.early_command_detection} onchange={markDirty} />
+        </label>
+      </div>
+    </div>
+  {/if}
+
+  <div class="vx-banner cyan usage-note">
+    <VxIcon name="info" size={15} />
+    <p>
+      <strong>Saying a command by name.</strong> Start dictation and say
+      <em>“Hey Vox,”</em> (or <em>“VoxCtrl”</em> / <em>“Vox Control”</em>), then the command's name, then what you want to send — for
+      example <em>“Hey Vox, notes, remember to call the plumber”</em> or <em>“VoxCtrl notes, remember to call the plumber”</em> routes
+      <em>remember to call the plumber</em> to the command named <strong>notes</strong>.
+      Everything after the name is the text. Natural phrasing works too
+      (<em>“Hey Vox, add this to my notes: …”</em>). Say nothing of the sort and
+      dictation goes wherever your hotkey already points.
+    </p>
+  </div>
+
+  {#if actionError}
+    <div class="vx-banner bad" role="alert">
+      <VxIcon name="alert" size={15} />
+      <span>{actionError}</span>
+    </div>
+  {/if}
 
   <div class="bindings-list">
     {#each targets as t}
-      <div class="binding-item glass">
-        <div class="binding-content">
-          <div class="binding-row2">
-            <div class="binding-title">{t.label}</div>
-            <span class="badge delivery">{t.delivery}</span>
-          </div>
-          {#if t.delivery === "exec"}
-            <div class="binding-targets">Cmd: {t.command}</div>
-          {/if}
-          {#if t.delivery === "file"}
-            <div class="binding-targets">File: {t.file_path}</div>
-          {/if}
-          {#if t.delivery === "socket"}
-            <div class="binding-targets">Socket: {t.socket_host}:{t.socket_port}</div>
-          {/if}
-          {#if t.delivery === "pipe"}
-            <div class="binding-targets">Pipe: {t.pipe_path} {#if t.response_pipe}→ {t.response_pipe}{/if}</div>
-          {/if}
-          {#if t.delivery === "http" || t.delivery === "webhook"}
-            <div class="binding-targets">API: {t.http_url || t.webhook_url}</div>
-          {/if}
-          {#if t.delivery === "mcp"}
-            <div class="binding-targets">MCP Tool: {t.mcp_tool || "speak_text"}</div>
-          {/if}
-          {#if t.delivery === "speak"}
-            <div class="binding-targets">Speech: Plays transcribed text via TTS</div>
-          {/if}
-          {#if t.delivery === "chat"}
-            <div class="binding-targets">
-              Chat: {t.chat_model || "no model"} @ {t.chat_url || "no endpoint"} → {t.chat_reply_mode || "speak"}
-            </div>
-          {/if}
-          <div class="binding-actions">
-            <button class="btn-action small" onclick={() => editTarget(t)}>Edit</button>
-            {#if confirmDeleteTargetId === t.id}
-              <span class="confirm-label">Delete?</span>
-              <button class="btn-action small danger" onclick={() => { deleteTarget(t.id); confirmDeleteTargetId = null; }}>Yes</button>
-              <button class="btn-action small" onclick={() => confirmDeleteTargetId = null}>No</button>
-            {:else}
-              <button class="btn-action small danger" onclick={() => confirmDeleteTargetId = t.id}>Delete</button>
+      <div class="vx-card target-card">
+        <div class="target-top">
+          <div class="target-title-row">
+            <span class="binding-title">{t.label}</span>
+            <span class="vx-pill" class:cyan={t.delivery === "command"} class:gold={t.delivery === "chat"}>
+              {t.delivery.toUpperCase()}
+            </span>
+            {#if t.skip_history}
+              <span class="vx-pill warn">No History</span>
             {/if}
           </div>
+          <div class="target-actions">
+            <button type="button" class="vx-btn vx-sm" onclick={() => editTarget(t)}>Edit</button>
+            {#if confirmDeleteTargetId === t.id}
+              <span class="confirm-label">Delete?</span>
+              <button
+                type="button"
+                class="vx-btn vx-sm vx-danger"
+                onclick={() => {
+                  deleteTarget(t.id);
+                  confirmDeleteTargetId = null;
+                }}>Yes</button
+              >
+              <button type="button" class="vx-btn vx-sm" onclick={() => (confirmDeleteTargetId = null)}>No</button>
+            {:else}
+              <button type="button" class="vx-btn vx-sm vx-danger" onclick={() => (confirmDeleteTargetId = t.id)}>
+                Delete
+              </button>
+            {/if}
+          </div>
+        </div>
+
+        <div class="binding-targets">
+          {#if t.delivery === "command"}
+            Types into active window by default; reroutes spoken "Hey Vox &lt;target&gt;" commands.
+          {:else if t.delivery === "inject"}
+            Types or pastes text directly into the focused application window.
+          {:else if t.delivery === "clipboard"}
+            Copies transcribed text directly to your system clipboard.
+          {:else if t.delivery === "exec"}
+            Cmd: <code class="vx-code">{t.command}</code>
+          {:else if t.delivery === "file"}
+            File: <code class="vx-code">{t.file_path}</code>
+          {:else if t.delivery === "socket"}
+            Socket: <code class="vx-code">{t.socket_host}:{t.socket_port}</code>
+          {:else if t.delivery === "pipe"}
+            Pipe: <code class="vx-code">{t.pipe_path}</code> {#if t.response_pipe}→ <code class="vx-code">{t.response_pipe}</code>{/if}
+          {:else if t.delivery === "http" || t.delivery === "webhook"}
+            API: <code class="vx-code">{t.http_url || t.webhook_url}</code>
+          {:else if t.delivery === "mcp"}
+            MCP Tool: <code class="vx-code">{t.mcp_tool || "speak_text"}</code>
+          {:else if t.delivery === "speak"}
+            Speech: Plays transcribed text via TTS
+          {:else if t.delivery === "chat"}
+            Chat: <code class="vx-code">{t.chat_model || "no model"}</code> @ <code class="vx-code">{t.chat_url || "no endpoint"}</code> → {t.chat_reply_mode || "speak"}
+          {:else if t.delivery === "dbus"}
+            DBus Signal: <code class="vx-code">{t.dbus_signal}</code>
+          {/if}
         </div>
       </div>
     {:else}
       <div class="empty-state">
-        <span class="empty-icon">🎯</span>
-        <p>No output targets defined. Create one to route your transcription output!</p>
+        <VxIcon name="route" size={28} />
+        <p style="margin-top: 8px;">No output targets defined. Create one to route your transcription output!</p>
       </div>
     {/each}
   </div>
@@ -200,93 +313,126 @@
   />
 {/if}
 
-<style lang="postcss">
-  @reference "../../app.css";
-
+<style>
   .targets-section {
-    @apply flex flex-col gap-5 pb-10;
+    padding-bottom: 24px;
   }
 
-  .section-header {
-    @apply flex justify-between items-center gap-5 mb-2;
+  .vx-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--vx-line-subtle);
+    cursor: pointer;
   }
 
-  .description {
-    @apply text-xs text-[var(--text-muted)] mt-1;
+  .vx-row:last-child {
+    border-bottom: none;
+    padding-bottom: 2px;
   }
 
-  .usage-note {
-    @apply text-xs leading-relaxed text-[var(--text-muted)] rounded-[var(--radius)] bg-white/[0.03] border border-[var(--border)] p-3;
+  .vx-row-copy {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
   }
-  .usage-note strong {
-    @apply text-[var(--text)] font-semibold;
+
+  .vx-row-label {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--vx-txt-0);
   }
+
+  .vx-row-hint {
+    font-size: 12px;
+    line-height: 1.48;
+    color: var(--vx-txt-2);
+  }
+
+  .vx-row-hint code {
+    background: var(--vx-bg-0);
+    color: var(--vx-cyan-1);
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-family: var(--vx-mono);
+    font-size: 11px;
+    border: 1px solid var(--vx-line);
+  }
+
+  .select-slot {
+    min-width: 220px;
+  }
+
+  .usage-note p {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--vx-txt-1);
+  }
+
   .usage-note em {
-    @apply not-italic font-mono text-[var(--color-accent-blue)];
+    font-style: normal;
+    font-family: var(--vx-mono);
+    font-size: 11.5px;
+    color: var(--vx-cyan-1);
   }
 
   .bindings-list {
-    @apply flex flex-col gap-2;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
   }
 
-  .binding-item {
-    @apply flex border border-[var(--border)] rounded-[var(--radius)] p-2.5 px-3.5 transition-all duration-200 ease-in-out bg-[#1a1f2e]/40;
-  }
-  .binding-item:hover {
-    @apply border-[var(--accent2)] shadow-[0_4px_20px_rgba(0,0,0,0.3)];
-  }
-
-  .binding-content {
-    @apply flex-1 flex flex-col gap-1 min-w-0;
+  .target-card {
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
   }
 
-  .binding-row2 {
-    @apply flex items-center justify-between gap-2;
+  .target-card:hover {
+    border-color: var(--vx-line-2);
+  }
+
+  .target-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .target-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
   }
 
   .binding-title {
-    @apply text-sm font-semibold text-[var(--text)];
-  }
-
-  .badge {
-    @apply text-[10px] py-0.5 px-2 rounded-xl font-semibold uppercase;
-  }
-
-  .badge.delivery {
-    @apply bg-cyan-500/15 text-cyan-300 border border-cyan-500/30;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--vx-txt-0);
   }
 
   .binding-targets {
-    @apply text-xs text-[var(--text-muted)];
+    font-size: 12px;
+    color: var(--vx-txt-2);
+    line-height: 1.5;
   }
 
-  .binding-actions {
-    @apply flex justify-end items-center gap-1.5 border-t border-white/[0.05] pt-2 mt-1;
+  .target-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
 
   .confirm-label {
-    @apply text-[11px] text-[var(--text-muted)];
-  }
-
-  .btn-add-wide {
-    @apply w-full bg-[var(--accent2)] text-white border-none rounded-[var(--radius)] py-1.5 text-xs font-bold cursor-pointer transition-all duration-150 ease-out mb-4 flex justify-center items-center gap-2 shadow-[0_2px_6px_rgba(56,189,248,0.15)];
-  }
-  .btn-add-wide:hover {
-    @apply brightness-110 -translate-y-0.5 shadow-[0_4px_12px_rgba(56,189,248,0.35)];
-  }
-  .btn-add-wide:active {
-    @apply translate-y-0;
-  }
-
-  .empty-state {
-    @apply col-span-full flex flex-col items-center justify-center p-10 border-2 border-dashed border-[var(--border)] rounded-[var(--radius)] text-center bg-black/15;
-  }
-
-  .empty-icon {
-    @apply text-[32px] mb-2;
-  }
-
-  .empty-state p {
-    @apply text-xs text-[var(--text-muted)] m-0;
+    font-size: 11.5px;
+    color: var(--vx-txt-2);
   }
 </style>

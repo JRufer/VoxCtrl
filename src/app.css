@@ -1,9 +1,10 @@
 @import "tailwindcss";
+@import "./styles/vx-tokens.css";
 @import "./lib/Settings/tab.css";
 
 @keyframes border-pulse {
-  0%, 100% { border-color: rgba(244, 63, 94, 0.4); }
-  50% { border-color: rgba(244, 63, 94, 1); }
+  0%, 100% { border-color: rgba(244, 99, 110, 0.45); }
+  50% { border-color: rgba(244, 99, 110, 1); }
 }
 
 @keyframes flash {
@@ -12,50 +13,52 @@
 }
 
 @theme {
-  /* Premium Obsidian dark mode color scheme */
-  --color-obsidian-950: #08090b; /* Pitch deep bg */
-  --color-obsidian-900: #0d0e12; /* Deep surface */
-  --color-obsidian-800: #14171f; /* Surface card */
-  --color-obsidian-700: #1e222d; /* Inputs / Hover states */
-  --color-obsidian-600: #292f3f; /* Borders default */
-  --color-obsidian-500: #384055; /* Borders hover */
-  --color-obsidian-300: #9ca3af; /* Muted text */
-  --color-obsidian-100: #e5e7eb; /* Main body text */
+  /* Unified `vx` Slate-Obsidian palette bridged for Tailwind utilities */
+  --color-obsidian-950: #0e1116;
+  --color-obsidian-900: #14181f;
+  --color-obsidian-800: #1a1f28;
+  --color-obsidian-700: #232a35;
+  --color-obsidian-600: #262d38;
+  --color-obsidian-500: #36404f;
+  --color-obsidian-400: #8a95a5;
+  --color-obsidian-300: #8a95a5;
+  --color-obsidian-200: #b8c2cf;
+  --color-obsidian-100: #ecf1f7;
 
-  /* Vibrant signal accents (Purple ban compliant) */
-  --color-accent-tangerine: #ff6b35; /* Electric Tangerine for recording */
-  --color-accent-blue: #38bdf8; /* Crisp Sky Blue for selection */
-  --color-accent-green: #10b981; /* Speaking indicator */
+  /* Unified signal accents */
+  --color-accent-tangerine: #e8a019;
+  --color-accent-blue: #22d4ef;
+  --color-accent-green: #6ad48a;
 
-  /* Custom geometry (Sharp Technical Style - Slightly Rounded) */
-  --radius-desktop: 6px;
+  /* Unified desktop radius */
+  --radius-desktop: 8px;
 
   /* Keybind recorder animations */
   --animate-border-pulse: border-pulse 1.5s infinite;
   --animate-flash: flash 1s infinite;
-  
-  /* Snappy micro-animation transitions (Spring physics) */
-  --transition-snappy: all 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.2); 
-  --transition-snappy-fast: all 0.15s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-  --ease-spring-out: cubic-bezier(0.175, 0.885, 0.32, 1.2);
+
+  /* Motion */
+  --transition-snappy: all 0.22s cubic-bezier(0.21, 0.6, 0.35, 1);
+  --transition-snappy-fast: all 0.15s cubic-bezier(0.21, 0.6, 0.35, 1);
+  --ease-spring-out: cubic-bezier(0.21, 0.6, 0.35, 1);
 }
 
 :root {
-  /* Theme bridge for backwards compatibility */
-  --bg: var(--color-obsidian-950);
-  --surface: var(--color-obsidian-900);
-  --surface2: var(--color-obsidian-800);
-  --accent: var(--color-accent-blue); /* Replaced tangerine with blue globally */
-  --accent2: var(--color-accent-blue);
-  --text: var(--color-obsidian-100);
-  --text-muted: var(--color-obsidian-300);
-  --border: rgba(255, 255, 255, 0.05);
-  --radius: var(--radius-desktop);
-  
-  --recording-color: var(--color-accent-tangerine);
-  --idle-color: var(--color-accent-blue);
-  --speaking-color: var(--color-accent-green);
-  
+  /* Legacy variable bridge -> unified `vx` tokens */
+  --bg: var(--vx-bg-0);
+  --surface: var(--vx-bg-1);
+  --surface2: var(--vx-bg-2);
+  --accent: var(--vx-cyan-0);
+  --accent2: var(--vx-cyan-0);
+  --text: var(--vx-txt-0);
+  --text-muted: var(--vx-txt-2);
+  --border: var(--vx-line);
+  --radius: var(--vx-r-md);
+
+  --recording-color: var(--vx-gold-0);
+  --idle-color: var(--vx-cyan-0);
+  --speaking-color: var(--vx-good);
+
   --transition-spring: var(--transition-snappy);
   --transition-spring-fast: var(--transition-snappy-fast);
 }
@@ -69,10 +72,10 @@
 html, body, #app {
   height: 100%;
   width: 100%;
-  font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  font-size: 14px;
-  color: var(--text);
-  background: var(--bg);
+  font-family: var(--vx-sans);
+  font-size: 13.5px;
+  color: var(--vx-txt-0);
+  background: var(--vx-bg-0);
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
@@ -100,24 +103,23 @@ body.overlay-window ::-webkit-scrollbar {
   height: 0 !important;
 }
 
-/* Premium micro-scrollbar styling */
+/* Subtle dark scrollbars */
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.09);
   border-radius: 99px;
   transition: background 0.2s;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.18);
 }
 
-/* Common utilities & buttons */
 .sr-only {
   position: absolute;
   width: 1px;
@@ -141,130 +143,158 @@ input, select, textarea {
   outline: none;
 }
 
-/* Global select dropdown overrides to match obsidian theme */
+/* Standardized native select fallback */
 select {
   -webkit-appearance: none;
   -moz-appearance: none;
   appearance: none;
-  background: var(--surface2) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%239ca3af' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='m3 5 3 3 3-3'/></svg>") no-repeat right 12px center;
-  background-size: 10px;
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 8px 36px 8px 12px;
+  background: var(--vx-bg-2) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%238a95a5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='m3 5 3 3 3-3'/></svg>") no-repeat right 12px center;
+  background-size: 11px;
+  color: var(--vx-txt-0);
+  border: 1px solid var(--vx-line-2);
+  border-radius: var(--vx-r-sm);
+  height: 36px;
+  padding: 0 34px 0 11px;
   cursor: pointer;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-  transition: var(--transition-snappy-fast);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
-select:hover {
-  border-color: rgba(255, 255, 255, 0.12);
-  background-color: var(--color-obsidian-700);
-  transform: translateY(-1px);
+select:hover:not(:disabled) {
+  border-color: var(--vx-txt-3);
+  background-color: var(--vx-bg-3);
 }
 
 select:focus {
-  border-color: var(--accent2);
-  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.15);
+  border-color: var(--vx-cyan-0);
+  box-shadow: var(--vx-focus-ring);
 }
 
 select option {
-  background-color: var(--color-obsidian-900);
-  color: var(--text);
-  padding: 10px 12px;
+  background-color: var(--vx-bg-1);
+  color: var(--vx-txt-0);
+  padding: 8px 12px;
 }
 
-/* WebKitGTK specific autofill fixes */
 select:-webkit-autofill,
 select:-webkit-autofill:hover,
 select:-webkit-autofill:focus {
-  -webkit-text-fill-color: var(--text) !important;
-  -webkit-box-shadow: 0 0 0px 1000px var(--color-obsidian-900) inset !important;
+  -webkit-text-fill-color: var(--vx-txt-0) !important;
+  -webkit-box-shadow: 0 0 0px 1000px var(--vx-bg-1) inset !important;
 }
 
-/* Snappy spring scale animations utility */
-.interactive-spring {
-  transition: var(--transition-snappy);
-}
-.interactive-spring:hover {
-  transform: scale(1.02) translateY(-1px);
-}
-.interactive-spring:active {
-  transform: scale(0.97) translateY(0px);
-}
-
-/* Global Redesigned Premium Custom Toggle / Checkbox */
+/* Unified Toggle Switch */
 input[type="checkbox"] {
   position: relative;
-  width: 36px;
-  height: 20px;
+  width: 38px;
+  height: 22px;
+  flex: none;
   -webkit-appearance: none;
   appearance: none;
-  background: var(--color-obsidian-700);
+  background: var(--vx-bg-4);
   outline: none;
-  border-radius: 99px; /* Toggles stay pill-shaped as is standard */
+  border-radius: 99px;
   cursor: pointer;
-  transition: var(--transition-spring-fast);
-  border: 1px solid var(--border);
+  transition: background 0.18s var(--vx-ease), border-color 0.18s var(--vx-ease);
+  border: 1px solid var(--vx-line-2);
 }
 
 input[type="checkbox"]::before {
   content: "";
   position: absolute;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   top: 2px;
   left: 2px;
-  background: var(--color-obsidian-300);
-  transition: var(--transition-spring-fast);
+  background: var(--vx-txt-1);
+  transition: left 0.18s var(--vx-ease), background 0.18s var(--vx-ease);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
 }
 
 input[type="checkbox"]:checked {
-  background: var(--color-accent-blue);
-  border-color: var(--color-accent-blue);
+  background: var(--vx-cyan-0);
+  border-color: var(--vx-cyan-0);
 }
 
 input[type="checkbox"]:checked::before {
   left: 18px;
-  background: #fff;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+  background: #032129;
 }
 
-input[type="checkbox"]:hover {
-  border-color: rgba(255, 255, 255, 0.15);
+input[type="checkbox"]:hover:not(:disabled) {
+  border-color: var(--vx-cyan-border);
 }
 
-/* Global Beautiful Obsidian inputs */
+input[type="checkbox"]:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Unified Range Slider */
+input[type="range"] {
+  accent-color: var(--vx-cyan-0);
+  cursor: pointer;
+}
+
+/* Unified Recessed Inputs */
 input[type="search"],
 input[type="number"],
 input[type="text"],
 input[type="password"] {
-  background: var(--color-obsidian-950);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  color: var(--text);
-  padding: 8px 12px;
+  background: var(--vx-bg-0);
+  border: 1px solid var(--vx-line-2);
+  border-radius: var(--vx-r-sm);
+  color: var(--vx-txt-0);
+  height: 36px;
+  padding: 0 11px;
   font-size: 13px;
   min-width: 170px;
   outline: none;
-  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.2);
-  transition: var(--transition-spring-fast);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 }
 
-input[type="search"]:hover,
-input[type="number"]:hover,
-input[type="text"]:hover,
-input[type="password"]:hover {
-  border-color: rgba(255, 255, 255, 0.15);
-  background-color: var(--color-obsidian-900);
+input[type="search"]::placeholder,
+input[type="number"]::placeholder,
+input[type="text"]::placeholder,
+input[type="password"]::placeholder {
+  color: var(--vx-txt-3);
+}
+
+input[type="search"]:hover:not(:disabled):not(:read-only),
+input[type="number"]:hover:not(:disabled):not(:read-only),
+input[type="text"]:hover:not(:disabled):not(:read-only),
+input[type="password"]:hover:not(:disabled):not(:read-only) {
+  border-color: var(--vx-txt-3);
 }
 
 input[type="search"]:focus,
 input[type="number"]:focus,
 input[type="text"]:focus,
 input[type="password"]:focus {
-  border-color: var(--accent2);
-  background-color: var(--color-obsidian-950);
-  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.15), inset 0 2px 4px rgba(0, 0, 0, 0.2);
+  border-color: var(--vx-cyan-0);
+  box-shadow: var(--vx-focus-ring);
+}
+
+input[type="number"] {
+  font-variant-numeric: tabular-nums;
+}
+
+textarea {
+  background: var(--vx-bg-0);
+  border: 1px solid var(--vx-line-2);
+  border-radius: var(--vx-r-sm);
+  color: var(--vx-txt-0);
+  padding: 9px 11px;
+  font-size: 13px;
+  line-height: 1.5;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+textarea::placeholder {
+  color: var(--vx-txt-3);
+}
+
+textarea:focus {
+  border-color: var(--vx-cyan-0);
+  box-shadow: var(--vx-focus-ring);
 }

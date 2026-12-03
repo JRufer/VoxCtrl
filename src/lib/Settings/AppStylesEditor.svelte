@@ -11,6 +11,7 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import CustomSelect from "./CustomSelect.svelte";
+  import VxIcon from "../ui/VxIcon.svelte";
   import type { AppStyleRule } from "../../stores/config";
 
   let {
@@ -75,9 +76,9 @@
 
 <div class="field-group app-styles">
   <div class="field-label-row">
-    <div style="display: flex; flex-direction: column;">
-      <h3 style="margin-bottom: 0;">Styling per app</h3>
-      <p class="hint" style="margin-top: 4px;">
+    <div class="header-copy">
+      <h3>Styling per app</h3>
+      <p class="hint">
         Use a different styling when dictating into a particular app. The first matching rule wins; any other app
         uses the styling above.
       </p>
@@ -87,10 +88,12 @@
         {#if countdown > 0}
           Click into the app… {countdown}
         {:else}
-          ◎ Detect app
+          <VxIcon name="crosshair" size={13} /> Detect app
         {/if}
       </button>
-      <button class="btn-add-inline" type="button" onclick={() => addRow()}>＋ Add app</button>
+      <button class="btn-add-inline" type="button" onclick={() => addRow()}>
+        <VxIcon name="plus" size={13} /> Add app
+      </button>
     </div>
   </div>
 
@@ -103,23 +106,23 @@
       <div class="dynamic-list-row">
         <input
           type="text"
+          class="app-name-input"
           placeholder="App name, e.g. slack"
           aria-label="App name"
           bind:value={rules[idx].app}
           oninput={changed}
-          style="flex: 1;"
         />
-        <span style="color: var(--text-muted);">→</span>
+        <span class="arrow-sep" aria-hidden="true">→</span>
         <div class="style-select">
           <CustomSelect bind:value={rules[idx].styling} options={styleOptions} onchange={changed} />
         </div>
-        <button class="btn-remove-inline" type="button" aria-label="Remove rule" onclick={() => removeRow(idx)}
-          >✕</button
-        >
+        <button class="btn-remove-inline" type="button" aria-label="Remove rule" onclick={() => removeRow(idx)}>
+          <VxIcon name="x" size={13} />
+        </button>
       </div>
     {/each}
     {#if rules.length === 0}
-      <div class="empty-state" style="padding: 20px; grid-column: 1 / -1;">
+      <div class="empty-state full-span">
         <p>No per-app styling yet. Every app uses the styling above.</p>
       </div>
     {/if}
@@ -127,10 +130,34 @@
 </div>
 
 <style>
+  .header-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .header-copy h3,
+  .header-copy .hint {
+    margin: 0;
+  }
+
   .actions {
     display: flex;
     gap: 8px;
     flex-shrink: 0;
+  }
+
+  .app-name-input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .arrow-sep {
+    color: var(--vx-txt-3);
+    font-family: var(--vx-mono);
+    font-size: 12px;
   }
 
   .style-select {
@@ -143,6 +170,11 @@
   }
 
   .detect-message.failed {
-    color: var(--color-accent-tangerine);
+    color: var(--vx-warn);
+  }
+
+  .full-span {
+    grid-column: 1 / -1;
+    padding: 18px;
   }
 </style>

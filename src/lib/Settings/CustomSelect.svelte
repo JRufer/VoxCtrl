@@ -190,46 +190,89 @@
   {/if}
 </div>
 
-<style lang="postcss">
-  @reference "../../app.css";
-
+<style>
   .custom-select-wrapper {
-    @apply relative flex-[2] min-w-[190px] w-full;
+    position: relative;
+    flex: 2;
+    min-width: 190px;
+    width: 100%;
   }
 
   .custom-select-trigger {
-    @apply w-full text-left bg-[var(--surface2)] text-[var(--text)] border border-[var(--border)] rounded-[var(--radius)] p-2 pr-9 cursor-pointer transition-all duration-150 ease-out shadow-[0_4px_12px_rgba(0,0,0,0.15)] select-none text-[13px] font-semibold;
-    background: var(--surface2) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%239ca3af' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='m3 5 3 3 3-3'/></svg>") no-repeat right 12px center;
-    background-size: 10px;
+    width: 100%;
+    height: 36px;
+    text-align: left;
+    background: var(--vx-bg-2) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%238a95a5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='m3 5 3 3 3-3'/></svg>") no-repeat right 12px center;
+    background-size: 11px;
+    color: var(--vx-txt-0);
+    border: 1px solid var(--vx-line-2);
+    border-radius: var(--vx-r-sm);
+    padding: 0 34px 0 11px;
+    cursor: pointer;
+    user-select: none;
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
   }
-  .custom-select-trigger:hover {
-    @apply border-white/12 bg-[var(--color-obsidian-700)] -translate-y-[1px];
+
+  .custom-select-trigger:hover:not(:disabled) {
+    border-color: var(--vx-txt-3);
+    background-color: var(--vx-bg-3);
   }
+
   .custom-select-trigger:focus {
-    @apply border-[var(--accent2)] shadow-[0_0_0_2px_rgba(56,189,248,0.15)];
+    border-color: var(--vx-cyan-0);
+    box-shadow: var(--vx-focus-ring);
   }
+
   .custom-select-trigger:disabled {
-    @apply opacity-50 cursor-not-allowed -translate-y-0!;
+    opacity: 0.45;
+    cursor: not-allowed;
   }
 
   /* Position, width and max-height come from `menuStyle` (see positionMenu). */
   .custom-dropdown-menu {
-    @apply overflow-y-auto bg-[#1e2436] border border-[var(--border)] rounded-[var(--radius)] shadow-[0_10px_30px_rgba(0,0,0,0.5)] z-[2000] flex flex-col p-1 gap-0.5;
+    overflow-y: auto;
+    background: var(--vx-bg-2);
+    border: 1px solid var(--vx-line-2);
+    border-radius: 8px;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
+    z-index: 2000;
+    display: flex;
+    flex-direction: column;
+    padding: 4px;
+    gap: 2px;
   }
 
   .custom-dropdown-item {
-    @apply w-full text-left bg-transparent border-none rounded-[var(--radius)] p-2 px-3 text-[13px] text-[var(--text)] cursor-pointer transition-colors duration-150;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: none;
+    border-radius: var(--vx-r-sm);
+    padding: 7px 10px;
+    font-size: 13px;
+    color: var(--vx-txt-1);
+    cursor: pointer;
+    transition: background 0.12s ease, color 0.12s ease;
   }
-  .custom-dropdown-item:hover {
-    @apply bg-white/[0.04];
+
+  .custom-dropdown-item:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--vx-txt-0);
   }
+
   .custom-dropdown-item.selected {
-    @apply bg-[var(--accent2)]/10 text-[var(--accent2)] font-semibold;
+    background: var(--vx-cyan-bg);
+    color: var(--vx-cyan-1);
+    font-weight: 600;
   }
+
   .custom-dropdown-item:disabled {
-    @apply opacity-40 cursor-not-allowed;
-  }
-  .custom-dropdown-item:disabled:hover {
-    @apply bg-transparent;
+    opacity: 0.4;
+    cursor: not-allowed;
   }
 </style>

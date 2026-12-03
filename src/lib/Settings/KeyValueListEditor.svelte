@@ -8,6 +8,8 @@
   edits made here, not for the initial normalization.
 -->
 <script lang="ts">
+  import VxIcon from "../ui/VxIcon.svelte";
+
   let {
     value = $bindable(),
     title,
@@ -69,12 +71,12 @@
 
 <div class={["field-group", className].filter(Boolean).join(" ")}>
   <div class="field-label-row">
-    <div style="display: flex; flex-direction: column;">
-      <h3 style="margin-bottom: 0;">{title}</h3>
-      <p class="hint" style="margin-top: 4px;">{hint}</p>
+    <div class="header-copy">
+      <h3>{title}</h3>
+      <p class="hint">{hint}</p>
     </div>
     <button class="btn-add-inline" type="button" onclick={addRow}>
-      ＋ {addLabel}
+      <VxIcon name="plus" size={13} /> {addLabel}
     </button>
   </div>
 
@@ -83,24 +85,62 @@
       <div class="dynamic-list-row">
         <input
           type="text"
+          class="kv-key"
           placeholder={keyPlaceholder}
           bind:value={rows[idx].key}
-          style="flex: 0.4;"
         />
-        <span style="color: var(--text-muted);">→</span>
+        <span class="arrow-sep" aria-hidden="true">→</span>
         <input
           type="text"
+          class="kv-val"
           placeholder={valuePlaceholder}
           bind:value={rows[idx].val}
-          style="flex: 1;"
         />
-        <button class="btn-remove-inline" type="button" onclick={() => removeRow(idx)}>✕</button>
+        <button class="btn-remove-inline" type="button" aria-label="Remove item" onclick={() => removeRow(idx)}>
+          <VxIcon name="x" size={13} />
+        </button>
       </div>
     {/each}
     {#if rows.length === 0}
-      <div class="empty-state" style="padding: 20px; grid-column: 1 / -1;">
+      <div class="empty-state full-span">
         <p>{emptyText}</p>
       </div>
     {/if}
   </div>
 </div>
+
+<style>
+  .header-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .header-copy h3,
+  .header-copy .hint {
+    margin: 0;
+  }
+
+  .kv-key {
+    flex: 0.42;
+    min-width: 0;
+  }
+
+  .kv-val {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .arrow-sep {
+    color: var(--vx-txt-3);
+    font-family: var(--vx-mono);
+    font-size: 12px;
+  }
+
+  .full-span {
+    grid-column: 1 / -1;
+    padding: 18px;
+  }
+</style>

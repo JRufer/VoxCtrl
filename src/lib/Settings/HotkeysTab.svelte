@@ -6,6 +6,9 @@
   import TargetEditorModal from "./TargetEditorModal.svelte";
   import CustomSelect from "./CustomSelect.svelte";
   import HotkeyBackendBanners from "./HotkeyBackendBanners.svelte";
+  import VxModal from "../ui/VxModal.svelte";
+  import VxKeycap from "../ui/VxKeycap.svelte";
+  import VxIcon from "../ui/VxIcon.svelte";
   import { newOutputTarget } from "./routing-types";
   import {
     GESTURE_LABELS,
@@ -469,23 +472,25 @@
 </script>
 
 <section class="hotkeys-section">
-  <div class="section-header">
+  <div class="vx-page-head">
     <div>
-      <h2>Hotkey Bindings</h2>
-      <p class="description">Bind keyboard combinations to your output targets. Each hotkey supports customizable triggers (double-taps, holding keys, etc.)</p>
+      <span class="vx-eyebrow">// control &amp; ui · hotkeys</span>
+      <h2 class="vx-page-title">Hotkey Bindings</h2>
+      <p class="vx-page-sub">
+        Bind keyboard combinations to your output targets. Each hotkey supports customizable triggers (hold, toggle, double-tap).
+      </p>
     </div>
+    <button type="button" class="vx-btn vx-primary" onclick={addNewBinding}>
+      <VxIcon name="plus" size={14} /> Add New Hotkey Binding
+    </button>
   </div>
 
   <HotkeyBackendBanners status={hotkeyStatus} />
 
-  <button class="btn-add-wide" onclick={addNewBinding}>
-    ＋ Add New Hotkey Binding
-  </button>
-
   {#if conflictingSignatures.size > 0}
-    <div class="conflict-alert-banner animate-fade-in">
-      <span class="warning-icon">⚠️</span>
-      <span class="alert-message">
+    <div class="vx-banner warn" role="alert">
+      <VxIcon name="alert" size={15} />
+      <span>
         <strong>Conflict detected:</strong> Some key bindings share the same key combination and gesture type. Disabling one of the conflicting binds will fix the problem.
       </span>
     </div>
@@ -493,78 +498,91 @@
 
   <div class="bindings-list">
     {#each bindings as b}
+      {@const isActiveConflict = !b.disabled && b.keys && b.keys.length > 0 && activeConflictingSignatures.has(bindingSignature(b.keys, b.gesture))}
       <div
-        class="binding-item glass"
+        class="vx-card binding-item"
         class:disabled={b.disabled}
         class:has-conflict={b.keys && b.keys.length > 0 && conflictingSignatures.has(bindingSignature(b.keys, b.gesture))}
-        class:active-conflict={!b.disabled && b.keys && b.keys.length > 0 && activeConflictingSignatures.has(bindingSignature(b.keys, b.gesture))}
+        class:active-conflict={isActiveConflict}
       >
-        {#if !b.disabled && b.keys && b.keys.length > 0 && activeConflictingSignatures.has(bindingSignature(b.keys, b.gesture))}
-          <span class="conflict-marker">CONFLICT</span>
-        {/if}
         <div class="binding-content">
           <div class="binding-header-row">
-            <div
-              class="binding-title"
-              class:has-conflict={!b.disabled && b.keys && b.keys.length > 0 && activeConflictingSignatures.has(bindingSignature(b.keys, b.gesture))}
-            >
-              {b.label || b.id}
+            <div class="binding-title-group">
+              <div class="binding-title" class:has-conflict={isActiveConflict}>
+                {b.label || b.id}
+              </div>
+              {#if b.disabled}
+                <span class="vx-pill">Disabled</span>
+              {/if}
+              {#if b.openai_enabled}
+                <span class="vx-pill gold">LLM</span>
+              {/if}
+              {#if b.s1_mini_enabled ?? $config?.engine?.s1_mini?.enabled}
+                <span class="vx-pill cyan">S1-mini</span>
+              {/if}
+              {#if isActiveConflict}
+                <span class="vx-pill warn">CONFLICT</span>
+              {/if}
             </div>
-            {#if b.openai_enabled}
-              <span class="badge openai">LLM</span>
-            {/if}
-            {#if b.s1_mini_enabled ?? $config?.engine?.s1_mini?.enabled}
-              <span class="badge s1-mini">S1-mini</span>
+
+            {#if hotkeyStatus?.backend === "portal" && !b.disabled && shortcutByBinding.get(b.id)}
+              {@const sc = shortcutByBinding.get(b.id)!}
+              {#if !sc.bound}
+                <span class="vx-pill warn" title="Your desktop did not accept this shortcut.">
+                  not bound by your desktop
+                </span>
+              {:else if sc.trigger_description}
+                <span class="vx-pill good" title="The keys your desktop actually assigned.">
+                  <VxIcon name="check" size={12} /> desktop: {sc.trigger_description}
+                </span>
+              {/if}
             {/if}
           </div>
+
           <div class="binding-row2">
             <div class="keys-display">
-              {#each b.keys as k}
-                <kbd>{k.replace("KEY_", "")}</kbd>
-              {/each}
+              <VxKeycap keys={b.keys} formatEvdev />
             </div>
-            <span class="badge gesture">{b.gesture}</span>
+            <span class="vx-pill">{b.gesture}</span>
             {#if portalEnforced && isModifiersOnly(b.keys)}
               <span
-                class="badge unbound"
+                class="vx-pill warn"
                 title="Modifiers on their own cannot be registered with your desktop. Edit this binding and add a regular key."
               >
                 needs a regular key
               </span>
             {/if}
-            {#if hotkeyStatus?.backend === "portal" && !b.disabled && shortcutByBinding.get(b.id)}
-              {@const sc = shortcutByBinding.get(b.id)!}
-              {#if !sc.bound}
-                <span class="badge unbound" title="Your desktop did not accept this shortcut.">
-                  not bound by your desktop
-                </span>
-              {:else if sc.trigger_description}
-                <span class="badge bound" title="The keys your desktop actually assigned.">
-                  desktop: {sc.trigger_description}
-                </span>
-              {/if}
-            {/if}
+            <span class="binding-targets">→ <strong>{formatBindingTargets(b)}</strong></span>
           </div>
-          <div class="binding-targets">{formatBindingTargets(b)}</div>
+
           <div class="binding-actions">
-            <button class="btn-action small" onclick={() => toggleBindingDisabled(b.id)}>
+            <button type="button" class="vx-btn vx-sm" class:vx-cyan-outline={b.disabled} onclick={() => toggleBindingDisabled(b.id)}>
               {b.disabled ? "Enable" : "Disable"}
             </button>
-            <button class="btn-action small" onclick={() => editBinding(b)}>Edit</button>
+            <button type="button" class="vx-btn vx-sm" onclick={() => editBinding(b)}>Edit</button>
             {#if confirmDeleteBindingId === b.id}
               <span class="confirm-label">Delete?</span>
-              <button class="btn-action small danger" onclick={() => { deleteBinding(b.id); confirmDeleteBindingId = null; }}>Yes</button>
-              <button class="btn-action small" onclick={() => confirmDeleteBindingId = null}>No</button>
+              <button
+                type="button"
+                class="vx-btn vx-sm vx-danger"
+                onclick={() => {
+                  deleteBinding(b.id);
+                  confirmDeleteBindingId = null;
+                }}>Yes</button
+              >
+              <button type="button" class="vx-btn vx-sm" onclick={() => (confirmDeleteBindingId = null)}>No</button>
             {:else}
-              <button class="btn-action small danger" onclick={() => confirmDeleteBindingId = b.id}>Delete</button>
+              <button type="button" class="vx-btn vx-sm vx-danger" onclick={() => (confirmDeleteBindingId = b.id)}>
+                Delete
+              </button>
             {/if}
           </div>
         </div>
       </div>
     {:else}
       <div class="empty-state">
-        <span class="empty-icon">⌨</span>
-        <p>No keyboard bindings defined. Create a binding to link a physical hotkey to a routing target!</p>
+        <VxIcon name="keyboard" size={28} />
+        <p style="margin-top: 8px;">No keyboard bindings defined. Create a binding to link a physical hotkey to a routing target!</p>
       </div>
     {/each}
   </div>
@@ -574,13 +592,15 @@
 <!-- MODAL: Hotkey Binding Editor               -->
 <!-- ========================================== -->
 {#if editingBinding}
-  <div class="modal-backdrop">
-    <div class="modal glass animate-fade-in">
-      <div class="modal-header">
-        <h3>{isEditingBindingNew ? "Create Hotkey Binding" : "Edit Hotkey Binding"}</h3>
-        <button class="close-btn" onclick={() => { editingBinding = null; recordingTarget = null; }}>✕</button>
-      </div>
-      <div class="modal-body">
+  <VxModal
+    title={isEditingBindingNew ? "Create Hotkey Binding" : "Edit Hotkey Binding"}
+    eyebrow="// hotkeys · editor"
+    titleId="hotkey-editor-title"
+    onClose={() => {
+      editingBinding = null;
+      recordingTarget = null;
+    }}
+  >
         <label class="field">
           <span>Binding Identifier</span>
           <input
@@ -857,13 +877,18 @@
             When enabled, remaining text after command processing is normalized by S1-mini before delivery.
           </p>
         </div>
-      </div>
-      <div class="modal-footer">
-        <button class="btn-action secondary" onclick={() => { editingBinding = null; recordingTarget = null; }}>Cancel</button>
-        <button class="btn-action primary" onclick={saveBindingModal}>Done</button>
-      </div>
-    </div>
-  </div>
+    {#snippet footer()}
+      <button
+        type="button"
+        class="vx-btn vx-ghost"
+        onclick={() => {
+          editingBinding = null;
+          recordingTarget = null;
+        }}>Cancel</button
+      >
+      <button type="button" class="vx-btn vx-primary" onclick={saveBindingModal}>Done</button>
+    {/snippet}
+  </VxModal>
 {/if}
 
 {#if editingTarget}
@@ -877,331 +902,327 @@
   />
 {/if}
 
-<style lang="postcss">
-  @reference "../../app.css";
-
+<style>
   .keys-rejected {
-    @apply flex items-start gap-2 p-2.5 rounded-md bg-red-500/10 border border-red-500/25 text-[12px] leading-relaxed text-red-300;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--vx-bad-bg);
+    border: 1px solid var(--vx-bad-border);
+    font-size: 12px;
+    line-height: 1.48;
+    color: var(--vx-bad);
   }
 
   .keys-fragile {
-    @apply flex items-start gap-2 p-2.5 rounded-md bg-amber-500/10 border border-amber-500/25 text-[12px] leading-relaxed text-amber-200;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--vx-warn-bg);
+    border: 1px solid var(--vx-warn-border);
+    font-size: 12px;
+    line-height: 1.48;
+    color: var(--vx-warn);
   }
 
   .keys-accepted {
-    @apply text-[11.5px] text-emerald-300/90;
+    font-size: 12px;
+    color: var(--vx-good);
   }
 
   .keys-accepted code {
-    @apply bg-white/5 px-1.5 py-0.5 rounded font-mono;
+    background: var(--vx-bg-0);
+    color: var(--vx-cyan-1);
+    border: 1px solid var(--vx-line);
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-family: var(--vx-mono);
   }
 
   .hotkeys-section {
-    @apply flex flex-col gap-5 pb-10;
-  }
-
-  .section-header {
-    @apply flex justify-between items-center gap-5 mb-2;
-  }
-
-  .description {
-    @apply text-xs text-[var(--text-muted)] mt-1;
+    padding-bottom: 24px;
   }
 
   .bindings-list {
-    @apply flex flex-col gap-2;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
   }
 
   .binding-item {
-    @apply flex border border-[var(--border)] rounded-[var(--radius)] p-2.5 px-3.5 transition-all duration-200 ease-in-out bg-[#1a1f2e]/40;
+    padding: 14px 16px;
   }
+
   .binding-item:hover {
-    @apply border-[var(--accent2)] shadow-[0_4px_20px_rgba(0,0,0,0.3)];
+    border-color: var(--vx-line-2);
   }
 
   .binding-item.disabled {
-    @apply opacity-55 border-white/[0.05] bg-[repeating-linear-gradient(-45deg,transparent,transparent_10px,rgba(0,0,0,0.25)_10px,rgba(0,0,0,0.25)_20px)];
-  }
-
-  .binding-content {
-    @apply flex-1 flex flex-col gap-1 min-w-0;
-  }
-
-  .binding-header-row {
-    @apply flex items-center justify-between w-full;
-  }
-
-  .binding-title {
-    @apply text-sm font-semibold text-[var(--text)];
-  }
-
-  .binding-row2 {
-    @apply flex items-center justify-between gap-2;
-  }
-
-  .binding-targets {
-    @apply text-xs text-[var(--text-muted)];
-  }
-
-  .binding-actions {
-    @apply flex justify-end items-center gap-1.5 border-t border-white/[0.05] pt-2 mt-1;
-  }
-
-  .confirm-label {
-    @apply text-[11px] text-[var(--text-muted)];
-  }
-
-  kbd {
-    @apply bg-[var(--surface2)] border border-[var(--border)] rounded px-1.5 py-0.5 text-[11px] font-mono font-bold text-[var(--accent2)] shadow-[0_1px_0_rgba(0,0,0,0.4)];
-  }
-
-  .empty-state {
-    @apply col-span-full flex flex-col items-center justify-center p-10 border-2 border-dashed border-[var(--border)] rounded-[var(--radius)] text-center bg-black/15;
-  }
-
-  .empty-icon {
-    @apply text-[32px] mb-2;
-  }
-
-  .empty-state p {
-    @apply text-xs text-[var(--text-muted)] m-0;
-  }
-
-  .btn-add-wide {
-    @apply w-full bg-[var(--accent2)] text-white border-none rounded-[var(--radius)] py-1.5 text-xs font-bold cursor-pointer transition-all duration-150 ease-out mb-4 flex justify-center items-center gap-2 shadow-[0_2px_6px_rgba(56,189,248,0.15)];
-  }
-  .btn-add-wide:hover {
-    @apply brightness-110 -translate-y-0.5 shadow-[0_4px_12px_rgba(56,189,248,0.35)];
-  }
-  .btn-add-wide:active {
-    @apply translate-y-0;
-  }
-
-  .badge {
-    @apply text-[10px] py-0.5 px-2 rounded-xl font-semibold uppercase;
-  }
-
-  .warn-note {
-    font-size: 11px;
-    line-height: 1.45;
-    color: var(--accent-amber, #f0b429);
-  }
-
-  .badge.gesture {
-    @apply bg-[var(--accent2)]/15 text-[var(--accent2)] border border-[var(--accent2)]/30;
-  }
-
-  .badge.openai {
-    @apply bg-emerald-500/15 text-emerald-200 border border-emerald-500/30;
-  }
-
-  .badge.s1-mini {
-    @apply bg-cyan-500/15 text-cyan-200 border border-cyan-500/30;
-  }
-
-  .modal-backdrop {
-    @apply fixed inset-0 bg-black/60 backdrop-blur-[4px] flex items-center justify-center z-[1000];
-  }
-
-  .modal {
-    @apply w-[90%] max-w-[500px] max-h-[85vh] rounded-[var(--radius)] border border-[var(--border)] flex flex-col shadow-[0_10px_30px_rgba(0,0,0,0.5)] bg-[#1e2436];
-  }
-
-  .modal-header {
-    @apply flex justify-between items-center p-4 px-5 border-b border-[var(--border)];
-  }
-
-  .modal-header h3 {
-    @apply m-0 text-[15px] font-bold;
-  }
-
-  .close-btn {
-    @apply bg-transparent border-none text-[var(--text-muted)] text-base cursor-pointer;
-  }
-  .close-btn:hover {
-    @apply text-[var(--text)];
-  }
-
-  .modal-body {
-    @apply p-5 overflow-y-auto flex flex-col gap-3.5;
-  }
-
-  .modal-footer {
-    @apply flex justify-end gap-2.5 p-4 px-5 border-t border-[var(--border)];
-  }
-
-  .morph-section {
-    @apply bg-white/[0.02] border border-dashed border-[var(--border)] rounded-[var(--radius)] p-3 flex flex-col gap-2.5;
-  }
-
-  .processing-toggles h5 {
-    @apply m-0 mb-1 text-[11px] font-bold uppercase text-[var(--accent2)];
-  }
-
-  .processing-toggles {
-    @apply border-t border-[var(--border)] pt-3.5 flex flex-col gap-2.5;
-  }
-
-  .checkbox-field {
-    @apply flex items-center gap-2 cursor-pointer text-xs text-[var(--text-muted)];
-  }
-
-  .checkbox-field input[type="checkbox"] {
-    @apply cursor-pointer;
-  }
-
-  .checkbox-field:hover {
-    @apply text-[var(--text)];
-  }
-
-  .btn-add-inline {
-    @apply bg-transparent border-none text-[var(--accent2)] text-[11px] font-bold cursor-pointer p-0.5 px-1.5 rounded transition-all duration-150 ease-out;
-  }
-  .btn-add-inline:hover {
-    @apply bg-[var(--accent2)]/8 text-white;
-  }
-
-  .target-selects-list {
-    @apply flex flex-col gap-2 w-full mt-1;
-  }
-
-  .target-select-row {
-    @apply flex items-center gap-2 w-full;
-  }
-
-  .btn-remove-inline {
-    @apply flex items-center justify-center box-border bg-red-500/8 border border-red-500/20 text-red-400 cursor-pointer text-xs font-bold px-3 py-1.5 rounded-[var(--radius)] transition-all duration-150 ease-out h-[34px];
-  }
-  .btn-remove-inline:hover {
-    @apply bg-red-500 border-red-500 text-white shadow-[0_2px_8px_rgba(239,68,68,0.25)];
-  }
-
-  .longer-display-label {
-    @apply min-w-[255px]!;
-  }
-
-  .openai-target-settings {
-    @apply border-l-2 border-[var(--accent)] pl-3.5 ml-2.5 mt-2.5 mb-3.5 flex flex-col gap-2;
-  }
-
-  textarea {
-    @apply w-full bg-[var(--color-obsidian-950)] border border-[var(--border)] rounded-[var(--radius)] text-[var(--text)] p-2 px-3 text-[13px] font-mono resize-y outline-none shadow-[inset_0_2px_4px_rgba(0,0,0,0.2)] transition-all duration-150 ease-out;
-  }
-  textarea:hover {
-    @apply border-white/15 bg-[var(--color-obsidian-900)];
-  }
-  textarea:focus {
-    @apply border-[var(--accent2)] bg-[var(--color-obsidian-950)] shadow-[0_0_0_2px_rgba(56,189,248,0.15),_inset_0_2px_4px_rgba(0,0,0,0.2)];
-  }
-
-  .field.col {
-    @apply flex-col items-start gap-1 w-full;
-  }
-
-  .field-label-row {
-    @apply flex justify-between items-center w-full mb-0.5;
-  }
-
-  .field-title {
-    @apply text-[13px] font-semibold text-[var(--text)];
-  }
-
-  .field-tag {
-    @apply text-[9px] p-0.5 px-1.5 bg-[var(--accent2)]/8 text-[var(--accent2)] border border-[var(--accent2)]/25 rounded uppercase font-bold tracking-wide leading-none;
-  }
-
-  p.hint {
-    @apply m-0 text-[11px] text-[var(--text-muted)] leading-relaxed;
-  }
-
-  p.hint code {
-    @apply bg-[var(--color-obsidian-950)] text-[var(--color-accent-blue)] p-0.5 px-1 rounded font-mono text-[10px] border border-[var(--border)];
-  }
-
-  .validation-error-msg {
-    @apply block mt-1 text-xs font-medium text-red-400 leading-normal;
+    opacity: 0.56;
   }
 
   .binding-item.has-conflict {
-    @apply border-amber-500/45!;
+    border-color: var(--vx-warn-border);
   }
 
   .binding-item.active-conflict {
-    @apply bg-amber-500/6 relative;
-  }
-  .binding-item.active-conflict:hover {
-    @apply border-amber-500/70! shadow-[0_4px_20px_rgba(251,191,36,0.15)];
+    background: var(--vx-warn-bg);
   }
 
-  .binding-title.has-conflict {
-    @apply pr-[75px];
+  .binding-content {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
   }
 
-  .conflict-marker {
-    @apply absolute top-2.5 right-3.5 bg-amber-400 text-neutral-900 text-[9px] font-extrabold p-0.5 px-1.5 rounded shadow-[0_2px_6px_rgba(251,191,36,0.25)];
+  .binding-header-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
   }
 
-  .conflict-alert-banner {
-    @apply flex items-center gap-2.5 bg-amber-500/6 border border-amber-500/25 rounded-[var(--radius)] p-2.5 px-3.5 mb-3 text-xs text-amber-400 leading-normal;
+  .binding-title-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
   }
 
-  .warning-icon {
-    @apply text-base shrink-0;
+  .binding-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--vx-txt-0);
   }
 
-  .animate-fade-in {
-    @apply animate-[fade-in_0.2s_cubic-bezier(0.16,1,0.3,1)];
+  .binding-row2 {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
   }
 
-  @keyframes fade-in {
-    from { opacity: 0; transform: scale(0.96); }
-    to { opacity: 1; transform: none; }
+  .keys-display {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .binding-targets {
+    font-size: 12.5px;
+    color: var(--vx-txt-2);
+  }
+
+  .binding-targets strong {
+    color: var(--vx-txt-0);
+    font-weight: 500;
+  }
+
+  .binding-actions {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 6px;
+    border-top: 1px solid var(--vx-line-subtle);
+    padding-top: 10px;
+  }
+
+  .confirm-label {
+    font-size: 11.5px;
+    color: var(--vx-txt-2);
+  }
+
+  .warn-note {
+    font-size: 12px;
+    line-height: 1.48;
+    color: var(--vx-warn);
+  }
+
+  .morph-section {
+    background: var(--vx-bg-0);
+    border: 1px solid var(--vx-line);
+    border-radius: 8px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .processing-toggles {
+    background: var(--vx-bg-0);
+    border: 1px solid var(--vx-line);
+    border-radius: 8px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .processing-toggles h5 {
+    margin: 0;
+    font-family: var(--vx-mono);
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: var(--vx-cyan-2);
+  }
+
+  .checkbox-field {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    font-size: 12.5px;
+    color: var(--vx-txt-1);
+  }
+
+  .checkbox-field:hover {
+    color: var(--vx-txt-0);
+  }
+
+  .target-selects-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+    margin-top: 4px;
+  }
+
+  .target-select-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .longer-display-label {
+    min-width: 240px;
+  }
+
+  .openai-target-settings {
+    border-left: 2px solid var(--vx-cyan-border);
+    padding-left: 14px;
+    margin-left: 6px;
+    margin-top: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  textarea {
+    width: 100%;
+    font-family: var(--vx-mono);
+    font-size: 12.5px;
+    resize: vertical;
+  }
+
+  .field-tag {
+    font-family: var(--vx-mono);
+    font-size: 10px;
+    padding: 2px 6px;
+    background: var(--vx-cyan-bg);
+    color: var(--vx-cyan-1);
+    border: 1px solid var(--vx-cyan-border);
+    border-radius: 4px;
+    text-transform: uppercase;
+    font-weight: 600;
+  }
+
+  .validation-error-msg {
+    display: block;
+    margin-top: 4px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--vx-bad);
   }
 
   .custom-select-wrapper {
-    @apply relative flex-1 min-w-[190px];
+    position: relative;
+    flex: 1;
+    min-width: 190px;
   }
 
   .custom-select-trigger {
-    @apply w-full text-left bg-[var(--surface2)] text-[var(--text)] border border-[var(--border)] rounded-[var(--radius)] p-2 pr-9 cursor-pointer transition-all duration-150 ease-out shadow-[0_4px_12px_rgba(0,0,0,0.15)] select-none text-[13px] font-semibold;
-    background: var(--surface2) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%239ca3af' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='m3 5 3 3 3-3'/></svg>") no-repeat right 12px center;
-    background-size: 10px;
+    width: 100%;
+    height: 36px;
+    text-align: left;
+    background: var(--vx-bg-2) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%238a95a5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='m3 5 3 3 3-3'/></svg>") no-repeat right 12px center;
+    background-size: 11px;
+    color: var(--vx-txt-0);
+    border: 1px solid var(--vx-line-2);
+    border-radius: var(--vx-r-sm);
+    padding: 0 34px 0 11px;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 500;
   }
+
   .custom-select-trigger:hover {
-    @apply border-white/12 bg-[var(--color-obsidian-700)] -translate-y-[1px];
-  }
-  .custom-select-trigger:focus {
-    @apply border-[var(--accent2)] shadow-[0_0_0_2px_rgba(56,189,248,0.15)];
+    border-color: var(--vx-txt-3);
+    background-color: var(--vx-bg-3);
   }
 
   .custom-select-backdrop {
-    @apply fixed inset-0 z-[199];
+    position: fixed;
+    inset: 0;
+    z-index: 199;
   }
 
   .custom-dropdown-menu {
-    @apply absolute left-0 right-0 mt-1 max-h-60 overflow-y-auto bg-[#1e2436] border border-[var(--border)] rounded-[var(--radius)] shadow-[0_10px_30px_rgba(0,0,0,0.5)] z-[200] flex flex-col p-1 gap-0.5;
+    position: absolute;
+    left: 0;
+    right: 0;
+    margin-top: 4px;
+    max-height: 240px;
+    overflow-y: auto;
+    background: var(--vx-bg-2);
+    border: 1px solid var(--vx-line-2);
+    border-radius: 8px;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
+    z-index: 200;
+    display: flex;
+    flex-direction: column;
+    padding: 4px;
+    gap: 2px;
   }
 
   .custom-dropdown-item {
-    @apply w-full text-left bg-transparent border-none rounded-[var(--radius)] p-2 px-3 text-[13px] text-[var(--text)] cursor-pointer transition-colors duration-150;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: none;
+    border-radius: var(--vx-r-sm);
+    padding: 7px 10px;
+    font-size: 13px;
+    color: var(--vx-txt-1);
+    cursor: pointer;
   }
-  .custom-dropdown-item:hover {
-    @apply bg-white/[0.04];
+
+  .custom-dropdown-item:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--vx-txt-0);
   }
+
   .custom-dropdown-item:disabled {
-    @apply opacity-40 cursor-not-allowed;
-  }
-  .custom-dropdown-item:disabled:hover {
-    @apply bg-transparent;
+    opacity: 0.4;
+    cursor: not-allowed;
   }
 
   .custom-dropdown-item.create-new {
-    @apply bg-emerald-950/80 border border-emerald-500/25 text-emerald-400 font-bold mt-1!;
+    background: var(--vx-good-bg);
+    border: 1px solid var(--vx-good-border);
+    color: var(--vx-good);
+    font-weight: 600;
+    margin-top: 4px;
   }
+
   .custom-dropdown-item.create-new:hover {
-    @apply bg-emerald-900/90!;
-  }
-  .custom-dropdown-item.create-new .plus-icon {
-    @apply text-emerald-300 font-extrabold mr-1;
+    background: rgba(106, 212, 138, 0.2);
   }
 </style>

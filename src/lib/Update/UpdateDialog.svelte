@@ -3,7 +3,8 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
   import { open as openExternal } from "@tauri-apps/plugin-shell";
-  import appIcon from "../../assets/app_icon.png";
+  import VxTopbar from "../ui/VxTopbar.svelte";
+  import VxIcon from "../ui/VxIcon.svelte";
   import {
     formatBytes,
     progressPercent,
@@ -12,8 +13,6 @@
     type UpdateProgress,
   } from "./update-types";
 
-  // "checking" is the state on a cold open — the window can be raised from
-  // Settings before any check has run, so it asks rather than showing nothing.
   type Phase = "checking" | "available" | "up-to-date" | "installing" | "installed" | "failed";
 
   let phase = $state<Phase>("checking");
@@ -53,8 +52,6 @@
 
   async function load() {
     try {
-      // Whatever the last manual check already found, so opening this window
-      // costs no network round-trip.
       let payload = await invoke<UpdateCheckPayload>("get_pending_update");
       if (!payload.update) {
         payload = await invoke<UpdateCheckPayload>("check_for_update");
@@ -76,8 +73,6 @@
     try {
       await invoke("install_update");
     } catch (e) {
-      // The backend also emits `update-failed`; this covers the case where the
-      // command itself never got that far.
       phase = "failed";
       errorMsg = `${e}`;
     }
@@ -106,11 +101,21 @@
   }
 </script>
 
-<main>
-  <div class="card">
-    <header>
-      <img src={appIcon} class="logo" alt="" />
-      <div>
+<main class="vx-win">
+  <VxTopbar scope="update">
+    {#snippet right()}
+      {#if info && phase !== "up-to-date"}
+        <span class="vx-pill cyan">{info.current_version} → {info.version}</span>
+      {:else if currentVersion}
+        <span class="vx-pill good"><VxIcon name="check" size={11} /> v{currentVersion}</span>
+      {/if}
+    {/snippet}
+  </VxTopbar>
+
+  <div class="vx-win-body update-body">
+    <div class="update-container">
+      <div class="update-head">
+        <span class="vx-eyebrow">// software update</span>
         <h1>
           {#if phase === "up-to-date"}
             VoxCtrl is up to date
@@ -130,179 +135,243 @@
           <p class="sub">Version {currentVersion} is the latest release.</p>
         {/if}
       </div>
-    </header>
 
-    {#if phase === "checking"}
-      <div class="centered">
-        <div class="spinner"></div>
-        <p class="sub">Asking GitHub for the latest release…</p>
-      </div>
-    {:else if phase === "up-to-date"}
-      <p class="body">Nothing to install. Check again any time from the tray or Settings → General.</p>
-    {:else if info}
-      {#if info.notes}
-        <section class="notes-block">
-          <h2>What's new since {info.current_version}</h2>
-          <div class="notes">
-            {#each info.notes.split("\n") as line}
-              {#if line.startsWith("## ")}
-                <h3 class="note-version">{line.slice(3)}</h3>
-              {:else}
-                <div>{line || "\u00a0"}</div>
-              {/if}
-            {/each}
-          </div>
-        </section>
-      {/if}
-
-      {#if !info.can_self_update && info.unsupported_reason}
-        <p class="warn">{info.unsupported_reason}</p>
-      {/if}
-
-      {#if phase === "installing"}
-        <section class="progress-block">
-          <div class="bar" class:indeterminate={percent === null}>
-            <div class="fill" style={percent === null ? "" : `width: ${percent}%`}></div>
-          </div>
-          <p class="sub">
-            {#if percent === null}
-              Downloading {info.asset_name ?? "the update"}…
-            {:else}
-              Downloading — {percent}% of {formatBytes(progress?.total ?? info.download_size)}
-            {/if}
-          </p>
-          <p class="hint">
-            VoxCtrl keeps running until the download is verified. Nothing is replaced before then.
-          </p>
-        </section>
-      {:else if phase === "installed"}
-        <p class="body">
-          The new version is installed. VoxCtrl is closing and will start again in a moment.
-        </p>
-      {:else if info.can_self_update}
-        <p class="body">
-          VoxCtrl will download {formatBytes(info.download_size)}, verify it against the checksum
-          GitHub published, replace itself and restart. Your settings, models and voices are not
-          touched.
-        </p>
-      {/if}
-
-      {#if phase === "failed" && errorMsg}
-        <p class="error">{errorMsg}</p>
-        <p class="hint">Your current version is untouched and still working.</p>
-      {/if}
-    {:else if phase === "failed" && errorMsg}
-      <p class="error">{errorMsg}</p>
-    {/if}
-
-    <footer>
-      {#if phase === "installing" || phase === "installed"}
-        <button class="btn-secondary" onclick={notNow} disabled={phase === "installing"}>
-          Close
-        </button>
-      {:else if phase === "up-to-date"}
-        <button class="btn-primary" onclick={notNow}>Close</button>
-      {:else if info}
-        <div class="right-actions">
-          <button class="btn-secondary" onclick={skip}>Skip this version</button>
-          <button class="btn-secondary" onclick={notNow}>Not now</button>
-          {#if info.can_self_update}
-            <button class="btn-primary" onclick={install}>Update and restart</button>
-          {:else}
-            <button class="btn-primary" onclick={openReleasePage}>Open download page</button>
-          {/if}
+      {#if phase === "checking"}
+        <div class="vx-card centered">
+          <span class="vx-spinner lg" aria-hidden="true"></span>
+          <p class="sub">Asking GitHub for the latest release…</p>
         </div>
-      {:else}
-        <button class="btn-secondary" onclick={notNow}>Close</button>
+      {:else if phase === "up-to-date"}
+        <div class="vx-banner good">
+          <VxIcon name="check-circle" size={16} />
+          <span>Nothing to install. Check again any time from the tray or Settings → General.</span>
+        </div>
+      {:else if info}
+        {#if info.notes}
+          <section class="vx-card">
+            <div class="vx-card-head">
+              <h2 class="vx-card-title">What's new since {info.current_version}</h2>
+            </div>
+            <div class="notes">
+              {#each info.notes.split("\n") as line}
+                {#if line.startsWith("## ")}
+                  <h3 class="note-version">{line.slice(3)}</h3>
+                {:else}
+                  <div>{line || "\u00a0"}</div>
+                {/if}
+              {/each}
+            </div>
+          </section>
+        {/if}
+
+        {#if !info.can_self_update && info.unsupported_reason}
+          <div class="vx-banner warn">
+            <VxIcon name="alert" size={16} />
+            <span>{info.unsupported_reason}</span>
+          </div>
+        {/if}
+
+        {#if phase === "installing"}
+          <section class="vx-card progress-block">
+            <div class="bar" class:indeterminate={percent === null}>
+              <div class="fill" style={percent === null ? "" : `width: ${percent}%`}></div>
+            </div>
+            <p class="sub">
+              {#if percent === null}
+                Downloading {info.asset_name ?? "the update"}…
+              {:else}
+                Downloading — {percent}% of {formatBytes(progress?.total ?? info.download_size)}
+              {/if}
+            </p>
+            <p class="hint">
+              VoxCtrl keeps running until the download is verified. Nothing is replaced before then.
+            </p>
+          </section>
+        {:else if phase === "installed"}
+          <div class="vx-banner good">
+            <VxIcon name="check-circle" size={16} />
+            <span>The new version is installed. VoxCtrl is closing and will start again in a moment.</span>
+          </div>
+        {:else if info.can_self_update}
+          <p class="body">
+            VoxCtrl will download {formatBytes(info.download_size)}, verify it against the checksum
+            GitHub published, replace itself and restart. Your settings, models and voices are not
+            touched.
+          </p>
+        {/if}
+
+        {#if phase === "failed" && errorMsg}
+          <div class="vx-banner bad" role="alert">
+            <VxIcon name="alert" size={16} />
+            <div class="err-copy">
+              <strong>Update failed</strong>
+              <p>{errorMsg}</p>
+              <p class="hint">Your current version is untouched and still working.</p>
+            </div>
+          </div>
+        {/if}
+      {:else if phase === "failed" && errorMsg}
+        <div class="vx-banner bad" role="alert">
+          <VxIcon name="alert" size={16} />
+          <span>{errorMsg}</span>
+        </div>
       {/if}
-    </footer>
+    </div>
   </div>
+
+  <footer class="vx-win-footer">
+    {#if phase === "installing" || phase === "installed"}
+      <button type="button" class="vx-btn" onclick={notNow} disabled={phase === "installing"}>
+        Close
+      </button>
+    {:else if phase === "up-to-date"}
+      <button type="button" class="vx-btn vx-primary" onclick={notNow}>Close</button>
+    {:else if info}
+      <button type="button" class="vx-btn vx-ghost" onclick={skip}>Skip this version</button>
+      <div class="right-actions">
+        <button type="button" class="vx-btn" onclick={notNow}>Not now</button>
+        {#if info.can_self_update}
+          <button type="button" class="vx-btn vx-primary" onclick={install}>
+            <VxIcon name="download" size={14} /> Update and restart
+          </button>
+        {:else}
+          <button type="button" class="vx-btn vx-primary" onclick={openReleasePage}>
+            <VxIcon name="external" size={14} /> Open download page
+          </button>
+        {/if}
+      </div>
+    {:else}
+      <button type="button" class="vx-btn" onclick={notNow}>Close</button>
+    {/if}
+  </footer>
 </main>
 
-<style lang="postcss">
-  @reference "../../app.css";
+<style>
+  .update-body {
+    padding: 20px 22px;
+  }
 
-  main {
-    @apply flex items-start justify-center w-screen h-screen bg-[var(--color-obsidian-950)] text-[var(--text)] overflow-y-auto p-5;
+  .update-container {
+    width: 100%;
+    max-width: 560px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
   }
-  .card {
-    @apply w-full max-w-[520px] flex flex-col gap-4;
+
+  .update-head h1 {
+    margin: 4px 0 0;
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--vx-txt-0);
   }
-  header {
-    @apply flex items-start gap-3;
-  }
-  .logo {
-    @apply w-11 h-11 rounded-xl shrink-0;
-  }
-  h1 {
-    @apply text-lg font-extrabold text-white tracking-tight leading-tight;
-  }
-  h2 {
-    @apply text-[11px] font-bold uppercase tracking-wider text-[var(--color-obsidian-400)] mb-1.5;
-  }
+
   .sub {
-    @apply text-[12.5px] text-[var(--color-obsidian-400)] mt-1;
+    margin: 4px 0 0;
+    font-size: 12.5px;
+    color: var(--vx-txt-2);
   }
+
   .body {
-    @apply text-[13px] leading-relaxed text-[var(--color-obsidian-200)];
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--vx-txt-1);
   }
+
   .hint {
-    @apply text-[11.5px] leading-relaxed text-[var(--color-obsidian-400)];
+    margin: 2px 0 0;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--vx-txt-2);
   }
-  .notes-block {
-    @apply rounded-lg bg-white/[0.03] border border-[var(--border)] p-3;
-  }
+
   .notes {
-    @apply text-[12px] leading-relaxed text-[var(--color-obsidian-200)] whitespace-pre-wrap break-words m-0 max-h-[320px] overflow-y-auto font-sans;
+    padding: 14px 16px;
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: var(--vx-txt-1);
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 280px;
+    overflow-y: auto;
   }
+
   .note-version {
-    @apply text-[12.5px] font-bold text-white mt-2 first:mt-0;
+    font-family: var(--vx-mono);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--vx-cyan-1);
+    margin: 10px 0 4px;
   }
-  .warn {
-    @apply text-[12.5px] leading-relaxed text-amber-300/90 rounded bg-amber-500/10 border border-amber-500/20 p-2.5;
+
+  .note-version:first-child {
+    margin-top: 0;
   }
-  .error {
-    @apply text-[12.5px] leading-relaxed text-red-400 rounded bg-red-500/10 border border-red-500/20 p-2.5 break-words;
-  }
+
   .progress-block {
-    @apply flex flex-col gap-2;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
   }
+
   .bar {
-    @apply w-full h-2 rounded-full bg-white/5 overflow-hidden;
+    width: 100%;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--vx-bg-4);
+    overflow: hidden;
   }
+
   .fill {
-    @apply h-full rounded-full bg-[var(--color-accent-blue)] transition-[width] duration-200 ease-out;
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--vx-cyan-d), var(--vx-cyan-0));
+    transition: width 0.2s ease-out;
   }
-  /* No total to measure against: sweep instead of claiming a percentage. */
+
   .bar.indeterminate .fill {
-    @apply w-1/3 animate-pulse;
+    width: 35%;
+    animation: pulse 1.2s ease-in-out infinite;
   }
-  footer {
-    @apply flex flex-wrap items-center justify-between gap-3 mt-1;
+
+  .err-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
   }
-  .right-actions {
-    @apply flex items-center gap-2 ml-auto;
+
+  .err-copy p {
+    margin: 0;
   }
-  .btn-primary {
-    @apply inline-flex items-center justify-center py-2 px-3.5 rounded-md bg-[var(--color-accent-blue)] text-white font-bold text-[12.5px] shadow-[0_4px_14px_rgba(56,189,248,0.3)] transition-all duration-150 ease-out cursor-pointer;
-  }
-  .btn-primary:hover {
-    @apply -translate-y-[1px] shadow-[0_6px_18px_rgba(56,189,248,0.45)] brightness-[1.05];
-  }
-  .btn-secondary {
-    @apply inline-flex items-center justify-center py-2 px-3.5 rounded-md bg-[var(--color-obsidian-800)] text-[var(--color-obsidian-300)] border border-[var(--border)] font-semibold text-[12.5px] transition-all duration-150 ease-out cursor-pointer;
-  }
-  .btn-secondary:hover {
-    @apply bg-[var(--color-obsidian-700)] text-white border-white/10;
-  }
-  .btn-secondary:disabled,
-  .btn-primary:disabled {
-    @apply opacity-60 cursor-default shadow-none;
-  }
+
   .centered {
-    @apply flex flex-col items-center justify-center gap-3 py-8;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 32px 20px;
   }
-  .spinner {
-    @apply w-7 h-7 border-[2.5px] border-white/5 border-t-[var(--color-accent-blue)] rounded-full animate-spin;
+
+  .vx-spinner.lg {
+    width: 24px;
+    height: 24px;
+    border-width: 2.5px;
+  }
+
+  .right-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
   }
 </style>
