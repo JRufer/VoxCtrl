@@ -66,6 +66,9 @@ echo "VOXCTRL_SERVER_VOICE_ISOLATION=true" >> .env
 docker compose up -d
 ```
 
+In the published Docker images (CPU and `-vulkan`), isolation runs on the
+CPU: neither is built with a GPU provider for it.
+
 On the next start the server downloads the model once (74 MB, or 94 MB for
 the GPU build) and logs:
 

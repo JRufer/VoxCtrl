@@ -223,7 +223,7 @@ nothing to clone and nothing to compile: one file and one command.
 | Image | Contains |
 |---|---|
 | `ghcr.io/jrufer/voxctrl-server:latest` | The newest release. whisper.cpp, Moonshine and Parakeet on the CPU |
-| `ghcr.io/jrufer/voxctrl-server:0.9.22` | One release, for staying on it |
+| `ghcr.io/jrufer/voxctrl-server:1.0.0` | One release, for staying on it |
 | `ghcr.io/jrufer/voxctrl-server:latest-vulkan` | The same with whisper.cpp and dictation cleanup on a Vulkan GPU. See [GPU acceleration](#gpu-acceleration) |
 | `ghcr.io/jrufer/voxctrl-server:edge` | The build of the next release, before it is published. For testing |
 
@@ -286,7 +286,7 @@ docker compose logs -f
 On the first start the server downloads the model, loads it, and then prints:
 
 ```
-INFO voxctrl_server: voxctrl-server 0.9.19 is ready
+INFO voxctrl_server: voxctrl-server 1.0.0 is ready
 INFO voxctrl_server:   Model:    parakeet/tdt-0.6b-v3
 INFO voxctrl_server:   Endpoint: https://0.0.0.0:8787/v1  (use this machine's address from a client)
 INFO voxctrl_server:   Encryption: on. Certificate fingerprint 3F:9A:…
@@ -310,7 +310,7 @@ docker compose exec voxctrl-server \
 
 ```bash
 curl -k https://localhost:8787/health
-# {"contract":1,"min_client":"0.9.0","model":"parakeet/tdt-0.6b-v3","status":"ok","version":"0.9.19",…}
+# {"contract":1,"min_client":"0.9.0","model":"parakeet/tdt-0.6b-v3","status":"ok","version":"1.0.0",…}
 ```
 
 `docker compose ps` also shows the container as `healthy` once the model is
@@ -358,8 +358,12 @@ To stay on one release, name it in `.env`; change the number when you choose to
 upgrade:
 
 ```ini
-VOXCTRL_SERVER_VERSION=0.9.22
+VOXCTRL_SERVER_VERSION=1.0.0
 ```
+
+With the GPU file, name both files in every command, pull included:
+`docker compose -f docker-compose.yml -f docker-compose.gpu.yml pull`, then the
+same with `up -d`. Without it Compose switches back to the CPU image.
 
 Keep the app and the server reasonably close in version. The app warns you
 when the server's version does not suit it.
@@ -909,9 +913,19 @@ talking nearby. Turn it on with one command (or
 voxctrl-server --voice-isolation on
 ```
 
+In Docker:
+
+```bash
+echo "VOXCTRL_SERVER_VOICE_ISOLATION=true" >> .env
+docker compose up -d
+```
+
 Each user then records a voice sample in the app (**Settings → Audio Input → Voice
 Isolation**) and turns the switch on; the app sends the sample to the server.
-It runs on the GPU in GPU builds. Everything else, including the settings,
+It runs on the GPU in builds with `voice-isolation-cuda` or
+`voice-isolation-webgpu` (or a Parakeet/Moonshine GPU feature). The published
+Docker images, including `-vulkan`, have neither, so in Docker it runs on the
+CPU, using up to 4 cores. Everything else, including the settings,
 the API and the model's licenses, is in [Voice Isolation](./voice-isolation.md).
 
 ### AI processing through the server
@@ -1157,6 +1171,11 @@ server. Changes to `server.toml` take effect when the server is restarted.
 | `VOXCTRL_SERVER_LLM_ENDPOINT` | `llm.endpoint` | `http://host.docker.internal:11434` |
 | `VOXCTRL_SERVER_LLM_MODEL` | `llm.model` | `llama3.2:1b` |
 | `VOXCTRL_SERVER_LLM_API_KEY` | `llm.api_key` | `sk-…` |
+| `VOXCTRL_SERVER_VOICE_ISOLATION` | `voice_isolation.enabled` | `true` |
+| `VOXCTRL_SERVER_VOICE_ISOLATION_LIVE` | `voice_isolation.live` | `auto` |
+| `VOXCTRL_SERVER_VOICE_ISOLATION_THREADS` | `voice_isolation.threads` | `4` |
+| `VOXCTRL_SERVER_VOICE_ISOLATION_PRECISION` | `voice_isolation.precision` | `int8` |
+| `VOXCTRL_SERVER_VOICE_ISOLATION_GPU` | `voice_isolation.gpu` | `false` |
 
 A variable that is set but empty is ignored. Environment variables are never
 written into `server.toml`.

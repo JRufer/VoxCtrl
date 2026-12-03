@@ -16,7 +16,7 @@
 services:
   voxctrl-server:
     # `latest` is the newest release. Set VOXCTRL_SERVER_VERSION to stay on
-    # one version (0.9.22), or to `edge` for the build of the next release.
+    # one version (1.0.0), or to `edge` for the build of the next release.
     image: ghcr.io/jrufer/voxctrl-server:${VOXCTRL_SERVER_VERSION:-latest}
     container_name: voxctrl-server
     restart: unless-stopped
@@ -49,6 +49,9 @@ services:
       # docs/voice-isolation.md.
       VOXCTRL_SERVER_VOICE_ISOLATION: ${VOXCTRL_SERVER_VOICE_ISOLATION:-}
       VOXCTRL_SERVER_VOICE_ISOLATION_LIVE: ${VOXCTRL_SERVER_VOICE_ISOLATION_LIVE:-}
+      VOXCTRL_SERVER_VOICE_ISOLATION_GPU: ${VOXCTRL_SERVER_VOICE_ISOLATION_GPU:-}
+      VOXCTRL_SERVER_VOICE_ISOLATION_PRECISION: ${VOXCTRL_SERVER_VOICE_ISOLATION_PRECISION:-}
+      VOXCTRL_SERVER_VOICE_ISOLATION_THREADS: ${VOXCTRL_SERVER_VOICE_ISOLATION_THREADS:-}
       # true = encrypt connections (HTTPS only); clients pair with the code
       # from `docker exec voxctrl-server voxctrl-server --pairing-code`.
       VOXCTRL_SERVER_TLS: ${VOXCTRL_SERVER_TLS:-}
