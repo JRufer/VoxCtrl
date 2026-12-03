@@ -1,5 +1,6 @@
 <script lang="ts">
   import { gpuLabel } from "./gpu";
+  import VxIcon from "../ui/VxIcon.svelte";
 
   /** The corner chip every engine shows: model state, and — whenever the GPU is
    *  actually in use — which GPU path. */
@@ -19,30 +20,17 @@
 </script>
 
 {#if state === "device"}
-  <span class="device-chip" class:success={backend && on}>{backend && on ? `⚡ ${device}` : "CPU"}</span>
+  <span class="vx-pill" class:good={backend && on}>
+    {#if backend && on}
+      <VxIcon name="zap" size={11} /> {device}
+    {:else}
+      CPU
+    {/if}
+  </span>
 {:else if state === "ready"}
-  <span class="device-chip success" class:gpu={backend && on}>✔ Ready ({device})</span>
+  <span class="vx-pill good" class:gpu={backend && on}>✔ Ready ({device})</span>
 {:else if state === "downloading"}
-  <span class="device-chip downloading">⏳ Downloading</span>
+  <span class="vx-pill cyan"><span class="vx-spinner" aria-hidden="true"></span> Downloading</span>
 {:else if state === "missing"}
-  <span class="device-chip error">Missing</span>
+  <span class="vx-pill bad">Missing</span>
 {/if}
-
-<style lang="postcss">
-  @reference "../../app.css";
-  .device-chip {
-    @apply text-xs px-3 py-1.5 rounded-[var(--radius)] font-medium leading-normal;
-  }
-  .device-chip.success {
-    @apply bg-emerald-500/15 text-emerald-300 border border-emerald-500/30;
-  }
-  .device-chip:not(.success):not(.error):not(.downloading) {
-    @apply bg-slate-500/15 text-slate-300 border border-slate-500/30;
-  }
-  .device-chip.error {
-    @apply bg-red-500/15 text-red-300 border border-red-500/30;
-  }
-  .device-chip.downloading {
-    @apply bg-cyan-500/15 text-cyan-300 border border-cyan-500/30;
-  }
-</style>

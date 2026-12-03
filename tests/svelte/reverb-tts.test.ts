@@ -63,25 +63,25 @@ describe("TTS tab: Reverb-TTS", () => {
 
   test("says it needs an audio.cpp server with Reverb when the runtime lacks it", async () => {
     render(TtsTab, { cfg: config("reverb") });
-    expect(await screen.findByText("⚠️ Needs an audio.cpp server with Reverb-TTS")).toBeTruthy();
-    expect(await screen.findByText("❌ Model file missing")).toBeTruthy();
+    expect(await screen.findByText(/Needs an audio\.cpp server with Reverb-TTS/)).toBeTruthy();
+    expect(await screen.findByText(/Model file missing/)).toBeTruthy();
   });
 
   test("a finished download reads as downloaded even before the server is set", async () => {
     modelReady = true;
     render(TtsTab, { cfg: config("reverb") });
-    expect(await screen.findByText("✔ Model downloaded (set the audio.cpp server below to use it)")).toBeTruthy();
-    expect(await screen.findByText("⚠️ Needs an audio.cpp server with Reverb-TTS")).toBeTruthy();
+    expect(await screen.findByText(/Model downloaded \(set the audio\.cpp server below to use it\)/)).toBeTruthy();
+    expect(await screen.findByText(/Needs an audio\.cpp server with Reverb-TTS/)).toBeTruthy();
   });
 
   test("checks readiness against the audio.cpp server path as typed", async () => {
     runtimeOk = true;
     modelReady = true;
     render(TtsTab, { cfg: config("reverb", "/opt/acpp/audiocpp_server") });
-    expect(await screen.findByText("✔ Model downloaded and ready")).toBeTruthy();
+    expect(await screen.findByText(/Model downloaded and ready/)).toBeTruthy();
     const check = calls.find(c => c.cmd === "check_reverb_ready");
     expect(check?.args).toEqual({ modelDir: "", audiocppServer: "/opt/acpp/audiocpp_server" });
-    expect(screen.queryByText("⚠️ Needs an audio.cpp server with Reverb-TTS")).toBeNull();
+    expect(screen.queryByText(/Needs an audio\.cpp server with Reverb-TTS/)).toBeNull();
   });
 
   test("labels preset voices by language", async () => {

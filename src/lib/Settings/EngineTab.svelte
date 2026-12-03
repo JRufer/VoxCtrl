@@ -11,6 +11,7 @@
   import DeviceChip from "./DeviceChip.svelte";
   import BenchmarkPanel from "./BenchmarkPanel.svelte";
   import ModelCleanupDialog from "./ModelCleanupDialog.svelte";
+  import VxIcon from "../ui/VxIcon.svelte";
   import {
     applyPairing,
     connectionSummary,
@@ -42,39 +43,74 @@
     "large-v3-turbo",
   ];
 
-  // GPU support is decided when the binary is compiled, per engine, and the two
-  // answers differ in the build most people run: the Vulkan build accelerates
-  // whisper.cpp and leaves Moonshine on the CPU, because ONNX Runtime has no
-  // Vulkan execution provider. Defaults assume no GPU, so an older backend that
-  // does not answer this call is described as CPU-only rather than as more than
-  // it is.
   let whisperGpu = $state<string | null>(null);
   let moonshineGpu = $state<string | null>(null);
   let parakeetGpu = $state<string | null>(null);
 
-  let backendOptions = [
-    { value: "whisper-cpp", label: "Whisper.cpp" },
-    { value: "moonshine", label: "Moonshine" },
-    { value: "parakeet", label: "Parakeet TDT" },
-    { value: "remote-openai", label: "Remote Speech Engine (OpenAI API)" },
+  interface BackendOption {
+    value: string;
+    label: string;
+    badge: string;
+    desc: string;
+    icon: "cpu" | "zap" | "sparkles" | "globe";
+  }
+
+  const backendOptions: BackendOption[] = [
+    {
+      value: "whisper-cpp",
+      label: "Whisper.cpp",
+      badge: "Local · GGUF",
+      desc: "High-accuracy local models with GPU acceleration.",
+      icon: "cpu",
+    },
+    {
+      value: "moonshine",
+      label: "Moonshine",
+      badge: "Fast · ONNX",
+      desc: "Low-latency local transcription for quick phrases.",
+      icon: "zap",
+    },
+    {
+      value: "parakeet",
+      label: "Parakeet TDT",
+      badge: "Local · INT8",
+      desc: "FastConformer & Phonon-2 local ONNX models.",
+      icon: "sparkles",
+    },
+    {
+      value: "remote-openai",
+      label: "Remote Speech Engine",
+      badge: "LAN · API",
+      desc: "VoxCtrl server or OpenAI-compatible endpoint.",
+      icon: "globe",
+    },
   ];
 
+  function selectBackend(value: string) {
+    if (cfg.engine.backend === value) return;
+    cfg.engine.backend = value;
+    markDirty();
+    if (value === "remote-openai" && cfg.engine.remote_openai?.cleanup_on_server) {
+      checkServerCleanup();
+    }
+  }
+
   let whisperModelSizeOptions = $derived(
-    MODEL_SIZES.map(s => ({
+    MODEL_SIZES.map((s) => ({
       value: s,
-      label: `${s}${downloadedMap[s] ? " ✔" : ""}`
-    }))
+      label: `${s}${downloadedMap[s] ? " ✔" : ""}`,
+    })),
   );
 
   const moonshineModelSizeOptions = [
     { value: "base", label: "Base" },
-    { value: "tiny", label: "Tiny" }
+    { value: "tiny", label: "Tiny" },
   ];
 
   const parakeetModelSizeOptions = [
     { value: "tdt-0.6b-v3", label: "TDT 0.6B v3 (INT8, ~665 MB)" },
     { value: "tdt-0.6b-v3-redux", label: "TDT 0.6B v3 Redux (1.58-bit, ~420 MB)" },
-    { value: "phonon-2", label: "Phonon-2 (English only, ~735 MB)" }
+    { value: "phonon-2", label: "Phonon-2 (English only, ~735 MB)" },
   ];
 
   /** Parakeet sizes that only transcribe English; the language field does not apply. */
@@ -83,11 +119,10 @@
   let downloadedMap = $state<Record<string, boolean>>({});
   let checking = $state(false);
   let downloading = $state(false);
+  let downloadError = $state<string | null>(null);
   let modelDirError = $state<string | null>(null);
 
   // ── Moonshine ────────────────────────────────────────────────────────────
-  // Whether the app was built with the Moonshine backend. When false, choosing
-  // Moonshine silently runs whisper-cpp, so we surface that to the user.
   let moonshineAvailable = $state(true);
   let moonshineDownloadedMap = $state<Record<string, boolean>>({});
   let moonshineChecking = $state(false);
@@ -119,11 +154,12 @@
   async function triggerParakeetDownload(model: string) {
     if (parakeetDownloading) return;
     parakeetDownloading = true;
+    downloadError = null;
     try {
       await invoke("download_parakeet_model", { modelSize: model });
       parakeetDownloadedMap[model] = true;
     } catch (e) {
-      alert(`Failed to download Parakeet model: ${e}`);
+      downloadError = `Failed to download Parakeet model: ${e}`;
     } finally {
       parakeetDownloading = false;
     }
@@ -161,8 +197,6 @@
     }
   }
 
-  // Whether the saved server is reachable right now: asked once when the tab
-  // opens, then kept current by the backend's `remote-status` events.
   let remoteStatus = $state<RemoteStatus | null>(null);
   let remoteSummary = $derived(statusSummary(remoteStatus));
 
@@ -171,8 +205,6 @@
   );
   let cleanupOpen = $state(false);
 
-  // Whether the server at the typed address offers dictation cleanup. Asked
-  // when the option is on, and again when it is switched on or retested.
   interface ServerCleanupStatus {
     available: boolean;
     model: string | null;
@@ -198,10 +230,6 @@
     }
   }
 
-  // Set from the event rather than through a binding: a change handler runs
-  // before the binding has written the new value.
-  // Text-to-speech through this server: the TTS tab's engine set to "VoxCtrl
-  // server". Offered here so the server's uses can be chosen in one place.
   let serverSpeech = $state<{ available: boolean; message: string } | null>(null);
   let speechViaServer = $state(speechOnServer(cfg));
   const ttsEngineBefore = !cfg.tts || cfg.tts.engine === "server" ? null : cfg.tts.engine;
@@ -212,8 +240,6 @@
     markDirty();
   }
 
-  // AI processing through this server: the OpenAI API tab's "use the VoxCtrl
-  // server" setting, offered here too so the server's uses sit together.
   let serverLlm = $state<{ available: boolean; message: string } | null>(null);
   let llmViaServer = $state(!!cfg.openai?.on_server);
 
@@ -231,9 +257,6 @@
     markDirty();
   }
 
-  // Pairing: the server prints a code holding its address, key and, with
-  // encryption on, the fingerprint of its certificate. The code is not kept:
-  // it contains the key, so the field is emptied once it has been read.
   let pairingCode = $state("");
   let pairingNote = $state<{ ok: boolean; text: string } | null>(null);
   let pairedFingerprint = $state<string | null>(cfg.engine.remote_openai?.tls_fingerprint || null);
@@ -277,10 +300,8 @@
     if (on) checkServerCleanup();
     else serverCleanup = null;
   }
+
   let remoteFallbackModel = $derived(fallbackModel(cfg.engine, cfg.engine.remote_openai?.fallback));
-  // The fallback runs the model set in its engine's own section; if that model
-  // is not on disk the fallback cannot start, and the user should hear it here
-  // rather than in the middle of an outage.
   let remoteFallbackMissing = $derived.by(() => {
     const model = remoteFallbackModel;
     if (!model) return false;
@@ -325,8 +346,6 @@
       });
       remoteTestStatus = { success: res.success, message: res.message };
       if (res.success) {
-        // What else this server can do, so the options below can say so. A
-        // server that is not a VoxCtrl server answers "no" to both.
         const args = {
           endpoint: cfg.engine.remote_openai.endpoint,
           apiKey: cfg.engine.remote_openai.api_key || null,
@@ -384,11 +403,12 @@
   async function triggerMoonshineDownload(model: string) {
     if (moonshineDownloading) return;
     moonshineDownloading = true;
+    downloadError = null;
     try {
       await invoke("download_moonshine_model", { modelSize: model });
       moonshineDownloadedMap[model] = true;
     } catch (e) {
-      alert(`Failed to download Moonshine model: ${e}`);
+      downloadError = `Failed to download Moonshine model: ${e}`;
     } finally {
       moonshineDownloading = false;
     }
@@ -423,6 +443,7 @@
   async function triggerDownload(model: string) {
     if (downloading) return;
     downloading = true;
+    downloadError = null;
     try {
       await invoke("download_model", {
         modelSize: model,
@@ -430,7 +451,7 @@
       });
       downloadedMap[model] = true;
     } catch (e) {
-      alert(`Failed to download model: ${e}`);
+      downloadError = `Failed to download model: ${e}`;
     } finally {
       downloading = false;
     }
@@ -522,10 +543,6 @@
     } catch (e) {
       console.error("Failed to query GPU support", e);
     }
-    // A config naming a GPU backend this build does not have — copied from
-    // another machine, or left behind by a switch between the CPU and Vulkan
-    // downloads — would otherwise sit in the dropdown as a value with no entry,
-    // reading as a working GPU setting while the backend quietly ran on the CPU.
     const device = cfg.engine.whisper_cpp.device;
     if (device !== "auto" && device !== "cpu" && device !== whisperGpu) {
       cfg.engine.whisper_cpp.device = "auto";
@@ -535,47 +552,61 @@
 </script>
 
 <section>
-  <h2>Inference Engine</h2>
+  <div class="vx-page-head">
+    <div>
+      <span class="vx-eyebrow">// speech · inference engine</span>
+      <h2 class="vx-page-title">Inference Engine</h2>
+      <p class="vx-page-sub">Choose a local or remote speech-to-text backend, manage models, and test hardware speed.</p>
+    </div>
+  </div>
 
   {#if cfg.engine.backend === "whisper-cpp" && !checking && !downloadedMap[cfg.engine.whisper_cpp.model_size]}
-    <div
-      class="flex items-center gap-4 bg-yellow-500/10 border border-yellow-500/30 rounded-xl p-6 mb-5 animate-in fade-in slide-in-from-top-1 duration-300"
-    >
-      <span
-        class="text-2xl leading-none text-yellow-500 drop-shadow-[0_0_6px_rgba(234,179,8,0.3)]"
-        >⚠️</span
-      >
-      <div class="flex-1">
-        <strong class="block text-yellow-200 font-semibold text-sm mb-1"
-          >Voice Model Not Downloaded</strong
-        >
-        <p class="m-0 text-slate-200 text-xs leading-relaxed">
-          The configuration specifies a voice model (<strong
-            >{cfg.engine.whisper_cpp.model_size}</strong
-          >) that is not currently downloaded. Please select the model size to
-          use and download it below, or choose another model.
+    <div class="vx-banner warn" role="alert">
+      <VxIcon name="alert" size={18} />
+      <div class="banner-copy">
+        <strong>Voice Model Not Downloaded</strong>
+        <p>
+          The configuration specifies a voice model (<strong>{cfg.engine.whisper_cpp.model_size}</strong>) that is not
+          currently downloaded. Select a model size and download it below, or choose another model.
         </p>
       </div>
     </div>
   {/if}
 
-  <div class="field-group">
-    <h3>Backend</h3>
-    <label class="field">
-      <span>Backend</span>
-      <CustomSelect bind:value={cfg.engine.backend} options={backendOptions} onchange={markDirty} />
-    </label>
-  </div>
+  {#if downloadError}
+    <div class="vx-banner bad" role="alert">
+      <VxIcon name="alert" size={16} />
+      <div class="banner-copy">
+        <strong>Download failed</strong>
+        <p>{downloadError}</p>
+      </div>
+    </div>
+  {/if}
 
-  <BenchmarkPanel
-    onApply={(rec) => {
-      if (rec.whisper) cfg.engine.whisper_cpp.device = rec.whisper === "gpu" ? "auto" : "cpu";
-      if (rec.moonshine) cfg.engine.moonshine.device = rec.moonshine === "gpu" ? "auto" : "cpu";
-      if (rec.parakeet) cfg.engine.parakeet.device = rec.parakeet === "gpu" ? "auto" : "cpu";
-      if (rec.s1_mini) cfg.engine.s1_mini.gpu = rec.s1_mini === "gpu";
-      markDirty();
-    }}
-  />
+  <div class="field-group">
+    <h3>Speech Backend</h3>
+    <div class="backend-grid" role="radiogroup" aria-label="Speech backend">
+      {#each backendOptions as opt (opt.value)}
+        {@const active = cfg.engine.backend === opt.value}
+        <button
+          type="button"
+          role="radio"
+          aria-checked={active}
+          class="backend-tile"
+          class:active
+          data-testid="backend-tile-{opt.value}"
+          onclick={() => selectBackend(opt.value)}
+        >
+          <div class="backend-tile-top">
+            <span class="backend-icon"><VxIcon name={opt.icon} size={16} /></span>
+            <span class="backend-badge">{opt.badge}</span>
+          </div>
+          <span class="backend-name">{opt.label}</span>
+          <span class="backend-desc">{opt.desc}</span>
+        </button>
+      {/each}
+    </div>
+  </div>
 
   {#if cfg.engine.backend === "whisper-cpp"}
     <div class="field-group">
@@ -587,30 +618,28 @@
           on={cfg.engine.whisper_cpp.device !== "cpu"}
         />
       </div>
+
       <label class="field">
         <span>Model size</span>
         <CustomSelect bind:value={cfg.engine.whisper_cpp.model_size} options={whisperModelSizeOptions} onchange={onModelChanged} />
       </label>
 
-      <div class="model-status-container">
+      <div class="vx-model-bar">
         {#if checking}
-          <span class="status-checking">⏳ Checking local model files...</span>
+          <span class="model-state muted"><span class="vx-spinner" aria-hidden="true"></span> Checking local model files…</span>
         {:else if downloading}
-          <span class="status-downloading"
-            >⏳ Downloading {cfg.engine.whisper_cpp.model_size} (GGUF format)...</span
-          >
+          <span class="model-state accent"><span class="vx-spinner" aria-hidden="true"></span> Downloading {cfg.engine.whisper_cpp.model_size} (GGUF format)…</span>
         {:else if downloadedMap[cfg.engine.whisper_cpp.model_size]}
-          <span class="status-downloaded">✔ Model downloaded and ready</span>
+          <span class="model-state good"><VxIcon name="check" size={15} /> Model downloaded and ready</span>
         {:else}
-          <div class="status-missing-wrapper">
-            <span class="status-missing">❌ Model file missing</span>
+          <span class="model-state bad"><VxIcon name="alert" size={15} /> Model file missing</span>
             <button
-              class="btn-download"
+              type="button"
+              class="vx-btn vx-primary vx-sm"
               onclick={() => triggerDownload(cfg.engine.whisper_cpp.model_size)}
             >
-              📥 Download Model
+              <VxIcon name="download" size={14} /> Download Model
             </button>
-          </div>
         {/if}
       </div>
 
@@ -618,12 +647,12 @@
         backend={whisperGpu}
         on={cfg.engine.whisper_cpp.device !== "cpu"}
         onchange={(v) => {
-          // "auto" means "the one GPU backend this build has".
           cfg.engine.whisper_cpp.device = v ? "auto" : "cpu";
           markDirty();
         }}
         hint="Off runs Whisper.cpp on the CPU. Takes effect the next time the model loads."
       />
+
       <div class="field">
         <span>Model directory (leave blank for default)</span>
         <input
@@ -634,29 +663,32 @@
           onkeydown={onModelDirKeydown}
           class:field-input-error={!!modelDirError}
         />
-        {#if modelDirError}
-          <p class="field-error-msg">{modelDirError}</p>
-        {/if}
       </div>
-      <label class="field">
-        <span>Threads (0 = auto)</span>
-        <input
-          type="number"
-          min="0"
-          max="64"
-          bind:value={cfg.engine.whisper_cpp.threads}
-          onchange={markDirty}
-        />
-      </label>
-      <label class="field">
-        <span>Language</span>
-        <input
-          type="text"
-          bind:value={cfg.engine.whisper_cpp.language}
-          placeholder="auto"
-          onchange={markDirty}
-        />
-      </label>
+      {#if modelDirError}
+        <p class="field-error-msg">{modelDirError}</p>
+      {/if}
+
+      <div class="vx-grid-2">
+        <label class="field">
+          <span>Threads (0 = auto)</span>
+          <input
+            type="number"
+            min="0"
+            max="64"
+            bind:value={cfg.engine.whisper_cpp.threads}
+            onchange={markDirty}
+          />
+        </label>
+        <label class="field">
+          <span>Language</span>
+          <input
+            type="text"
+            bind:value={cfg.engine.whisper_cpp.language}
+            placeholder="auto"
+            onchange={markDirty}
+          />
+        </label>
+      </div>
       <p class="hint">
         Language code (e.g. <code>en</code>, <code>da</code>, <code>fr</code>) to force transcription in that
         language, or <code>auto</code> to let whisper.cpp detect it. Forcing a language helps short phrases
@@ -678,41 +710,29 @@
       </div>
 
       {#if !moonshineAvailable}
-        <div
-          class="flex items-center gap-4 bg-yellow-500/10 border border-yellow-500/30 rounded-xl p-4 mb-4"
-        >
-          <span class="text-2xl leading-none text-yellow-500">⚠️</span>
-          <div class="flex-1">
-            <strong class="block text-yellow-200 font-semibold text-sm mb-1"
-              >Moonshine backend not included in this build</strong
-            >
-            <p class="m-0 text-slate-200 text-xs leading-relaxed">
-              This build was compiled without Moonshine, so selecting it will fall
-              back to Whisper.cpp (using the Whisper model configured above).
-              Rebuild with <code>--features moonshine</code> to enable it.
+        <div class="vx-banner warn">
+          <VxIcon name="alert" size={18} />
+          <div class="banner-copy">
+            <strong>Moonshine backend not included in this build</strong>
+            <p>
+              This build was compiled without Moonshine, so selecting it will fall back to Whisper.cpp (using the
+              Whisper model configured above). Rebuild with <code>--features moonshine</code> to enable it.
             </p>
           </div>
         </div>
       {/if}
 
       {#if moonshineAvailable && !moonshineGpu}
-        <div
-          class="flex items-center gap-4 bg-slate-500/10 border border-slate-500/30 rounded-xl p-4 mb-4"
-        >
-          <span class="text-2xl leading-none text-slate-300">🖥️</span>
-          <div class="flex-1">
-            <strong class="block text-slate-100 font-semibold text-sm mb-1"
-              >Moonshine runs on the CPU in this build</strong
-            >
-            <p class="m-0 text-slate-200 text-xs leading-relaxed">
-              ONNX Runtime, which Moonshine uses, has no Vulkan backend, and this
-              build has no other GPU provider compiled in. Moonshine holds
-              its weights in RAM as fp32 — roughly <code>530&nbsp;MB</code> for
-              <code>base</code>, <code>240&nbsp;MB</code> for <code>tiny</code> —
-              where Whisper.cpp{whisperGpu
+        <div class="vx-banner cyan">
+          <VxIcon name="cpu" size={18} />
+          <div class="banner-copy">
+            <strong>Moonshine runs on the CPU in this build</strong>
+            <p>
+              ONNX Runtime, which Moonshine uses, has no Vulkan backend, and this build has no other GPU provider
+              compiled in. Moonshine holds its weights in RAM as fp32 — roughly <code>530&nbsp;MB</code> for
+              <code>base</code>, <code>240&nbsp;MB</code> for <code>tiny</code> — where Whisper.cpp{whisperGpu
                 ? ` puts a quantized model in VRAM via ${gpuLabel(whisperGpu)}`
-                : " uses a smaller quantized model"}. Pick Whisper.cpp if memory
-              matters more than Moonshine's latency.
+                : " uses a smaller quantized model"}. Pick Whisper.cpp if memory matters more than Moonshine's latency.
             </p>
           </div>
         </div>
@@ -724,25 +744,22 @@
       </label>
 
       {#if moonshineAvailable}
-        <div class="model-status-container">
+        <div class="vx-model-bar">
           {#if moonshineChecking}
-            <span class="status-checking">⏳ Checking local model files...</span>
+            <span class="model-state muted"><span class="vx-spinner" aria-hidden="true"></span> Checking local model files…</span>
           {:else if moonshineDownloading}
-            <span class="status-downloading"
-              >⏳ Downloading Moonshine {cfg.engine.moonshine.model_size} (ONNX)...</span
-            >
+            <span class="model-state accent"><span class="vx-spinner" aria-hidden="true"></span> Downloading Moonshine {cfg.engine.moonshine.model_size} (ONNX)…</span>
           {:else if moonshineDownloadedMap[cfg.engine.moonshine.model_size]}
-            <span class="status-downloaded">✔ Model downloaded</span>
+            <span class="model-state good"><VxIcon name="check" size={15} /> Model downloaded</span>
           {:else}
-            <div class="status-missing-wrapper">
-              <span class="status-missing">Model not downloaded</span>
-              <button
-                class="btn-download"
-                onclick={() => triggerMoonshineDownload(cfg.engine.moonshine.model_size)}
-              >
-                Download {cfg.engine.moonshine.model_size}
-              </button>
-            </div>
+            <span class="model-state bad"><VxIcon name="alert" size={15} /> Model not downloaded</span>
+            <button
+              type="button"
+              class="vx-btn vx-primary vx-sm"
+              onclick={() => triggerMoonshineDownload(cfg.engine.moonshine.model_size)}
+            >
+              <VxIcon name="download" size={14} /> Download {cfg.engine.moonshine.model_size}
+            </button>
           {/if}
         </div>
       {/if}
@@ -754,7 +771,7 @@
           cfg.engine.moonshine.device = v ? "auto" : "cpu";
           markDirty();
         }}
-        hint="Off by default: Moonshine runs part of its work on the CPU even with the GPU provider, so the GPU is often slower. Use Speed test above to check your machine. Takes effect the next time the model loads."
+        hint="Off by default: Moonshine runs part of its work on the CPU even with the GPU provider, so the GPU is often slower. Use Speed test below to check your machine. Takes effect the next time the model loads."
       />
 
       <label class="field">
@@ -778,17 +795,13 @@
       </div>
 
       {#if !parakeetAvailable}
-        <div
-          class="flex items-center gap-4 bg-yellow-500/10 border border-yellow-500/30 rounded-xl p-4 mb-4"
-        >
-          <span class="text-2xl leading-none text-yellow-500">⚠️</span>
-          <div class="flex-1">
-            <strong class="block text-yellow-200 font-semibold text-sm mb-1"
-              >Parakeet backend not included in this build</strong
-            >
-            <p class="m-0 text-slate-200 text-xs leading-relaxed">
-              This build was compiled without Parakeet, so selecting it will fall
-              back to Whisper.cpp. Rebuild with <code>--features parakeet</code> to enable it.
+        <div class="vx-banner warn">
+          <VxIcon name="alert" size={18} />
+          <div class="banner-copy">
+            <strong>Parakeet backend not included in this build</strong>
+            <p>
+              This build was compiled without Parakeet, so selecting it will fall back to Whisper.cpp. Rebuild with
+              <code>--features parakeet</code> to enable it.
             </p>
           </div>
         </div>
@@ -800,25 +813,22 @@
       </label>
 
       {#if parakeetAvailable}
-        <div class="model-status-container">
+        <div class="vx-model-bar">
           {#if parakeetChecking}
-            <span class="status-checking">⏳ Checking local model files...</span>
+            <span class="model-state muted"><span class="vx-spinner" aria-hidden="true"></span> Checking local model files…</span>
           {:else if parakeetDownloading}
-            <span class="status-downloading"
-              >⏳ Downloading Parakeet {cfg.engine.parakeet.model_size} (ONNX)...</span
-            >
+            <span class="model-state accent"><span class="vx-spinner" aria-hidden="true"></span> Downloading Parakeet {cfg.engine.parakeet.model_size} (ONNX)…</span>
           {:else if parakeetDownloadedMap[cfg.engine.parakeet.model_size]}
-            <span class="status-downloaded">✔ Model downloaded and ready</span>
+            <span class="model-state good"><VxIcon name="check" size={15} /> Model downloaded and ready</span>
           {:else}
-            <div class="status-missing-wrapper">
-              <span class="status-missing">Model not downloaded</span>
-              <button
-                class="btn-download"
-                onclick={() => triggerParakeetDownload(cfg.engine.parakeet.model_size)}
-              >
-                Download {cfg.engine.parakeet.model_size}
-              </button>
-            </div>
+            <span class="model-state bad"><VxIcon name="alert" size={15} /> Model not downloaded</span>
+            <button
+              type="button"
+              class="vx-btn vx-primary vx-sm"
+              onclick={() => triggerParakeetDownload(cfg.engine.parakeet.model_size)}
+            >
+              <VxIcon name="download" size={14} /> Download {cfg.engine.parakeet.model_size}
+            </button>
           {/if}
         </div>
       {/if}
@@ -876,7 +886,8 @@
             onkeydown={(e) => e.key === "Enter" && applyPairingCode()}
           />
           <button
-            type="button" class="btn-test"
+            type="button"
+            class="vx-btn vx-primary vx-sm"
             onclick={applyPairingCode}
             disabled={!pairingCode.trim()}
             data-testid="pairing-apply"
@@ -890,21 +901,29 @@
         --pairing-code</code>) and the address, key and encryption below are filled in. Needed for a server
         with encryption on. For any other service, skip this and fill in the fields yourself.
       </p>
+
       {#if pairingNote}
         <div
-          class="status-pill"
-          class:success={pairingNote.ok}
-          class:error={!pairingNote.ok}
+          class="vx-banner"
+          class:good={pairingNote.ok}
+          class:bad={!pairingNote.ok}
           data-testid="pairing-note"
         >
-          {pairingNote.ok ? "✔" : "⚠️"} {pairingNote.text}
+          <VxIcon name={pairingNote.ok ? "check" : "alert"} size={15} />
+          <span>{pairingNote.text}</span>
         </div>
       {/if}
+
       {#if pairedFingerprint}
-        <div class="status-pill success" data-testid="pairing-status">
-          🔒 Encrypted. Only the server with certificate
-          <code title={pairedFingerprint}>{shortFingerprint(pairedFingerprint)}</code> is accepted.
-          <button type="button" class="btn-test" onclick={removePairing} data-testid="pairing-remove">Remove pairing</button>
+        <div class="vx-banner good" data-testid="pairing-status">
+          <VxIcon name="lock" size={15} />
+          <span class="banner-inline">
+            Encrypted. Only the server with certificate
+            <code title={pairedFingerprint}>{shortFingerprint(pairedFingerprint)}</code> is accepted.
+          </span>
+          <button type="button" class="vx-btn vx-sm" onclick={removePairing} data-testid="pairing-remove">
+            Remove pairing
+          </button>
         </div>
       {/if}
 
@@ -967,34 +986,33 @@
         </div>
       {/if}
 
-      <label class="field">
-        <span>Language (optional)</span>
-        <input
-          type="text"
-          bind:value={cfg.engine.remote_openai.language}
-          placeholder="auto"
-          onchange={markDirty}
-        />
-      </label>
+      <div class="vx-grid-2">
+        <label class="field">
+          <span>Language (optional)</span>
+          <input
+            type="text"
+            bind:value={cfg.engine.remote_openai.language}
+            placeholder="auto"
+            onchange={markDirty}
+          />
+        </label>
+        <label class="field">
+          <span>Timeout (seconds)</span>
+          <input
+            type="number"
+            min="5"
+            max="300"
+            bind:value={cfg.engine.remote_openai.timeout_secs}
+            onchange={markDirty}
+          />
+        </label>
+      </div>
       <p class="hint">
         Language code (e.g. <code>en</code>, <code>es</code>, <code>fr</code>) or leave blank/auto for automatic detection.
       </p>
 
       <label class="field">
-        <span>Timeout (seconds)</span>
-        <input
-          type="number"
-          min="5"
-          max="300"
-          bind:value={cfg.engine.remote_openai.timeout_secs}
-          onchange={markDirty}
-        />
-      </label>
-
-      <label class="field">
         <span>Fallback engine</span>
-        <!-- Read through a getter: a config from before the fallback existed
-             has no such key, and that means "none" without being a change. -->
         <CustomSelect
           bind:value={
             () => cfg.engine.remote_openai.fallback ?? "none",
@@ -1007,19 +1025,27 @@
       <p class="hint">
         What transcribes your dictation when the server can't be reached. The fallback is loaded only
         while the server is unreachable, so it uses no memory the rest of the time. It runs the model
-        chosen in that engine's own settings: to change it, switch <strong>Backend</strong> to that
+        chosen in that engine's own settings: to change it, switch <strong>Speech Backend</strong> to that
         engine, pick the model, then switch back.
       </p>
+
       {#if remoteFallbackMissing}
-        <div class="status-pill error" data-testid="remote-fallback-missing">
-          ⚠️ The fallback model ({remoteFallbackModel}) is not downloaded, so the fallback can't run yet.
+        <div class="vx-banner bad" data-testid="remote-fallback-missing">
+          <VxIcon name="alert" size={15} />
+          <span class="banner-inline">
+            The fallback model ({remoteFallbackModel}) is not downloaded, so the fallback can't run yet.
+          </span>
           <button
             type="button"
-            class="btn-test"
+            class="vx-btn vx-primary vx-sm"
             onclick={downloadRemoteFallback}
             disabled={remoteFallbackDownloading}
           >
-            {remoteFallbackDownloading ? "⏳ Downloading…" : "⬇ Download"}
+            {#if remoteFallbackDownloading}
+              <span class="vx-spinner" aria-hidden="true"></span> Downloading…
+            {:else}
+              <VxIcon name="download" size={14} /> Download
+            {/if}
           </button>
         </div>
       {/if}
@@ -1041,20 +1067,23 @@
           data-testid="cleanup-on-server"
         />
       </label>
-      <!-- Shown while there is an answer to show; switching the option off
-           clears it. -->
+
       {#if serverCleanupChecking}
-        <div class="status-pill" data-testid="server-cleanup-status">Checking the server…</div>
+        <div class="vx-banner cyan" data-testid="server-cleanup-status">
+          <span class="vx-spinner" aria-hidden="true"></span>
+          <span>Checking the server…</span>
+        </div>
       {:else if serverCleanup}
         <div
-          class="status-pill"
-          class:success={serverCleanup.available}
-          class:error={!serverCleanup.available}
+          class="vx-banner"
+          class:good={serverCleanup.available}
+          class:bad={!serverCleanup.available}
           data-testid="server-cleanup-status"
         >
-          {serverCleanup.available ? "✔" : "⚠️"} {serverCleanup.message}
+          <VxIcon name={serverCleanup.available ? "check" : "alert"} size={15} />
+          <span class="banner-inline">{serverCleanup.message}</span>
           {#if !serverCleanup.available}
-            <button type="button" class="btn-test" onclick={checkServerCleanup}>Check again</button>
+            <button type="button" class="vx-btn vx-sm" onclick={checkServerCleanup}>Check again</button>
           {/if}
         </div>
       {/if}
@@ -1068,7 +1097,7 @@
             {:else}
               The server speaks and this computer plays the audio. This sets the TTS engine to
               <strong>VoxCtrl server</strong>; choose its engine and voice, including your own voices, under
-              <strong>TTS</strong>. Turning it off goes back to the TTS engine you used before.
+              <strong>Text-to-Speech</strong>. Turning it off goes back to the TTS engine you used before.
             {/if}
           </p>
         </div>
@@ -1098,56 +1127,71 @@
 
       {#if remoteSummary}
         <div
-          class="status-pill"
-          class:success={remoteSummary.tone === "ok"}
-          class:error={remoteSummary.tone === "warn"}
+          class="vx-banner"
+          class:good={remoteSummary.tone === "ok"}
+          class:warn={remoteSummary.tone === "warn"}
           data-testid="remote-status"
         >
-          {remoteSummary.text}
+          <VxIcon name={remoteSummary.tone === "ok" ? "check" : "alert"} size={15} />
+          <span>{remoteSummary.text}</span>
         </div>
       {/if}
 
       <div class="test-row">
         <button
           type="button"
-          class="btn-test"
+          class="vx-btn vx-primary"
           onclick={testRemoteConnection}
           disabled={remoteTesting}
         >
           {#if remoteTesting}
-            ⏳ Testing Connection...
+            <span class="vx-spinner" aria-hidden="true"></span> Testing Connection…
           {:else}
-            🧪 Test Connection
+            <VxIcon name="zap" size={14} /> Test Connection
           {/if}
         </button>
 
         {#if remoteTestStatus}
-          <div
+          <span
             data-testid="remote-test-status"
-            class="status-pill"
-            class:success={remoteTestStatus.success}
-            class:error={!remoteTestStatus.success}
+            class="vx-pill"
+            class:good={remoteTestStatus.success}
+            class:bad={!remoteTestStatus.success}
           >
-            {#if remoteTestStatus.success}
-              ✔ {remoteTestStatus.message}
-            {:else}
-              ⚠️ {remoteTestStatus.message}
-            {/if}
-          </div>
+            <VxIcon name={remoteTestStatus.success ? "check" : "alert"} size={13} />
+            {remoteTestStatus.message}
+          </span>
         {/if}
       </div>
     </div>
   {/if}
 
+  <BenchmarkPanel
+    onApply={(rec) => {
+      if (rec.whisper) cfg.engine.whisper_cpp.device = rec.whisper === "gpu" ? "auto" : "cpu";
+      if (rec.moonshine) cfg.engine.moonshine.device = rec.moonshine === "gpu" ? "auto" : "cpu";
+      if (rec.parakeet) cfg.engine.parakeet.device = rec.parakeet === "gpu" ? "auto" : "cpu";
+      if (rec.s1_mini) cfg.engine.s1_mini.gpu = rec.s1_mini === "gpu";
+      markDirty();
+    }}
+  />
+
   <div class="field-group">
-    <h3>Downloaded Models</h3>
-    <p class="hint">
-      Speech, cleanup and voice models you downloaded but no longer use still take up disk space, for
-      example after moving transcription to a server. Custom voices and anything in use are kept.
-    </p>
-    <div class="test-row">
-      <button type="button" class="btn-test" onclick={() => (cleanupOpen = true)} data-testid="open-model-cleanup">
-        🧹 Clean up models…
+    <div class="cleanup-row">
+      <div class="cleanup-copy">
+        <h3>Downloaded Models</h3>
+        <p class="hint">
+          Speech, cleanup and voice models you downloaded but no longer use still take up disk space, for
+          example after moving transcription to a server. Custom voices and anything in use are kept.
+        </p>
+      </div>
+      <button
+        type="button"
+        class="vx-btn"
+        onclick={() => (cleanupOpen = true)}
+        data-testid="open-model-cleanup"
+      >
+        <VxIcon name="trash" size={14} /> Clean up models…
       </button>
     </div>
   </div>
@@ -1157,88 +1201,232 @@
   <ModelCleanupDialog bind:cfg fallbackChoices={remoteFallbackOptions} onClose={() => (cleanupOpen = false)} />
 {/if}
 
-<style lang="postcss">
-  @reference "../../app.css";
-
-  .model-status-container {
-    @apply flex items-center bg-[var(--bg)] border border-[var(--border)] rounded-[var(--radius)] p-2.5 px-3.5 text-[13px] min-h-[42px] mb-3;
-  }
-  .status-downloaded {
-    @apply text-emerald-400 font-semibold;
-  }
-  .status-downloading {
-    @apply text-[var(--accent2)];
-  }
-  .status-checking {
-    @apply text-[var(--text-muted)];
-  }
-  .status-missing-wrapper {
-    @apply flex items-center justify-between w-full;
-  }
-  .status-missing {
-    @apply text-red-400;
-  }
-  .btn-download {
-    @apply bg-[var(--accent)] border-none text-white rounded-[var(--radius)] p-1.5 px-3 text-xs cursor-pointer font-semibold transition-colors duration-200;
-  }
-  .btn-download:hover {
-    @apply bg-[var(--accent2)];
-  }
-  .field-input-error {
-    @apply border-red-500!;
-  }
-  .field-input-error:focus {
-    @apply border-red-500 shadow-[0_0_0_2px_rgba(239,68,68,0.15),_inset_0_2px_4px_rgba(0,0,0,0.2)];
-  }
-  .field-error-msg {
-    @apply mt-1 text-sm leading-5 text-red-400;
+<style>
+  .backend-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
   }
 
-  .test-row {
-    @apply flex items-center gap-3 mt-4 flex-wrap;
-  }
-  .btn-test {
-    @apply bg-[var(--accent)] hover:bg-[var(--accent2)] text-white text-xs font-semibold py-2 px-4 rounded-[var(--radius)] border-none cursor-pointer transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed;
-  }
-  .field-title-col {
-    @apply flex flex-col flex-1 mr-4;
-  }
-  .field-title-col span {
-    @apply text-[13px] font-medium text-[var(--color-obsidian-100)];
-  }
-  .field-title-col .hint {
-    @apply text-xs text-[var(--text-muted)] mt-0.5 leading-relaxed;
-  }
-  .pairing-row {
+  .backend-tile {
     display: flex;
-    gap: 0.5rem;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+    padding: 12px 14px;
+    background: var(--vx-bg-0);
+    border: 1px solid var(--vx-line);
+    border-radius: var(--vx-r-md);
+    text-align: left;
+    cursor: pointer;
+    color: var(--vx-txt-0);
+    transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+  }
+
+  .backend-tile:hover {
+    border-color: var(--vx-line-2);
+    background: var(--vx-bg-2);
+  }
+
+  .backend-tile.active {
+    border-color: var(--vx-cyan-border);
+    background: var(--vx-sel-bg);
+    box-shadow: var(--vx-sel-shadow);
+  }
+
+  .backend-tile-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    gap: 8px;
+  }
+
+  .backend-icon {
+    color: var(--vx-txt-2);
+    display: inline-flex;
     align-items: center;
   }
+
+  .backend-tile.active .backend-icon {
+    color: var(--vx-cyan-0);
+  }
+
+  .backend-badge {
+    font-family: var(--vx-mono);
+    font-size: 10px;
+    letter-spacing: 0.04em;
+    color: var(--vx-txt-2);
+    background: var(--vx-bg-2);
+    border: 1px solid var(--vx-line);
+    border-radius: var(--vx-r-pill);
+    padding: 1px 7px;
+  }
+
+  .backend-tile.active .backend-badge {
+    color: var(--vx-cyan-1);
+    border-color: var(--vx-cyan-border);
+    background: var(--vx-cyan-bg);
+  }
+
+  .backend-name {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--vx-txt-0);
+  }
+
+  .backend-desc {
+    font-size: 11.5px;
+    line-height: 1.4;
+    color: var(--vx-txt-2);
+  }
+
+  .model-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+
+  .model-state.good { color: var(--vx-good); }
+  .model-state.bad { color: var(--vx-bad); }
+  .model-state.accent { color: var(--vx-cyan-1); }
+  .model-state.muted { color: var(--vx-txt-2); }
+
+  .banner-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .banner-copy strong {
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .banner-copy p {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--vx-txt-1);
+  }
+
+  .banner-inline {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .field-input-error {
+    border-color: var(--vx-bad) !important;
+  }
+
+  .field-error-msg {
+    margin: -4px 0 8px;
+    font-size: 12px;
+    color: var(--vx-bad);
+  }
+
+  .pairing-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    width: 100%;
+    max-width: 340px;
+  }
+
   .pairing-row input {
     flex: 1;
     min-width: 0;
   }
 
-  .status-pill {
-    @apply text-xs px-3 py-1.5 rounded-[var(--radius)] font-medium leading-normal;
-  }
-  .status-pill.success {
-    @apply bg-emerald-500/15 text-emerald-300 border border-emerald-500/30;
-  }
-  .status-pill.error {
-    @apply bg-red-500/15 text-red-300 border border-red-500/30;
-  }
-  .discovered-models {
-    @apply flex items-center gap-2 flex-wrap mb-3;
-  }
-  .model-tags {
-    @apply flex items-center gap-1.5 flex-wrap;
-  }
-  .tag-btn {
-    @apply text-xs px-2 py-0.5 rounded bg-[var(--bg)] hover:bg-[var(--border)] border border-[var(--border)] text-[var(--text-muted)] hover:text-white cursor-pointer transition-colors;
-  }
-  .tag-btn.active {
-    @apply border-[var(--accent)] text-[var(--accent)] bg-[var(--accent)]/10;
+  .test-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 12px;
+    flex-wrap: wrap;
   }
 
+  .field-title-col {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    margin-right: 16px;
+  }
+
+  .field-title-col span {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--vx-txt-0);
+  }
+
+  .field-title-col .hint {
+    margin: 3px 0 0;
+  }
+
+  .discovered-models {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+
+  .discovered-models .hint {
+    margin: 0;
+  }
+
+  .model-tags {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .tag-btn {
+    font-family: var(--vx-mono);
+    font-size: 11px;
+    padding: 3px 8px;
+    border-radius: var(--vx-r-sm);
+    background: var(--vx-bg-0);
+    border: 1px solid var(--vx-line);
+    color: var(--vx-txt-2);
+    cursor: pointer;
+    transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+  }
+
+  .tag-btn:hover {
+    border-color: var(--vx-line-2);
+    color: var(--vx-txt-0);
+  }
+
+  .tag-btn.active {
+    border-color: var(--vx-cyan-0);
+    color: var(--vx-cyan-1);
+    background: var(--vx-cyan-bg);
+  }
+
+  .cleanup-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+
+  .cleanup-copy {
+    flex: 1;
+    min-width: 240px;
+  }
+
+  .cleanup-copy h3 {
+    margin-bottom: 4px;
+  }
+
+  .cleanup-copy .hint {
+    margin: 0;
+  }
 </style>

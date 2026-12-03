@@ -1,64 +1,11 @@
 /* ═══════════════════════════════════════════════════════
-   VoxCtrl — first-run wizard design tokens
-
-   The wizard uses the voxctrl brand palette (cyan primary,
-   gold accent, terminal-flavoured monospace labels) rather
-   than the obsidian palette the Settings window uses. It is
-   a full-screen, one-off experience, so it gets to look like
-   the product's front door instead of a settings pane.
-
-   Everything is scoped under .vx-wizard so none of it can
-   leak into the Settings or Overlay windows, which share the
-   same bundle.
+   VoxCtrl — first-run wizard styles
+   Tokens are inherited from src/styles/vx-tokens.css so the
+   wizard, Settings, History, Update, and Diagnostics share
+   one cohesive visual system.
    ═══════════════════════════════════════════════════════ */
 
 .vx-wizard {
-  /* ---- surfaces ---- */
-  --vx-bg-0: #0e1116;
-  --vx-bg-1: #14181f;
-  --vx-bg-2: #1a1f28;
-  --vx-bg-3: #232a35;
-  --vx-bg-4: #2d3540;
-
-  /* ---- lines ---- */
-  --vx-line: #2a313c;
-  --vx-line-2: #3a4350;
-
-  /* ---- text ---- */
-  --vx-txt-0: #e8edf3;
-  --vx-txt-1: #b6bfcb;
-  --vx-txt-2: #7e8896;
-  --vx-txt-3: #555f6c;
-
-  /* ---- cyan (primary) ---- */
-  --vx-cyan-0: #22d4ef;
-  --vx-cyan-1: #7ae8f8;
-  --vx-cyan-2: #5cc4d8;
-  --vx-cyan-d: #0d8ea3;
-  --vx-cyan-b: rgba(34, 212, 239, 0.45);
-
-  /* ---- gold (accent) ---- */
-  --vx-gold-0: #e8a019;
-  --vx-gold-1: #f5c842;
-  --vx-gold-glow: rgba(232, 160, 25, 0.3);
-
-  /* ---- status ---- */
-  --vx-good: #6ad48a;
-  --vx-warn: #ffb454;
-  --vx-bad: #f4636e;
-
-  /* ---- type ---- */
-  --vx-mono: ui-monospace, "JetBrains Mono", SFMono-Regular, Consolas, monospace;
-
-  /* ---- motion ---- */
-  --vx-ease: cubic-bezier(0.21, 0.6, 0.35, 1);
-
-  /* ---- effects ---- */
-  --vx-sel-bg: linear-gradient(180deg, rgba(34, 212, 239, 0.07), rgba(34, 212, 239, 0.01)), var(--vx-bg-1);
-  --vx-sel-shadow: 0 18px 40px -20px rgba(34, 212, 239, 0.35), 0 0 0 1px rgba(34, 212, 239, 0.15);
-  --vx-panel-shadow: 0 12px 36px rgba(0, 0, 0, 0.5), 0 0 0 1px var(--vx-line);
-  --vx-btn-shadow: 0 6px 24px rgba(34, 212, 239, 0.25), 0 0 0 1px rgba(34, 212, 239, 0.4) inset;
-
   color: var(--vx-txt-0);
   background: var(--vx-bg-0);
 }

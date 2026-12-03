@@ -3,7 +3,11 @@
   import { invoke } from "@tauri-apps/api/core";
   import type { OutputTarget } from "./routing-types";
   import CustomSelect from "./CustomSelect.svelte";
+  import VxModal from "../ui/VxModal.svelte";
+  import VxIcon from "../ui/VxIcon.svelte";
   import { autoResize } from "../actions";
+
+  let validationBanner = $state<string | null>(null);
 
   let {
     editingTarget = $bindable(),
@@ -196,60 +200,65 @@
     }
   });
 
+  function failValidation(msg: string) {
+    validationBanner = msg;
+  }
+
   function handleSave() {
     if (!editingTarget) return;
+    validationBanner = null;
     if (editingTarget.id.trim() === "") {
-      alert("Target ID cannot be empty.");
+      failValidation("Target ID cannot be empty.");
       return;
     }
 
     if (editingTarget.delivery === "file" && editingTarget.file_timestamp && timestampError) {
-      alert("Validation Error: " + timestampError);
+      failValidation("Validation Error: " + timestampError);
       return;
     }
 
     if (editingTarget.delivery === "exec") {
       if (commandError) {
-        alert("Validation Error: " + commandError);
+        failValidation("Validation Error: " + commandError);
         return;
       }
     }
 
     if (editingTarget.delivery === "mcp") {
       if (mcpArgsError) {
-        alert("Validation Error: " + mcpArgsError);
+        failValidation("Validation Error: " + mcpArgsError);
         return;
       }
       try {
         editingTarget.mcp_args = JSON.parse(editMcpArgsString);
       } catch (e) {
-        alert("Invalid JSON format in MCP Custom Tool Arguments.");
+        failValidation("Invalid JSON format in MCP Custom Tool Arguments.");
         return;
       }
     }
 
     if (editingTarget.delivery === "http") {
       if (httpTemplateError) {
-        alert("Validation Error: " + httpTemplateError);
+        failValidation("Validation Error: " + httpTemplateError);
         return;
       }
       try {
         editingTarget.http_json_template = JSON.parse(editHttpTemplateString);
       } catch (e) {
-        alert("Invalid JSON format in HTTP Custom Post Body.");
+        failValidation("Invalid JSON format in HTTP Custom Post Body.");
         return;
       }
     }
 
     if (editingTarget.delivery === "webhook") {
       if (webhookTemplateError) {
-        alert("Validation Error: " + webhookTemplateError);
+        failValidation("Validation Error: " + webhookTemplateError);
         return;
       }
       try {
         editingTarget.webhook_json_template = JSON.parse(editWebhookTemplateString);
       } catch (e) {
-        alert("Invalid JSON format in Webhook Custom Post Body.");
+        failValidation("Invalid JSON format in Webhook Custom Post Body.");
         return;
       }
     }
@@ -257,10 +266,9 @@
     if (editingTarget.delivery === "chat") {
       const err = chatUrlError || chatModelError;
       if (err) {
-        alert("Validation Error: " + err);
+        failValidation("Validation Error: " + err);
         return;
       }
-      // The number inputs hand back strings when typed into.
       editingTarget.chat_max_history = Number(editingTarget.chat_max_history) || 0;
       editingTarget.chat_timeout_secs = Number(editingTarget.chat_timeout_secs) || 120;
     }
@@ -270,13 +278,19 @@
 </script>
 
 {#if editingTarget}
-  <div class="modal-backdrop {isNested ? 'target-modal-backdrop' : ''}">
-    <div class="modal glass animate-fade-in">
-      <div class="modal-header">
-        <h3>{isNew ? "Create Target" : "Edit Target"}</h3>
-        <button class="close-btn" onclick={onCancel}>✕</button>
+  <VxModal
+    title={isNew ? "Create Target" : "Edit Target"}
+    eyebrow="// output commands · editor"
+    titleId="target-editor-title"
+    nested={isNested}
+    onClose={onCancel}
+  >
+    {#if validationBanner}
+      <div class="vx-banner bad" role="alert">
+        <VxIcon name="alert" size={15} />
+        <span>{validationBanner}</span>
       </div>
-      <div class="modal-body">
+    {/if}
         {#if !isNested}
           <label class="field">
             <span>Target ID</span>
@@ -786,147 +800,112 @@
             Dictation sent to this target is never added to History.
           </p>
         </div>
-      </div>
-      <div class="modal-footer">
-        <button class="btn-action secondary" onclick={onCancel}>Cancel</button>
-        <button class="btn-action primary" onclick={handleSave}>Done</button>
-      </div>
-    </div>
-  </div>
+    {#snippet footer()}
+      <button type="button" class="vx-btn vx-ghost" onclick={onCancel}>Cancel</button>
+      <button type="button" class="vx-btn vx-primary" onclick={handleSave}>Done</button>
+    {/snippet}
+  </VxModal>
 {/if}
 
-<style lang="postcss">
-  @reference "../../app.css";
-
-  .modal-backdrop {
-    @apply fixed inset-0 bg-black/60 backdrop-blur-[4px] flex items-center justify-center z-[1000];
-  }
-
-  .target-modal-backdrop {
-    @apply z-[1100]!;
-  }
-
-  .modal {
-    @apply w-[90%] max-w-[500px] max-h-[85vh] rounded-[var(--radius)] border border-[var(--border)] flex flex-col shadow-[0_10px_30px_rgba(0,0,0,0.5)] bg-[#1e2436];
-  }
-
-  .modal-header {
-    @apply flex justify-between items-center p-4 px-5 border-b border-[var(--border)];
-  }
-
-  .modal-header h3 {
-    @apply m-0 text-[15px] font-bold;
-  }
-
-  .close-btn {
-    @apply bg-transparent border-none text-[var(--text-muted)] text-base cursor-pointer;
-  }
-  .close-btn:hover {
-    @apply text-[var(--text)];
-  }
-
-  .modal-body {
-    @apply p-5 overflow-y-auto flex flex-col gap-3.5;
-  }
-
-  .modal-footer {
-    @apply flex justify-end gap-2.5 p-4 px-5 border-t border-[var(--border)];
-  }
-
+<style>
   .morph-section {
-    @apply bg-white/[0.02] border border-dashed border-[var(--border)] rounded-[var(--radius)] p-3 flex flex-col gap-2.5;
+    background: var(--vx-bg-0);
+    border: 1px solid var(--vx-line);
+    border-radius: 8px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
   }
 
-  .morph-section h5, .processing-toggles h5 {
-    @apply m-0 mb-1 text-[11px] font-bold uppercase text-[var(--accent2)];
+  .morph-section h5,
+  .processing-toggles h5 {
+    margin: 0 0 2px;
+    font-family: var(--vx-mono);
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: var(--vx-cyan-2);
   }
 
   .processing-toggles {
-    @apply border-t border-[var(--border)] pt-3.5 flex flex-col gap-2.5;
+    background: var(--vx-bg-0);
+    border: 1px solid var(--vx-line);
+    border-radius: 8px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
   }
 
   .checkbox-field {
-    @apply flex items-center gap-2 cursor-pointer text-xs text-[var(--text-muted)];
-  }
-
-  .checkbox-field input[type="checkbox"] {
-    @apply cursor-pointer;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    font-size: 12.5px;
+    color: var(--vx-txt-1);
   }
 
   .checkbox-field:hover {
-    @apply text-[var(--text)];
+    color: var(--vx-txt-0);
   }
 
   .chat-actions {
-    @apply flex gap-2 items-center;
+    display: flex;
+    gap: 8px;
+    align-items: center;
   }
 
   .chat-status {
-    @apply block mt-1.5 text-[11px] leading-relaxed;
+    display: block;
+    margin-top: 4px;
+    font-size: 11.5px;
+    line-height: 1.45;
   }
-  .chat-status.ok {
-    @apply text-emerald-400;
-  }
-  .chat-status.bad {
-    @apply text-red-400;
-  }
+  .chat-status.ok { color: var(--vx-good); }
+  .chat-status.bad { color: var(--vx-bad); }
 
   .full-width-input {
-    @apply w-full!;
+    width: 100%;
+    min-width: 0;
   }
 
   textarea {
-    @apply w-full bg-[var(--color-obsidian-950)] border border-[var(--border)] rounded-[var(--radius)] text-[var(--text)] p-2 px-3 text-[13px] font-mono resize-y outline-none shadow-[inset_0_2px_4px_rgba(0,0,0,0.2)] transition-all duration-150 ease-out;
-  }
-  textarea:hover {
-    @apply border-white/15 bg-[var(--color-obsidian-900)];
-  }
-  textarea:focus {
-    @apply border-[var(--accent2)] bg-[var(--color-obsidian-950)] shadow-[0_0_0_2px_rgba(56,189,248,0.15),_inset_0_2px_4px_rgba(0,0,0,0.2)];
-  }
-
-  .field.col {
-    @apply flex-col items-start gap-1 w-full;
+    width: 100%;
+    font-family: var(--vx-mono);
+    font-size: 12.5px;
+    resize: vertical;
   }
 
   .mcp-container {
-    @apply flex flex-col gap-4 py-1.5;
-  }
-
-  .field-label-row {
-    @apply flex justify-between items-center w-full mb-0.5;
-  }
-
-  .field-title {
-    @apply text-[13px] font-semibold text-[var(--text)];
+    gap: 12px;
   }
 
   .field-tag {
-    @apply text-[9px] p-0.5 px-1.5 bg-[var(--accent2)]/8 text-[var(--accent2)] border border-[var(--accent2)]/25 rounded uppercase font-bold tracking-wide leading-none;
-  }
-
-  p.hint {
-    @apply m-0 text-[11px] text-[var(--text-muted)] leading-relaxed;
-  }
-
-  p.hint code {
-    @apply bg-[var(--color-obsidian-950)] text-[var(--color-accent-blue)] p-0.5 px-1 rounded font-mono text-[10px] border border-[var(--border)];
+    font-family: var(--vx-mono);
+    font-size: 10px;
+    padding: 2px 6px;
+    background: var(--vx-cyan-bg);
+    color: var(--vx-cyan-1);
+    border: 1px solid var(--vx-cyan-border);
+    border-radius: 4px;
+    text-transform: uppercase;
+    font-weight: 600;
+    letter-spacing: 0.06em;
   }
 
   .validation-error-msg {
-    @apply block mt-1 text-xs font-medium text-red-400 leading-normal;
+    display: block;
+    margin-top: 4px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--vx-bad);
+    line-height: 1.45;
   }
 
   .longer-display-label {
-    @apply min-w-[255px]!;
-  }
-
-  .animate-fade-in {
-    @apply animate-[fade-in_0.2s_cubic-bezier(0.16,1,0.3,1)];
-  }
-
-  @keyframes fade-in {
-    from { opacity: 0; transform: scale(0.96); }
-    to { opacity: 1; transform: none; }
+    min-width: 240px;
   }
 </style>

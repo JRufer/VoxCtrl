@@ -21,7 +21,7 @@ on until you have recorded a good sample.
 
 ## Turn it on in the app
 
-Open **Settings → Audio → Voice Isolation**.
+Open **Settings → Audio Input → Voice Isolation**.
 
 1. Press **Record voice sample**. Sit where you usually dictate, with the
    microphone where it usually is.
@@ -33,7 +33,8 @@ Open **Settings → Audio → Voice Isolation**.
    enough to learn from (louder than −42 dBFS) and not distorted. If the
    sample falls short, it says what to change and the sample isn't kept: record
    again.
-4. With a good sample, the **Voice isolation** switch is enabled. Turn it on.
+4. With a good sample, the **Only transcribe my voice** switch is enabled.
+   Turn it on.
 
 **Record again** replaces the sample; **Delete sample** removes it and turns
 voice isolation off. The sample is stored at
@@ -109,8 +110,8 @@ same ONNX Runtime providers as Parakeet and Moonshine:
 
 On a GPU the full-precision model is used (`precision = "auto"`); on the CPU,
 the 8-bit one. If the GPU provider can't start, isolation falls back to the
-CPU and the startup log says so. In the app, **Run voice isolation on the
-GPU** (shown when the build has a GPU provider) turns it off.
+CPU and the startup log says so. In the app, the **Run on the GPU** switch (shown when the build has a GPU
+provider) turns it off.
 
 On one CPU core, isolation takes about a third of the recording's length
 (a 12-second dictation adds about 4 seconds on a laptop-class CPU); the server

@@ -82,29 +82,28 @@ describe("EngineTab.svelte Warning Banner", () => {
 });
 
 describe("EngineTab.svelte Backend selector", () => {
-  /** Open the first CustomSelect (Backend) and read its option labels. */
-  async function backendOptionLabels(cfg: any) {
-    const { container } = render(EngineTab, { cfg });
-    const trigger = container.querySelector(".custom-select-trigger") as HTMLElement;
-    await fireEvent.click(trigger);
-    const menu = trigger.parentElement as HTMLElement;
-    return within(menu)
-      .getAllByRole("button")
-      .map(b => b.textContent?.trim())
+  /** Read all Speech Backend tile labels from the radiogroup. */
+  function backendOptionLabels(cfg: any) {
+    render(EngineTab, { cfg });
+    const group = screen.getByRole("radiogroup", { name: "Speech backend" });
+    return within(group)
+      .getAllByRole("radio")
+      .map((b) => b.textContent?.trim())
       .filter(Boolean);
   }
 
   test("offers only the concrete backends, with no auto-detect entry", async () => {
-    const labels = await backendOptionLabels({ ...mockConfig });
+    const labels = backendOptionLabels({ ...mockConfig });
 
-    expect(labels).toContain("Whisper.cpp");
-    expect(labels.some(l => /auto/i.test(l!))).toBe(false);
+    expect(labels.some((l) => l!.includes("Whisper.cpp"))).toBe(true);
+    expect(labels.some((l) => /auto/i.test(l!))).toBe(false);
   });
 
-  test("shows the selected backend in the trigger", async () => {
-    const { container } = render(EngineTab, { cfg: { ...mockConfig } });
-    const trigger = container.querySelector(".custom-select-trigger") as HTMLElement;
-    expect(trigger.textContent).toContain("Whisper.cpp");
+  test("marks the selected backend as checked", async () => {
+    render(EngineTab, { cfg: { ...mockConfig } });
+    const tile = screen.getByTestId("backend-tile-whisper-cpp");
+    expect(tile.getAttribute("aria-checked")).toBe("true");
+    expect(tile.textContent).toContain("Whisper.cpp");
   });
 });
 

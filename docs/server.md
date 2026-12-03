@@ -909,7 +909,7 @@ talking nearby. Turn it on with one command (or
 voxctrl-server --voice-isolation on
 ```
 
-Each user then records a voice sample in the app (**Settings → Audio → Voice
+Each user then records a voice sample in the app (**Settings → Audio Input → Voice
 Isolation**) and turns the switch on; the app sends the sample to the server.
 It runs on the GPU in GPU builds. Everything else, including the settings,
 the API and the model's licenses, is in [Voice Isolation](./voice-isolation.md).

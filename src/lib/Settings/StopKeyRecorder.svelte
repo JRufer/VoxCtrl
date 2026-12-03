@@ -5,6 +5,8 @@
 -->
 <script lang="ts">
   import { mapBrowserKeyToEvdev } from "../keys";
+  import VxKeycap from "../ui/VxKeycap.svelte";
+  import VxIcon from "../ui/VxIcon.svelte";
 
   let {
     keys = $bindable(),
@@ -25,9 +27,6 @@
     if (!currentlyPressedStopKeys.includes(evdevKey)) {
       currentlyPressedStopKeys = [...currentlyPressedStopKeys, evdevKey];
     }
-    // Escape triggers browser blur before keyup fires, so commit immediately
-    // on keydown for single-key combos where Escape is the key pressed.
-    // For multi-key combos, keyup still handles commit as normal.
     if (e.key === "Escape") {
       keys = [...currentlyPressedStopKeys];
       onchange?.();
@@ -49,8 +48,6 @@
   }
 
   function handleStopKeyBlur() {
-    // Safety net: if blur fires while we have pending keys (e.g. Escape blur race),
-    // commit whatever was captured rather than discarding it silently.
     if (currentlyPressedStopKeys.length > 0) {
       keys = [...currentlyPressedStopKeys];
       onchange?.();
@@ -61,42 +58,97 @@
 </script>
 
 <div
-  class={[
-    "border-2 rounded-desktop p-6 text-center cursor-pointer outline-none transition-all duration-200 flex flex-col items-center justify-center min-h-[80px]",
-    isRecordingStopKey
-      ? "border-solid border-[#f43f5e] bg-[rgba(244,63,94,0.05)] animate-border-pulse"
-      : "border-dashed border-white/5 bg-black/25 hover:border-accent-blue hover:bg-black/35 focus:border-accent-blue focus:bg-black/35"
-  ].join(" ")}
+  class="vx-recorder"
+  class:recording={isRecordingStopKey}
   tabindex="0"
   role="button"
   aria-label="Stop key recorder"
-  onclick={() => isRecordingStopKey = true}
-  onfocus={() => isRecordingStopKey = true}
+  onclick={() => (isRecordingStopKey = true)}
+  onfocus={() => (isRecordingStopKey = true)}
   onblur={handleStopKeyBlur}
   onkeydown={handleStopKeyDown}
   onkeyup={handleStopKeyUp}
 >
   {#if isRecordingStopKey}
-    <div class="flex items-center gap-[10px]">
-      <span class="w-2 h-2 bg-accent-blue rounded-full animate-flash"></span>
-      <span class="text-[13px] font-semibold text-accent-blue">
-        {currentlyPressedStopKeys.length > 0
-          ? currentlyPressedStopKeys.join(" + ").replace(/KEY_/g, "")
-          : "Press your physical shortcut combination now..."}
-      </span>
-    </div>
-  {:else}
-    <span class="text-[12px] text-obsidian-300 flex flex-col gap-2 items-center">
-      {#if keys.length > 0}
-        <div class="flex gap-1.5">
-          {#each keys as k}
-            <kbd class="px-1.5! py-0.5! text-[12px] bg-accent-blue text-black border-0 font-extrabold rounded">{k.replace("KEY_", "")}</kbd>
-          {/each}
-        </div>
-        <span class="text-[10px] text-accent-blue opacity-80">(Click / Tab here to record a new stop key)</span>
+    <div class="rec-live">
+      <span class="rec-dot"></span>
+      {#if currentlyPressedStopKeys.length > 0}
+        <VxKeycap keys={currentlyPressedStopKeys} formatEvdev hot />
       {:else}
-        ⚠️ Click/Focus here to press a stop key!
+        <span class="rec-prompt">Press your physical shortcut combination now…</span>
       {/if}
+    </div>
+  {:else if keys.length > 0}
+    <VxKeycap {keys} formatEvdev />
+    <span class="rec-hint">Click or Tab here to record a new stop key</span>
+  {:else}
+    <span class="rec-empty">
+      <VxIcon name="keyboard" size={15} /> Click or focus here to press a stop key
     </span>
   {/if}
 </div>
+
+<style>
+  .vx-recorder {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 16px;
+    min-height: 76px;
+    border-radius: var(--vx-r-md);
+    border: 1.5px dashed var(--vx-line-2);
+    background: var(--vx-bg-0);
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.16s ease, background-color 0.16s ease;
+  }
+
+  .vx-recorder:hover,
+  .vx-recorder:focus {
+    border-color: var(--vx-cyan-0);
+    background: rgba(34, 212, 239, 0.04);
+  }
+
+  .vx-recorder.recording {
+    border-style: solid;
+    border-color: var(--vx-bad);
+    background: var(--vx-bad-bg);
+    animation: border-pulse 1.5s infinite;
+  }
+
+  .rec-live {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .rec-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--vx-cyan-0);
+    animation: flash 1s infinite;
+  }
+
+  .rec-prompt {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--vx-cyan-1);
+  }
+
+  .rec-hint {
+    font-family: var(--vx-mono);
+    font-size: 11px;
+    color: var(--vx-txt-2);
+  }
+
+  .rec-empty {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12.5px;
+    color: var(--vx-warn);
+  }
+</style>

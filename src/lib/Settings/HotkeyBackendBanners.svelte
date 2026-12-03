@@ -1,10 +1,7 @@
-<!--
-  How global shortcuts are reaching VoxCtrl, and — on KDE — the manual step
-  its portal leaves the user. Part of Settings → Hotkeys.
--->
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import type { HotkeyStatus } from "./hotkeys";
+  import VxIcon from "../ui/VxIcon.svelte";
 
   let { status }: { status: HotkeyStatus | null } = $props();
 
@@ -36,12 +33,12 @@
     <button
       type="button"
       class="banner-toggle"
-      onclick={() => backendBannerExpanded = !backendBannerExpanded}
+      onclick={() => (backendBannerExpanded = !backendBannerExpanded)}
       aria-expanded={backendBannerExpanded}
       aria-label="Toggle shortcut backend details"
     >
       <span class="backend-icon">
-        {status.is_private ? "🔒" : status.is_active ? "⚠️" : "⛔"}
+        <VxIcon name={status.is_private ? "lock" : status.is_active ? "alert" : "x-circle"} size={15} />
       </span>
       <strong class="banner-title">
         {#if status.backend === "portal"}
@@ -56,18 +53,9 @@
           Global shortcuts are not available
         {/if}
       </strong>
-      <svg
-        class="banner-chevron"
-        class:expanded={backendBannerExpanded}
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      >
-        <polyline points="6 9 12 15 18 9"></polyline>
-      </svg>
+      <span class="banner-chevron" class:expanded={backendBannerExpanded}>
+        <VxIcon name="chevron-down" size={15} />
+      </span>
     </button>
     {#if backendBannerExpanded}
       <div class="banner-content">
@@ -85,35 +73,27 @@
 {/if}
 
 {#if status?.needs_manual_enable}
-  <div class="manual-enable-banner">
+  <div class="backend-banner warn">
     <button
       type="button"
       class="banner-toggle"
-      onclick={() => manualEnableExpanded = !manualEnableExpanded}
+      onclick={() => (manualEnableExpanded = !manualEnableExpanded)}
       aria-expanded={manualEnableExpanded}
       aria-label="Toggle manual shortcut enable details"
     >
-      <span class="backend-icon">🔧</span>
+      <span class="backend-icon"><VxIcon name="sliders" size={15} /></span>
       <strong class="banner-title">One more step on KDE: enable these shortcuts yourself</strong>
-      <svg
-        class="banner-chevron"
-        class:expanded={manualEnableExpanded}
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      >
-        <polyline points="6 9 12 15 18 9"></polyline>
-      </svg>
+      <span class="banner-chevron" class:expanded={manualEnableExpanded}>
+        <VxIcon name="chevron-down" size={15} />
+      </span>
     </button>
     {#if manualEnableExpanded}
       <div class="banner-content">
         <span class="backend-detail">{status.manual_enable_hint}</span>
         <div class="manual-enable-actions">
           <button
-            class="btn-action primary"
+            type="button"
+            class="vx-btn vx-primary vx-sm"
             onclick={openShortcutSettings}
             disabled={openingShortcutSettings}
           >
@@ -128,62 +108,106 @@
   </div>
 {/if}
 
-<style lang="postcss">
-  @reference "../../app.css";
-
+<style>
   .backend-banner {
-    @apply flex flex-col rounded-[var(--radius)] p-2.5 px-3.5 mb-1 border bg-white/[0.03] border-[var(--border)] transition-colors duration-150;
+    display: flex;
+    flex-direction: column;
+    border-radius: 8px;
+    padding: 10px 14px;
+    border: 1px solid var(--vx-line);
+    background: var(--vx-bg-1);
+    transition: border-color 0.15s ease;
   }
 
   .backend-banner.private {
-    @apply bg-emerald-500/6 border-emerald-500/25;
+    background: var(--vx-good-bg);
+    border-color: var(--vx-good-border);
+  }
+
+  .backend-banner.private .backend-icon,
+  .backend-banner.private .banner-title {
+    color: var(--vx-good);
   }
 
   .backend-banner.warn {
-    @apply bg-amber-500/6 border-amber-500/25;
+    background: var(--vx-warn-bg);
+    border-color: var(--vx-warn-border);
+  }
+
+  .backend-banner.warn .backend-icon,
+  .backend-banner.warn .banner-title {
+    color: var(--vx-warn);
   }
 
   .backend-banner.broken {
-    @apply bg-red-500/6 border-red-500/25;
+    background: var(--vx-bad-bg);
+    border-color: var(--vx-bad-border);
   }
 
-  .manual-enable-banner {
-    @apply flex flex-col rounded-[var(--radius)] p-2.5 px-3.5 mb-1 border bg-amber-500/6 border-amber-500/25 transition-colors duration-150;
+  .backend-banner.broken .backend-icon,
+  .backend-banner.broken .banner-title {
+    color: var(--vx-bad);
   }
 
   .banner-toggle {
-    @apply flex items-center gap-2.5 w-full bg-transparent border-none p-0 text-left cursor-pointer select-none text-[var(--text)];
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    background: transparent;
+    border: none;
+    padding: 0;
+    text-align: left;
+    cursor: pointer;
+    user-select: none;
+    color: var(--vx-txt-0);
   }
 
   .banner-title {
-    @apply flex-1 text-[12.5px] font-semibold leading-normal;
+    flex: 1;
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1.4;
   }
 
   .banner-chevron {
-    @apply w-4 h-4 text-[var(--text-muted)] shrink-0 transition-transform duration-200 ease-in-out;
+    display: inline-flex;
+    color: var(--vx-txt-2);
+    transition: transform 0.2s var(--vx-ease);
   }
 
   .banner-chevron.expanded {
-    @apply rotate-180 text-[var(--text)];
+    transform: rotate(180deg);
+    color: var(--vx-txt-0);
   }
 
   .banner-content {
-    @apply flex flex-col gap-1 min-w-0 w-full text-[12.5px] mt-2 pt-2 border-t border-white/5 pl-6.5;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+    font-size: 12.5px;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--vx-line-subtle);
+    padding-left: 25px;
   }
 
   .backend-icon {
-    @apply text-base leading-none shrink-0;
+    display: inline-flex;
+    flex: none;
   }
 
   .backend-detail {
-    @apply text-[var(--text-muted)] leading-relaxed;
+    color: var(--vx-txt-1);
+    line-height: 1.5;
   }
 
   .backend-detail.error {
-    @apply text-red-400;
+    color: var(--vx-bad);
   }
 
   .manual-enable-actions {
-    @apply mt-1;
+    margin-top: 4px;
   }
 </style>

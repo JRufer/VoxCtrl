@@ -54,7 +54,7 @@ describe("KeyValueListEditor", () => {
     await fireEvent.input(keys[0], { target: { value: "  " } });
     expect(state.value).toEqual({ b: "2" });
 
-    await fireEvent.click(screen.getAllByText("✕")[1]);
+    await fireEvent.click(screen.getAllByRole("button", { name: "Remove item" })[1]);
     expect(state.value).toEqual({});
   });
 });

@@ -4,6 +4,7 @@
   import { config } from "../../../stores/config";
   import { patchConfig, wizard } from "../wizard-state.svelte";
   import RemoteEngineModal from "../RemoteEngineModal.svelte";
+  import VxIcon from "../../ui/VxIcon.svelte";
   import {
     STT_ENGINES,
     accuracyBars,
@@ -521,9 +522,9 @@
                 <span class="remote-k">Status</span>
                 <span class="remote-v" class:remote-v-ok={remoteTestedSuccessfully} class:remote-v-warn={!remoteTestedSuccessfully}>
                   {#if remoteTestedSuccessfully}
-                    ✔ Verified
+                    <VxIcon name="check" size={12} /> Verified
                   {:else}
-                    ⚠️ Untested
+                    <VxIcon name="alert" size={12} /> Untested
                   {/if}
                 </span>
               </div>
@@ -540,9 +541,9 @@
                 }}
               >
                 {#if remoteTestedSuccessfully}
-                  ⚙ Configure Server
+                  <VxIcon name="sliders" size={13} /> Configure Server
                 {:else}
-                  ⚡ Setup & Test
+                  <VxIcon name="zap" size={13} /> Setup &amp; Test
                 {/if}
               </button>
             </div>
@@ -623,7 +624,7 @@
       {#if remoteTestedSuccessfully}
         <span class="vx-pill vx-ok">✓ Remote engine connected ({selectedModel})</span>
       {:else}
-        <span class="vx-pill vx-warn">⚠️ Test connection required before continuing</span>
+        <span class="vx-pill vx-warn"><VxIcon name="alert" size={12} /> Test connection required before continuing</span>
       {/if}
     {:else if selectedReady}
       <span class="vx-pill vx-ok">✓ {selectedModel} is on disk and ready</span>

@@ -3,6 +3,8 @@
   import { invoke } from "@tauri-apps/api/core";
   import { open as openExternal } from "@tauri-apps/plugin-shell";
   import { save as saveDialog } from "@tauri-apps/plugin-dialog";
+  import VxIcon from "../ui/VxIcon.svelte";
+  import CustomSelect from "./CustomSelect.svelte";
 
   type Limits = {
     cooldown_seconds: number;
@@ -87,11 +89,10 @@
   const descriptionLength = $derived(statement.description.trim().length);
   const minChars = $derived(context?.limits.min_description_chars ?? 30);
   const maxChars = $derived(context?.limits.max_description_chars ?? 4000);
-  // The summary is the issue title, so an empty one produces an untitled issue.
   const formComplete = $derived(
     statement.summary.trim().length > 0 &&
       descriptionLength >= minChars &&
-      descriptionLength <= maxChars,
+      descriptionLength <= maxChars
   );
 
   async function refreshContext() {
@@ -104,8 +105,6 @@
 
   onMount(refreshContext);
 
-  // Rebuilding the report costs a config read and a log read, so it waits for a
-  // pause in typing rather than running on every keystroke.
   let debounce: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
     const snapshot: Statement = { ...statement };
@@ -186,12 +185,10 @@
           };
         }
       } else {
-        // Direct bug submission via GitHub route
         try {
           await navigator.clipboard.writeText(currentPreview.markdown);
         } catch (_) {}
 
-        // Ensure report file is auto-saved to Downloads so the user has the file to attach
         let reportFile = savedPath;
         if (!reportFile) {
           try {
@@ -205,13 +202,14 @@
           }
         }
 
-        const targetUrl = currentPreview.github_url ?? context?.issues_new_url ?? "https://github.com/JRufer/VoxCtrl/issues/new";
+        const targetUrl =
+          currentPreview.github_url ?? context?.issues_new_url ?? "https://github.com/JRufer/VoxCtrl/issues/new";
         const ok = await openLink(targetUrl);
         if (ok) {
           actionStatus = {
             type: "ok",
             message: reportFile
-              ? `Bug report submission initiated! Issue form opened on GitHub (and full report copied to clipboard). Report file saved to ${reportFile}. (Note: Web browsers cannot auto-attach local files for security — please drag & drop the saved file into GitHub or press Ctrl+V to paste).`
+              ? `Bug report submission initiated! Issue form opened on GitHub (and full report copied to clipboard). Report file saved to ${reportFile}.`
               : "Bug report submission initiated! Issue form opened on GitHub (and copied to clipboard). Review and click 'Submit new issue' on GitHub to finalize.",
             url: targetUrl,
             path: reportFile ?? undefined,
@@ -255,7 +253,6 @@
       return;
     }
 
-    // Ensure report file is auto-saved to Downloads
     let reportFile = savedPath;
     if (!reportFile) {
       try {
@@ -279,7 +276,7 @@
       actionStatus = {
         type: "ok",
         message: reportFile
-          ? `Action complete: Opened issue form on GitHub in your browser. Full report saved to ${reportFile} and copied to clipboard — drag & drop the file into GitHub or press Ctrl+V to paste.`
+          ? `Action complete: Opened issue form on GitHub in your browser. Full report saved to ${reportFile} and copied to clipboard.`
           : "Action complete: Opened issue form on GitHub in your browser.",
         url: currentPreview.github_url,
         path: reportFile ?? undefined,
@@ -404,7 +401,9 @@
       const fresh = await invoke<string>("reset_bug_report_identity");
       identityReset = true;
       setTimeout(() => (identityReset = false), 3000);
-      if (context) context = { ...context, install_id: fresh, submissions_last_day: 0, submissions_last_month: 0 };
+      if (context) {
+        context = { ...context, install_id: fresh, submissions_last_day: 0, submissions_last_month: 0 };
+      }
     } catch (e) {
       previewError = `Could not reset the report ID: ${e}`;
     }
@@ -412,389 +411,405 @@
 </script>
 
 <section>
-  <h2>Report a Bug</h2>
-
-  <p class="lede">
-    VoxCtrl 0.5.0 added a Windows build, and a Windows GPU build is on its way. Neither has been
-    through anyone's hands but the developer's yet, so if something is broken, this page is the
-    fastest way to say so — and it is the only part of VoxCtrl that ever sends anything about
-    your machine anywhere.
-  </p>
-
-  <!-- The disclosure comes before the form on purpose: nobody should have to
-       type a report to find out what pressing Send would do. -->
-  <div class="field-group disclosure">
-    <h3>What gets sent</h3>
-    <div class="ledger">
-      <div class="ledger-col included">
-        <div class="ledger-head">✓ Included</div>
-        <ul>
-          <li><strong>What you write below.</strong> This is the only text of yours that travels.</li>
-          <li><strong>Version and build</strong> — which VoxCtrl, installed how, with which GPU features compiled in.</li>
-          <li><strong>Operating system</strong>, kernel or Windows build, and CPU architecture.</li>
-          <li><strong>Hardware</strong> — CPU model, core count, total memory, display adapter name.</li>
-          <li><strong>Desktop and session</strong> (Linux), and your language, e.g. <code>en</code>.</li>
-          <li><strong>Settings</strong>, with everything below stripped out first.</li>
-          <li><strong>Output targets and hotkeys</strong> — how many, of which kinds, which keys. Not their names or contents.</li>
-          <li><strong>The tail of VoxCtrl's log</strong>, up to 400 lines.</li>
-        </ul>
-      </div>
-      <div class="ledger-col excluded">
-        <div class="ledger-head">✕ Never included</div>
-        <ul>
-          <li><strong>Anything you have dictated.</strong> The log is written so transcribed text cannot reach it in the first place.</li>
-          <li><strong>API keys and access tokens.</strong> Reported only as set or not set.</li>
-          <li><strong>Your name, username, hostname, email or IP address.</strong></li>
-          <li><strong>File paths.</strong> A folder setting is reported as "default" or "custom", never as a path.</li>
-          <li><strong>Custom vocabulary, snippets and prompts.</strong> Counted, never quoted.</li>
-          <li><strong>Target names, shell commands, URLs and webhook secrets.</strong></li>
-          <li><strong>Audio.</strong> No recording, no sample, ever.</li>
-        </ul>
-      </div>
-    </div>
-    <p class="hint">
-      Nothing here happens on its own. There is no telemetry, no background reporting, and nothing
-      is sent until you press a button on this page — and you can read the whole report first.
-      The rules are enforced in code and tested in CI; the log this quotes is at
-      <code>{context?.log_path ?? "…"}</code>.
-    </p>
-  </div>
-
-  <div class="field-group">
-    <h3>What went wrong</h3>
-
-    <div class="field col">
-      <label class="field-caption" for="bug-summary">One-line summary</label>
-      <input
-        id="bug-summary"
-        type="text"
-        class="text-input"
-        maxlength="140"
-        placeholder="e.g. Recording stops after about a second on Windows"
-        bind:value={statement.summary}
-      />
-    </div>
-
-    <div class="two-up">
-      <div class="field col">
-        <label class="field-caption" for="bug-area">Which part of VoxCtrl</label>
-        <select id="bug-area" bind:value={statement.area}>
-          {#each AREAS as area}
-            <option value={area}>{area}</option>
-          {/each}
-        </select>
-      </div>
-      <div class="field col">
-        <label class="field-caption" for="bug-frequency">How often</label>
-        <select id="bug-frequency" bind:value={statement.frequency}>
-          {#each FREQUENCIES as frequency}
-            <option value={frequency.value}>{frequency.label}</option>
-          {/each}
-        </select>
-      </div>
-    </div>
-
-    <div class="field col">
-      <label class="field-caption" for="bug-description">
-        What you did, what happened, and what you expected
-      </label>
-      <textarea
-        id="bug-description"
-        class="text-input description"
-        maxlength={maxChars}
-        placeholder={"1. I pressed my dictation hotkey and spoke for ten seconds.\n2. The overlay appeared but no text arrived.\n3. I expected the text to be typed into my editor."}
-        bind:value={statement.description}
-      ></textarea>
-      <div class="counter" class:short={descriptionLength > 0 && descriptionLength < minChars}>
-        {descriptionLength} / {maxChars} characters
-        {#if descriptionLength < minChars}
-          — at least {minChars} please; steps to reproduce are worth more than anything else here
-        {/if}
-      </div>
-      <p class="hint">
-        Write it as if to someone who cannot see your screen. Please do not paste logs or settings
-        here — they are attached already.
+  <div class="vx-page-head">
+    <div>
+      <span class="vx-eyebrow">// system · diagnostics</span>
+      <h2 class="vx-page-title">Report a Bug</h2>
+      <p class="vx-page-sub">
+        Zero background telemetry — this page is the only part of VoxCtrl that ever sends anything about your machine, and only after you review it.
       </p>
     </div>
   </div>
 
+  <!-- Disclosure precedes the form so privacy guarantees are clear before typing -->
+  <div class="vx-card">
+    <div class="vx-card-head">
+      <h3 class="vx-card-title"><VxIcon name="shield" size={14} /> What gets sent</h3>
+      <span class="vx-pill good">Audited in CI</span>
+    </div>
+    <div class="vx-card-body padded">
+      <div class="ledger">
+        <div class="ledger-col included">
+          <div class="ledger-head"><VxIcon name="check" size={13} /> Included</div>
+          <ul>
+            <li><strong>What you write below.</strong> This is the only text of yours that travels.</li>
+            <li><strong>Version and build</strong> — which VoxCtrl, installed how, with which GPU features compiled in.</li>
+            <li><strong>Operating system</strong>, kernel or Windows build, and CPU architecture.</li>
+            <li><strong>Hardware</strong> — CPU model, core count, total memory, display adapter name.</li>
+            <li><strong>Desktop and session</strong> (Linux), and your language, e.g. <code>en</code>.</li>
+            <li><strong>Settings</strong>, with everything below stripped out first.</li>
+            <li><strong>Output targets and hotkeys</strong> — how many, of which kinds, which keys. Not their names or contents.</li>
+            <li><strong>The tail of VoxCtrl's log</strong>, up to 400 lines.</li>
+          </ul>
+        </div>
+        <div class="ledger-col excluded">
+          <div class="ledger-head"><VxIcon name="x" size={13} /> Never included</div>
+          <ul>
+            <li><strong>Anything you have dictated.</strong> The log is written so transcribed text cannot reach it in the first place.</li>
+            <li><strong>API keys and access tokens.</strong> Reported only as set or not set.</li>
+            <li><strong>Your name, username, hostname, email or IP address.</strong></li>
+            <li><strong>File paths.</strong> A folder setting is reported as "default" or "custom", never as a path.</li>
+            <li><strong>Custom vocabulary, snippets and prompts.</strong> Counted, never quoted.</li>
+            <li><strong>Target names, shell commands, URLs and webhook secrets.</strong></li>
+            <li><strong>Audio.</strong> No recording, no sample, ever.</li>
+          </ul>
+        </div>
+      </div>
+      <p class="hint" style="margin: 0;">
+        Nothing happens on its own. You can read the whole report before sending; the log this quotes is at
+        <code>{context?.log_path ?? "…"}</code>.
+      </p>
+    </div>
+  </div>
+
+  <div class="vx-card">
+    <div class="vx-card-head">
+      <h3 class="vx-card-title"><VxIcon name="bug" size={14} /> What went wrong</h3>
+    </div>
+    <div class="vx-card-body padded">
+      <div class="field col">
+        <label class="field-caption" for="bug-summary">One-line summary</label>
+        <input
+          id="bug-summary"
+          type="text"
+          class="full"
+          maxlength="140"
+          placeholder="e.g. Recording stops after about a second on Windows"
+          bind:value={statement.summary}
+        />
+      </div>
+
+      <div class="vx-grid-2">
+        <div class="field col">
+          <span class="field-caption">Which part of VoxCtrl</span>
+          <CustomSelect bind:value={statement.area} options={AREAS} />
+        </div>
+        <div class="field col">
+          <span class="field-caption">How often</span>
+          <CustomSelect bind:value={statement.frequency} options={FREQUENCIES} />
+        </div>
+      </div>
+
+      <div class="field col">
+        <div class="field-label-row">
+          <label class="field-caption" for="bug-description">
+            What you did, what happened, and what you expected
+          </label>
+          <span class="counter" class:short={descriptionLength > 0 && descriptionLength < minChars}>
+            {descriptionLength} / {maxChars} characters
+          </span>
+        </div>
+        <textarea
+          id="bug-description"
+          class="full description"
+          maxlength={maxChars}
+          placeholder={"1. I pressed my dictation hotkey and spoke for ten seconds.\n2. The overlay appeared but no text arrived.\n3. I expected the text to be typed into my editor."}
+          bind:value={statement.description}
+        ></textarea>
+        {#if descriptionLength < minChars}
+          <div class="counter" class:short={descriptionLength > 0}>
+            At least {minChars} please; steps to reproduce are worth more than anything else here
+          </div>
+        {/if}
+        <p class="hint" style="margin: 0;">
+          Write it as if to someone who cannot see your screen. Please do not paste logs or settings here — they are attached already.
+        </p>
+      </div>
+    </div>
+  </div>
+
   {#if previewError}
-    <div class="warning-alert">{previewError}</div>
+    <div class="vx-banner warn" role="alert">
+      <VxIcon name="alert" size={15} />
+      <span>{previewError}</span>
+    </div>
   {/if}
 
   {#if preview?.blocked_reason}
-    <div class="warning-alert">{preview.blocked_reason}</div>
+    <div class="vx-banner warn" role="alert">
+      <VxIcon name="alert" size={15} />
+      <span>{preview.blocked_reason}</span>
+    </div>
   {/if}
 
-  <div class="field-group">
-    <div class="field-label-row">
-      <h3 style="margin-bottom: 0;">The report</h3>
+  <div class="vx-card">
+    <div class="vx-card-head">
+      <h3 class="vx-card-title"><VxIcon name="send" size={14} /> The report</h3>
       {#if preview}
         <button class="btn-add-inline" type="button" onclick={() => (showPreview = !showPreview)}>
           {showPreview ? "Hide" : "Show me exactly what will be sent"}
         </button>
       {/if}
     </div>
-
-    {#if previewing && !preview}
-      <p class="hint">Building the report…</p>
-    {:else if preview}
-      <p class="hint">
-        Title: <strong>{preview.title}</strong> · Report ID
-        <code>{preview.fingerprint.slice(0, 12)}</code>
-      </p>
-      {#if showPreview}
-        <pre class="preview">{preview.markdown}</pre>
-      {/if}
-    {:else}
-      <p class="hint">Fill in the summary and description above and the finished report appears here.</p>
-    {/if}
-
-    <div class="actions">
-      {#if context?.relay_configured}
-        <button
-          class="btn-primary"
-          type="button"
-          disabled={sending || (preview && !preview.can_submit)}
-          onclick={send}
-        >
-          {sending ? "Sending…" : "Send report"}
-        </button>
+    <div class="vx-card-body padded">
+      {#if previewing && !preview}
+        <p class="hint" style="margin:0;">Building the report…</p>
+      {:else if preview}
+        <p class="hint" style="margin:0;">
+          Title: <strong>{preview.title}</strong> · Report ID
+          <code>{preview.fingerprint.slice(0, 12)}</code>
+        </p>
+        {#if showPreview}
+          <pre class="preview">{preview.markdown}</pre>
+        {/if}
       {:else}
-        <button
-          class="btn-primary"
-          type="button"
-          disabled={sending}
-          onclick={send}
-        >
-          {sending ? "Submitting…" : "Submit bug report"}
-        </button>
+        <p class="hint" style="margin:0;">Fill in the summary and description above and the finished report appears here.</p>
       {/if}
-      <button class="btn-secondary" type="button" onclick={openGitHub}>
-        Open on GitHub
-      </button>
-      <button class="btn-secondary" type="button" onclick={saveToFile}>
-        Save report to a file
-      </button>
-      <button class="btn-secondary" type="button" onclick={copyReport}>
-        {copied ? "Copied ✓" : "Copy report"}
-      </button>
-    </div>
 
-    {#if actionStatus}
-      <div class={actionStatus.type === "ok" ? "ok-alert" : "warning-alert"}>
-        <div class="alert-body">
-          <div class="alert-msg">{actionStatus.message}</div>
-          {#if actionStatus.path || actionStatus.url}
-            <div class="alert-actions">
-              {#if actionStatus.path}
-                <button class="link-button" type="button" onclick={() => openFolder(actionStatus!.path)}>
-                  📁 Open report folder
-                </button>
-              {/if}
-              {#if actionStatus.url}
-                <button class="link-button" type="button" onclick={() => openLink(actionStatus!.url!)}>
-                  View link
-                </button>
-              {/if}
-            </div>
-          {/if}
-        </div>
-      </div>
-    {/if}
-
-    <p class="hint">
-      {#if context?.relay_configured}
-        <strong>Send report</strong> files it for you — no GitHub account needed.
-      {:else}
-        This build has no automatic submission set up, so the routes below are the ones to use.
-        <strong>Submit bug report</strong> opens the pre-filled issue form on GitHub and copies the report to your clipboard so you can submit directly.
-      {/if}
-      <strong>Open on GitHub</strong> fills in the issue form in your browser and waits for you to
-      press Submit there.
-      <strong>Save</strong> and <strong>Copy</strong> give you the full report to paste or attach
-      into a <a href={context?.issues_new_url ?? "https://github.com/JRufer/VoxCtrl/issues/new"}
-      onclick={(e) => { e.preventDefault(); openLink(context?.issues_new_url ?? "https://github.com/JRufer/VoxCtrl/issues/new"); }}>GitHub issue</a>
-      yourself.
-    </p>
-
-    {#if savedPath && !actionStatus}
-      <div class="ok-alert">Saved to <code>{savedPath}</code></div>
-    {/if}
-
-    {#if outcome}
-      <div class:ok-alert={outcome.ok} class:warning-alert={!outcome.ok}>
-        {outcome.message}
-        {#if outcome.issue_url}
-          <button class="link-button" type="button" onclick={() => openLink(outcome!.issue_url!)}>
-            View the issue
+      <div class="actions">
+        {#if context?.relay_configured}
+          <button
+            class="vx-btn vx-primary"
+            type="button"
+            disabled={sending || (preview && !preview.can_submit)}
+            onclick={send}
+          >
+            <VxIcon name="send" size={14} /> {sending ? "Sending…" : "Send report"}
+          </button>
+        {:else}
+          <button class="vx-btn vx-primary" type="button" disabled={sending} onclick={send}>
+            <VxIcon name="send" size={14} /> {sending ? "Submitting…" : "Submit bug report"}
           </button>
         {/if}
+        <button class="vx-btn" type="button" onclick={openGitHub}>
+          <VxIcon name="external" size={14} /> Open on GitHub
+        </button>
+        <button class="vx-btn" type="button" onclick={saveToFile}>
+          <VxIcon name="download" size={14} /> Save report to a file
+        </button>
+        <button class="vx-btn" type="button" onclick={copyReport}>
+          <VxIcon name={copied ? "check" : "copy"} size={14} /> {copied ? "Copied ✓" : "Copy report"}
+        </button>
       </div>
-    {/if}
+
+      {#if actionStatus}
+        <div class="vx-banner" class:good={actionStatus.type === "ok"} class:warn={actionStatus.type !== "ok"}>
+          <VxIcon name={actionStatus.type === "ok" ? "check-circle" : "alert"} size={15} />
+          <div class="alert-body">
+            <div>{actionStatus.message}</div>
+            {#if actionStatus.path || actionStatus.url}
+              <div class="alert-actions">
+                {#if actionStatus.path}
+                  <button class="vx-btn vx-sm" type="button" onclick={() => openFolder(actionStatus!.path)}>
+                    <VxIcon name="folder" size={13} /> Open report folder
+                  </button>
+                {/if}
+                {#if actionStatus.url}
+                  <button class="vx-btn vx-sm" type="button" onclick={() => openLink(actionStatus!.url!)}>
+                    <VxIcon name="external" size={13} /> View link
+                  </button>
+                {/if}
+              </div>
+            {/if}
+          </div>
+        </div>
+      {/if}
+
+      <p class="hint" style="margin:0;">
+        {#if context?.relay_configured}
+          <strong>Send report</strong> files it for you — no GitHub account needed.
+        {:else}
+          This build has no automatic submission set up, so the routes above are the ones to use.
+        {/if}
+        <strong>Open on GitHub</strong> fills in the issue form in your browser.
+        <strong>Save</strong> and <strong>Copy</strong> give you the full report to paste into a
+        <a
+          href={context?.issues_new_url ?? "https://github.com/JRufer/VoxCtrl/issues/new"}
+          onclick={(e) => {
+            e.preventDefault();
+            openLink(context?.issues_new_url ?? "https://github.com/JRufer/VoxCtrl/issues/new");
+          }}>GitHub issue</a
+        >.
+      </p>
+
+      {#if savedPath && !actionStatus}
+        <div class="vx-banner good">
+          <VxIcon name="check-circle" size={15} />
+          <span>Saved to <code class="vx-code">{savedPath}</code></span>
+        </div>
+      {/if}
+
+      {#if outcome}
+        <div class="vx-banner" class:good={outcome.ok} class:warn={!outcome.ok}>
+          <VxIcon name={outcome.ok ? "check-circle" : "alert"} size={15} />
+          <span>
+            {outcome.message}
+            {#if outcome.issue_url}
+              <button class="link-button" type="button" onclick={() => openLink(outcome!.issue_url!)}>
+                View the issue
+              </button>
+            {/if}
+          </span>
+        </div>
+      {/if}
+    </div>
   </div>
 
-  <div class="field-group">
-    <h3>Limits and the ID that enforces them</h3>
-    <p class="hint">
-      To keep the issue tracker usable, sending is limited to
-      {context?.limits.per_day ?? 5} reports a day and {context?.limits.per_month ?? 20} a month, with
-      {Math.round((context?.limits.cooldown_seconds ?? 120) / 60)} minutes between them, and the same
-      report twice is recognised and refused. You have sent
-      {context?.submissions_last_day ?? 0} in the last day and
-      {context?.submissions_last_month ?? 0} in the last month. Saving to a file is never limited.
-    </p>
-    <div class="field">
-      <span>
-        Report ID <code>{context?.install_id?.slice(0, 12) ?? "…"}</code> — a random value made on
-        this machine, used only to count reports. It is derived from nothing about you or your
-        computer, and resetting it starts a fresh count.
+  <div class="vx-card">
+    <div class="vx-card-head">
+      <h3 class="vx-card-title"><VxIcon name="sliders" size={14} /> Limits and Report ID</h3>
+      <span class="vx-pill">
+        {context?.submissions_last_day ?? 0}/{context?.limits.per_day ?? 5} today · {context?.submissions_last_month ?? 0}/{context?.limits.per_month ?? 20} month
       </span>
-      <button class="btn-secondary" type="button" onclick={resetIdentity}>
-        {identityReset ? "Reset ✓" : "Reset ID"}
-      </button>
+    </div>
+    <div class="vx-card-body padded">
+      <p class="hint" style="margin:0;">
+        Sending is limited to {context?.limits.per_day ?? 5} reports a day and {context?.limits.per_month ?? 20} a month, with
+        {Math.round((context?.limits.cooldown_seconds ?? 120) / 60)} minutes between them. Saving to a file is never limited.
+      </p>
+      <div class="id-row">
+        <span class="hint" style="margin:0;">
+          Report ID <code>{context?.install_id?.slice(0, 12) ?? "…"}</code> — a random local value derived from nothing about you or your machine.
+        </span>
+        <button class="vx-btn vx-sm" type="button" onclick={resetIdentity}>
+          {identityReset ? "Reset ✓" : "Reset ID"}
+        </button>
+      </div>
     </div>
   </div>
 </section>
 
-<style lang="postcss">
-  @reference "../../app.css";
-
-  .lede {
-    @apply text-[13px] leading-relaxed text-[var(--text-muted)];
-  }
-
-  .disclosure {
-    @apply border-[var(--color-accent-blue)]/25;
-    background-color: rgba(56, 189, 248, 0.04);
-  }
-
+<style>
   .ledger {
-    @apply grid gap-4;
+    display: grid;
     grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 12px;
   }
 
-  .ledger-col ul {
-    @apply flex flex-col gap-1.5 mt-2 text-[11.5px] leading-relaxed text-[var(--text-muted)];
-  }
-
-  .ledger-col li {
-    @apply pl-3 border-l;
+  .ledger-col {
+    background: var(--vx-bg-0);
+    border: 1px solid var(--vx-line);
+    border-radius: 8px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
   }
 
   .ledger-head {
-    @apply text-[11px] font-bold uppercase tracking-wider;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--vx-mono);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
   }
 
   .included .ledger-head {
-    @apply text-[var(--color-accent-green)];
-  }
-
-  .included li {
-    border-color: rgba(16, 185, 129, 0.3);
+    color: var(--vx-good);
   }
 
   .excluded .ledger-head {
-    color: #f87171;
+    color: var(--vx-bad);
+  }
+
+  .ledger-col ul {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 11.5px;
+    line-height: 1.48;
+    color: var(--vx-txt-2);
+  }
+
+  .ledger-col li {
+    padding-left: 10px;
+    border-left: 2px solid var(--vx-line);
+  }
+
+  .included li {
+    border-left-color: var(--vx-good-border);
   }
 
   .excluded li {
-    border-color: rgba(248, 113, 113, 0.3);
+    border-left-color: var(--vx-bad-border);
   }
 
-  .ledger-col :global(strong) {
-    @apply text-[var(--text)] font-semibold;
+  .ledger-col strong {
+    color: var(--vx-txt-0);
+    font-weight: 600;
   }
 
   .field-caption {
-    @apply text-[13px] font-medium text-[var(--text)];
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--vx-txt-0);
   }
 
-  .two-up {
-    @apply grid gap-4;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  }
-
-  .text-input {
-    @apply w-full bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] rounded-[var(--radius)] p-2 px-3 text-[13px] outline-none box-border transition-all duration-200 ease-out;
-  }
-
-  .text-input:focus {
-    @apply border-[var(--accent2)] shadow-[0_0_0_2px_rgba(79,195,247,0.2)];
+  .full {
+    width: 100%;
+    min-width: 0;
   }
 
   .description {
-    @apply min-h-[150px] resize-y leading-relaxed;
+    min-height: 130px;
+    resize: vertical;
   }
 
   .counter {
-    @apply text-[11px] text-[var(--text-muted)] mt-1;
+    font-family: var(--vx-mono);
+    font-size: 11px;
+    color: var(--vx-txt-2);
   }
 
   .counter.short {
-    color: #f59e0b;
+    color: var(--vx-warn);
   }
 
   .preview {
-    @apply w-full max-h-[340px] overflow-auto bg-[var(--color-obsidian-950)] border border-[var(--border)] rounded-[var(--radius)] p-3 text-[11px] leading-relaxed whitespace-pre-wrap break-words font-mono text-[var(--text-muted)];
+    width: 100%;
+    max-height: 320px;
+    overflow: auto;
+    background: var(--vx-bg-0);
+    border: 1px solid var(--vx-line);
+    border-radius: 8px;
+    padding: 12px;
+    font-size: 11.5px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-family: var(--vx-mono);
+    color: var(--vx-txt-1);
   }
 
   .actions {
-    @apply flex flex-wrap gap-2 mt-1;
-  }
-
-  .btn-primary {
-    @apply bg-[var(--color-accent-blue)] text-white px-3.5 py-2 rounded-md text-xs font-bold transition-all duration-150 ease-out shadow-[0_4px_10px_rgba(56,189,248,0.25)];
-  }
-
-  .btn-primary:hover:not(:disabled) {
-    @apply -translate-y-[1px] shadow-[0_6px_14px_rgba(56,189,248,0.35)] brightness-[1.05];
-  }
-
-  .btn-primary:disabled {
-    @apply opacity-40 cursor-not-allowed shadow-none;
-  }
-
-  .btn-secondary {
-    @apply px-3.5 py-2 rounded-md text-xs font-bold border border-[var(--border)] text-[var(--text)] bg-white/[0.03] transition-all duration-150 ease-out shrink-0;
-  }
-
-  .btn-secondary:hover {
-    @apply bg-white/[0.08] border-[var(--color-accent-blue)]/40;
-  }
-
-  .link-button {
-    @apply underline font-semibold ml-1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 
   .alert-body {
-    @apply flex flex-col gap-1.5 w-full;
-  }
-
-  .alert-msg {
-    @apply leading-relaxed;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
   }
 
   .alert-actions {
-    @apply flex flex-wrap gap-3 items-center mt-1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 
-  .ok-alert {
-    @apply flex items-center gap-2 text-xs font-medium mt-1;
-    background-color: rgba(16, 185, 129, 0.1);
-    border: 1px solid rgba(16, 185, 129, 0.25);
-    color: #10b981;
-    padding: 10px 14px;
-    border-radius: var(--radius);
+  .link-button {
+    color: var(--vx-cyan-1);
+    text-decoration: underline;
+    font-weight: 600;
+    margin-left: 6px;
   }
 
-  code {
-    background-color: var(--color-obsidian-950);
-    color: var(--color-accent-blue);
-    padding: 2px 6px;
-    border-radius: 4px;
-    font-family: monospace;
-    font-size: 10px;
-    border: 1px solid var(--border);
+  .id-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+  }
+
+  a {
+    color: var(--vx-cyan-1);
+    text-decoration: underline;
   }
 </style>

@@ -9,6 +9,7 @@
   import DeviceChip from "./DeviceChip.svelte";
   import KeyValueListEditor from "./KeyValueListEditor.svelte";
   import StopKeyRecorder from "./StopKeyRecorder.svelte";
+  import VxIcon from "../ui/VxIcon.svelte";
 
   let { cfg = $bindable() } = $props<{ cfg: AppConfig }>();
   function markDirty() {
@@ -968,12 +969,23 @@
   }
 
   /**
-   * Whether the session has an `HF_TOKEN` environment variable, shown as a
-   * note by the gated-engine panels. The token itself is entered once in the
-   * General tab, which is the single source of truth for `tts.hf_token`.
+   * The single HuggingFace access token used by every gated TTS model VoxCtrl can
+   * download (Pocket-TTS, Breeze-TTS-2, VoxCPM2). Entering it here — or during
+   * the setup wizard — writes the same `tts.hf_token` field, so the two stay
+   * in sync automatically. A token exported as `HF_TOKEN` wins at download
+   * time, so when the session has one it is shown here read-only and never
+   * written to the config.
    */
   let envHfToken = $state<string | null>(null);
   const hfFromEnv = $derived(!!envHfToken);
+  const hfTokenShown = $derived(envHfToken ?? cfg.tts.hf_token ?? "");
+
+  function onHfTokenChanged(e: Event) {
+    if (hfFromEnv) return;
+    const val = (e.target as HTMLInputElement).value;
+    cfg.tts.hf_token = val.trim() ? val.trim() : null;
+    markDirty();
+  }
 
   async function onEngineChanged() {
     markDirty();
@@ -1128,7 +1140,13 @@
 </script>
 
 <section>
-  <h2>Text to Speech</h2>
+  <div class="vx-page-head">
+    <div>
+      <span class="vx-eyebrow">// voice &amp; ai · text-to-speech</span>
+      <h2 class="vx-page-title">Text-to-Speech</h2>
+      <p class="vx-page-sub">Choose a local or remote voice engine, manage voice models, and customize playback.</p>
+    </div>
+  </div>
 
   <div class="field-group">
     <div class="field-label-row">
@@ -1162,9 +1180,21 @@
         class="range-input"
       />
     </label>
-    <div class="row tts-test-row">
-      <button class="btn-preview" onclick={testTts} disabled={isTestTtsDisabled()} title={testTtsDisabledReason() ?? "Speak a test phrase"}>
-        {testing ? "Speaking..." : voiceSpeaking ? "⏹ Stop & Test" : "Test TTS"}
+    <div class="tts-test-row">
+      <button
+        type="button"
+        class="vx-btn vx-primary"
+        onclick={testTts}
+        disabled={isTestTtsDisabled()}
+        title={testTtsDisabledReason() ?? "Speak a test phrase"}
+      >
+        {#if testing}
+          <span class="vx-spinner" aria-hidden="true"></span> Speaking…
+        {:else if voiceSpeaking}
+          <VxIcon name="stop" size={14} /> Stop &amp; Test
+        {:else}
+          <VxIcon name="play" size={14} /> Test TTS
+        {/if}
       </button>
       {#if isCounting || runSpeed !== null}
         <div class="run-speed-container">
@@ -1176,7 +1206,10 @@
       {/if}
     </div>
     {#if ttsError}
-      <p class="field-error-msg tts-error-msg">❌ {ttsError}</p>
+      <div class="vx-banner bad tts-error-msg" role="alert">
+        <VxIcon name="alert" size={15} />
+        <span>{ttsError}</span>
+      </div>
     {/if}
     {#if !ttsError && isTestTtsDisabled() && testTtsDisabledReason()}
       <p class="hint">Test TTS unavailable: {testTtsDisabledReason()}</p>
@@ -1194,11 +1227,20 @@
       nothing is spoken and an error is shown.
     </p>
     {#if serverTtsChecking}
-      <p class="hint" data-testid="server-tts-status">Checking the server…</p>
+      <div class="vx-banner cyan" data-testid="server-tts-status">
+        <span class="vx-spinner" aria-hidden="true"></span>
+        <span>Checking the server…</span>
+      </div>
     {:else if serverTts}
-      <p class={serverTts.available ? "hint" : "field-error-msg"} data-testid="server-tts-status">
-        {serverTts.available ? "✔" : "⚠️"} {serverTts.message}
-      </p>
+      <div
+        class="vx-banner"
+        class:good={serverTts.available}
+        class:bad={!serverTts.available}
+        data-testid="server-tts-status"
+      >
+        <VxIcon name={serverTts.available ? "check" : "alert"} size={15} />
+        <span>{serverTts.message}</span>
+      </div>
     {/if}
     {#if serverTts?.available && serverEngine}
       <label class="field">
@@ -1225,17 +1267,30 @@
         {/if}
       </p>
       {#if voiceSyncing}
-        <p class="hint" data-testid="voice-sync-note">Sending your voices to the server…</p>
+        <div class="vx-banner cyan" data-testid="voice-sync-note">
+          <span class="vx-spinner" aria-hidden="true"></span>
+          <span>Sending your voices to the server…</span>
+        </div>
       {:else if voiceSyncNote}
-        <p class={voiceSyncNote.ok ? "hint" : "field-error-msg"} data-testid="voice-sync-note">
-          {voiceSyncNote.ok ? "✔" : "⚠️"} {voiceSyncNote.text}
-        </p>
+        <div
+          class="vx-banner"
+          class:good={voiceSyncNote.ok}
+          class:bad={!voiceSyncNote.ok}
+          data-testid="voice-sync-note"
+        >
+          <VxIcon name={voiceSyncNote.ok ? "check" : "alert"} size={15} />
+          <span>{voiceSyncNote.text}</span>
+        </div>
       {/if}
     {/if}
     <div class="row">
-      <button class="btn-preview" onclick={checkServerTts} disabled={serverTtsChecking}>Check the server</button>
+      <button type="button" class="vx-btn vx-sm" onclick={checkServerTts} disabled={serverTtsChecking}>
+        <VxIcon name="refresh" size={13} /> Check the server
+      </button>
       {#if canUseOwnVoices}
-        <button class="btn-preview" onclick={syncOwnVoices} disabled={voiceSyncing}>Send my voices now</button>
+        <button type="button" class="vx-btn vx-sm" onclick={syncOwnVoices} disabled={voiceSyncing}>
+          <VxIcon name="upload" size={13} /> Send my voices now
+        </button>
       {/if}
     </div>
   </div>
@@ -1250,20 +1305,28 @@
       <CustomSelect bind:value={cfg.tts.voice} options={piperVoiceOptions} onchange={onVoiceChanged} />
     </label>
 
-    <div class="voice-status-container">
+    <div class="vx-model-bar">
       {#if checking}
-        <span class="status-checking">⏳ Checking local voice files...</span>
+        <span class="model-state muted"><span class="vx-spinner" aria-hidden="true"></span> Checking local voice files…</span>
       {:else if downloading}
-        <span class="status-downloading">⏳ Downloading {cfg.tts.voice} (model + config)...</span>
+        <span class="model-state accent"><span class="vx-spinner" aria-hidden="true"></span> Downloading {cfg.tts.voice} (model + config)…</span>
       {:else}
-        <div class="status-missing-wrapper">
-          <span class={downloadedMap[cfg.tts.voice] ? "status-downloaded" : "status-missing"}>
-            {downloadedMap[cfg.tts.voice] ? "✔ Voice downloaded and ready" : "❌ Voice files missing"}
-          </span>
-          <button class="btn-download" onclick={() => triggerDownload(cfg.tts.voice)} disabled={downloadedMap[cfg.tts.voice] || downloading}>
-            {downloadedMap[cfg.tts.voice] ? "Downloaded" : "📥 Download"}
-          </button>
-        </div>
+        <span class="model-state" class:good={downloadedMap[cfg.tts.voice]} class:bad={!downloadedMap[cfg.tts.voice]}>
+          <VxIcon name={downloadedMap[cfg.tts.voice] ? "check" : "alert"} size={15} />
+          {downloadedMap[cfg.tts.voice] ? "Voice downloaded and ready" : "Voice files missing"}
+        </span>
+        <button
+          type="button"
+          class={downloadedMap[cfg.tts.voice] ? "vx-btn vx-sm" : "vx-btn vx-primary vx-sm"}
+          onclick={() => triggerDownload(cfg.tts.voice)}
+          disabled={downloadedMap[cfg.tts.voice] || downloading}
+        >
+          {#if downloadedMap[cfg.tts.voice]}
+            Downloaded
+          {:else}
+            <VxIcon name="download" size={14} /> Download
+          {/if}
+        </button>
       {/if}
     </div>
 
@@ -1277,10 +1340,10 @@
         onkeydown={onVoiceDirKeydown}
         class:field-input-error={!!voiceDirError}
       />
-      {#if voiceDirError}
-        <p class="field-error-msg">{voiceDirError}</p>
-      {/if}
     </div>
+    {#if voiceDirError}
+      <p class="field-error-msg">{voiceDirError}</p>
+    {/if}
     <p class="hint">Default voice directory: <code>~/.local/share/voxctrl/piper-voices/</code></p>
   </div>
   {/if}
@@ -1290,17 +1353,18 @@
   <div class="field-group">
     <h3>VoxCPM2 Voice</h3>
 
-    <div class="info-banner" style="background: rgba(45, 140, 255, 0.1); border: 1px solid rgba(45, 140, 255, 0.3); border-radius: 8px; padding: 12px 16px; margin-bottom: 16px;">
-      <div style="display: flex; align-items: center; gap: 8px; font-weight: 600; color: #4fa3ff; margin-bottom: 4px;">
-        <span>⚡</span>
-        <span>OpenBMB VoxCPM2 — 2B Autoregressive Diffusion TTS</span>
+    <div class="vx-banner cyan">
+      <VxIcon name="bolt" size={16} />
+      <div class="banner-copy">
+        <strong>OpenBMB VoxCPM2 — 2B Autoregressive Diffusion TTS</strong>
+        <p>
+          Runs through audio.cpp with optional Vulkan acceleration. Supports reference <strong>Voice Cloning</strong> and
+          <strong>Ultimate Cloning</strong> (reference audio + transcript matching). Licensed under <strong>Apache 2.0</strong>.
+        </p>
       </div>
-      <p style="font-size: 0.85rem; line-height: 1.4; color: #d0d7de; margin: 0;">
-        Runs through audio.cpp with optional Vulkan acceleration. Supports reference <strong>Voice Cloning</strong> and <strong>Ultimate Cloning</strong> (reference audio + transcript matching). Licensed under <strong>Apache 2.0</strong>.
-      </p>
     </div>
 
-    <p class="hint" style="margin-top: 0;">
+    <p class="hint">
       Voice Design (prompt-based) isn't offered here: audio.cpp's current VoxCPM2 build doesn't
       act on the prompt yet, an upstream limitation. Voice Cloning below works correctly.
     </p>
@@ -1325,39 +1389,47 @@
     </div>
     <p class="hint">Default directory: <code>~/.local/share/voxctrl/cloned-tts-voices/</code></p>
 
-    <div class="field" style="margin-top: 6px;">
+    <label class="field">
       <span>Enable Ultimate Cloning</span>
       <input
         type="checkbox"
         bind:checked={cfg.tts.vox_cpm_2.ultimate_cloning}
         onchange={markDirty}
       />
-    </div>
-    <p class="hint" style="margin-top: -6px;">
+    </label>
+    <p class="hint">
       When enabled, VoxCPM2 reads a companion <code>.txt</code> transcript file next to the <code>.wav</code> reference audio (e.g. <code>voice_name.txt</code> alongside <code>voice_name.wav</code>) for maximum phoneme alignment, nuanced breathing, and exact prosodic preservation.
     </p>
 
-    <div class="voice-status-container">
+    <div class="vx-model-bar">
       {#if voxCpmChecking}
-        <span class="status-checking">⏳ Checking local model files...</span>
+        <span class="model-state muted"><span class="vx-spinner" aria-hidden="true"></span> Checking local model files…</span>
       {:else if voxCpmDownloading}
-        <span class="status-downloading">⏳ Downloading VoxCPM2 model weights from HuggingFace (4.5 GB)...</span>
+        <span class="model-state accent"><span class="vx-spinner" aria-hidden="true"></span> Downloading VoxCPM2 model weights from HuggingFace (4.5 GB)…</span>
       {:else}
-        <div class="status-missing-wrapper">
-          <span class={voxCpmReady ? "status-downloaded" : "status-missing"}>
-            {voxCpmReady ? "✔ Model weights downloaded and ready" : "❌ Model files missing"}
-          </span>
-          <button class="btn-download" onclick={downloadVoxCpm2} disabled={voxCpmReady || voxCpmDownloading}>
-            {voxCpmReady ? "Downloaded" : "📥 Download"}
-          </button>
-        </div>
+        <span class="model-state" class:good={voxCpmReady} class:bad={!voxCpmReady}>
+          <VxIcon name={voxCpmReady ? "check" : "alert"} size={15} />
+          {voxCpmReady ? "Model weights downloaded and ready" : "Model files missing"}
+        </span>
+        <button
+          type="button"
+          class={voxCpmReady ? "vx-btn vx-sm" : "vx-btn vx-primary vx-sm"}
+          onclick={downloadVoxCpm2}
+          disabled={voxCpmReady || voxCpmDownloading}
+        >
+          {#if voxCpmReady}
+            Downloaded
+          {:else}
+            <VxIcon name="download" size={14} /> Download
+          {/if}
+        </button>
       {/if}
     </div>
 
     <p class="hint">
       VoxCPM2 model files are hosted on HuggingFace at <code>huggingface.co/openbmb/VoxCPM2</code>.
-      An optional token can avoid anonymous download rate limits — set it once in the
-      <strong>General</strong> tab.
+      An optional token can avoid anonymous download rate limits — configure it under
+      <strong>Hugging Face Downloads</strong> below.
       {#if hfFromEnv}Currently using the <code>HF_TOKEN</code> environment variable.{/if}
     </p>
 
@@ -1375,7 +1447,7 @@
       <span>Pre-warm on startup</span>
       <input type="checkbox" bind:checked={cfg.tts.vox_cpm_2.prewarm} onchange={markDirty} />
     </label>
-    <p class="hint" style="margin-top: -6px;">Loads the model at startup so the first reply doesn't pay the load cost.</p>
+    <p class="hint">Loads the model at startup so the first reply doesn't pay the load cost.</p>
   </div>
   {/if}
 
@@ -1384,26 +1456,29 @@
   <div class="field-group">
     <h3>Reverb-TTS Voice</h3>
 
-    <div class="non-commercial-warning">
-      <div class="warning-header">
-        <span class="warning-icon">⚠️</span>
+    <div class="vx-banner warn">
+      <VxIcon name="alert" size={16} />
+      <div class="banner-copy">
         <strong>Non-Commercial License Warning</strong>
+        <p>
+          Reverb-TTS model weights by Software Mansion are released under <strong>CC BY-NC 4.0</strong>:
+          non-commercial use only, with attribution. The bundled Higgs Audio v2 codec is under the Boson
+          Higgs Audio 2 Community License. Clone only voices you have the right to use.
+        </p>
       </div>
-      <p class="warning-text">
-        Reverb-TTS model weights by Software Mansion are released under <strong>CC BY-NC 4.0</strong>:
-        non-commercial use only, with attribution. The bundled Higgs Audio v2 codec is under the Boson
-        Higgs Audio 2 Community License. Clone only voices you have the right to use.
-      </p>
     </div>
 
     {#if !reverbRuntimeOk}
-      <div class="license-warning-card" style="margin-bottom: 8px;">
-        <p class="license-title">⚠️ Needs an audio.cpp server with Reverb-TTS</p>
-        <p class="license-text">
-          No audio.cpp release includes Reverb-TTS yet. Build <code>audiocpp_server</code> from the
-          <code>reverb-tts</code> branch and enter its path under <strong>audio.cpp server</strong> below.
-          See docs/tts.md for the build steps.
-        </p>
+      <div class="vx-banner warn">
+        <VxIcon name="alert" size={16} />
+        <div class="banner-copy">
+          <strong>Needs an audio.cpp server with Reverb-TTS</strong>
+          <p>
+            No audio.cpp release includes Reverb-TTS yet. Build <code>audiocpp_server</code> from the
+            <code>reverb-tts</code> branch and enter its path under <strong>audio.cpp server</strong> below.
+            See docs/tts.md for the build steps.
+          </p>
+        </div>
       </div>
     {/if}
 
@@ -1437,13 +1512,16 @@
       </div>
       <p class="hint">Default directory: <code>~/.local/share/voxctrl/cloned-tts-voices/</code></p>
 
-      <div class="license-warning-card" style="margin-top: 4px; margin-bottom: 8px;">
-        <p class="license-title">⚠️ Voice Cloning Transcript Required</p>
-        <p class="license-text">
-          Reverb-TTS clones from a short clip of one speaker (3–10 seconds works best) and needs a
-          matching text file (e.g. <code>voice_name.txt</code> next to <code>voice_name.wav</code>)
-          containing exactly what is spoken in it. Only clone voices you have permission to use.
-        </p>
+      <div class="vx-banner warn">
+        <VxIcon name="alert" size={16} />
+        <div class="banner-copy">
+          <strong>Voice Cloning Transcript Required</strong>
+          <p>
+            Reverb-TTS clones from a short clip of one speaker (3–10 seconds works best) and needs a
+            matching text file (e.g. <code>voice_name.txt</code> next to <code>voice_name.wav</code>)
+            containing exactly what is spoken in it. Only clone voices you have permission to use.
+          </p>
+        </div>
       </div>
     {:else}
       <label class="field col">
@@ -1464,29 +1542,37 @@
         onchange={markDirty}
       />
     </label>
-    <p class="hint" style="margin-top: -6px;">
+    <p class="hint">
       Any voice can speak any of the seven languages; it sounds most natural in its own. Write the
       text in the language you pick.
     </p>
 
-    <div class="voice-status-container">
+    <div class="vx-model-bar">
       {#if reverbChecking}
-        <span class="status-checking">⏳ Checking local model files...</span>
+        <span class="model-state muted"><span class="vx-spinner" aria-hidden="true"></span> Checking local model files…</span>
       {:else if reverbDownloading}
-        <span class="status-downloading">⏳ Downloading Reverb-TTS from HuggingFace (875 MB)...</span>
+        <span class="model-state accent"><span class="vx-spinner" aria-hidden="true"></span> Downloading Reverb-TTS from HuggingFace (875 MB)…</span>
       {:else}
-        <div class="status-missing-wrapper">
-          <span class={reverbReady ? "status-downloaded" : "status-missing"}>
-            {reverbReady && reverbRuntimeOk
-              ? "✔ Model downloaded and ready"
-              : reverbReady
-              ? "✔ Model downloaded (set the audio.cpp server below to use it)"
-              : "❌ Model file missing"}
-          </span>
-          <button class="btn-download" onclick={downloadReverb} disabled={reverbReady || reverbDownloading}>
-            {reverbReady ? "Downloaded" : "📥 Download"}
-          </button>
-        </div>
+        <span class="model-state" class:good={reverbReady} class:bad={!reverbReady}>
+          <VxIcon name={reverbReady ? "check" : "alert"} size={15} />
+          {reverbReady && reverbRuntimeOk
+            ? "Model downloaded and ready"
+            : reverbReady
+            ? "Model downloaded (set the audio.cpp server below to use it)"
+            : "Model file missing"}
+        </span>
+        <button
+          type="button"
+          class={reverbReady ? "vx-btn vx-sm" : "vx-btn vx-primary vx-sm"}
+          onclick={downloadReverb}
+          disabled={reverbReady || reverbDownloading}
+        >
+          {#if reverbReady}
+            Downloaded
+          {:else}
+            <VxIcon name="download" size={14} /> Download
+          {/if}
+        </button>
       {/if}
     </div>
 
@@ -1523,7 +1609,7 @@
       <span>Pre-warm on startup</span>
       <input type="checkbox" bind:checked={cfg.tts.reverb.prewarm} onchange={markDirty} />
     </label>
-    <p class="hint" style="margin-top: -6px;">Loads the model at startup so the first reply doesn't pay the load cost.</p>
+    <p class="hint">Loads the model at startup so the first reply doesn't pay the load cost.</p>
   </div>
   {/if}
 
@@ -1532,17 +1618,17 @@
   <div class="field-group">
     <h3>Kitten TTS 2 Voice</h3>
 
-    <div class="non-commercial-warning">
-      <div class="warning-header">
-        <span class="warning-icon">⚠️</span>
+    <div class="vx-banner warn">
+      <VxIcon name="alert" size={16} />
+      <div class="banner-copy">
         <strong>Model License: Stellon Labs Community License</strong>
+        <p>
+          Kitten TTS 2 model weights are not covered by VoxCtrl's MIT license. Personal, research and
+          non-commercial use are free. Commercial use requires registering with Stellon Labs, and the
+          free grant ends above USD $1M in annual revenue or total funding. Audio it produces may not
+          be used to train or improve other models. <strong>Powered by Stellon Labs.</strong>
+        </p>
       </div>
-      <p class="warning-text">
-        Kitten TTS 2 model weights are not covered by VoxCtrl's MIT license. Personal, research and
-        non-commercial use are free. Commercial use requires registering with Stellon Labs, and the
-        free grant ends above USD $1M in annual revenue or total funding. Audio it produces may not
-        be used to train or improve other models. <strong>Powered by Stellon Labs.</strong>
-      </p>
     </div>
 
     <label class="field col">
@@ -1575,14 +1661,17 @@
       </div>
       <p class="hint">Default directory: <code>~/.local/share/voxctrl/cloned-tts-voices/</code></p>
 
-      <div class="license-warning-card" style="margin-top: 4px; margin-bottom: 8px;">
-        <p class="license-title">⚠️ Voice Cloning Transcript Required</p>
-        <p class="license-text">
-          Kitten TTS 2 clones from a 1–30 second clip of one speaker and needs a matching text file
-          (e.g. <code>voice_name.txt</code> next to <code>voice_name.wav</code>) containing exactly
-          what is spoken in it. Use a clean clip without long pauses. Only clone voices you have
-          permission to use.
-        </p>
+      <div class="vx-banner warn">
+        <VxIcon name="alert" size={16} />
+        <div class="banner-copy">
+          <strong>Voice Cloning Transcript Required</strong>
+          <p>
+            Kitten TTS 2 clones from a 1–30 second clip of one speaker and needs a matching text file
+            (e.g. <code>voice_name.txt</code> next to <code>voice_name.wav</code>) containing exactly
+            what is spoken in it. Use a clean clip without long pauses. Only clone voices you have
+            permission to use.
+          </p>
+        </div>
       </div>
     {:else}
       <label class="field col">
@@ -1611,26 +1700,34 @@
         onchange={markDirty}
       />
     </label>
-    <p class="hint" style="margin-top: -6px;">
+    <p class="hint">
       Text may start with an emotion tag such as <code>[excited]</code>, <code>[sad]</code> or
       <code>[tender]</code>, and include <code>&lt;sigh&gt;</code> or <code>&lt;laugh&gt;</code>.
       Kitten treats them as hints, not guarantees.
     </p>
 
-    <div class="voice-status-container">
+    <div class="vx-model-bar">
       {#if kittenChecking}
-        <span class="status-checking">⏳ Checking local model files...</span>
+        <span class="model-state muted"><span class="vx-spinner" aria-hidden="true"></span> Checking local model files…</span>
       {:else if kittenDownloading}
-        <span class="status-downloading">⏳ Downloading Kitten TTS 2 model weights from HuggingFace (3.3 GB)...</span>
+        <span class="model-state accent"><span class="vx-spinner" aria-hidden="true"></span> Downloading Kitten TTS 2 model weights from HuggingFace (3.3 GB)…</span>
       {:else}
-        <div class="status-missing-wrapper">
-          <span class={kittenReady ? "status-downloaded" : "status-missing"}>
-            {kittenReady ? "✔ Model weights downloaded and ready" : "❌ Model files missing (or the audio.cpp runtime needs installing or updating)"}
-          </span>
-          <button class="btn-download" onclick={downloadKittenTts2} disabled={kittenReady || kittenDownloading}>
-            {kittenReady ? "Downloaded" : "📥 Download"}
-          </button>
-        </div>
+        <span class="model-state" class:good={kittenReady} class:bad={!kittenReady}>
+          <VxIcon name={kittenReady ? "check" : "alert"} size={15} />
+          {kittenReady ? "Model weights downloaded and ready" : "Model files missing (or the audio.cpp runtime needs installing or updating)"}
+        </span>
+        <button
+          type="button"
+          class={kittenReady ? "vx-btn vx-sm" : "vx-btn vx-primary vx-sm"}
+          onclick={downloadKittenTts2}
+          disabled={kittenReady || kittenDownloading}
+        >
+          {#if kittenReady}
+            Downloaded
+          {:else}
+            <VxIcon name="download" size={14} /> Download
+          {/if}
+        </button>
       {/if}
     </div>
 
@@ -1654,7 +1751,7 @@
       <span>Pre-warm on startup</span>
       <input type="checkbox" bind:checked={cfg.tts.kitten_tts_2.prewarm} onchange={markDirty} />
     </label>
-    <p class="hint" style="margin-top: -6px;">Loads the model at startup so the first reply doesn't pay the load cost.</p>
+    <p class="hint">Loads the model at startup so the first reply doesn't pay the load cost.</p>
   </div>
   {/if}
 
@@ -1663,18 +1760,18 @@
   <div class="field-group">
     <h3>Breeze-TTS-2 Voice</h3>
 
-    <div class="non-commercial-warning">
-      <div class="warning-header">
-        <span class="warning-icon">⚠️</span>
+    <div class="vx-banner warn">
+      <VxIcon name="alert" size={16} />
+      <div class="banner-copy">
         <strong>Non-Commercial License Warning</strong>
+        <p>
+          Breeze-TTS-2 model weights are released under the <strong>BreezeBlue Research and Non-Commercial License</strong>.
+          Commercial use requires a personal or commercial license directly from the creator (RESONIA, INC.).
+        </p>
       </div>
-      <p class="warning-text">
-        Breeze-TTS-2 model weights are released under the <strong>BreezeBlue Research and Non-Commercial License</strong>.
-        Commercial use requires a personal or commercial license directly from the creator (RESONIA, INC.).
-      </p>
     </div>
 
-    <p class="hint" style="margin-top: 0;">
+    <p class="hint">
       Voice Design (prompt-based) isn't offered here: it doesn't reliably apply the described
       voice and quality suffers compared to Voice Cloning below, which works correctly.
     </p>
@@ -1699,30 +1796,41 @@
     </div>
     <p class="hint">Default directory: <code>~/.local/share/voxctrl/cloned-tts-voices/</code></p>
 
-    <div class="license-warning-card" style="margin-top: 4px; margin-bottom: 8px;">
-      <p class="license-title">⚠️ Voice Cloning Transcript Required</p>
-      <p class="license-text">
-        Unlike Pocket-TTS and VoxCPM2, Breeze-TTS-2 cannot clone a voice without a transcript.
-        Drop reference <code>.wav</code> audio files into your shared voice folder along with a
-        matching text file (e.g. <code>voice_name.txt</code>) containing exactly what is spoken
-        in the audio — cloning fails without one.
-      </p>
+    <div class="vx-banner warn">
+      <VxIcon name="alert" size={16} />
+      <div class="banner-copy">
+        <strong>Voice Cloning Transcript Required</strong>
+        <p>
+          Unlike Pocket-TTS and VoxCPM2, Breeze-TTS-2 cannot clone a voice without a transcript.
+          Drop reference <code>.wav</code> audio files into your shared voice folder along with a
+          matching text file (e.g. <code>voice_name.txt</code>) containing exactly what is spoken
+          in the audio — cloning fails without one.
+        </p>
+      </div>
     </div>
 
-    <div class="voice-status-container">
+    <div class="vx-model-bar">
       {#if breezeChecking}
-        <span class="status-checking">⏳ Checking local model files...</span>
+        <span class="model-state muted"><span class="vx-spinner" aria-hidden="true"></span> Checking local model files…</span>
       {:else if breezeDownloading}
-        <span class="status-downloading">⏳ Downloading Breeze-TTS-2 model weights from HuggingFace...</span>
+        <span class="model-state accent"><span class="vx-spinner" aria-hidden="true"></span> Downloading Breeze-TTS-2 model weights from HuggingFace…</span>
       {:else}
-        <div class="status-missing-wrapper">
-          <span class={breezeReady ? "status-downloaded" : "status-missing"}>
-            {breezeReady ? "✔ Model weights downloaded and ready" : "❌ Model files missing"}
-          </span>
-          <button class="btn-download" onclick={downloadBreezeTts2} disabled={breezeReady || breezeDownloading}>
-            {breezeReady ? "Downloaded" : "📥 Download"}
-          </button>
-        </div>
+        <span class="model-state" class:good={breezeReady} class:bad={!breezeReady}>
+          <VxIcon name={breezeReady ? "check" : "alert"} size={15} />
+          {breezeReady ? "Model weights downloaded and ready" : "Model files missing"}
+        </span>
+        <button
+          type="button"
+          class={breezeReady ? "vx-btn vx-sm" : "vx-btn vx-primary vx-sm"}
+          onclick={downloadBreezeTts2}
+          disabled={breezeReady || breezeDownloading}
+        >
+          {#if breezeReady}
+            Downloaded
+          {:else}
+            <VxIcon name="download" size={14} /> Download
+          {/if}
+        </button>
       {/if}
     </div>
 
@@ -1745,7 +1853,7 @@
       <span>Pre-warm on startup</span>
       <input type="checkbox" bind:checked={cfg.tts.breeze_tts_2.prewarm} onchange={markDirty} />
     </label>
-    <p class="hint" style="margin-top: -6px;">Loads the model at startup so the first reply doesn't pay the load cost.</p>
+    <p class="hint">Loads the model at startup so the first reply doesn't pay the load cost.</p>
   </div>
   {/if}
 
@@ -1763,20 +1871,28 @@
       />
     </label>
 
-    <div class="voice-status-container">
+    <div class="vx-model-bar">
       {#if pocketTtsChecking}
-        <span class="status-checking">⏳ Checking local model files...</span>
+        <span class="model-state muted"><span class="vx-spinner" aria-hidden="true"></span> Checking local model files…</span>
       {:else if pocketTtsDownloading}
-        <span class="status-downloading">⏳ Downloading Pocket-TTS model &amp; voice clip (may take a few minutes)...</span>
+        <span class="model-state accent"><span class="vx-spinner" aria-hidden="true"></span> Downloading Pocket-TTS model &amp; voice clip (may take a few minutes)…</span>
       {:else}
-        <div class="status-missing-wrapper">
-          <span class={pocketTtsReady ? "status-downloaded" : "status-missing"}>
-            {pocketTtsReady ? "✔ Model and voice clip downloaded and ready" : "❌ Model files missing"}
-          </span>
-          <button class="btn-download" onclick={downloadPocketTts} disabled={pocketTtsReady || pocketTtsDownloading}>
-            {pocketTtsReady ? "Downloaded" : "📥 Download"}
-          </button>
-        </div>
+        <span class="model-state" class:good={pocketTtsReady} class:bad={!pocketTtsReady}>
+          <VxIcon name={pocketTtsReady ? "check" : "alert"} size={15} />
+          {pocketTtsReady ? "Model and voice clip downloaded and ready" : "Model files missing"}
+        </span>
+        <button
+          type="button"
+          class={pocketTtsReady ? "vx-btn vx-sm" : "vx-btn vx-primary vx-sm"}
+          onclick={downloadPocketTts}
+          disabled={pocketTtsReady || pocketTtsDownloading}
+        >
+          {#if pocketTtsReady}
+            Downloaded
+          {:else}
+            <VxIcon name="download" size={14} /> Download
+          {/if}
+        </button>
       {/if}
     </div>
 
@@ -1795,10 +1911,10 @@
         onkeydown={onPocketTtsVoiceDirKeydown}
         class:field-input-error={!!pocketTtsVoiceDirError}
       />
-      {#if pocketTtsVoiceDirError}
-        <p class="field-error-msg">{pocketTtsVoiceDirError}</p>
-      {/if}
     </div>
+    {#if pocketTtsVoiceDirError}
+      <p class="field-error-msg">{pocketTtsVoiceDirError}</p>
+    {/if}
     <p class="hint">
       Drop a <code>.wav</code> reference clip into this folder to add it to the voice list —
       the filename (without extension) becomes the voice's id, e.g. <code>narrator.wav</code> adds
@@ -1810,79 +1926,90 @@
       <span>Pre-warm on startup</span>
       <input type="checkbox" bind:checked={cfg.tts.pocket_tts.prewarm} onchange={markDirty} />
     </label>
-    <p class="hint" style="margin-top: -6px;">Loads the model at startup so the first reply doesn't pay the load cost.</p>
+    <p class="hint">Loads the model at startup so the first reply doesn't pay the load cost.</p>
   </div>
   {/if}
 
   {#if cfg.tts.engine === "inflect_micro"}
   <div class="field-group">
     <h3>Inflect Micro</h3>
-    <p class="hint" style="margin-top: 0;">
+    <p class="hint">
       A 9.4M-parameter VITS model (38 MB) with a single fixed English voice at 24 kHz, so
       there is no voice to choose. Needs <code>espeak-ng</code> installed for phonemization.
     </p>
 
     {#if !inflectAvailable}
-      <p class="field-error-msg">
-        <strong>This build cannot run this engine.</strong> The ONNX half is behind an opt-in
-        cargo feature, so Test TTS stays disabled until the app is rebuilt with it:
-        <br /><code>npm run tauri dev -- --features inflect-micro</code>
-        <br /><code>npm run tauri build -- --features inflect-micro</code>
-        <br />The <code>--</code> is required, or npm consumes the flag itself. Downloading the
-        model works either way — only synthesis needs the feature.
-      </p>
+      <div class="vx-banner bad">
+        <VxIcon name="alert" size={16} />
+        <div class="banner-copy">
+          <strong>This build cannot run this engine.</strong>
+          <p>
+            The ONNX half is behind an opt-in cargo feature, so Test TTS stays disabled until the app is rebuilt with it:
+            <br /><code>npm run tauri dev -- --features inflect-micro</code>
+            <br /><code>npm run tauri build -- --features inflect-micro</code>
+            <br />The <code>--</code> is required, or npm consumes the flag itself. Downloading the model works either way — only synthesis needs the feature.
+          </p>
+        </div>
+      </div>
     {/if}
 
-    <div class="voice-status-container">
+    <div class="vx-model-bar">
       {#if inflectChecking}
-        <span class="status-checking">⏳ Checking local model files...</span>
+        <span class="model-state muted"><span class="vx-spinner" aria-hidden="true"></span> Checking local model files…</span>
       {:else if inflectDownloading}
-        <span class="status-downloading">⏳ Downloading Inflect-Micro-v2 model (~38 MB)...</span>
+        <span class="model-state accent"><span class="vx-spinner" aria-hidden="true"></span> Downloading Inflect-Micro-v2 model (~38 MB)…</span>
       {:else}
-        <div class="status-missing-wrapper">
-          <span class={inflectReady ? "status-downloaded" : "status-missing"}>
-            {inflectReady ? "✔ Model downloaded and ready" : "❌ Model files missing"}
-          </span>
-          <button class="btn-download" onclick={downloadInflect} disabled={inflectReady || inflectDownloading}>
-            {inflectReady ? "Downloaded" : "📥 Download"}
-          </button>
-        </div>
+        <span class="model-state" class:good={inflectReady} class:bad={!inflectReady}>
+          <VxIcon name={inflectReady ? "check" : "alert"} size={15} />
+          {inflectReady ? "Model downloaded and ready" : "Model files missing"}
+        </span>
+        <button
+          type="button"
+          class={inflectReady ? "vx-btn vx-sm" : "vx-btn vx-primary vx-sm"}
+          onclick={downloadInflect}
+          disabled={inflectReady || inflectDownloading}
+        >
+          {#if inflectReady}
+            Downloaded
+          {:else}
+            <VxIcon name="download" size={14} /> Download
+          {/if}
+        </button>
       {/if}
     </div>
 
     {#if inflectError}
-      <pre class="field-error-msg" style="white-space: pre-wrap; overflow-x: auto;">❌ {inflectError}</pre>
+      <div class="vx-banner bad" role="alert">
+        <VxIcon name="alert" size={15} />
+        <pre class="inline-pre">{inflectError}</pre>
+      </div>
     {/if}
 
-    <label class="field">
-      <span>Sampling seed</span>
-      <input
-        type="number"
-        min="0"
-        step="1"
-        bind:value={cfg.tts.inflect_micro.seed}
-        onchange={onInflectSettingChanged}
-      />
-    </label>
+    <div class="vx-grid-2">
+      <label class="field">
+        <span>Sampling seed</span>
+        <input
+          type="number"
+          min="0"
+          step="1"
+          bind:value={cfg.tts.inflect_micro.seed}
+          onchange={onInflectSettingChanged}
+        />
+      </label>
+      <label class="field">
+        <span>Variation (0.0 – 1.0)</span>
+        <input
+          type="number"
+          min="0"
+          max="1"
+          step="0.01"
+          bind:value={cfg.tts.inflect_micro.noise_scale}
+          onchange={onInflectSettingChanged}
+        />
+      </label>
+    </div>
     <p class="hint">
-      The model is deterministic for a fixed seed, so the same text always produces identical
-      audio. Change it to resample the prosody.
-    </p>
-
-    <label class="field">
-      <span>Variation (0.0 – 1.0)</span>
-      <input
-        type="number"
-        min="0"
-        max="1"
-        step="0.01"
-        bind:value={cfg.tts.inflect_micro.noise_scale}
-        onchange={onInflectSettingChanged}
-      />
-    </label>
-
-    <p class="hint">
-      Higher values give more expressive but less predictable delivery. Default is 0.667.
+      The model is deterministic for a fixed seed. Higher variation gives more expressive but less predictable delivery (default 0.667).
     </p>
 
     <label class="field">
@@ -1912,8 +2039,8 @@
 
     <div class="field">
       <span>Model diagnostics</span>
-      <button class="btn-download" onclick={inspectInflect} disabled={!inflectReady || inflectInspecting}>
-        {inflectInspecting ? "Inspecting..." : "🔍 Inspect graphs"}
+      <button type="button" class="vx-btn vx-sm" onclick={inspectInflect} disabled={!inflectReady || inflectInspecting}>
+        <VxIcon name="search" size={13} /> {inflectInspecting ? "Inspecting…" : "Inspect graphs"}
       </button>
     </div>
     <p class="hint">
@@ -1921,7 +2048,7 @@
       message about an input that could not be mapped.
     </p>
     {#if inflectSignature}
-      <pre class="hint" style="white-space: pre-wrap; overflow-x: auto;">{inflectSignature}</pre>
+      <pre class="vx-code">{inflectSignature}</pre>
     {/if}
   </div>
   {/if}
@@ -1962,6 +2089,35 @@
     {/if}
   </div>
 
+  <!-- ── Relocated Hugging Face Access Token ────────────────────────────── -->
+  <div class="field-group">
+    <div class="field-label-row">
+      <h3>Hugging Face Downloads</h3>
+      {#if hfFromEnv}
+        <span class="vx-pill good"><VxIcon name="check" size={12} /> HF_TOKEN set</span>
+      {/if}
+    </div>
+    <label class="field">
+      <span>Hugging Face Access Token (optional)</span>
+      <input
+        type="password"
+        value={hfTokenShown}
+        placeholder={hfFromEnv ? "Using HF_TOKEN environment variable" : "hf_…"}
+        readonly={hfFromEnv}
+        oninput={onHfTokenChanged}
+      />
+    </label>
+    <p class="hint">
+      Optional read token used when downloading large TTS models from Hugging Face (e.g. VoxCPM2)
+      to avoid anonymous rate limits.
+      {#if hfFromEnv}
+        Currently overridden by the <code>HF_TOKEN</code> environment variable in your shell.
+      {:else}
+        Synced with the Setup Wizard and stored locally in your config file.
+      {/if}
+    </p>
+  </div>
+
   <div class="field-group">
     <h3>Playback</h3>
     <label class="field">
@@ -1969,19 +2125,19 @@
       <input type="checkbox" bind:checked={cfg.tts.response_overlay} onchange={markDirty} />
     </label>
 
-    <div class="border-t border-white/5 pt-[14px] flex flex-col gap-2">
-      <h5 class="mb-1 text-[11px] font-bold uppercase text-accent-blue tracking-[0.06em]">Stop Key Bind</h5>
-      <p class="hint" style="margin: 0 0 8px 0;">Press a key combo to immediately stop TTS playback — works even when this window is hidden.</p>
+    <div class="stop-key-block">
+      <span class="vx-label">Stop Key Bind</span>
+      <p class="hint">Press a key combo to immediately stop TTS playback — works even when this window is hidden.</p>
       <StopKeyRecorder bind:keys={cfg.tts.stop_key} onchange={markDirty} />
     </div>
   </div>
 
   <KeyValueListEditor
-    class="mt-6"
+    class="mt-4"
     bind:value={cfg.tts.snippets}
     onchange={markDirty}
     title="TTS Snippets (Pronunciation Guide)"
-    hint={'Type a word (e.g. "voxctrl") ➔ its spoken expansion/pronunciation (e.g. "vox control"). Only affects speech playback.'}
+    hint={'Type a word (e.g. "voxctrl") → its spoken expansion/pronunciation (e.g. "vox control"). Only affects speech playback.'}
     addLabel="Add Pronunciation"
     keyPlaceholder="Word / Abbreviation"
     valuePlaceholder="Spoken pronunciation"
@@ -1989,110 +2145,128 @@
   />
 </section>
 
-<style lang="postcss">
-  @reference "../../app.css";
-
+<style>
   .row {
-    @apply flex gap-2 mt-2;
-  }
-  .btn-preview {
-    @apply bg-[var(--surface2)] border border-[var(--border)] text-[var(--text)] rounded-[var(--radius)] p-1.5 px-3.5 text-xs cursor-pointer transition-all duration-200 ease-out;
-  }
-  .btn-preview:hover:not(:disabled) {
-    @apply bg-[var(--border)] text-[var(--accent)];
-  }
-  .btn-preview:disabled {
-    @apply opacity-40 cursor-not-allowed;
-  }
-
-  .idle-minutes-input {
-    @apply w-20 bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] rounded-[var(--radius)] p-1.5 px-2.5 text-[13px] text-right;
-  }
-
-  .voice-status-container {
-    @apply flex items-center bg-[var(--bg)] border border-[var(--border)] rounded-[var(--radius)] p-2.5 px-3.5 text-[13px] min-h-[42px];
-  }
-  .status-downloaded {
-    @apply text-emerald-400 font-semibold;
-  }
-  .status-downloading {
-    @apply text-[var(--accent2)];
-  }
-  .status-checking {
-    @apply text-[var(--text-muted)];
-  }
-  .status-missing-wrapper {
-    @apply flex items-center justify-between w-full;
-  }
-  .status-missing {
-    @apply text-red-400;
-  }
-  .btn-download {
-    @apply bg-[var(--accent)] border-none text-white rounded-[var(--radius)] p-1.5 px-3 text-xs cursor-pointer font-semibold transition-colors duration-200;
-  }
-  .btn-download:hover:not(:disabled) {
-    @apply bg-[var(--accent2)];
-  }
-  .btn-download:disabled {
-    @apply bg-[var(--surface2)] border border-[var(--border)] text-[var(--text-muted)] opacity-50 cursor-not-allowed;
-  }
-  .field-input-error {
-    @apply border-red-500!;
-  }
-  .field-input-error:focus {
-    @apply border-red-500 shadow-[0_0_0_2px_rgba(239,68,68,0.15),_inset_0_2px_4px_rgba(0,0,0,0.2)];
-  }
-  .field-error-msg {
-    @apply mt-1 text-sm leading-5 text-red-400;
-  }
-  .range-input {
-    @apply w-full accent-[var(--accent)];
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+    flex-wrap: wrap;
   }
 
   .tts-test-row {
-    @apply flex justify-between items-center w-full;
-  }
-  .tts-error-msg {
-    @apply w-full break-words;
-  }
-  .run-speed-container {
     display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-top: 8px;
+  }
+
+  .tts-error-msg {
+    margin-top: 10px;
+    word-break: break-word;
+  }
+
+  .idle-minutes-input {
+    max-width: 96px;
+    text-align: right;
+  }
+
+  .model-state {
+    display: inline-flex;
     align-items: center;
     gap: 8px;
-    background: rgba(255, 255, 255, 0.02);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 6px 12px;
-    font-size: 12px;
+    font-size: 12.5px;
     font-weight: 500;
   }
-  .run-speed-label {
-    color: var(--text-muted);
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
+
+  .model-state.good { color: var(--vx-good); }
+  .model-state.bad { color: var(--vx-bad); }
+  .model-state.accent { color: var(--vx-cyan-1); }
+  .model-state.muted { color: var(--vx-txt-2); }
+
+  .banner-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    flex: 1;
+    min-width: 0;
   }
-  .run-speed-value {
-    color: var(--accent);
-    font-family: 'JetBrains Mono', monospace;
+
+  .banner-copy strong {
+    font-size: 13px;
     font-weight: 600;
   }
+
+  .banner-copy p {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--vx-txt-1);
+  }
+
+  .inline-pre {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-x: auto;
+    font-family: var(--vx-mono);
+    font-size: 12px;
+  }
+
+  .field-input-error {
+    border-color: var(--vx-bad) !important;
+  }
+
+  .field-error-msg {
+    margin: -4px 0 8px;
+    font-size: 12px;
+    color: var(--vx-bad);
+  }
+
+  .range-input {
+    width: 100%;
+    max-width: 240px;
+  }
+
+  .run-speed-container {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--vx-bg-0);
+    border: 1px solid var(--vx-line);
+    border-radius: var(--vx-r-sm);
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+
+  .run-speed-label {
+    color: var(--vx-txt-2);
+    font-family: var(--vx-mono);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+
+  .run-speed-value {
+    color: var(--vx-cyan-0);
+    font-family: var(--vx-mono);
+    font-weight: 600;
+  }
+
   .run-speed-value.counting {
-    color: var(--accent2);
-    text-shadow: 0 0 8px rgba(56, 189, 248, 0.3);
+    color: var(--vx-gold-1);
   }
 
-  .non-commercial-warning {
-    @apply bg-amber-950/30 border border-amber-500/40 rounded-[var(--radius)] p-3 mb-2 flex flex-col gap-1.5;
-  }
-  .warning-header {
-    @apply flex items-center gap-2 text-amber-400 text-xs font-semibold;
-  }
-  .warning-icon {
-    @apply text-sm;
-  }
-  .warning-text {
-    @apply text-[12px] text-amber-200/80 leading-relaxed m-0 max-w-none;
+  .stop-key-block {
+    border-top: 1px solid var(--vx-line-subtle);
+    padding-top: 14px;
+    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
   }
 
+  .stop-key-block .hint {
+    margin: 0 0 4px;
+  }
 </style>

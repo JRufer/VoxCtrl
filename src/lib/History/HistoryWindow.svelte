@@ -2,10 +2,12 @@
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
-  import appIcon from "../../assets/app_icon.png";
   import { config, configDirty } from "../../stores/config";
   import type { OutputTarget } from "../Settings/routing-types";
   import CustomSelect from "../Settings/CustomSelect.svelte";
+  import VxTopbar from "../ui/VxTopbar.svelte";
+  import VxIcon from "../ui/VxIcon.svelte";
+  import VxKeycap from "../ui/VxKeycap.svelte";
   import {
     applyFilters,
     groupByDay,
@@ -16,6 +18,7 @@
     type Entry,
     type Period,
   } from "./search";
+
   type Status = {
     enabled: boolean;
     persisting: boolean;
@@ -23,22 +26,16 @@
     key_store: string;
     count: number;
   };
-  /** Where a Read aloud is: waiting for the voice to start, or playing. */
   type Speech = { id: number; phase: "preparing" | "speaking" };
 
-  /** How long to wait for playback to start before giving up on it. A first
-   * read loads the voice model, which can take a while on a slow machine. */
   const PREPARE_TIMEOUT_MS = 90_000;
 
   let entries = $state<Entry[]>([]);
   let status = $state<Status | null>(null);
   let query = $state("");
-  /** The query the listed entries were fetched with, for highlighting. */
   let appliedQuery = $state("");
-  /** Only entries that went to this target ("" for any). */
   let targetFilter = $state("");
   let period = $state<Period>("any");
-  /** When the list was last fetched, so the day headings and "When" filter agree. */
   let now = $state(new Date());
   let searchEl = $state<HTMLInputElement | null>(null);
   let targets = $state<OutputTarget[]>([]);
@@ -99,7 +96,6 @@
     }
   }
 
-  /** Ctrl+F, or / outside a text field, jumps to the search box. */
   function onWindowKey(e: KeyboardEvent) {
     const inField =
       e.target instanceof HTMLElement &&
@@ -204,17 +200,14 @@
   let groups = $derived(groupByDay(shown, now));
   let filtering = $derived(appliedQuery.trim() !== "" || targetFilter !== "" || period !== "any");
 
-  /** Every target that history mentions, named as Settings names it. */
   let targetOptions = $derived.by(() => {
     const labels = new Map<string, string>();
     for (const e of entries) {
       const ids = targetIds(e);
-      // A dictation sent to one target carries that target's name.
       if (ids.length === 1 && !labels.has(ids[0])) labels.set(ids[0], e.target_label || ids[0]);
       else for (const id of ids) if (!labels.has(id)) labels.set(id, id);
     }
     for (const t of targets) if (labels.has(t.id)) labels.set(t.id, t.label || t.id);
-    // Keep the chosen one listed even when the search hides all its entries.
     if (targetFilter && !labels.has(targetFilter)) {
       labels.set(targetFilter, targets.find((t) => t.id === targetFilter)?.label || targetFilter);
     }
@@ -258,320 +251,493 @@
 
 <svelte:window onkeydown={onWindowKey} />
 
-<main class="history-root">
-  <header>
-    <img src={appIcon} class="logo" alt="" />
-    <div class="titles">
-      <h1>History</h1>
-      <p class="sub">
-        {#if !$config.history?.enabled}
-          History is off.
-        {:else if status?.persisting}
-          🔒 Kept between restarts, encrypted.
-        {:else}
-          Kept in memory only. Gone when VoxCtrl quits.
-        {/if}
-      </p>
-    </div>
-    <button
-      class="btn-action small privacy-toggle"
-      aria-expanded={showPrivacy}
-      onclick={() => (showPrivacy = !showPrivacy)}>{showPrivacy ? "Done" : "Privacy settings"}</button
-    >
-  </header>
-
-  {#if showPrivacy && $config.history}
-    <section class="field-group privacy">
-      <label class="field">
-        <span>Keep a history of dictations</span>
-        <input type="checkbox" bind:checked={$config.history.enabled} onchange={markDirty} />
-      </label>
-
-      {#if $config.history.enabled}
-        <label class="field">
-          <span>
-            Keep history between restarts
-            <small class="hint">
-              Saved encrypted, with the key in {status?.key_store ?? "the system keyring"}, so other
-              apps can't read the file. Turning this off deletes the file and the key.
-            </small>
-          </span>
-          <input type="checkbox" bind:checked={$config.history.persist} onchange={markDirty} />
-        </label>
-        {#if status?.persist_error}
-          <p class="warning-alert" role="alert">
-            History isn't being saved: {status.persist_error}. It stays in memory only.
-          </p>
-        {/if}
-
-        <label class="field">
-          <span>Most dictations to keep</span>
-          <input
-            type="number"
-            min="1"
-            max="1000"
-            bind:value={$config.history.max_entries}
-            onchange={markDirty}
-          />
-        </label>
-
-        <div class="field">
-          <span>Forget dictations after</span>
-          <CustomSelect
-            bind:value={$config.history.max_age_hours}
-            options={AGE_OPTIONS}
-            onchange={markDirty}
-          />
-        </div>
-
-        <label class="field">
-          <span>
-            Let MCP clients read recent dictations
-            <small class="hint">
-              Off by default. When on, any program that can connect to VoxCtrl's MCP server can read
-              what you dictated.
-            </small>
-          </span>
-          <input type="checkbox" bind:checked={$config.history.mcp_access} onchange={markDirty} />
-        </label>
-      {/if}
-      <p class="hint">
-        To keep a target's dictation out of history, open it in Settings → Output Commands and tick
-        "Don't keep in history".
-      </p>
-    </section>
-  {/if}
-
-  {#if $config.history?.enabled !== false}
-    <div class="toolbar">
-      <input
-        type="search"
-        placeholder="Search history"
-        aria-label="Search history"
-        title="Words in any order. Put a phrase in quotes to match it exactly. Ctrl+F or / to jump here, Esc to clear."
-        bind:this={searchEl}
-        bind:value={query}
-        oninput={onSearch}
-        onkeydown={onSearchKey}
-      />
-      {#if confirmClear}
-        <button class="btn-action danger" onclick={clearAll}>Clear all {status?.count ?? ""}</button>
-        <button class="btn-action" onclick={() => (confirmClear = false)}>Cancel</button>
+<main class="vx-win history-root">
+  <VxTopbar scope="history">
+    {#snippet right()}
+      {#if !$config.history?.enabled}
+        <span class="vx-pill">Off</span>
+      {:else if status?.persisting}
+        <span class="vx-pill good"><VxIcon name="lock" size={11} /> Encrypted</span>
       {:else}
-        <button
-          class="btn-action danger"
-          onclick={() => (confirmClear = true)}
-          disabled={!status?.count}>Clear all</button
-        >
+        <span class="vx-pill">In memory</span>
+      {/if}
+      <button
+        type="button"
+        class={showPrivacy ? "vx-btn vx-primary vx-sm" : "vx-btn vx-sm"}
+        aria-expanded={showPrivacy}
+        onclick={() => (showPrivacy = !showPrivacy)}
+      >
+        <VxIcon name="shield" size={13} />
+        {showPrivacy ? "Done" : "Privacy settings"}
+      </button>
+    {/snippet}
+  </VxTopbar>
+
+  <div class="history-shell">
+    <div class="status-subline">
+      {#if !$config.history?.enabled}
+        History is off.
+      {:else if status?.persisting}
+        Kept between restarts, encrypted in {status.key_store}.
+      {:else}
+        Kept in memory only. Gone when VoxCtrl quits.
       {/if}
     </div>
-    {#if (status?.count ?? 0) > 0 || filtering}
-      <div class="filters">
-        {#if targetOptions.length > 2 || targetFilter}
-          <div class="filter" role="group" aria-label="Filter by target">
-            <CustomSelect bind:value={targetFilter} options={targetOptions} />
-          </div>
-        {/if}
-        <div class="filter" role="group" aria-label="Filter by time">
-          <CustomSelect bind:value={period} options={PERIOD_OPTIONS} />
+
+    {#if showPrivacy && $config.history}
+      <section class="vx-card privacy">
+        <div class="vx-card-head">
+          <span class="vx-card-title"><VxIcon name="shield" size={13} /> Privacy &amp; Retention</span>
+          <span class="vx-pill good"><VxIcon name="check" size={11} /> Auto-saved</span>
         </div>
-        {#if filtering}
-          <span class="count" role="status">
-            {shown.length} of {status?.count ?? entries.length}
-            {(status?.count ?? entries.length) === 1 ? "dictation" : "dictations"}
-          </span>
-          <button class="btn-action small" onclick={clearSearch}>Clear search</button>
+        <div class="vx-card-body padded">
+          <label class="field">
+            <span>Keep a history of dictations</span>
+            <input type="checkbox" bind:checked={$config.history.enabled} onchange={markDirty} />
+          </label>
+
+          {#if $config.history.enabled}
+            <label class="field">
+              <span>
+                Keep history between restarts
+                <small class="hint">
+                  Saved encrypted, with the key in {status?.key_store ?? "the system keyring"}, so other
+                  apps can't read the file. Turning this off deletes the file and the key.
+                </small>
+              </span>
+              <input type="checkbox" bind:checked={$config.history.persist} onchange={markDirty} />
+            </label>
+            {#if status?.persist_error}
+              <div class="vx-banner warn" role="alert">
+                <VxIcon name="alert" size={15} />
+                <span>History isn't being saved: {status.persist_error}. It stays in memory only.</span>
+              </div>
+            {/if}
+
+            <div class="vx-grid-2">
+              <label class="field">
+                <span>Most dictations to keep</span>
+                <input
+                  type="number"
+                  min="1"
+                  max="1000"
+                  bind:value={$config.history.max_entries}
+                  onchange={markDirty}
+                />
+              </label>
+
+              <div class="field">
+                <span>Forget dictations after</span>
+                <CustomSelect
+                  bind:value={$config.history.max_age_hours}
+                  options={AGE_OPTIONS}
+                  onchange={markDirty}
+                />
+              </div>
+            </div>
+
+            <label class="field">
+              <span>
+                Let MCP clients read recent dictations
+                <small class="hint">
+                  Off by default. When on, any program that can connect to VoxCtrl's MCP server can read
+                  what you dictated.
+                </small>
+              </span>
+              <input type="checkbox" bind:checked={$config.history.mcp_access} onchange={markDirty} />
+            </label>
+          {/if}
+          <p class="hint">
+            To keep a target's dictation out of history, open it in Settings → Output Commands and tick
+            "Don't keep in history".
+          </p>
+        </div>
+      </section>
+    {/if}
+
+    {#if $config.history?.enabled !== false}
+      <div class="toolbar">
+        <div class="search-wrap">
+          <span class="search-ico" aria-hidden="true"><VxIcon name="search" size={14} /></span>
+          <input
+            type="search"
+            placeholder="Search history"
+            aria-label="Search history"
+            title="Words in any order. Put a phrase in quotes to match it exactly. Ctrl+F or / to jump here, Esc to clear."
+            bind:this={searchEl}
+            bind:value={query}
+            oninput={onSearch}
+            onkeydown={onSearchKey}
+          />
+          {#if !query}
+            <span class="search-kbd" aria-hidden="true"><VxKeycap keys={["/"]} size="sm" /></span>
+          {/if}
+        </div>
+        {#if confirmClear}
+          <button type="button" class="vx-btn vx-danger vx-sm" onclick={clearAll}>Clear all {status?.count ?? ""}</button>
+          <button type="button" class="vx-btn vx-sm" onclick={() => (confirmClear = false)}>Cancel</button>
+        {:else}
+          <button
+            type="button"
+            class="vx-btn vx-danger vx-sm"
+            onclick={() => (confirmClear = true)}
+            disabled={!status?.count}
+          >
+            <VxIcon name="trash" size={13} /> Clear all
+          </button>
         {/if}
       </div>
-    {/if}
-    {#if notice}
-      <p class="hint notice" role="status">{notice}</p>
-    {/if}
 
-    <div class="list-area">
-      {#if shown.length === 0}
-        <p class="hint empty">
-          {filtering ? "Nothing in history matches that." : "Nothing dictated yet."}
-        </p>
-      {:else}
-        {#each groups as group (group.day)}
-        <h2 class="day">{group.day}</h2>
-        <ul class="entries">
-          {#each group.entries as entry (entry.id)}
-            <li class="entry">
-              <div class="meta">
-                <span>{when(entry.at)}</span>
-                <span class="target">→ {#each highlight(entry.target_label, searchTerms) as seg, i (i)}{#if seg.match}<mark>{seg.text}</mark>{:else}{seg.text}{/if}{/each}</span>
-              </div>
-              <!-- One line: the text keeps its own spacing (pre-wrap). -->
-              <p class="text">{#each highlight(entry.text, searchTerms) as seg, i (i)}{#if seg.match}<mark>{seg.text}</mark>{:else}{seg.text}{/if}{/each}</p>
-              <div class="actions">
-                <button class="btn-action small" onclick={() => copy(entry)}>Copy</button>
-                <button
-                  class="btn-action small"
-                  title="Hide this window and type this into the window you were using"
-                  onclick={() => paste(entry)}>Type again</button
-                >
-                {#if $config.tts?.enabled}
-                  {#if speech?.id === entry.id && speech.phase === "preparing"}
-                    <button class="btn-action small busy" disabled aria-busy="true">
-                      <span class="spinner" aria-hidden="true"></span> Preparing voice…
-                    </button>
-                  {:else if speech?.id === entry.id}
-                    <button class="btn-action small speaking" onclick={stopSpeaking}>
-                      <span class="pulse" aria-hidden="true"></span> Speaking · Stop
-                    </button>
-                  {:else}
-                    <button
-                      class="btn-action small"
-                      disabled={speech !== null}
-                      title={speech ? "Another dictation is being read aloud" : undefined}
-                      onclick={() => speak(entry)}>Read aloud</button
-                    >
-                  {/if}
-                {/if}
-                {#if targets.length > 0}
-                  <div class="send">
-                    <CustomSelect
-                      bind:value={sendTo[entry.id]}
-                      options={sendOptions}
-                      defaultToFirst
-                      onchange={(v) => send(entry, v)}
-                    />
-                  </div>
-                {/if}
-                <button
-                  class="btn-action small danger"
-                  aria-label="Delete this dictation"
-                  onclick={() => remove(entry)}>Delete</button
-                >
-              </div>
-            </li>
-          {/each}
-        </ul>
-        {/each}
+      {#if (status?.count ?? 0) > 0 || filtering}
+        <div class="filters">
+          {#if targetOptions.length > 2 || targetFilter}
+            <div class="filter" role="group" aria-label="Filter by target">
+              <CustomSelect bind:value={targetFilter} options={targetOptions} />
+            </div>
+          {/if}
+          <div class="filter" role="group" aria-label="Filter by time">
+            <CustomSelect bind:value={period} options={PERIOD_OPTIONS} />
+          </div>
+          {#if filtering}
+            <span class="count" role="status">
+              {shown.length} of {status?.count ?? entries.length}
+              {(status?.count ?? entries.length) === 1 ? "dictation" : "dictations"}
+            </span>
+            <button type="button" class="vx-btn vx-ghost vx-sm" onclick={clearSearch}>Clear search</button>
+          {/if}
+        </div>
       {/if}
-    </div>
-  {:else}
-    <p class="hint empty">
-      History is off, so nothing you dictate is kept. Turn it on in Privacy settings above.
-    </p>
-  {/if}
+
+      {#if notice}
+        <div class="vx-banner cyan notice" role="status">
+          <VxIcon name="info" size={14} />
+          <span>{notice}</span>
+        </div>
+      {/if}
+
+      <div class="list-area">
+        {#if shown.length === 0}
+          <div class="empty-card">
+            <VxIcon name="clock" size={20} />
+            <p class="empty">
+              {filtering ? "Nothing in history matches that." : "Nothing dictated yet."}
+            </p>
+          </div>
+        {:else}
+          {#each groups as group (group.day)}
+            <h2 class="day">{group.day}</h2>
+            <ul class="entries">
+              {#each group.entries as entry (entry.id)}
+                <li class="entry">
+                  <div class="meta">
+                    <span class="time">{when(entry.at)}</span>
+                    <span class="target">→ {#each highlight(entry.target_label, searchTerms) as seg, i (i)}{#if seg.match}<mark>{seg.text}</mark>{:else}{seg.text}{/if}{/each}</span>
+                  </div>
+                  <!-- One line: the text keeps its own spacing (pre-wrap). -->
+                  <p class="text">{#each highlight(entry.text, searchTerms) as seg, i (i)}{#if seg.match}<mark>{seg.text}</mark>{:else}{seg.text}{/if}{/each}</p>
+                  <div class="actions">
+                    <button type="button" class="vx-btn vx-sm" onclick={() => copy(entry)}>
+                      <VxIcon name="copy" size={12} /> Copy
+                    </button>
+                    <button
+                      type="button"
+                      class="vx-btn vx-sm"
+                      title="Hide this window and type this into the window you were using"
+                      onclick={() => paste(entry)}
+                    >
+                      <VxIcon name="keyboard" size={12} /> Type again
+                    </button>
+                    {#if $config.tts?.enabled}
+                      {#if speech?.id === entry.id && speech.phase === "preparing"}
+                        <button type="button" class="vx-btn vx-sm busy" disabled aria-busy="true">
+                          <span class="vx-spinner" aria-hidden="true"></span> Preparing voice…
+                        </button>
+                      {:else if speech?.id === entry.id}
+                        <button type="button" class="vx-btn vx-cyan-outline vx-sm speaking" onclick={stopSpeaking}>
+                          <span class="pulse" aria-hidden="true"></span> Speaking · Stop
+                        </button>
+                      {:else}
+                        <button
+                          type="button"
+                          class="vx-btn vx-sm"
+                          disabled={speech !== null}
+                          title={speech ? "Another dictation is being read aloud" : undefined}
+                          onclick={() => speak(entry)}
+                        >
+                          <VxIcon name="volume" size={12} /> Read aloud
+                        </button>
+                      {/if}
+                    {/if}
+                    {#if targets.length > 0}
+                      <div class="send">
+                        <CustomSelect
+                          bind:value={sendTo[entry.id]}
+                          options={sendOptions}
+                          defaultToFirst
+                          onchange={(v) => send(entry, v)}
+                        />
+                      </div>
+                    {/if}
+                    <button
+                      type="button"
+                      class="vx-btn vx-danger vx-sm delete-btn"
+                      aria-label="Delete this dictation"
+                      onclick={() => remove(entry)}
+                    >
+                      <VxIcon name="trash" size={12} /> Delete
+                    </button>
+                  </div>
+                </li>
+              {/each}
+            </ul>
+          {/each}
+        {/if}
+      </div>
+    {:else}
+      <div class="empty-card">
+        <VxIcon name="shield" size={20} />
+        <p class="empty">
+          History is off, so nothing you dictate is kept. Turn it on in Privacy settings above.
+        </p>
+      </div>
+    {/if}
+  </div>
 </main>
 
-<style lang="postcss">
-  @reference "../../app.css";
+<style>
+  .history-shell {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 18px 16px;
+    overflow: hidden;
+  }
 
-  .history-root {
-    @apply flex flex-col h-screen w-screen bg-[var(--bg)] text-[var(--text)] overflow-hidden p-5 gap-3;
+  .status-subline {
+    font-size: 12px;
+    color: var(--vx-txt-2);
+    flex: none;
   }
-  header {
-    @apply flex items-center gap-3;
-  }
-  .logo {
-    @apply w-9 h-9 object-contain shrink-0;
-  }
-  .titles {
-    @apply flex-1 min-w-0;
-  }
-  h1 {
-    @apply text-lg font-extrabold text-white tracking-tight leading-tight m-0;
-  }
-  .sub {
-    @apply text-[12px] text-[var(--text-muted)] m-0 mt-0.5;
-  }
+
   .privacy {
-    @apply shrink-0 max-h-[50vh] overflow-y-auto w-full max-w-none;
+    flex: none;
+    max-height: 52vh;
+    overflow-y: auto;
   }
+
   .privacy small.hint {
-    @apply block font-normal mt-0.5;
+    display: block;
+    font-weight: 400;
+    margin-top: 2px;
   }
+
   .toolbar {
-    @apply flex items-center gap-2 shrink-0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
   }
-  .toolbar input[type="search"] {
-    @apply flex-1 min-w-0;
+
+  .search-wrap {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
   }
+
+  .search-ico {
+    position: absolute;
+    left: 11px;
+    color: var(--vx-txt-3);
+    pointer-events: none;
+    display: inline-flex;
+  }
+
+  .search-wrap input[type="search"] {
+    width: 100%;
+    padding-left: 32px;
+    padding-right: 36px;
+  }
+
+  .search-kbd {
+    position: absolute;
+    right: 8px;
+    pointer-events: none;
+    opacity: 0.75;
+  }
+
   .filters {
-    @apply flex flex-wrap items-center gap-2 shrink-0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    flex: none;
   }
+
   .filter {
-    @apply min-w-[140px];
+    min-width: 148px;
   }
+
   .filter :global(.custom-select-trigger) {
-    @apply h-[28px] py-0 px-2 text-[12px];
+    height: 30px;
+    padding: 0 10px;
+    font-size: 12px;
   }
+
   .count {
-    @apply text-[12px] text-[var(--text-muted)];
+    font-family: var(--vx-mono);
+    font-size: 11.5px;
+    color: var(--vx-txt-2);
   }
+
+  .notice {
+    flex: none;
+    padding: 8px 12px;
+  }
+
   .day {
-    @apply text-[11px] font-bold uppercase tracking-wide text-[var(--text-muted)] m-0 mt-3 mb-1.5;
+    font-family: var(--vx-mono);
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    color: var(--vx-cyan-2);
+    margin: 14px 0 8px;
   }
+
+  .day::before {
+    content: "// ";
+    opacity: 0.7;
+  }
+
   .day:first-child {
-    @apply mt-0;
+    margin-top: 2px;
   }
+
   mark {
-    @apply rounded-sm px-[1px] text-inherit;
-    background-color: color-mix(in srgb, var(--color-accent-blue) 35%, transparent);
+    border-radius: 3px;
+    padding: 0 2px;
+    color: var(--vx-cyan-1);
+    background: rgba(34, 212, 239, 0.24);
   }
+
   .list-area {
-    @apply flex-1 min-h-0 overflow-y-auto pr-1;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding-right: 4px;
   }
+
   .entries {
-    @apply flex flex-col gap-2 m-0 p-0 list-none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
   }
+
   .entry {
-    @apply flex flex-col gap-1.5 border border-[var(--border)] rounded-[var(--radius)] p-3;
-    background-color: rgba(255, 255, 255, 0.02);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: var(--vx-bg-1);
+    border: 1px solid var(--vx-line);
+    border-radius: var(--vx-r-md);
+    padding: 12px 14px;
+    transition: border-color 0.14s ease;
   }
+
+  .entry:hover {
+    border-color: var(--vx-line-2);
+  }
+
   .meta {
-    @apply flex gap-2 text-[11px] text-[var(--text-muted)];
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--vx-mono);
+    font-size: 11px;
+    color: var(--vx-txt-2);
   }
+
   .meta .target {
-    @apply truncate;
+    color: var(--vx-cyan-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
+
   .text {
-    @apply m-0 text-[13px] text-[var(--text)] whitespace-pre-wrap break-words;
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--vx-txt-0);
+    white-space: pre-wrap;
+    word-break: break-word;
   }
+
   .actions {
-    @apply flex flex-wrap items-center gap-1.5;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
   }
-  /* Sized to sit in the row of small buttons rather than tower over it. */
+
+  .delete-btn {
+    margin-left: auto;
+  }
+
   .send {
-    @apply min-w-[140px];
+    min-width: 140px;
   }
+
   .send :global(.custom-select-trigger) {
-    @apply h-[26px] py-0 px-2 text-[11px] font-semibold;
+    height: 30px;
+    padding: 0 10px;
+    font-size: 11.5px;
+    font-weight: 600;
   }
+
+  .empty-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 36px 20px;
+    color: var(--vx-txt-2);
+    border: 1px dashed var(--vx-line);
+    border-radius: var(--vx-r-md);
+    background: var(--vx-bg-1);
+    text-align: center;
+  }
+
   .empty {
-    @apply text-center py-6;
+    margin: 0;
+    font-size: 13px;
+    color: var(--vx-txt-2);
   }
-  .btn-action.busy {
-    @apply inline-flex items-center gap-1.5 opacity-100 cursor-progress;
+
+  .busy {
+    opacity: 0.9;
+    cursor: progress;
   }
-  .btn-action.speaking {
-    @apply inline-flex items-center gap-1.5 border-[var(--color-accent-blue)] text-[var(--color-accent-blue)];
-  }
-  .spinner {
-    @apply inline-block w-3 h-3 rounded-full border-2 border-current border-t-transparent;
-    animation: spin 0.8s linear infinite;
-  }
+
   .pulse {
-    @apply inline-block w-2 h-2 rounded-full bg-current;
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
     animation: pulse 1s ease-in-out infinite;
   }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
-  }
+
   @keyframes pulse {
-    0%,
-    100% {
-      opacity: 1;
-    }
-    50% {
-      opacity: 0.3;
-    }
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.3; }
   }
 </style>

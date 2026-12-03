@@ -5,6 +5,7 @@
   import { config } from "../../../stores/config";
   import { wizard, type WizardIssue } from "../wizard-state.svelte";
   import { OVERLAY_STYLES, STEP_LABELS, TTS_ENGINES, keycapLabel } from "../wizard-data";
+  import VxIcon from "../../ui/VxIcon.svelte";
 
   let trayOpen = $state(false);
   let copied = $state(false);
@@ -282,12 +283,12 @@
         <div class="tray-menu">
           <button class="tray-row" onclick={openSettings}>
             <span class="chk-gutter"></span>
-            <span class="tray-icon">⚙</span>
+            <span class="tray-icon"><VxIcon name="sliders" size={13} /></span>
             <span class="tray-label">Settings</span>
           </button>
           <button class="tray-row" onclick={() => { trayOpen = false; void recheck(); }}>
             <span class="chk-gutter"></span>
-            <span class="tray-icon">🩺</span>
+            <span class="tray-icon"><VxIcon name="shield" size={13} /></span>
             <span class="tray-label">Setup Diagnostics</span>
           </button>
           <button class="tray-row" onclick={toggleUnloadTts}>
@@ -300,7 +301,7 @@
                 {/if}
               </span>
             </span>
-            <span class="tray-icon">🧠</span>
+            <span class="tray-icon"><VxIcon name="cpu" size={13} /></span>
             <span class="tray-label">Unload TTS model when idle</span>
           </button>
           <div class="tray-sep"></div>
@@ -311,8 +312,8 @@
         </div>
       {/if}
       <div class="mock-bar">
-        <span class="mock-sys-icon" title="Network">📶</span>
-        <span class="mock-sys-icon" title="Audio">🔊</span>
+        <span class="mock-sys-icon" title="Network"><VxIcon name="globe" size={13} /></span>
+        <span class="mock-sys-icon" title="Audio"><VxIcon name="volume" size={13} /></span>
         <span class="mock-sys-icon" title="Bluetooth">ᛒ</span>
         <div class="tray-btn-wrap">
           <button class="tray-btn" class:on={trayOpen} onclick={() => (trayOpen = !trayOpen)}>
