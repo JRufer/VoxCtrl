@@ -12,6 +12,20 @@ VoxCtrl acts as an intelligent desktop voice gateway, routing speech to any dest
 
 ---
 
+## 📸 Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/settings-engine.png" alt="VoxCtrl 1.0 Settings, Engine tab: the four speech backends as cards, with whisper.cpp selected, ready on Vulkan" width="800">
+</p>
+
+| Hotkeys | Voice Isolation |
+|---|---|
+| <img src="docs/screenshots/settings-hotkeys.png" alt="Settings, Hotkeys tab: three bindings shown as keycaps, each routed to an output target" width="400"> | <img src="docs/screenshots/settings-audio-voice-isolation.png" alt="Settings, Audio Input tab: the Voice Isolation card asking for a 20-second voice sample" width="400"> |
+| **Dictation History** | **Updates** |
+| <img src="docs/screenshots/history.png" alt="The Dictation History window: recent dictations grouped by day, with Copy, Type again and Send to" width="400"> | <img src="docs/screenshots/update-window.png" alt="The update window offering VoxCtrl 1.0.0, with the change log since the installed version" width="300"> |
+
+---
+
 ## 🌟 Key Features
 
 * **High-Performance Offline Speech Recognition**:
@@ -26,8 +40,8 @@ VoxCtrl acts as an intelligent desktop voice gateway, routing speech to any dest
   * Runs in an isolated `voxctrl-llm-sidecar` process using `llama.cpp` with Vulkan GPU offload (switchable to CPU in Settings) and automatic CPU fallback.
   * Cleans spoken self-corrections, fixes punctuation and casing, and strips filler words while strictly preserving command keywords.
 * **Private Dictation History**: The **History** window (tray menu → **History**) lists recent dictations to copy, type again, read aloud or send to another target. It's kept in memory only and forgotten after 24 hours or 50 entries by default. Keeping it between restarts is opt-in: the file is encrypted and its key lives in your desktop keyring. Any target can opt out with *Don't keep in history*. See [Privacy](docs/privacy.md#dictation-history).
-* **Programmable Output Command Router (11 Delivery Targets)**:
-  * Route dictation to focused windows (`inject`), system clipboard (`clipboard`), shell commands (`exec`), FIFO pipes (`pipe`), TCP/Unix sockets (`socket`), markdown files (`file`), desktop bus (`dbus`), HTTP APIs (`http`), HMAC-signed webhooks (`webhook`), audio playback (`speak`), or conversational LLMs (`chat`).
+* **Programmable Output Command Router (12 Delivery Types)**:
+  * Route dictation to focused windows (`inject`), system clipboard (`clipboard`), shell commands (`exec`), FIFO pipes (`pipe`), TCP/Unix sockets (`socket`), markdown files (`file`), desktop bus (`dbus`), HTTP APIs (`http`), HMAC-signed webhooks (`webhook`), other MCP servers' tools (`mcp`), audio playback (`speak`), or conversational LLMs (`chat`).
   * **Spoken Voice Commands**: Say *"VoxCtrl notes, meeting recap"* to dynamically dispatch text to the command named **notes**.
   * **Multi-Target Broadcasting**: Bind a single hotkey gesture to broadcast a single dictation sequentially to multiple output targets.
 * **Neural Text-to-Speech (TTS) Suite**:
