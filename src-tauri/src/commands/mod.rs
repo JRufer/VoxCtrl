@@ -14,6 +14,7 @@ mod overlays;
 mod routing;
 mod setup;
 mod tts;
+mod voice_isolation;
 
 pub use audio::*;
 pub use benchmark::*;
@@ -27,3 +28,4 @@ pub use overlays::*;
 pub use routing::*;
 pub use setup::*;
 pub use tts::*;
+pub use voice_isolation::*;

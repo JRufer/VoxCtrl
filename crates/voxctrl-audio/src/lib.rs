@@ -16,6 +16,7 @@ use crossbeam_channel::{Receiver, Sender};
 use tracing::{info, warn};
 
 mod denoise;
+pub mod voice_sample;
 
 pub const TARGET_SAMPLE_RATE: u32 = 16_000;
 

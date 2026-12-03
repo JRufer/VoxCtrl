@@ -166,7 +166,24 @@ pub fn parse_transcription_response(bytes: &[u8], duration_ms: u32, inference_ms
     Err(anyhow!("Unexpected response format from remote speech engine: {}", String::from_utf8_lossy(bytes)))
 }
 
+/// The header a VoxCtrl server knows this client by (see [`set_client_id`]).
+pub const CLIENT_HEADER: &str = "x-voxctrl-client";
+
+static CLIENT_ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Name this client on every transcription request, by the same id its
+/// uploaded voices and voice sample are kept under on a VoxCtrl server, so
+/// the server can isolate the voice this client enrolled. Set once at
+/// startup; other servers ignore the header.
+pub fn set_client_id(id: String) {
+    let _ = CLIENT_ID.set(id);
+}
+
 fn attach_auth(req: reqwest::RequestBuilder, api_key: Option<&str>) -> reqwest::RequestBuilder {
+    let req = match CLIENT_ID.get().map(|id| id.trim()).filter(|id| !id.is_empty()) {
+        Some(id) => req.header(CLIENT_HEADER, id),
+        None => req,
+    };
     match api_key {
         Some(k) if !k.trim().is_empty() => req.bearer_auth(k.trim()),
         _ => req,

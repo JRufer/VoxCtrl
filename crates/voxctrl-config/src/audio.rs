@@ -14,6 +14,10 @@ fn default_max_recording_secs() -> u32 {
     600
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AudioConfig {
     pub vad_threshold: f32,
@@ -36,6 +40,15 @@ pub struct AudioConfig {
     /// transcribed and delivered, and a notification says why it stopped.
     #[serde(default = "default_max_recording_secs")]
     pub max_recording_secs: u32,
+    /// Keep only the user's own voice before transcribing, using the voice
+    /// sample recorded in Settings → Audio (docs/voice-isolation.md). Only
+    /// takes effect once a sample good enough to learn from has been
+    /// recorded; with the speech server it is the server that isolates.
+    #[serde(default)]
+    pub voice_isolation: bool,
+    /// Run voice isolation on the GPU when this build has a GPU provider.
+    #[serde(default = "default_true")]
+    pub voice_isolation_gpu: bool,
 }
 
 impl AudioConfig {
@@ -56,6 +69,8 @@ impl Default for AudioConfig {
             gain: 1.0,
             dynamic_stream: true,
             max_recording_secs: default_max_recording_secs(),
+            voice_isolation: false,
+            voice_isolation_gpu: true,
         }
     }
 }

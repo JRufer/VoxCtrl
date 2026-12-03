@@ -17,6 +17,7 @@ mod client_contract_tests;
 mod config;
 mod engine;
 mod http;
+mod isolation;
 mod limits;
 mod llm;
 mod plain_http;
@@ -48,6 +49,11 @@ OPTIONS:
         --pairing-code    Print the code a VoxCtrl app pastes to connect to
                           this server (address, API key and, with encryption
                           on, the certificate fingerprint) and exit
+        --voice-isolation <on|off>
+                          Turn voice isolation on or off in the config file
+                          and exit; restart the server to apply it. With it
+                          on, each client's recordings keep only the voice
+                          its user enrolled (docs/voice-isolation.md)
         --healthcheck     Ask the server already running with these settings
                           whether it is up; exits 0 if so, 1 if not. This is
                           what the container's health check runs
@@ -70,6 +76,11 @@ ENVIRONMENT (each overrides the config file):
                                      e.g. http://localhost:11434 for Ollama
     VOXCTRL_SERVER_LLM_MODEL         The model it should answer with
     VOXCTRL_SERVER_LLM_API_KEY       The service's key, if it needs one
+    VOXCTRL_SERVER_VOICE_ISOLATION   true = keep only each client's enrolled voice
+    VOXCTRL_SERVER_VOICE_ISOLATION_GPU         false = keep voice isolation on the CPU
+    VOXCTRL_SERVER_VOICE_ISOLATION_PRECISION   auto | int8 | int8-full | fp16 | fp32
+    VOXCTRL_SERVER_VOICE_ISOLATION_THREADS     CPU threads per isolation (0 = cores, up to 4)
+    VOXCTRL_SERVER_VOICE_ISOLATION_LIVE        auto (GPU only) | true | false: isolate live text
     VOXCTRL_SERVER_TLS               true = encrypt connections (HTTPS only);
                                      clients connect with the pairing code
     VOXCTRL_SERVER_PUBLIC_HOST       Name or IP address clients reach this
@@ -97,6 +108,8 @@ struct Cli {
     print_config: bool,
     healthcheck: bool,
     pairing_code: bool,
+    /// `--voice-isolation on|off`: write the switch to the config file and exit.
+    voice_isolation: Option<bool>,
 }
 
 /// What the command line asked for.
@@ -130,6 +143,13 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Invocation> {
             "--print-config" => cli.print_config = true,
             "--healthcheck" => cli.healthcheck = true,
             "--pairing-code" => cli.pairing_code = true,
+            "--voice-isolation" => {
+                cli.voice_isolation = Some(match value("--voice-isolation")?.trim().to_ascii_lowercase().as_str() {
+                    "on" | "true" | "yes" | "1" => true,
+                    "off" | "false" | "no" | "0" => false,
+                    other => bail!("--voice-isolation takes on or off, got '{other}'"),
+                })
+            }
             other => bail!("Unknown option '{other}'. Run with --help for usage."),
         }
     }
@@ -201,6 +221,31 @@ pub fn main_with(program: &str, args: impl IntoIterator<Item = String>) -> i32 {
     0
 }
 
+/// Download and load the voice isolation model, or say why this build can't.
+/// Returns the isolation and a description of where it runs.
+async fn prepare_isolation(cfg: &config::VoiceIsolationConfig) -> Result<(isolation::Isolation, String)> {
+    #[cfg(feature = "voice-isolation")]
+    {
+        let model = isolation::VoxLock::prepare(cfg).await?;
+        let described = model.describe();
+        let live = cfg.live.applies(model.on_gpu());
+        let isolation = isolation::Isolation::new(
+            Arc::new(model),
+            isolation::SampleStore::new(isolation::SampleStore::default_root()),
+            live,
+        );
+        Ok((isolation, described))
+    }
+    #[cfg(not(feature = "voice-isolation"))]
+    {
+        let _ = cfg;
+        bail!(
+            "voice_isolation.enabled is set, but this server was built without voice isolation. \
+             Rebuild with the `voice-isolation` feature, or turn the setting off."
+        )
+    }
+}
+
 async fn run(cli: Cli) -> Result<()> {
     let env = |name: &str| std::env::var(name).ok();
     let path = cli
@@ -242,6 +287,23 @@ async fn run(cli: Cli) -> Result<()> {
             false => None,
         };
         println!("{}", pairing_code(&effective, fingerprint).encode());
+        return Ok(());
+    }
+
+    if let Some(on) = cli.voice_isolation {
+        file_config.voice_isolation.enabled = on;
+        file_config.save(&path)?;
+        let state = if on { "on" } else { "off" };
+        println!("Voice isolation is now {state} in {}. Restart the server to apply it.", path.display());
+        if std::env::var("VOXCTRL_SERVER_VOICE_ISOLATION").is_ok_and(|v| !v.trim().is_empty()) {
+            println!("Note: VOXCTRL_SERVER_VOICE_ISOLATION is set and overrides the file.");
+        }
+        if on {
+            println!(
+                "On the next start the server downloads the model (74 MB) once. Each client then records a \
+                 voice sample in Settings → Audio → Voice isolation."
+            );
+        }
         return Ok(());
     }
 
@@ -316,11 +378,24 @@ async fn run(cli: Cli) -> Result<()> {
         None => "off (set tts.enabled or VOXCTRL_SERVER_TTS to offer it)".to_string(),
     };
 
+    let (isolation, isolation_line) = match effective.voice_isolation.enabled {
+        true => {
+            let (isolation, described) = prepare_isolation(&effective.voice_isolation).await?;
+            let line = format!(
+                "on (VoxLock {described}, live text {}); clients enroll at /v1/voice-sample",
+                if isolation.live { "isolated too" } else { "not isolated" }
+            );
+            (Some(Arc::new(isolation)), line)
+        }
+        false => (None, "off (set voice_isolation.enabled or VOXCTRL_SERVER_VOICE_ISOLATION to offer it)".to_string()),
+    };
+
     let state = Arc::new(http::AppState {
         engine,
         cleanup: cleaner,
         llm: relay,
         voices: speaker.is_some().then(|| voices::VoiceStore::new(voices::VoiceStore::default_root())),
+        isolation,
         speech: speaker,
         api_key: effective.require_api_key.then(|| effective.api_key.clone()),
         max_upload_bytes: usize::try_from(effective.max_upload_mb.saturating_mul(1024 * 1024)).unwrap_or(usize::MAX),
@@ -349,6 +424,7 @@ async fn run(cli: Cli) -> Result<()> {
     info!("  Cleanup:  {cleanup_line}");
     info!("  Speech:   {speech_line}");
     info!("  AI processing: {llm_line}");
+    info!("  Voice isolation: {isolation_line}");
     info!("  Endpoint: {scheme}://{addr}/v1  (use this machine's address from a client)");
     match &identity {
         Some(identity) => info!(
@@ -538,6 +614,7 @@ mod tests {
             print_config: true,
             healthcheck: false,
             pairing_code: false,
+            voice_isolation: None,
         });
         assert_eq!(
             parse_args(args(&["--config", "/etc/voxctrl/server.toml", "-b", "127.0.0.1:9000", "--print-config"]))
@@ -555,6 +632,18 @@ mod tests {
     fn help_and_version_win_over_other_flags() {
         assert_eq!(parse_args(args(&["--bind", "x", "--help"])).unwrap(), Invocation::Help);
         assert_eq!(parse_args(args(&["-V"])).unwrap(), Invocation::Version);
+    }
+
+    #[test]
+    fn voice_isolation_can_be_switched_from_the_command_line() {
+        let parsed = |a: &[&str]| match parse_args(args(a)).unwrap() {
+            Invocation::Run(cli) => cli.voice_isolation,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(parsed(&["--voice-isolation", "on"]), Some(true));
+        assert_eq!(parsed(&["--voice-isolation=OFF"]), Some(false));
+        assert_eq!(parsed(&[]), None);
+        assert!(parse_args(args(&["--voice-isolation", "maybe"])).unwrap_err().to_string().contains("on or off"));
     }
 
     #[test]
@@ -634,6 +723,7 @@ mod tests {
             llm: None,
             speech: None,
             voices: None,
+            isolation: None,
             api_key: Some("vx_key".into()),
             max_upload_bytes: 1024,
         });

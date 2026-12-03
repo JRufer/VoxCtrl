@@ -58,6 +58,7 @@ async fn serve_all(
         llm: None,
         speech,
         voices,
+        isolation: None,
         api_key: Some(KEY.into()),
         max_upload_bytes: 64 * 1024 * 1024,
     });
@@ -594,6 +595,7 @@ async fn serve_encrypted() -> (String, String) {
         cleanup: Some(Arc::new(EchoCleaner)),
         llm: None,
         voices: Some(crate::voices::VoiceStore::new(voice_root())),
+        isolation: None,
         speech: Some(speaker),
         api_key: Some(KEY.into()),
         max_upload_bytes: 64 * 1024 * 1024,
@@ -749,6 +751,7 @@ async fn serve_with_llm(model: &str) -> (String, Arc<crate::llm::testing::Seen>)
         llm: Some(Arc::new(relay)),
         speech: None,
         voices: None,
+        isolation: None,
         api_key: Some(KEY.into()),
         max_upload_bytes: 64 * 1024 * 1024,
     });

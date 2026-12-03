@@ -14,6 +14,9 @@
 //! | `GET /v1/voices` | key + client id | The voices this client has uploaded |
 //! | `PUT /v1/voices/{name}` | key + client id | Upload or replace a voice |
 //! | `DELETE /v1/voices/{name}` | key + client id | Remove a voice |
+//! | `GET /v1/voice-sample` | key + client id | Whether this client has enrolled its voice for isolation |
+//! | `PUT /v1/voice-sample` | key + client id | Enroll: upload a 3 to 30 s sample of the user's voice |
+//! | `DELETE /v1/voice-sample` | key + client id | Forget this client's voice sample |
 //!
 //! Matching OpenAI's shapes is what lets the desktop app's existing "Remote
 //! OpenAI" engine use this server unchanged, and lets any other client that
@@ -42,12 +45,17 @@ use tracing::{info, warn};
 use crate::audio;
 use crate::cleanup::Cleaner;
 use crate::engine::{Purpose, TranscribeError, MAX_WAITING_DICTATIONS};
+use crate::isolation::{Isolation, Outcome, SampleError};
 use crate::speech::{SpeakError, Speaker};
 use crate::voices::{self, VoiceStore};
 use voxctrl_inference::remote_openai::PURPOSE_HEADER;
 
 /// The header a client names itself with, so its uploaded voices stay its own.
 pub const CLIENT_HEADER: &str = "x-voxctrl-client";
+
+/// What voice isolation did to a transcription: `applied`, `no-sample`,
+/// `skipped`, `off`, … (see [`Outcome`]).
+pub const ISOLATION_HEADER: &str = "x-voxctrl-isolation";
 use crate::engine::Engine;
 
 /// Longest text accepted for speech, in characters: a few minutes of audio.
@@ -68,6 +76,8 @@ pub struct AppState {
     /// Where clients' uploaded voices are kept. `None` when text-to-speech is
     /// not enabled: there would be nothing to use them with.
     pub voices: Option<VoiceStore>,
+    /// `None` when voice isolation is not enabled on this server.
+    pub isolation: Option<Arc<Isolation>>,
     /// `None` when the server was told not to require a key.
     pub api_key: Option<String>,
     /// Largest request body accepted, in bytes.
@@ -84,6 +94,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/audio/speech", get(speech_status).post(speech))
         .route("/v1/voices", get(list_voices))
         .route("/v1/voices/{name}", put(put_voice).delete(delete_voice))
+        .route("/v1/voice-sample", get(voice_sample_status).put(put_voice_sample).delete(delete_voice_sample))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_key))
         // axum's default cap is 2 MB — about a minute of speech.
         .layer(DefaultBodyLimit::max(max_upload_bytes));
@@ -215,6 +226,81 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 
 // ── Handlers ──────────────────────────────────────────────────────────────────
 
+// ── Voice isolation ───────────────────────────────────────────────────────────
+
+const ISOLATION_NOT_ENABLED: &str = "Voice isolation is not enabled on this server. Set enabled = true under \
+                                     [voice_isolation] in server.toml (or VOXCTRL_SERVER_VOICE_ISOLATION=true) and \
+                                     restart it.";
+
+/// Voice isolation and the caller's id, or why the request cannot go ahead.
+fn isolation_access(state: &AppState, headers: &HeaderMap) -> Result<(Arc<Isolation>, String), ApiError> {
+    let isolation = state.isolation.clone().ok_or_else(|| ApiError::not_enabled(ISOLATION_NOT_ENABLED))?;
+    let id = client_id(headers).ok_or_else(|| {
+        ApiError::bad_request(format!(
+            "Send an {CLIENT_HEADER} header of 16 to 64 hex digits: it says whose voice sample this is."
+        ))
+    })?;
+    Ok((isolation, id))
+}
+
+async fn voice_sample_status(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let Some(isolation) = state.isolation.clone() else {
+        return Ok(Json(json!({ "available": false, "enrolled": false, "seconds": 0 })));
+    };
+    let (_, client) = isolation_access(&state, &headers)?;
+    let seconds = tokio::task::spawn_blocking(move || isolation.status(&client)).await.ok().flatten();
+    Ok(Json(json!({ "available": true, "enrolled": seconds.is_some(), "seconds": seconds.unwrap_or(0.0) })))
+}
+
+async fn put_voice_sample(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    mut form: Multipart,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    // Read the whole upload before refusing anything (see `put_voice`).
+    let mut audio = None;
+    while let Some(field) = form.next_field().await.map_err(ApiError::from)? {
+        match field.name().unwrap_or_default() {
+            "audio" => audio = Some(field.bytes().await.map_err(ApiError::from)?),
+            _ => {
+                let _ = field.bytes().await.map_err(ApiError::from)?;
+            }
+        }
+    }
+    let (isolation, client) = isolation_access(&state, &headers)?;
+    let audio = audio.ok_or_else(|| ApiError::bad_request("The upload has no 'audio' part."))?;
+    let secs = tokio::task::spawn_blocking(move || isolation.put(&client, &audio))
+        .await
+        .map_err(|e| {
+            warn!("Voice sample task stopped unexpectedly: {e}");
+            ApiError::server("The voice sample could not be stored. See the server log.")
+        })?
+        .map_err(|e| match e {
+            SampleError::Unusable(_) => {
+                warn!("A voice sample was refused: {e}");
+                ApiError::bad_request(e.to_string())
+            }
+            _ => ApiError::bad_request(e.to_string()),
+        })?;
+    info!("Enrolled a client's voice for isolation ({secs:.1} s sample)");
+    Ok(Json(json!({ "enrolled": true, "seconds": secs })))
+}
+
+async fn delete_voice_sample(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (isolation, client) = isolation_access(&state, &headers)?;
+    let deleted = isolation.delete(&client).map_err(|e| {
+        warn!("Could not remove a voice sample: {e:#}");
+        ApiError::server("The voice sample could not be removed. See the server log.")
+    })?;
+    Ok(Json(json!({ "deleted": deleted })))
+}
+
 async fn root() -> Json<serde_json::Value> {
     Json(json!({ "name": "voxctrl-server", "version": env!("CARGO_PKG_VERSION") }))
 }
@@ -239,6 +325,7 @@ async fn health(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
         "cleanup": state.cleanup.is_some(),
         "tts": state.speech.is_some(),
         "llm": state.llm.is_some(),
+        "voice_isolation": state.isolation.is_some(),
     }))
 }
 
@@ -345,10 +432,26 @@ async fn transcriptions(
     let live_ticket = live_pass.as_ref().map(|pass| pass.ticket);
 
     let engine_state = state.clone();
+    let client = client_id(&headers);
     let outcome = tokio::task::spawn_blocking(move || {
-        engine_state.engine.transcribe_as(samples, language, prompt, purpose, live_ticket)
+        // Before the engine's queue, so a dictation waiting for the speech
+        // model does not also hold the isolator.
+        let (samples, isolated) = match &engine_state.isolation {
+            Some(isolation) => isolation.apply(client.as_deref(), samples, purpose == Purpose::Live),
+            None => (samples, Outcome::Skipped),
+        };
+        if isolated == Outcome::Stopped {
+            return (Err(TranscribeError::Busy(Purpose::Live)), isolated);
+        }
+        (engine_state.engine.transcribe_as(samples, language, prompt, purpose, live_ticket), isolated)
     })
     .await;
+    let isolated = match (&state.isolation, &outcome) {
+        (None, _) => "off",
+        (Some(_), Ok((_, isolated))) => isolated.header_value(),
+        (Some(_), Err(_)) => "failed",
+    };
+    let outcome = outcome.map(|(result, _)| result);
     if let Some(pass) = live_pass {
         pass.finished();
     }
@@ -376,12 +479,12 @@ async fn transcriptions(
 
     // The length of what was said, never the words: this log stays on disk.
     info!(
-        "Transcribed {audio_secs:.1}s of audio in {} ms ({} characters)",
+        "Transcribed {audio_secs:.1}s of audio in {} ms ({} characters; voice isolation: {isolated})",
         result.inference_ms,
         result.text.chars().count()
     );
 
-    Ok(match format {
+    let mut response = match format {
         ResponseFormat::Text => result.text.into_response(),
         ResponseFormat::Json => Json(json!({
             "text": result.text,
@@ -397,7 +500,9 @@ async fn transcriptions(
             "segments": [],
         }))
         .into_response(),
-    })
+    };
+    response.headers_mut().insert(ISOLATION_HEADER, axum::http::HeaderValue::from_static(isolated));
+    Ok(response)
 }
 
 // ── Cleanup ───────────────────────────────────────────────────────────────────
@@ -760,6 +865,7 @@ mod tests {
             llm: None,
             speech: None,
             voices: None,
+            isolation: None,
             api_key: key.map(str::to_string),
             max_upload_bytes: 1024 * 1024,
         });
@@ -789,6 +895,7 @@ mod tests {
             llm: None,
             speech: None,
             voices: None,
+            isolation: None,
             api_key: Some(KEY.to_string()),
             max_upload_bytes: 1024 * 1024,
         });
@@ -833,6 +940,7 @@ mod tests {
             llm: None,
             speech: enabled.then(|| speaker.clone() as Arc<dyn Speaker>),
             voices: None,
+            isolation: None,
             api_key: Some(KEY.to_string()),
             max_upload_bytes: 1024 * 1024,
         });
@@ -920,6 +1028,7 @@ mod tests {
             llm: None,
             speech: Some(speaker.clone() as Arc<dyn Speaker>),
             voices: Some(VoiceStore::new(tmp.path().join("client-voices"))),
+            isolation: None,
             api_key: Some(KEY.to_string()),
             max_upload_bytes: 1024 * 1024,
         });
@@ -1257,6 +1366,7 @@ mod tests {
             llm: None,
             speech: None,
             voices: None,
+            isolation: None,
             api_key: None,
             max_upload_bytes: 1024 * 1024,
         });
@@ -1461,6 +1571,7 @@ mod tests {
             llm: None,
             speech: None,
             voices: None,
+            isolation: None,
             api_key: None,
             max_upload_bytes: 1024,
         });
@@ -1485,5 +1596,193 @@ mod tests {
         assert!(!constant_time_eq(b"same", b"sama"));
         assert!(!constant_time_eq(b"same", b"same-but-longer"));
         assert!(constant_time_eq(b"", b""));
+    }
+
+    // ── Voice isolation ──────────────────────────────────────────────────────
+
+    fn app_with_isolation(
+        text: &str,
+    ) -> (
+        Router,
+        Arc<std::sync::Mutex<crate::engine::test_support::Seen>>,
+        Arc<crate::isolation::tests::FakeModel>,
+        tempfile::TempDir,
+    ) {
+        let (engine, seen) = fake_engine(text, false);
+        let tmp = tempfile::tempdir().unwrap();
+        let model = Arc::new(crate::isolation::tests::FakeModel::default());
+        let isolation =
+            Isolation::new(model.clone(), crate::isolation::SampleStore::new(tmp.path().to_path_buf()), true);
+        let state = Arc::new(AppState {
+            engine,
+            cleanup: None,
+            llm: None,
+            speech: None,
+            voices: None,
+            isolation: Some(Arc::new(isolation)),
+            api_key: Some(KEY.into()),
+            max_upload_bytes: 4 * 1024 * 1024,
+        });
+        (router(state), seen, model, tmp)
+    }
+
+    fn sample_request(method: &str, client: Option<&str>, audio: Option<&[u8]>) -> axum::http::Request<Body> {
+        let mut body = Vec::new();
+        if let Some(audio) = audio {
+            body.extend_from_slice(
+                format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"audio\"; filename=\"me.wav\"\r\n\r\n")
+                    .as_bytes(),
+            );
+            body.extend_from_slice(audio);
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
+        let mut req = axum::http::Request::builder()
+            .method(method)
+            .uri("/v1/voice-sample")
+            .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+            .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={BOUNDARY}"));
+        if let Some(client) = client {
+            req = req.header(CLIENT_HEADER, client);
+        }
+        req.body(Body::from(body)).unwrap()
+    }
+
+    fn transcription_from(client: &str, live: bool) -> axum::http::Request<Body> {
+        let mut req = post(multipart(&[], Some(&speech_wav())), Some(KEY));
+        req.headers_mut().insert(CLIENT_HEADER, client.parse().unwrap());
+        if live {
+            req.headers_mut().insert(PURPOSE_HEADER, "live".parse().unwrap());
+        }
+        req
+    }
+
+    #[tokio::test]
+    async fn health_says_whether_voice_isolation_is_offered() {
+        let (off, _) = app("x", false, Some(KEY));
+        let res = off.oneshot(axum::http::Request::get("/health").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(body_json(res).await["voice_isolation"], false);
+        let (on, _, _, _tmp) = app_with_isolation("x");
+        let res = on.oneshot(axum::http::Request::get("/health").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(body_json(res).await["voice_isolation"], true);
+    }
+
+    #[tokio::test]
+    async fn a_client_enrolls_checks_and_forgets_its_voice() {
+        let (app, _, model, _tmp) = app_with_isolation("x");
+        let status = body_json(app.clone().oneshot(sample_request("GET", Some(ALICE), None)).await.unwrap()).await;
+        assert_eq!(status, json!({ "available": true, "enrolled": false, "seconds": 0.0 }));
+
+        let wav = crate::isolation::tests::wav(8.0, 0.3);
+        let res = app.clone().oneshot(sample_request("PUT", Some(ALICE), Some(&wav))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(body_json(res).await["enrolled"], true);
+        assert_eq!(*model.enrolled.lock().unwrap(), 1);
+
+        let status = body_json(app.clone().oneshot(sample_request("GET", Some(ALICE), None)).await.unwrap()).await;
+        assert_eq!(status["enrolled"], true);
+        assert!((status["seconds"].as_f64().unwrap() - 8.0).abs() < 0.01);
+        // Someone else has not enrolled, and cannot remove Alice's sample.
+        let bobs = body_json(app.clone().oneshot(sample_request("GET", Some(BOB), None)).await.unwrap()).await;
+        assert_eq!(bobs["enrolled"], false);
+        let not_bobs = body_json(app.clone().oneshot(sample_request("DELETE", Some(BOB), None)).await.unwrap()).await;
+        assert_eq!(not_bobs["deleted"], false);
+
+        let gone = body_json(app.clone().oneshot(sample_request("DELETE", Some(ALICE), None)).await.unwrap()).await;
+        assert_eq!(gone["deleted"], true);
+        let status = body_json(app.oneshot(sample_request("GET", Some(ALICE), None)).await.unwrap()).await;
+        assert_eq!(status["enrolled"], false);
+    }
+
+    #[tokio::test]
+    async fn bad_voice_samples_are_refused_with_the_reason() {
+        let (app, _, _, _tmp) = app_with_isolation("x");
+        for (audio, words) in [
+            (crate::isolation::tests::wav(1.0, 0.3), "3 to 30 seconds"),
+            (crate::isolation::tests::wav(5.0, 0.0), "silent"),
+            (b"not audio".to_vec(), "not WAV"),
+        ] {
+            let res = app.clone().oneshot(sample_request("PUT", Some(ALICE), Some(&audio))).await.unwrap();
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+            let message = body_json(res).await["error"]["message"].as_str().unwrap().to_string();
+            assert!(message.contains(words), "{message}");
+        }
+        let res = app
+            .clone()
+            .oneshot(sample_request("PUT", None, Some(&crate::isolation::tests::wav(5.0, 0.3))))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        let res = app.oneshot(sample_request("PUT", Some(ALICE), None)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn voice_sample_routes_need_the_key_and_isolation_enabled() {
+        let (on, _, _, _tmp) = app_with_isolation("x");
+        let mut req = sample_request("GET", Some(ALICE), None);
+        req.headers_mut().remove(header::AUTHORIZATION);
+        assert_eq!(on.oneshot(req).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+
+        let (off, _) = app("x", false, Some(KEY));
+        let status = body_json(off.clone().oneshot(sample_request("GET", Some(ALICE), None)).await.unwrap()).await;
+        assert_eq!(status["available"], false);
+        let wav = crate::isolation::tests::wav(5.0, 0.3);
+        let res = off.oneshot(sample_request("PUT", Some(ALICE), Some(&wav))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_IMPLEMENTED);
+        assert!(body_json(res).await["error"]["message"].as_str().unwrap().contains("VOXCTRL_SERVER_VOICE_ISOLATION"));
+    }
+
+    #[tokio::test]
+    async fn an_enrolled_clients_dictation_is_isolated_and_says_so() {
+        let (app, seen, model, _tmp) = app_with_isolation("only you");
+        let wav = crate::isolation::tests::wav(5.0, 0.3);
+        app.clone().oneshot(sample_request("PUT", Some(ALICE), Some(&wav))).await.unwrap();
+
+        let res = app.clone().oneshot(transcription_from(ALICE, false)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[ISOLATION_HEADER], "applied");
+        assert_eq!(body_json(res).await["text"], "only you");
+        assert_eq!(*model.isolated.lock().unwrap(), 1);
+        assert_eq!(seen.lock().unwrap().samples, 16_000, "same length after isolation");
+
+        // A client that has not enrolled is transcribed as before.
+        let res = app.oneshot(transcription_from(BOB, false)).await.unwrap();
+        assert_eq!(res.headers()[ISOLATION_HEADER], "no-sample");
+        assert_eq!(*model.isolated.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn when_only_someone_else_spoke_the_transcript_is_empty() {
+        let (app, seen, model, _tmp) = app_with_isolation("someone else's words");
+        let wav = crate::isolation::tests::wav(5.0, 0.3);
+        app.clone().oneshot(sample_request("PUT", Some(ALICE), Some(&wav))).await.unwrap();
+        model.silence_all.store(true, std::sync::atomic::Ordering::SeqCst);
+
+        let res = app.oneshot(transcription_from(ALICE, false)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[ISOLATION_HEADER], "no-voice");
+        assert_eq!(body_json(res).await["text"], "");
+        assert_eq!(seen.lock().unwrap().calls, 0, "the speech model never ran");
+    }
+
+    #[tokio::test]
+    async fn a_failed_isolation_still_transcribes_the_dictation() {
+        let (app, _, model, _tmp) = app_with_isolation("kept");
+        let wav = crate::isolation::tests::wav(5.0, 0.3);
+        app.clone().oneshot(sample_request("PUT", Some(ALICE), Some(&wav))).await.unwrap();
+        model.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+        let res = app.oneshot(transcription_from(ALICE, false)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[ISOLATION_HEADER], "failed");
+        assert_eq!(body_json(res).await["text"], "kept");
+    }
+
+    #[tokio::test]
+    async fn a_server_without_isolation_says_off() {
+        let (app, _) = app("plain", false, Some(KEY));
+        let res = app.oneshot(transcription_from(ALICE, true)).await.unwrap();
+        assert_eq!(res.headers()[ISOLATION_HEADER], "off");
+        assert_eq!(body_json(res).await["text"], "plain");
     }
 }

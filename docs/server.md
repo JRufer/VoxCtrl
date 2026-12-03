@@ -398,6 +398,21 @@ repository root:
 docker build -f packaging/docker/Dockerfile -t voxctrl-server .
 ```
 
+#### With Reverb-TTS
+
+No audio.cpp release has the `reverb` family yet, so the published image cannot
+run Reverb-TTS. A self-built one can: set `VOXCTRL_BUILD_AUDIOCPP_REF=reverb-tts`
+in `.env` (or `--build-arg AUDIOCPP_REF=reverb-tts` with `docker build`). The
+image then builds `audiocpp_server` from that branch of JRufer/audio.cpp, with
+every model family, on the same Ubuntu base it runs on, and puts it in
+`/usr/local/lib/voxctrl/`. The server uses it in place of the runtime it would
+download, so `VOXCTRL_SERVER_AUDIOCPP_SERVER` stays blank.
+
+The audio.cpp compile adds tens of minutes and needs memory:
+`VOXCTRL_BUILD_AUDIOCPP_JOBS` (default 2) sets the parallel compiles, each up to
+4–5 GB. With `VOXCTRL_BUILD_FEATURES=vulkan` it is a Vulkan build too, so
+Reverb-TTS can use the GPU (`[tts.reverb] gpu = true`).
+
 ---
 
 ## Install as a system service
@@ -779,9 +794,15 @@ nothing on a server.
 | `espeak` | Nothing. Needs `espeak-ng` installed; the Docker image includes it | none |
 | `pocket_tts` | The audio.cpp runtime, the Pocket-TTS model and its five built-in voices | `[tts.pocket_tts] voice` |
 | `kitten_tts_2` | The audio.cpp runtime and the Kitten TTS 2 model | `[tts.kitten_tts_2] voice` |
-| `reverb` | The Reverb-TTS model. Needs `[tts] audiocpp_server` (or `VOXCTRL_SERVER_AUDIOCPP_SERVER`) pointing at an audio.cpp build with the `reverb` family, since no release has it yet | `[tts.reverb] voice` |
+| `reverb` | The Reverb-TTS model. Needs an audio.cpp build with the `reverb` family, since no release has it yet: a self-built image with it ([With Reverb-TTS](#with-reverb-tts)), or `[tts] audiocpp_server` (`VOXCTRL_SERVER_AUDIOCPP_SERVER`) | `[tts.reverb] voice` |
 | `breeze_tts_2` | The audio.cpp runtime and the Breeze-TTS-2 model | set in `[tts.breeze_tts_2]` |
 | `vox_cpm_2` | The audio.cpp runtime and the VoxCPM2 model | set in `[tts.vox_cpm_2]` |
+
+Every engine the server offers is downloaded at startup, before it starts
+listening, so a client's first request never waits on a download. If one cannot
+be made ready the server does not start, and says why. For `reverb` that
+includes an audio.cpp runtime without the `reverb` family: the server stops
+before downloading the model, rather than failing at the first request.
 
 Inflect-Micro is not available on the server yet. The voice settings above are
 only each engine's **default**, used when a client picks none;
@@ -877,6 +898,21 @@ Things to know:
   runs.
 - The server logs how long each request took, its size and which engine and
   voice were asked for, never the text.
+
+### Voice isolation on the server
+
+The server can transcribe only each user's own voice, removing other people
+talking nearby. Turn it on with one command (or
+`VOXCTRL_SERVER_VOICE_ISOLATION=true` in Docker's `.env`) and restart:
+
+```bash
+voxctrl-server --voice-isolation on
+```
+
+Each user then records a voice sample in the app (**Settings → Audio → Voice
+Isolation**) and turns the switch on; the app sends the sample to the server.
+It runs on the GPU in GPU builds. Everything else, including the settings,
+the API and the model's licenses, is in [Voice Isolation](./voice-isolation.md).
 
 ### AI processing through the server
 
@@ -1116,7 +1152,7 @@ server. Changes to `server.toml` take effect when the server is restarted.
 | `VOXCTRL_SERVER_TTS_ENGINE` | `tts.engine` | `piper` |
 | `VOXCTRL_SERVER_TTS_ENGINES` | `speech.engines`: every engine clients may choose between, comma-separated. The first is the default unless `VOXCTRL_SERVER_TTS_ENGINE` is set | `kitten_tts_2,piper` |
 | `VOXCTRL_SERVER_TTS_VOICE` | The default voice of the default engine (`piper`, `pocket_tts`, `kitten_tts_2`, `reverb`) | `en-us-lessac-medium` |
-| `VOXCTRL_SERVER_AUDIOCPP_SERVER` | `tts.audiocpp_server`: an `audiocpp_server` binary to use instead of the managed one. In Docker, mount it into the container | `/opt/audiocpp/audiocpp_server` |
+| `VOXCTRL_SERVER_AUDIOCPP_SERVER` | `tts.audiocpp_server`: an `audiocpp_server` binary to use instead of the one in the image or the managed one. In Docker, mount it into the container; it must be built against the image's glibc | `/opt/audiocpp/audiocpp_server` |
 | `VOXCTRL_SERVER_LLM` | `llm.enabled` | `true` |
 | `VOXCTRL_SERVER_LLM_ENDPOINT` | `llm.endpoint` | `http://host.docker.internal:11434` |
 | `VOXCTRL_SERVER_LLM_MODEL` | `llm.model` | `llama3.2:1b` |
@@ -1368,11 +1404,14 @@ keyboard. Before changing an endpoint, see
 | `GET /v1/voices` | Yes, plus client id | The voices this client has uploaded |
 | `PUT /v1/voices/{name}` | Yes, plus client id | Upload or replace a voice (multipart: `audio`, optional `transcript`, `fingerprint`) |
 | `DELETE /v1/voices/{name}` | Yes, plus client id | Remove a voice |
+| `GET /v1/voice-sample` | Yes, plus client id | Voice isolation: `{"available", "enrolled", "seconds"}` for this client |
+| `PUT /v1/voice-sample` | Yes, plus client id | Enroll this client's voice: multipart `audio`, a 3–30 s WAV |
+| `DELETE /v1/voice-sample` | Yes, plus client id | Forget this client's voice sample |
 
 The voice endpoints, and speech with an uploaded voice, need an
 `X-VoxCtrl-Client` header of 16 to 64 hex digits naming the client.
 
-`GET /health` also reports `"cleanup"`, `"tts"` and `"llm"` as `true` or `false`. `/v1/cleanup` is
+`GET /health` also reports `"cleanup"`, `"tts"`, `"llm"` and `"voice_isolation"` as `true` or `false`. With voice isolation on, each transcription response carries an `X-VoxCtrl-Isolation` header saying what was done ([details](./voice-isolation.md#where-it-runs)). `/v1/cleanup` is
 VoxCtrl's own and not part of the OpenAI API.
 
 `GET /health` says which apps the server works with (from 0.9.19):

@@ -30,6 +30,7 @@ mod state;
 mod stop_key;
 mod tray;
 mod updater;
+mod voice_isolation;
 mod window;
 
 #[cfg(test)]
@@ -688,6 +689,20 @@ pub fn run() {
 
             remote_monitor::spawn(app.handle().clone(), app_state.clone());
 
+            // A VoxCtrl server isolates this client's voice by the id its
+            // sample was uploaded under, so every transcription names it.
+            voxctrl_inference::remote_openai::set_client_id(voxctrl_tts::remote::default_client_id());
+            // The server may have been reinstalled, or the sample replaced on
+            // another run: give it the sample again if isolation is on.
+            if cfg_data.audio.voice_isolation && voice_isolation::uses_server(&cfg_data) {
+                let cfg = cfg_data.clone();
+                std::thread::spawn(move || {
+                    if let Err(e) = voice_isolation::sync_server(&cfg) {
+                        tracing::warn!("Voice isolation: could not give the server your voice sample: {e:#}");
+                    }
+                });
+            }
+
             // Only does anything if the user turned on automatic update
             // checks, and never on a package-manager or development install.
             // It also waits until setup has been completed.
@@ -733,6 +748,11 @@ pub fn run() {
             get_custom_overlays_dir,
             get_cloned_tts_voices_dir,
             list_audio_devices,
+            get_voice_isolation_status,
+            record_voice_sample,
+            cancel_voice_sample,
+            delete_voice_sample,
+            set_voice_isolation,
             start_monitoring_audio,
             stop_monitoring_audio,
             check_voice_downloaded,
