@@ -40,8 +40,8 @@ VoxCtrl acts as an intelligent desktop voice gateway, routing speech to any dest
   * Runs in an isolated `voxctrl-llm-sidecar` process using `llama.cpp` with Vulkan GPU offload (switchable to CPU in Settings) and automatic CPU fallback.
   * Cleans spoken self-corrections, fixes punctuation and casing, and strips filler words while strictly preserving command keywords.
 * **Private Dictation History**: The **History** window (tray menu → **History**) lists recent dictations to copy, type again, read aloud or send to another target. It's kept in memory only and forgotten after 24 hours or 50 entries by default. Keeping it between restarts is opt-in: the file is encrypted and its key lives in your desktop keyring. Any target can opt out with *Don't keep in history*. See [Privacy](docs/privacy.md#dictation-history).
-* **Programmable Output Command Router (11 Delivery Targets)**:
-  * Route dictation to focused windows (`inject`), system clipboard (`clipboard`), shell commands (`exec`), FIFO pipes (`pipe`), TCP/Unix sockets (`socket`), markdown files (`file`), desktop bus (`dbus`), HTTP APIs (`http`), HMAC-signed webhooks (`webhook`), audio playback (`speak`), or conversational LLMs (`chat`).
+* **Programmable Output Command Router (12 Delivery Types)**:
+  * Route dictation to focused windows (`inject`), system clipboard (`clipboard`), shell commands (`exec`), FIFO pipes (`pipe`), TCP/Unix sockets (`socket`), markdown files (`file`), desktop bus (`dbus`), HTTP APIs (`http`), HMAC-signed webhooks (`webhook`), other MCP servers' tools (`mcp`), audio playback (`speak`), or conversational LLMs (`chat`).
   * **Spoken Voice Commands**: Say *"VoxCtrl notes, meeting recap"* to dynamically dispatch text to the command named **notes**.
   * **Multi-Target Broadcasting**: Bind a single hotkey gesture to broadcast a single dictation sequentially to multiple output targets.
 * **Neural Text-to-Speech (TTS) Suite**:

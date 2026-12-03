@@ -45,7 +45,6 @@ The main configuration interface. Organized into a sidebar with eleven tabs:
 ![Settings, General tab: the Updates card after a check, showing Up to date](screenshots/settings-general-up-to-date.png)
 
 - "Open setup wizard" button — re-runs the first-run wizard
-- **HuggingFace access token** — the single field for the token used by every gated model VoxCtrl can download (Pocket-TTS, Breeze-TTS-2, VoxCPM2); read-only, showing the value, when `HF_TOKEN` is exported. Writes `tts.hf_token`, the same field the setup wizard's voice step edits, so a token entered in either place shows up in the other.
 - A "Check for updates automatically" checkbox, off by default; when on, VoxCtrl checks about a minute after launch and then daily, and a new release shows as "⬆️ Update to …" in the tray menu with one notification. Hidden, with a line saying why, on a package-manager or development install.
 - A single "Check for updates" button. Up to date: a green "✔ Up to date" pill appears beside the Updates heading and no window opens. A newer release: the Update window opens with the change log from the running version to the latest and a download link
 - MCP server toggle, visual feedback toggle, and record timeout control
@@ -115,6 +114,7 @@ The main configuration interface. Organized into a sidebar with eleven tabs:
 
 ![Settings, Text-to-Speech tab](screenshots/settings-tts.png)
 
+- **HuggingFace access token** (in the **Hugging Face Downloads** card) — the single field for the token used by every gated model VoxCtrl can download (Pocket-TTS, Breeze-TTS-2, VoxCPM2); read-only, showing the value, when `HF_TOKEN` is exported. Writes `tts.hf_token`, the same field the setup wizard's voice step edits, so a token entered in either place shows up in the other.
 - Enable/disable toggle
 - Engine selector (eSpeak-NG / Piper / Pocket-TTS / Inflect-Micro-v2 / Breeze-TTS-2 / VoxCPM2 / Kitten TTS 2 / Reverb-TTS)
 - Reverb-TTS: voice source (one of 16 built-in voices, labelled by language, or a cloned clip with its transcript), a language picker (automatic or one of seven), the CC BY-NC 4.0 notice, and the **audio.cpp server** path field. While the runtime has no `reverb` family the section says so and the Test button explains why it is off
@@ -126,7 +126,7 @@ The main configuration interface. Organized into a sidebar with eleven tabs:
 - Stop key configuration
 - Response overlay toggle
 
-Gated engines (Pocket-TTS, Breeze-TTS-2, VoxCPM2) point to the single HuggingFace access token field in the **General** tab rather than each carrying its own copy.
+Gated engines (Pocket-TTS, Breeze-TTS-2, VoxCPM2) share the single HuggingFace access token field in this tab's **Hugging Face Downloads** card rather than each carrying its own copy.
 
 ### OpenAI API Tab
 Configures post-processing through any OpenAI-compatible API server (a local
