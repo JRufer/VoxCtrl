@@ -23,6 +23,8 @@ on until you have recorded a good sample.
 
 Open **Settings → Audio Input → Voice Isolation**.
 
+![The Voice Isolation card in Settings → Audio Input](screenshots/settings-audio-voice-isolation.png)
+
 1. Press **Record voice sample**. Sit where you usually dictate, with the
    microphone where it usually is.
 2. Read the passage shown aloud at your normal volume and pace, and keep

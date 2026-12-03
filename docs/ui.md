@@ -38,7 +38,12 @@ the focused window — and does not move it.
 
 The main configuration interface. Organized into a sidebar with eleven tabs:
 
+![Settings, Engine tab](screenshots/settings-engine.png)
+
 ### General Tab
+
+![Settings, General tab: the Updates card after a check, showing Up to date](screenshots/settings-general-up-to-date.png)
+
 - "Open setup wizard" button — re-runs the first-run wizard
 - **HuggingFace access token** — the single field for the token used by every gated model VoxCtrl can download (Pocket-TTS, Breeze-TTS-2, VoxCPM2); read-only, showing the value, when `HF_TOKEN` is exported. Writes `tts.hf_token`, the same field the setup wizard's voice step edits, so a token entered in either place shows up in the other.
 - A "Check for updates automatically" checkbox, off by default; when on, VoxCtrl checks about a minute after launch and then daily, and a new release shows as "⬆️ Update to …" in the tray menu with one notification. Hidden, with a line saying why, on a package-manager or development install.
@@ -48,6 +53,9 @@ The main configuration interface. Organized into a sidebar with eleven tabs:
 - Manual record/stop button
 
 ### Audio Input Tab
+
+![Settings, Audio Input tab: Signal Processing and Voice Isolation](screenshots/settings-audio-voice-isolation.png)
+
 - Input device selector (lists all CPAL devices)
 - Gain slider
 - VAD threshold slider
@@ -75,6 +83,9 @@ The main configuration interface. Organized into a sidebar with eleven tabs:
 - Snippet key-value editor
 
 ### Hotkeys Tab
+
+![Settings, Hotkeys tab](screenshots/settings-hotkeys.png)
+
 - Hotkey binding management (add/edit/delete bindings, key combo recorder, gesture selector). Shows which mechanism is delivering shortcuts and, on the portal path, the keys your desktop actually bound for each binding — which may differ from what was requested, since your desktop gets the final say. The key recorder captures inside VoxCtrl's own focused window using ordinary browser key events; it is not a global listener. It refuses combinations no desktop can bind — modifiers with no regular key, or two regular keys — explains why while you are still recording, and leaves the existing shortcut in place.
 - Per-keybind S1-mini dictation cleanup override, shown as a cyan `S1-mini` badge on active bindings
 
@@ -101,6 +112,9 @@ The main configuration interface. Organized into a sidebar with eleven tabs:
 - Overlay appearance controls
 
 ### TTS Tab
+
+![Settings, Text-to-Speech tab](screenshots/settings-tts.png)
+
 - Enable/disable toggle
 - Engine selector (eSpeak-NG / Piper / Pocket-TTS / Inflect-Micro-v2 / Breeze-TTS-2 / VoxCPM2 / Kitten TTS 2 / Reverb-TTS)
 - Reverb-TTS: voice source (one of 16 built-in voices, labelled by language, or a cloned clip with its transcript), a language picker (automatic or one of seven), the CC BY-NC 4.0 notice, and the **audio.cpp server** path field. While the runtime has no `reverb` family the section says so and the Test button explains why it is off
@@ -149,6 +163,9 @@ Backed by `src-tauri/src/bug_report.rs` and the `voxctrl-bugreport` crate.
 ---
 
 ## History Window
+
+![The Dictation History window](screenshots/history.png)
+
 
 Opened from the tray menu (**🕘 History**), in its own window rather than in
 Settings. Recent dictations, newest first, with the time and the target each

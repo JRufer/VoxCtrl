@@ -12,6 +12,20 @@ VoxCtrl acts as an intelligent desktop voice gateway, routing speech to any dest
 
 ---
 
+## 📸 Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/settings-engine.png" alt="VoxCtrl 1.0 Settings, Engine tab: the four speech backends as cards, with whisper.cpp selected, ready on Vulkan" width="800">
+</p>
+
+| Hotkeys | Voice Isolation |
+|---|---|
+| <img src="docs/screenshots/settings-hotkeys.png" alt="Settings, Hotkeys tab: three bindings shown as keycaps, each routed to an output target" width="400"> | <img src="docs/screenshots/settings-audio-voice-isolation.png" alt="Settings, Audio Input tab: the Voice Isolation card asking for a 20-second voice sample" width="400"> |
+| **Dictation History** | **Updates** |
+| <img src="docs/screenshots/history.png" alt="The Dictation History window: recent dictations grouped by day, with Copy, Type again and Send to" width="400"> | <img src="docs/screenshots/update-window.png" alt="The update window offering VoxCtrl 1.0.0, with the change log since the installed version" width="300"> |
+
+---
+
 ## 🌟 Key Features
 
 * **High-Performance Offline Speech Recognition**:
