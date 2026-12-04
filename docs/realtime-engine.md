@@ -1,6 +1,6 @@
 # Realtime Speech Engine (design)
 
-**Status:** implemented on branch `feat/realtime-engine` , not yet
+**Status:** implemented on branch `feat/realtime-engine`, not yet
 released or tried against a real `llama-server`. The user-facing guide is
 [Speech Recognition → Realtime protocol](./speech-recognition.md#realtime-protocol-llamacpp).
 
