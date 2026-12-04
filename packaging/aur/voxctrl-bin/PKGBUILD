@@ -9,7 +9,7 @@
 # https://github.com/JRufer/VoxCtrl/issues
 
 pkgname=voxctrl-bin
-pkgver=1.1.0
+pkgver=1.0.0
 pkgrel=1
 pkgdesc='Private, on-device voice dictation and voice command router for Linux (Wayland and X11)'
 arch=('x86_64')
