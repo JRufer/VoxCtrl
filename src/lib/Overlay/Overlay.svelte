@@ -47,6 +47,11 @@
   let commandTimerId: any = null;
   // The AI agent's card (docs/agents.md): the backend decides what is on it.
   let agentCard = $state<AgentCardState | null>(null);
+  // Only a well-formed card is drawn: anything else from the backend clears it.
+  function isAgentCard(value: unknown): value is AgentCardState {
+    const card = value as AgentCardState | null;
+    return !!card && typeof card.phase === "string" && typeof card.agent === "string";
+  }
   let unlistenAgentCard: (() => void) | null = null;
   let unlistenCommandExecuted: (() => void) | null = null;
   let unlistenCommandWithdrawn: (() => void) | null = null;
@@ -408,14 +413,14 @@
     });
 
     listen<AgentCardState | null>("agent-card", (event) => {
-      agentCard = event.payload;
+      agentCard = isAgentCard(event.payload) ? event.payload : null;
     }).then((unlisten) => {
       unlistenAgentCard = unlisten;
       // As with the command pill above: a window built on demand may have
       // missed the event that put the card up, so ask for it once listening.
       invoke<AgentCardState | null>("agent_card")
         .then((card) => {
-          if (card && agentCard === null) agentCard = card;
+          if (isAgentCard(card) && agentCard === null) agentCard = card;
         })
         .catch(() => {});
     });
