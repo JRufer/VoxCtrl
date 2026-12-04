@@ -11,6 +11,7 @@ pub enum ConfigError {
     Validation(String),
 }
 
+mod agent;
 mod audio;
 mod engine;
 mod features;
@@ -25,6 +26,7 @@ mod ui;
 mod updates;
 mod validate;
 
+pub use agent::*;
 pub use audio::*;
 pub use engine::*;
 pub use features::*;
@@ -59,6 +61,9 @@ pub struct AppConfig {
     /// not read.
     #[serde(default)]
     pub updates: UpdateConfig,
+    /// Absent from configs written before agent conversations existed.
+    #[serde(default)]
+    pub agent: AgentConfig,
 }
 
 #[cfg(test)]

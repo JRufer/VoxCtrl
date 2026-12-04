@@ -1,0 +1,27 @@
+[package]
+name = "voxctrl-agent"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Voice conversations with an AI agent (Hermes): the agent's Runs API, and a VoxCtrl server that relays it"
+
+[dependencies]
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+futures-util = { workspace = true }
+reqwest = { workspace = true }
+getrandom = "0.3"
+# The paired certificate of a VoxCtrl server, for `RemoteAgent::connect`.
+voxctrl-pairing = { workspace = true }
+# The stand-in Hermes in `testing`, for this crate's tests and the server's.
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"], optional = true }
+
+[features]
+testing = ["dep:axum"]
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }

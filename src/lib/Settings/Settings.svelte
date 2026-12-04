@@ -15,6 +15,7 @@
   import CommandsTab from "./CommandsTab.svelte";
   import TtsTab from "./TtsTab.svelte";
   import OpenAiTab from "./OpenAiTab.svelte";
+  import AgentTab from "./AgentTab.svelte";
   import FeaturesTab from "./FeaturesTab.svelte";
   import BugReportTab from "./BugReportTab.svelte";
   import AboutTab from "./AboutTab.svelte";
@@ -29,6 +30,7 @@
     | "visual"
     | "tts"
     | "openai"
+    | "agent"
     | "bugreport"
     | "about";
 
@@ -57,6 +59,7 @@
       items: [
         { id: "tts", label: "Text-to-Speech", icon: "volume" },
         { id: "openai", label: "OpenAI API", icon: "bot" },
+        { id: "agent", label: "AI Agent", icon: "send" },
       ],
     },
     {
@@ -242,6 +245,8 @@
         <TtsTab bind:cfg={$config} />
       {:else if activeTab === "openai"}
         <OpenAiTab bind:cfg={$config} />
+      {:else if activeTab === "agent"}
+        <AgentTab bind:cfg={$config} />
       {:else if activeTab === "bugreport"}
         <BugReportTab />
       {:else if activeTab === "about"}

@@ -71,6 +71,10 @@ pub struct AppState {
     pub cleanup: Option<Arc<dyn Cleaner>>,
     /// `None` when AI processing is not enabled on this server.
     pub llm: Option<Arc<crate::llm::LlmRelay>>,
+    /// `None` when no agent is set up on this server.
+    pub agent: Option<Arc<voxctrl_agent::Agent>>,
+    /// Recent agent turns, for other clients' History (memory only).
+    pub agent_log: std::sync::Mutex<crate::agent_log::AgentLog>,
     /// `None` when text-to-speech is not enabled on this server.
     pub speech: Option<Arc<dyn Speaker>>,
     /// Where clients' uploaded voices are kept. `None` when text-to-speech is
@@ -95,6 +99,13 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/voices", get(list_voices))
         .route("/v1/voices/{name}", put(put_voice).delete(delete_voice))
         .route("/v1/voice-sample", get(voice_sample_status).put(put_voice_sample).delete(delete_voice_sample))
+        .route("/v1/agent", get(agent_status))
+        .route("/v1/agent/check", post(agent_check))
+        .route("/v1/agent/turns", post(agent_turn))
+        .route("/v1/agent/turns/{run_id}/stop", post(agent_stop))
+        .route("/v1/agent/turns/{run_id}/approval", post(agent_approval))
+        .route("/v1/agent/conversation", axum::routing::delete(agent_end_conversation))
+        .route("/v1/agent/history", get(agent_history))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_key))
         // axum's default cap is 2 MB — about a minute of speech.
         .layer(DefaultBodyLimit::max(max_upload_bytes));
@@ -325,6 +336,7 @@ async fn health(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
         "cleanup": state.cleanup.is_some(),
         "tts": state.speech.is_some(),
         "llm": state.llm.is_some(),
+        "agent": state.agent.as_ref().map(|a| a.name().to_string()),
         "voice_isolation": state.isolation.is_some(),
     }))
 }
@@ -762,6 +774,170 @@ async fn speech(
     Ok(([(header::CONTENT_TYPE, "audio/wav")], wav).into_response())
 }
 
+// ── Agent conversations ───────────────────────────────────────────────────────
+
+const AGENT_NOT_ENABLED: &str = "No agent is set up on this server. Set enabled = true, url and api_key under \
+                                 [agent] in server.toml (or VOXCTRL_SERVER_AGENT=true with \
+                                 VOXCTRL_SERVER_AGENT_URL and VOXCTRL_SERVER_AGENT_API_KEY) and restart it.";
+
+fn agent_of(state: &AppState) -> Result<Arc<voxctrl_agent::Agent>, ApiError> {
+    state.agent.clone().ok_or_else(|| ApiError::not_enabled(AGENT_NOT_ENABLED))
+}
+
+async fn agent_status(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    match &state.agent {
+        Some(agent) => Json(agent.status()),
+        None => Json(json!({ "available": false })),
+    }
+}
+
+/// The settings screen's "Test connection": which part works and which not.
+async fn agent_check(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, ApiError> {
+    let agent = agent_of(&state)?;
+    let check = agent.check().await;
+    Ok(Json(json!({ "name": agent.name(), "url": agent.base(), "check": check })))
+}
+
+#[derive(serde::Deserialize)]
+struct TurnBody {
+    input: String,
+    /// Start a new conversation instead of continuing the current one.
+    #[serde(default)]
+    new_conversation: bool,
+    /// Where this was said: `desktop`, `keys` or `assistant`. Shown beside
+    /// the turn in other clients' History.
+    #[serde(default)]
+    source: Option<String>,
+}
+
+/// Start a turn and stream it back as server-sent events: `started`, then any
+/// of `tool`, `delta` and `approval`, then exactly one `done`.
+async fn agent_turn(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    request: Result<Json<TurnBody>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let Json(request) = request.map_err(|e| {
+        ApiError::bad_request(format!("The request must be JSON such as {{\"input\": \"…\"}}: {}", e.body_text()))
+    })?;
+    let agent = agent_of(&state)?;
+    let input = request.input.trim().to_string();
+    if input.is_empty() {
+        return Err(ApiError::bad_request("input is empty: there is nothing to send."));
+    }
+    let chars = input.chars().count();
+    if chars > voxctrl_agent::MAX_INPUT_CHARS {
+        return Err(ApiError::bad_request(format!(
+            "The message is {chars} characters long; at most {} are sent at a time.",
+            voxctrl_agent::MAX_INPUT_CHARS
+        )));
+    }
+    let source = crate::agent_log::source_of(request.source.as_deref());
+    let client = client_id(&headers);
+    let mut from_agent = agent.start_turn(input.clone(), request.new_conversation);
+    // Pass the events on through a task of its own, so a turn is logged for
+    // other clients' History even when this client hangs up before the end.
+    let (tx, events) = tokio::sync::mpsc::channel(64);
+    let log_state = state.clone();
+    tokio::spawn(async move {
+        while let Some(event) = from_agent.recv().await {
+            if let voxctrl_agent::TurnEvent::Done { status, text, .. } = &event {
+                if status == "completed" {
+                    log_state.agent_log.lock().unwrap_or_else(|e| e.into_inner()).record(
+                        source,
+                        client.clone(),
+                        input.clone(),
+                        text.clone(),
+                    );
+                }
+            }
+            let _ = tx.send(event).await;
+        }
+    });
+    let stream = futures_util::stream::unfold(events, |mut events| async move {
+        let event = events.recv().await?;
+        let frame = axum::response::sse::Event::default()
+            .event(event.name())
+            .json_data(&event)
+            .unwrap_or_else(|_| axum::response::sse::Event::default().comment("unencodable event"));
+        Some((Ok::<_, std::convert::Infallible>(frame), events))
+    });
+    Ok(axum::response::sse::Sse::new(stream)
+        .keep_alive(axum::response::sse::KeepAlive::new().interval(std::time::Duration::from_secs(10)))
+        .into_response())
+}
+
+fn control_error(e: voxctrl_agent::ControlError) -> ApiError {
+    match e {
+        voxctrl_agent::ControlError::Invalid(message) => ApiError::bad_request(message),
+        voxctrl_agent::ControlError::Upstream(message) => {
+            warn!("Agent control failed: {message}");
+            ApiError::upstream(message)
+        }
+    }
+}
+
+async fn agent_stop(
+    State(state): State<Arc<AppState>>,
+    Path(run_id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let agent = agent_of(&state)?;
+    agent.stop(&run_id).await.map_err(control_error)?;
+    Ok(Json(json!({ "stopping": true })))
+}
+
+#[derive(serde::Deserialize)]
+struct ApprovalBody {
+    /// `true` runs the action once; `false` denies it.
+    approve: bool,
+    #[serde(default)]
+    request_id: Option<String>,
+    #[serde(default)]
+    generation: Option<i64>,
+}
+
+async fn agent_approval(
+    State(state): State<Arc<AppState>>,
+    Path(run_id): Path<String>,
+    request: Result<Json<ApprovalBody>, JsonRejection>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let Json(request) = request.map_err(|e| {
+        ApiError::bad_request(format!(
+            "The request must be JSON such as {{\"approve\": true, \"request_id\": \"…\"}}: {}",
+            e.body_text()
+        ))
+    })?;
+    let agent = agent_of(&state)?;
+    let request_id = request.request_id.as_deref().map(str::trim).filter(|id| !id.is_empty());
+    if request_id.is_some_and(|id| id.len() > 256) {
+        return Err(ApiError::bad_request("request_id is too long."));
+    }
+    agent.answer_approval(&run_id, request_id, request.generation, request.approve).await.map_err(control_error)?;
+    info!("Agent approval answered: {}", if request.approve { "approved once" } else { "denied" });
+    Ok(Json(json!({ "approved": request.approve })))
+}
+
+/// The agent turns run from other clients since this client last asked, for
+/// its History. Each is handed to a client once.
+async fn agent_history(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    agent_of(&state)?;
+    let client = client_id(&headers).ok_or_else(|| {
+        ApiError::bad_request(format!(
+            "Send an {CLIENT_HEADER} header of 16 to 64 hex digits: it says which turns this client has seen."
+        ))
+    })?;
+    let turns = state.agent_log.lock().unwrap_or_else(|e| e.into_inner()).take_for(&client);
+    Ok(Json(json!({ "turns": turns })))
+}
+
+async fn agent_end_conversation(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, ApiError> {
+    let agent = agent_of(&state)?;
+    Ok(Json(json!({ "ended": agent.end_conversation() })))
+}
+
 // ── Uploaded voices ───────────────────────────────────────────────────────────
 
 /// The voice store and the caller's id, or why the request cannot go ahead.
@@ -863,6 +1039,8 @@ mod tests {
             engine,
             cleanup: None,
             llm: None,
+            agent: None,
+            agent_log: Default::default(),
             speech: None,
             voices: None,
             isolation: None,
@@ -893,6 +1071,8 @@ mod tests {
             engine,
             cleanup: enabled.then(|| cleaner.clone() as Arc<dyn Cleaner>),
             llm: None,
+            agent: None,
+            agent_log: Default::default(),
             speech: None,
             voices: None,
             isolation: None,
@@ -938,6 +1118,8 @@ mod tests {
             engine,
             cleanup: None,
             llm: None,
+            agent: None,
+            agent_log: Default::default(),
             speech: enabled.then(|| speaker.clone() as Arc<dyn Speaker>),
             voices: None,
             isolation: None,
@@ -1026,6 +1208,8 @@ mod tests {
             engine,
             cleanup: None,
             llm: None,
+            agent: None,
+            agent_log: Default::default(),
             speech: Some(speaker.clone() as Arc<dyn Speaker>),
             voices: Some(VoiceStore::new(tmp.path().join("client-voices"))),
             isolation: None,
@@ -1325,6 +1509,141 @@ mod tests {
         req.body(Body::from(body)).unwrap()
     }
 
+    async fn app_with_agent() -> (Router, Arc<voxctrl_agent::testing::Seen>) {
+        let (url, seen) = voxctrl_agent::testing::fake_hermes(voxctrl_agent::testing::SIMPLE_REPLY).await;
+        let config =
+            voxctrl_agent::AgentConfig { url, api_key: voxctrl_agent::testing::KEY.into(), ..Default::default() };
+        let agent = voxctrl_agent::Agent::prepare(&config).await.unwrap();
+        let (engine, _) = fake_engine("x", false);
+        let state = Arc::new(AppState {
+            engine,
+            cleanup: None,
+            llm: None,
+            agent: Some(Arc::new(agent)),
+            agent_log: Default::default(),
+            speech: None,
+            voices: None,
+            isolation: None,
+            api_key: Some(KEY.to_string()),
+            max_upload_bytes: 1024 * 1024,
+        });
+        (router(state), seen)
+    }
+
+    fn agent_post(path: &str, body: &str, key: Option<&str>) -> Request<Body> {
+        let mut builder = Request::builder().method("POST").uri(path).header(header::CONTENT_TYPE, "application/json");
+        if let Some(key) = key {
+            builder = builder.header(header::AUTHORIZATION, format!("Bearer {key}"));
+        }
+        builder.body(Body::from(body.to_string())).unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_agent_turn_streams_as_server_sent_events() {
+        let (app, seen) = app_with_agent().await;
+        let res =
+            app.oneshot(agent_post("/v1/agent/turns", r#"{"input": "Did the backup run?"}"#, Some(KEY))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(res.headers()[header::CONTENT_TYPE].to_str().unwrap().starts_with("text/event-stream"));
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let body = String::from_utf8(bytes.to_vec()).unwrap();
+        let names: Vec<&str> = body.lines().filter_map(|l| l.strip_prefix("event: ")).collect();
+        assert_eq!(names, ["started", "tool", "delta", "delta", "done"]);
+        assert!(body.contains(r#""type":"done","status":"completed","text":"The backup ran at 2 a.m.""#), "{body}");
+        assert_eq!(seen.runs.lock().unwrap()[0]["input"], "Did the backup run?");
+    }
+
+    #[tokio::test]
+    async fn a_turn_from_the_phone_shows_up_once_in_the_desktops_history() {
+        let (app, _) = app_with_agent().await;
+        let history = |client: &str| {
+            Request::builder()
+                .uri("/v1/agent/history")
+                .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+                .header(CLIENT_HEADER, client.to_string())
+                .body(Body::empty())
+                .unwrap()
+        };
+        let desk = "aaaaaaaaaaaaaaaa";
+        let first = body_json(app.clone().oneshot(history(desk)).await.unwrap()).await;
+        assert_eq!(first["turns"], json!([]));
+
+        let mut turn =
+            agent_post("/v1/agent/turns", r#"{"input": "Did the backup run?", "source": "keys"}"#, Some(KEY));
+        turn.headers_mut().insert(CLIENT_HEADER, "bbbbbbbbbbbbbbbb".parse().unwrap());
+        let res = app.clone().oneshot(turn).await.unwrap();
+        axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+
+        let seen = body_json(app.clone().oneshot(history(desk)).await.unwrap()).await;
+        assert_eq!(seen["turns"][0]["source"], "keys");
+        assert_eq!(seen["turns"][0]["said"], "Did the backup run?");
+        assert_eq!(seen["turns"][0]["reply"], "The backup ran at 2 a.m.");
+        let again = body_json(app.clone().oneshot(history(desk)).await.unwrap()).await;
+        assert_eq!(again["turns"], json!([]));
+        // The phone is not handed its own turn back.
+        let own = body_json(app.clone().oneshot(history("bbbbbbbbbbbbbbbb")).await.unwrap()).await;
+        assert_eq!(own["turns"], json!([]));
+        let anonymous = Request::builder()
+            .uri("/v1/agent/history")
+            .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(app.oneshot(anonymous).await.unwrap().status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn agent_routes_need_the_key_and_explain_when_off() {
+        let (app, seen) = app_with_agent().await;
+        let res = app.clone().oneshot(agent_post("/v1/agent/turns", r#"{"input": "hi"}"#, None)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        assert!(seen.runs.lock().unwrap().is_empty());
+
+        let res = app.oneshot(agent_post("/v1/agent/turns", r#"{"input": "   "}"#, Some(KEY))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+        let (off, _) = app_with_cleanup(false);
+        let res = off.clone().oneshot(agent_post("/v1/agent/turns", r#"{"input": "hi"}"#, Some(KEY))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_IMPLEMENTED);
+        assert!(body_json(res).await["error"]["message"].as_str().unwrap().contains("[agent]"));
+        let status = Request::builder()
+            .uri("/v1/agent")
+            .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(body_json(off.oneshot(status).await.unwrap()).await["available"], false);
+    }
+
+    #[tokio::test]
+    async fn approvals_stops_checks_and_ending_go_through() {
+        let (app, seen) = app_with_agent().await;
+        let res = app
+            .clone()
+            .oneshot(agent_post(
+                "/v1/agent/turns/run_abc123/approval",
+                r#"{"approve": false, "request_id": "p1", "generation": 2}"#,
+                Some(KEY),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let res = app.clone().oneshot(agent_post("/v1/agent/turns/run_abc123/stop", "{}", Some(KEY))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            seen.controls.lock().unwrap()[0],
+            ("approval".to_string(), json!({"request_id": "p1", "execution_generation": 2, "choice": "deny"}))
+        );
+        let res = app.clone().oneshot(agent_post("/v1/agent/check", "{}", Some(KEY))).await.unwrap();
+        let check = body_json(res).await;
+        assert_eq!(check["check"]["problem"], serde_json::Value::Null, "{check}");
+        let end = Request::builder()
+            .method("DELETE")
+            .uri("/v1/agent/conversation")
+            .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(body_json(app.oneshot(end).await.unwrap()).await["ended"], false);
+    }
+
     async fn body_json(response: Response) -> serde_json::Value {
         let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
         serde_json::from_slice(&bytes).unwrap()
@@ -1364,6 +1683,8 @@ mod tests {
             engine,
             cleanup: None,
             llm: None,
+            agent: None,
+            agent_log: Default::default(),
             speech: None,
             voices: None,
             isolation: None,
@@ -1569,6 +1890,8 @@ mod tests {
             engine,
             cleanup: None,
             llm: None,
+            agent: None,
+            agent_log: Default::default(),
             speech: None,
             voices: None,
             isolation: None,
@@ -1617,6 +1940,8 @@ mod tests {
             engine,
             cleanup: None,
             llm: None,
+            agent: None,
+            agent_log: Default::default(),
             speech: None,
             voices: None,
             isolation: Some(Arc::new(isolation)),

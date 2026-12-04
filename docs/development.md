@@ -81,6 +81,7 @@ VoxCtrl/
 │   ├── voxctrl-dbus/
 │   ├── voxctrl-llm/
 │   ├── voxctrl-text/       # Shared text-processing (snippets, fuzzy vocab correction)
+│   ├── voxctrl-agent/      # AI agent conversations (Hermes): used by the server and the app
 │   ├── voxctrl-update/     # Self-updating engine and release asset installer
 │   ├── voxctrl-bugreport/  # Diagnostic collection, allowlist redaction, telemetry-free reporting
 │   ├── voxctrl-llm-sidecar/# Vulkan-accelerated llama.cpp sidecar for S1-mini dictation cleanup

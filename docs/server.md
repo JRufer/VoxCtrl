@@ -1017,6 +1017,12 @@ The full rules are in
 A removed model is not gone for good: select it again in Settings and VoxCtrl
 offers to download it.
 
+### An AI agent through the server
+
+The server can also pass what you say to an AI agent such as Hermes and stream
+its reply back ("Hey Vox, send this to Hermes"). Setup, the Docker and
+Tailscale layouts, and the API are in [Talking to an AI agent](./agents.md).
+
 ## Configuration reference
 
 Settings come from four places. Later ones win:
@@ -1117,6 +1123,20 @@ api_key = ""
 # How long one answer may take, in seconds.
 timeout_secs = 60
 
+[agent]
+# Voice conversations with an AI agent ("Hey Vox, send this to Hermes"). See
+# docs/agents.md for where Hermes may run and the URL for each layout.
+enabled = false
+kind = "hermes"
+name = "Hermes"
+url = "http://127.0.0.1:8642"
+# Hermes's API_SERVER_KEY. Required. Clients never see it.
+api_key = ""
+# Longest one turn may run, in seconds, and minutes before a quiet
+# conversation ends.
+timeout_secs = 300
+idle_minutes = 30
+
 [tls]
 # true = encrypt every connection (HTTPS only). Clients then connect with the
 # pairing code. See "Encryption".
@@ -1157,6 +1177,14 @@ server. Changes to `server.toml` take effect when the server is restarted.
 | `VOXCTRL_SERVER_LLM_ENDPOINT` | `llm.endpoint` | `http://host.docker.internal:11434` |
 | `VOXCTRL_SERVER_LLM_MODEL` | `llm.model` | `llama3.2:1b` |
 | `VOXCTRL_SERVER_LLM_API_KEY` | `llm.api_key` | `sk-…` |
+| `VOXCTRL_SERVER_AGENT` | `agent.enabled` | `true` |
+| `VOXCTRL_SERVER_AGENT_URL` | `agent.url` | `http://hermes:8642` |
+| `VOXCTRL_SERVER_AGENT_API_KEY` | `agent.api_key` | Hermes's `API_SERVER_KEY` |
+| `VOXCTRL_SERVER_AGENT_NAME` | `agent.name` | `Hermes` |
+| `VOXCTRL_SERVER_AGENT_KIND` | `agent.kind` | `hermes` |
+| `VOXCTRL_SERVER_AGENT_INSTRUCTIONS` | `agent.instructions` | Extra instructions for every turn |
+| `VOXCTRL_SERVER_AGENT_TIMEOUT_SECS` | `agent.timeout_secs` | `300` |
+| `VOXCTRL_SERVER_AGENT_IDLE_MINUTES` | `agent.idle_minutes` | `30` |
 
 A variable that is set but empty is ignored. Environment variables are never
 written into `server.toml`.

@@ -55,6 +55,7 @@ VoxCtrl/
     ├── voxctrl-dbus/       # DBus service (Linux session bus)
     ├── voxctrl-llm/        # OpenAI-compatible LLM HTTP client
     ├── voxctrl-text/       # Shared snippet expansion + fuzzy vocab correction
+    ├── voxctrl-agent/      # AI agent conversations: Hermes's Runs API, the server's /v1/agent client, speakable text
     ├── voxctrl-update/     # GitHub release check, download, verify, self-replace; its version comparison also backs voxctrl-inference's server compatibility check
     ├── voxctrl-bugreport/  # Diagnostic collection, allowlist redaction, telemetry-free reporting
     ├── voxctrl-pairing/    # Pairing codes and certificate pinning between the app and an encrypted server

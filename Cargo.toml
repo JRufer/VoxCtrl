@@ -21,6 +21,7 @@ members = [
     "crates/voxctrl-server",
     "crates/voxctrl-pairing",
     "crates/voxctrl-isolate",
+    "crates/voxctrl-agent",
     "src-tauri",
 ]
 resolver = "2"
@@ -143,6 +144,7 @@ voxctrl-dbus     = { path = "crates/voxctrl-dbus" }
 voxctrl-mcp      = { path = "crates/voxctrl-mcp" }
 voxctrl-llm      = { path = "crates/voxctrl-llm" }
 voxctrl-text     = { path = "crates/voxctrl-text" }
+voxctrl-agent    = { path = "crates/voxctrl-agent" }
 voxctrl-update   = { path = "crates/voxctrl-update" }
 voxctrl-bugreport = { path = "crates/voxctrl-bugreport" }
 voxctrl-history = { path = "crates/voxctrl-history" }

@@ -212,6 +212,8 @@ pub struct AppState {
     /// Recent dictations (the History window, tray → History). In memory unless the user
     /// opted in to an encrypted copy on disk; see `history.rs`.
     pub history: Arc<crate::history::HistoryService>,
+    /// The conversation with an AI agent, when one is set up (docs/agents.md).
+    pub agent: Arc<crate::agent::AgentService>,
 }
 
 impl AppState {

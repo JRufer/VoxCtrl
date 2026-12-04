@@ -12,6 +12,25 @@ export interface AppConfig {
   mcp: McpConfig;
   history: HistoryConfig;
   updates: UpdateConfig;
+  agent: AgentConfig;
+}
+
+/** Voice conversations with an AI agent ("Hey Vox, send this to Hermes"). */
+export interface AgentConfig {
+  enabled: boolean;
+  /** Run turns through the VoxCtrl server set under Engine. */
+  on_server: boolean;
+  name: string;
+  /** The agent's API address (direct connection only). */
+  url: string;
+  api_key?: string | null;
+  instructions: string;
+  timeout_secs: number;
+  idle_minutes: number;
+  /** Seconds after a reply in which the next dictation goes back to the agent. */
+  reply_window_secs: number;
+  speak_replies: boolean;
+  keep_card_pinned: boolean;
 }
 
 export interface S1MiniConfig {
@@ -422,6 +441,19 @@ const defaultConfig: AppConfig = {
   mcp: { server_enabled: false, record_timeout: 15.0, visual_feedback: true },
   history: { enabled: true, persist: false, max_entries: 50, max_age_hours: 24, mcp_access: false },
   updates: { check_automatically: false, skipped_version: null },
+  agent: {
+    enabled: false,
+    on_server: true,
+    name: "Hermes",
+    url: "http://127.0.0.1:8642",
+    api_key: null,
+    instructions: "",
+    timeout_secs: 300,
+    idle_minutes: 30,
+    reply_window_secs: 15,
+    speak_replies: true,
+    keep_card_pinned: false,
+  },
 };
 
 export const config = writable<AppConfig>(defaultConfig);
