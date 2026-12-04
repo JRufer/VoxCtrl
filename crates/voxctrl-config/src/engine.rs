@@ -111,6 +111,25 @@ pub struct RemoteOpenAiConfig {
     /// is accepted; the endpoint must then be an `https://` address.
     #[serde(default)]
     pub tls_fingerprint: Option<String>,
+    /// How dictations reach the server: an upload to
+    /// `/v1/audio/transcriptions` (`http`, the default), or a WebSocket stream
+    /// to `/v1/realtime` (`realtime`). See docs/realtime-engine.md.
+    #[serde(default)]
+    pub protocol: RemoteProtocol,
+}
+
+/// How the Remote Speech Engine sends a dictation to its server.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum RemoteProtocol {
+    /// Upload the recording to `/v1/audio/transcriptions`, streamed while the
+    /// user talks. Works with any OpenAI-compatible server, VoxCtrl's included.
+    #[default]
+    Http,
+    /// Stream the microphone over a WebSocket to an OpenAI Realtime-style
+    /// `/v1/realtime` endpoint (llama.cpp's `llama-server`), which sends the
+    /// transcript back while the user is still talking.
+    Realtime,
 }
 
 /// Which on-device engine stands in for an unreachable remote server.
@@ -148,6 +167,7 @@ impl Default for RemoteOpenAiConfig {
             fallback: FallbackChoice::None,
             cleanup_on_server: false,
             tls_fingerprint: None,
+            protocol: RemoteProtocol::Http,
         }
     }
 }

@@ -65,7 +65,19 @@ pub async fn test_remote_stt(
     model: String,
     timeout_secs: u64,
     tls_fingerprint: Option<String>,
+    protocol: Option<String>,
 ) -> Result<voxctrl_inference::RemoteSttTestResult, String> {
+    if protocol.as_deref() == Some("realtime") {
+        return voxctrl_inference::remote_realtime::test_realtime_speech_engine(
+            &endpoint,
+            api_key.as_deref(),
+            &model,
+            timeout_secs,
+            tls_fingerprint.as_deref(),
+        )
+        .await
+        .map_err(|e| e.to_string());
+    }
     voxctrl_inference::test_remote_speech_engine(
         &endpoint,
         api_key.as_deref(),
