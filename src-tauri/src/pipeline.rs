@@ -41,6 +41,41 @@ pub(crate) fn remote_failure_action(cfg: &voxctrl_config::AppConfig) -> RemoteFa
 /// straight to the fallback engine: one is configured, and the server is
 /// already known to be unreachable. Asking it anyway would make the user wait
 /// out a connection attempt on every dictation of an outage.
+/// A dictation on its way to the remote server, by whichever protocol the
+/// settings choose (`engine.remote_openai.protocol`).
+enum RemoteDictation {
+    /// Uploaded to `/v1/audio/transcriptions` while the user talks.
+    Http(voxctrl_inference::RemoteStreamingSession),
+    /// Streamed to `/v1/realtime`, which sends the transcript (and the live
+    /// text) back as it goes. See docs/realtime-engine.md.
+    Realtime(voxctrl_inference::RealtimeSession),
+}
+
+impl RemoteDictation {
+    fn send_chunk(&self, chunk: Vec<f32>) {
+        match self {
+            Self::Http(s) => s.send_chunk(chunk),
+            Self::Realtime(s) => s.send_chunk(chunk),
+        }
+    }
+
+    async fn finish(self) -> anyhow::Result<voxctrl_inference::backend::TranscriptionResult> {
+        match self {
+            Self::Http(s) => s.finish().await,
+            Self::Realtime(s) => s.finish().await,
+        }
+    }
+}
+
+/// Whether this recording goes to the server over the realtime protocol.
+/// Then the server's own events drive the live text, and no interim passes
+/// are run: they would send the same audio to the server a second time.
+pub(crate) fn realtime_for(cfg: &voxctrl_config::AppConfig, server_offline: bool) -> bool {
+    cfg.engine.backend == voxctrl_config::BackendChoice::RemoteOpenAi
+        && cfg.engine.remote_openai.protocol == voxctrl_config::RemoteProtocol::Realtime
+        && !skip_server_for(cfg, server_offline)
+}
+
 pub(crate) fn skip_server_for(cfg: &voxctrl_config::AppConfig, server_offline: bool) -> bool {
     server_offline && voxctrl_inference::is_standby_config(cfg)
 }
@@ -264,7 +299,7 @@ pub fn spawn_audio_coordinator(
         let mut accumulated_audio = Vec::<f32>::new();
         let mut was_recording = false;
         let mut ctx = RecordingContext::default();
-        let mut remote_session: Option<voxctrl_inference::RemoteStreamingSession> = None;
+        let mut remote_session: Option<RemoteDictation> = None;
         let mut is_remote_backend = false;
         let mut interim_enabled = false;
         let mut live_text_enabled = false;
@@ -320,9 +355,14 @@ pub fn spawn_audio_coordinator(
                             }
                         });
                     }
-                    interim_enabled = commands_enabled || live_text_enabled;
-                    state_for_audio.interim_for_commands.store(commands_enabled, std::sync::atomic::Ordering::SeqCst);
                     let server_offline = voxctrl_inference::remote_status::is_offline();
+                    // Over the realtime protocol the server writes the live
+                    // text itself, and early command detection is off (it
+                    // would need interim passes): see docs/realtime-engine.md.
+                    let realtime = realtime_for(&cfg, server_offline);
+                    let commands_enabled = commands_enabled && !realtime;
+                    interim_enabled = !realtime && (commands_enabled || live_text_enabled);
+                    state_for_audio.interim_for_commands.store(commands_enabled, std::sync::atomic::Ordering::SeqCst);
                     if cfg.engine.backend == voxctrl_config::BackendChoice::RemoteOpenAi
                         && !skip_server_for(&cfg, server_offline)
                     {
@@ -331,11 +371,33 @@ pub fn spawn_audio_coordinator(
                             &cfg.features.custom_vocabulary,
                             &cfg.features.snippets,
                         ));
-                        let session = voxctrl_inference::RemoteStreamingSession::start(
-                            cfg.engine.remote_openai.clone(),
-                            prompt,
-                            &rt_handle,
-                        );
+                        let session = if realtime {
+                            let on_live: Option<voxctrl_inference::remote_realtime::LiveCallback> = live_text_enabled
+                                .then(|| {
+                                    let sid = session_id;
+                                    let cb: voxctrl_inference::remote_realtime::LiveCallback =
+                                        Arc::new(move |live: voxctrl_inference::RealtimeLiveText| {
+                                            let view = crate::live_text::LiveView {
+                                                committed: live.committed,
+                                                tentative: live.tentative,
+                                            };
+                                            emit_live_transcript(sid, &view, false);
+                                        });
+                                    cb
+                                });
+                            RemoteDictation::Realtime(voxctrl_inference::RealtimeSession::start(
+                                cfg.engine.remote_openai.clone(),
+                                prompt,
+                                on_live,
+                                &rt_handle,
+                            ))
+                        } else {
+                            RemoteDictation::Http(voxctrl_inference::RemoteStreamingSession::start(
+                                cfg.engine.remote_openai.clone(),
+                                prompt,
+                                &rt_handle,
+                            ))
+                        };
                         remote_session = Some(session);
                     } else {
                         is_remote_backend = false;

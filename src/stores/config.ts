@@ -60,6 +60,12 @@ export interface RemoteOpenAiConfig {
    * When set the connection is encrypted and accepts that certificate only.
    */
   tls_fingerprint?: string | null;
+  /**
+   * How dictations reach the server: "http" uploads to /v1/audio/transcriptions,
+   * "realtime" streams to /v1/realtime over a WebSocket (llama.cpp's llama-server).
+   * Absent in older configs, which means "http".
+   */
+  protocol?: "http" | "realtime";
 }
 
 export interface WhisperCppConfig {

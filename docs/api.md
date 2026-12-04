@@ -453,8 +453,8 @@ Downloads the S1-mini GGUF model (~480 MB) and tokenizer assets for on-device di
 
 ---
 
-#### `test_remote_stt(endpoint: string, apiKey: string | null, model: string, timeoutSecs: number) → RemoteSttTestResult`
-Tests connection to a Remote Speech Engine (OpenAI-compatible `/v1/audio/transcriptions` API) with sample audio, and queries available models.
+#### `test_remote_stt(endpoint: string, apiKey: string | null, model: string, timeoutSecs: number, tlsFingerprint?: string | null, protocol?: "http" | "realtime") → RemoteSttTestResult`
+Tests connection to a Remote Speech Engine with sample audio, and queries available models (`/v1/models`). With `protocol` `"http"` (or absent) it sends the audio to `/v1/audio/transcriptions`. With `"realtime"` it opens a `/v1/realtime` session, streams a second of quiet audio, ends it, and passes if the server finishes the session without an error; a model that can't stream fails with a hint to use HTTP.
 
 ```typescript
 interface RemoteSttTestResult {

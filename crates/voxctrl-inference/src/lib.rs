@@ -9,6 +9,7 @@ pub mod parakeet;
 pub mod postprocess;
 pub mod remote_cleanup;
 pub mod remote_openai;
+pub mod remote_realtime;
 pub mod remote_status;
 pub mod s1_mini;
 mod util;
@@ -18,6 +19,7 @@ pub use remote_openai::{
     probe_remote_speech_engine, test_remote_speech_engine, ProbeFailure, RemoteOpenAiBackend, RemoteStreamingSession,
     RemoteSttTestResult,
 };
+pub use remote_realtime::{LiveText as RealtimeLiveText, RealtimeSession};
 
 /// Whether the Moonshine ONNX backend was compiled into this build. When false,
 /// selecting Moonshine transparently falls back to whisper-cpp, and callers

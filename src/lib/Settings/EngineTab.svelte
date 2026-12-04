@@ -271,6 +271,8 @@
         typedEndpoint: cfg.engine.remote_openai.endpoint ?? "",
       });
       applyPairing(cfg, details);
+      // A pairing code comes from a VoxCtrl server, which takes uploads only.
+      cfg.engine.remote_openai.protocol = "http";
       pairedFingerprint = details.tls_fingerprint;
       pairingCode = "";
       pairingNote = {
@@ -343,6 +345,7 @@
         model: cfg.engine.remote_openai.model || "whisper-1",
         timeoutSecs: cfg.engine.remote_openai.timeout_secs || 30,
         tlsFingerprint: cfg.engine.remote_openai.tls_fingerprint || null,
+        protocol: cfg.engine.remote_openai.protocol ?? "http",
       });
       remoteTestStatus = { success: res.success, message: res.message };
       if (res.success) {
@@ -941,6 +944,36 @@
         For a VoxCtrl server the machine's name or IP address is enough (<code>192.168.1.50</code>); it is
         completed to <code>http://192.168.1.50:8787/v1</code>. For another service, enter its base URL or
         full transcriptions path (e.g. <code>https://api.openai.com/v1</code>).
+      </p>
+
+      <label class="field">
+        <span>Protocol</span>
+        <CustomSelect
+          bind:value={
+            () => cfg.engine.remote_openai.protocol ?? "http",
+            (choice) => (cfg.engine.remote_openai.protocol = choice)
+          }
+          options={[
+            { value: "http", label: "Upload (HTTP)" },
+            {
+              value: "realtime",
+              label: pairedFingerprint ? "Realtime (WebSocket): not on a VoxCtrl server" : "Realtime (WebSocket)",
+              disabled: !!pairedFingerprint,
+            },
+          ]}
+          onchange={markDirty}
+        />
+      </label>
+      <p class="hint" data-testid="remote-protocol-hint">
+        {#if (cfg.engine.remote_openai.protocol ?? "http") === "realtime"}
+          Streams your voice to <code>/v1/realtime</code> and gets the words back as you speak, from
+          llama.cpp's <code>llama-server</code> with a streaming speech model (Voxtral Realtime, LFM3-Audio).
+          Live text comes from the server; early command detection is off. A model that can't stream gets
+          the recording over HTTP instead.
+        {:else}
+          Uploads each dictation to <code>/v1/audio/transcriptions</code>. Works with any OpenAI-compatible
+          service, VoxCtrl's server included.
+        {/if}
       </p>
 
       <label class="field">

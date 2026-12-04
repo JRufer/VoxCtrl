@@ -386,6 +386,7 @@ Under `engine.remote_openai` in `config.json`:
 | `language` | string | `""` | Optional ISO language code (e.g. `en`, `es`, `fr`, or blank for automatic detection). |
 | `timeout_secs` | integer | `30` | How long the server gets to answer, in seconds (5–300). For a dictation it is counted from the moment you stop speaking, so it does not limit how long you may talk. |
 | `fallback` | string | `"none"` | On-device engine used while the server is unreachable: `none`, `whisper-cpp`, `moonshine` or `parakeet`. |
+| `protocol` | string | `"http"` | `http` uploads to `/v1/audio/transcriptions`; `realtime` streams to `/v1/realtime` over a WebSocket. See [Realtime protocol](#realtime-protocol-llamacpp). |
 
 ### Fallback when the server is unreachable
 
@@ -444,6 +445,39 @@ rides on the same passes and now works with a remote engine as well.
 A live pass the server refuses to connect for also marks the server offline at
 once, without waiting for the next 15-second check.
 
+### Realtime protocol (llama.cpp)
+
+With **Settings → Engine → Protocol → Realtime (WebSocket)** (`protocol =
+"realtime"`), VoxCtrl streams the microphone to an OpenAI Realtime-style
+`/v1/realtime` endpoint instead of uploading each dictation. The server sends
+the words back while you are still speaking, so the transcript is ready almost
+as soon as you stop. The server it is made for is llama.cpp's `llama-server`
+with a speech model that has a streaming audio encoder: Voxtral Realtime or
+LFM3-Audio, for example. The design, and how `llama-server` handles each kind
+of model, are in [Realtime Speech Engine](./realtime-engine.md).
+
+```bash
+llama-server -hf <a streaming speech model> --port 8080
+```
+
+Then set **Endpoint URL** to `http://<machine>:8080/v1`, **Protocol** to
+**Realtime (WebSocket)**, and press **Test Connection**.
+
+- **Live text** comes from the server's own events: no extra passes are run, so
+  it costs the server nothing. Models that only answer after the audio
+  (`llama-server`'s turn-based sessions) show no words until you release the
+  key.
+- **Early command detection** is off with this protocol. Commands spoken in a
+  dictation still run when it ends.
+- **A model that can't stream** (Qwen3-Omni, Whisper and most others) is refused
+  by `/v1/realtime`. The dictation is then uploaded to the same server's
+  `/v1/audio/transcriptions` instead, and the log says so: switch the protocol
+  back to **Upload (HTTP)** to skip the attempt.
+- **Fallback and the offline indicator** work as with uploads: a dictation the
+  server can't take goes to the fallback engine.
+- A VoxCtrl server does not offer `/v1/realtime`. After pairing, the protocol is
+  set to **Upload (HTTP)**.
+
 ### Offline indicator
 
 While a remote engine is selected and its server is unreachable:
@@ -475,7 +509,7 @@ Both the **Onboarding Wizard** and **Settings → Engine** include an interactiv
 When you press your dictation hotkey:
 1. Audio is recorded and VAD-filtered using VoxCtrl's low-latency capture pipeline.
 2. The audio buffer is packaged as a standard 16 kHz 16-bit mono WAV payload.
-3. An asynchronous HTTP `POST` multipart request is dispatched to `{endpoint}/audio/transcriptions` (or `{endpoint}` if the path already ends with `/audio/transcriptions`).
+3. An asynchronous HTTP `POST` multipart request is dispatched to `{endpoint}/audio/transcriptions` (or `{endpoint}` if the path already ends with `/audio/transcriptions`). With the [realtime protocol](#realtime-protocol-llamacpp), the audio goes instead as `input_audio_buffer.append` events over a WebSocket to `/v1/realtime`, and the transcript is assembled from the server's transcription events.
 4. The server's JSON transcription response (`{ "text": "..." }`) is parsed and passed straight into VoxCtrl's post-processing pipeline (filler removal, punctuation conversion, snippet expansion, custom vocabulary, and output routing).
 
 ---

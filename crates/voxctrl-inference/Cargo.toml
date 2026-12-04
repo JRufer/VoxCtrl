@@ -23,6 +23,10 @@ reqwest = { workspace = true }
 voxctrl-pairing = { workspace = true }
 bytes = { workspace = true }
 futures-util = { workspace = true }
+# The Remote Speech Engine's realtime protocol (`remote_realtime.rs`): native
+# TLS for ordinary wss://, rustls for a paired server's pinned certificate.
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "native-tls", "__rustls-tls"] }
+base64 = "0.22"
 whisper-rs = { version = "0.16" }
 ndarray = { workspace = true }
 # Physical-core count for the backend thread pools (already in the graph).

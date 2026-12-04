@@ -1039,6 +1039,33 @@ fn live_text_follows_the_remote_server() {
 }
 
 #[test]
+fn the_realtime_protocol_is_used_only_while_the_server_is_used() {
+    use crate::pipeline::realtime_for;
+    use voxctrl_config::{BackendChoice, FallbackChoice, RemoteProtocol};
+
+    let mut cfg = remote_cfg(FallbackChoice::Parakeet);
+    // Uploads unless the setting says otherwise.
+    assert!(!realtime_for(&cfg, false));
+
+    cfg.engine.remote_openai.protocol = RemoteProtocol::Realtime;
+    assert!(realtime_for(&cfg, false));
+    // Server known to be down, with a fallback: the dictation skips the server.
+    assert!(!realtime_for(&cfg, true));
+    // Without a fallback the server is still tried.
+    assert!(realtime_for(&remote_cfg_realtime(FallbackChoice::None), true));
+
+    // A local engine never streams anywhere.
+    cfg.engine.backend = BackendChoice::Parakeet;
+    assert!(!realtime_for(&cfg, false));
+}
+
+fn remote_cfg_realtime(fallback: voxctrl_config::FallbackChoice) -> voxctrl_config::AppConfig {
+    let mut cfg = remote_cfg(fallback);
+    cfg.engine.remote_openai.protocol = voxctrl_config::RemoteProtocol::Realtime;
+    cfg
+}
+
+#[test]
 fn a_heavy_cpu_whisper_fallback_cannot_do_live_text() {
     use crate::pipeline::live_text_capable_with;
     use voxctrl_config::FallbackChoice;

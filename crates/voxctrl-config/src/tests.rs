@@ -751,6 +751,22 @@ fn remote_fallback_defaults_to_none_and_reads_kebab_case() {
 }
 
 #[test]
+fn remote_protocol_defaults_to_http_and_reads_realtime() {
+    // A config written before the realtime protocol existed has no such key.
+    let old: RemoteOpenAiConfig = serde_json::from_str(
+        r#"{"endpoint":"http://server:8787/v1","api_key":null,"model":"whisper-1","language":"","timeout_secs":30}"#,
+    )
+    .unwrap();
+    assert_eq!(old.protocol, RemoteProtocol::Http);
+    assert_eq!(RemoteOpenAiConfig::default().protocol, RemoteProtocol::Http);
+
+    for (text, protocol) in [("http", RemoteProtocol::Http), ("realtime", RemoteProtocol::Realtime)] {
+        assert_eq!(serde_json::from_str::<RemoteProtocol>(&format!("\"{text}\"")).unwrap(), protocol);
+        assert_eq!(serde_json::to_string(&protocol).unwrap(), format!("\"{text}\""));
+    }
+}
+
+#[test]
 fn a_recording_is_limited_to_ten_minutes_unless_told_otherwise() {
     let audio = AudioConfig::default();
     assert_eq!(audio.max_recording_secs, 600);

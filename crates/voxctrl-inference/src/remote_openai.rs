@@ -179,6 +179,11 @@ pub fn set_client_id(id: String) {
     let _ = CLIENT_ID.set(id);
 }
 
+/// The id set by [`set_client_id`], if any.
+pub(crate) fn client_id() -> Option<String> {
+    CLIENT_ID.get().map(|id| id.trim().to_string()).filter(|id| !id.is_empty())
+}
+
 fn attach_auth(req: reqwest::RequestBuilder, api_key: Option<&str>) -> reqwest::RequestBuilder {
     let req = match CLIENT_ID.get().map(|id| id.trim()).filter(|id| !id.is_empty()) {
         Some(id) => req.header(CLIENT_HEADER, id),
@@ -501,6 +506,17 @@ fn error_from_response(status: reqwest::StatusCode, body: &[u8]) -> anyhow::Erro
 }
 
 /// Fallback / Standard multipart POST to `/v1/audio/transcriptions`.
+/// One ordinary upload of a whole recording, for a dictation (not a live pass).
+pub(crate) async fn transcribe_upload(
+    client: &reqwest::Client,
+    cfg: &RemoteOpenAiConfig,
+    prompt: Option<&str>,
+    audio: &[f32],
+    start_inst: Instant,
+) -> Result<TranscriptionResult> {
+    execute_multipart_transcribe(client, cfg, prompt, audio, start_inst, false).await
+}
+
 async fn execute_multipart_transcribe(
     client: &reqwest::Client,
     cfg: &RemoteOpenAiConfig,
@@ -642,6 +658,26 @@ impl TranscriptionBackend for RemoteOpenAiBackend {
 
 // ── Connection Testing ────────────────────────────────────────────────────────
 
+/// The model ids the server lists at `/v1/models`, or none if it lists none.
+pub(crate) async fn discover_models(client: &reqwest::Client, endpoint: &str, api_key: Option<&str>) -> Vec<String> {
+    let models_req = attach_auth(client.get(normalize_models_url(endpoint)), api_key);
+    let mut discovered_models = Vec::new();
+    if let Ok(models_resp) = models_req.send().await {
+        if models_resp.status().is_success() {
+            if let Ok(json) = models_resp.json::<serde_json::Value>().await {
+                if let Some(data) = json.get("data").and_then(|d| d.as_array()) {
+                    for item in data {
+                        if let Some(id) = item.get("id").and_then(|i| i.as_str()) {
+                            discovered_models.push(id.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    discovered_models
+}
+
 /// Probes a remote speech engine by sending a minimal test audio chunk to `/v1/audio/transcriptions`
 /// and querying `/v1/models` for available models.
 pub async fn test_remote_speech_engine(
@@ -673,24 +709,7 @@ pub async fn test_remote_speech_engine(
     let trans_res = trans_req.send().await;
 
     // 2. Concurrently or additionally probe `/v1/models` to discover model choices
-    let models_url = normalize_models_url(endpoint);
-    let mut models_req = client.get(&models_url);
-    models_req = attach_auth(models_req, api_key);
-    let mut discovered_models = Vec::new();
-
-    if let Ok(models_resp) = models_req.send().await {
-        if models_resp.status().is_success() {
-            if let Ok(json) = models_resp.json::<serde_json::Value>().await {
-                if let Some(data) = json.get("data").and_then(|d| d.as_array()) {
-                    for item in data {
-                        if let Some(id) = item.get("id").and_then(|i| i.as_str()) {
-                            discovered_models.push(id.to_string());
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let discovered_models = discover_models(&client, endpoint, api_key).await;
 
     match trans_res {
         Ok(resp) => {
@@ -859,7 +878,7 @@ impl std::fmt::Display for ProbeFailure {
 
 /// How the error for a streamed upload the server never answered ends; what
 /// [`failure_reason`] recognises it by.
-const NO_ANSWER_IN_TIME: &str = "did not answer in time";
+pub(crate) const NO_ANSWER_IN_TIME: &str = "did not answer in time";
 
 /// What an encrypted VoxCtrl server answers plain HTTP with (426 Upgrade
 /// Required), as the offline reason.
@@ -893,6 +912,7 @@ fn request_failure_reason(e: &reqwest::Error) -> String {
 /// all, as opposed to answering late or with an error.
 pub fn is_connect_failure(err: &anyhow::Error) -> bool {
     err.chain().filter_map(|cause| cause.downcast_ref::<reqwest::Error>()).any(reqwest::Error::is_connect)
+        || err.chain().any(|cause| cause.to_string().starts_with(crate::remote_realtime::COULD_NOT_CONNECT))
 }
 
 /// A short, user-facing reason for a failed transcription request, for the
@@ -901,6 +921,9 @@ pub fn is_connect_failure(err: &anyhow::Error) -> bool {
 pub fn failure_reason(err: &anyhow::Error) -> String {
     if let Some(e) = err.chain().find_map(|cause| cause.downcast_ref::<reqwest::Error>()) {
         return request_failure_reason(e);
+    }
+    if is_connect_failure(err) {
+        return "Could not connect to the server".into();
     }
     let message = err.to_string();
     for status in [401u16, 403] {

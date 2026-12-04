@@ -20,6 +20,7 @@ Global shortcuts are registered with your desktop through the XDG `GlobalShortcu
 | [Pasting Dictation](./paste.md) | How dictation is pasted, clipboard backup/restore, per-platform key sending, troubleshooting |
 | [Hotkeys](./hotkeys.md) | Global shortcuts via the desktop portal, gestures, platform support |
 | [Text-to-Speech](./tts.md) | TTS engines, voice packs, playback |
+| [Realtime Speech Engine](./realtime-engine.md) | Design of the Remote Speech Engine's realtime protocol: streaming to llama.cpp's `/v1/realtime`, which models work, live text, failure handling |
 | [Voice Isolation](./voice-isolation.md) | Transcribe only your own voice: recording the voice sample, turning it on in the app and on a server, GPU acceleration, the model and its licenses |
 | [Integrations](./integrations.md) | MCP server, DBus service, OpenAI-compatible LLM API, webhooks |
 | [UI & Windows](./ui.md) | Svelte frontend, overlay, settings |
