@@ -1,7 +1,7 @@
 # Realtime Speech Engine (design)
 
-**Status:** implemented on branch `feat/realtime-engine`, not yet
-released or tried against a real `llama-server`. The user-facing guide is
+**Status:** released in 1.0.1, not yet
+tried against a real `llama-server`. The user-facing guide is
 [Speech Recognition → Realtime protocol](./speech-recognition.md#realtime-protocol-llamacpp).
 
 This adds a second way for the [Remote Speech Engine](./speech-recognition.md#remote-speech-engine-bring-your-own-voice-engine)
