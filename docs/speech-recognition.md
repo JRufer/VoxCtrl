@@ -382,7 +382,7 @@ Under `engine.remote_openai` in `config.json`:
 |---|---|---|---|
 | `endpoint` | string | `"http://localhost:8000/v1"` | Base URL or full endpoint path (e.g. `http://192.168.1.50:8000/v1` or `https://api.openai.com/v1`). |
 | `api_key` | string or null | `null` | Optional Bearer authentication token. Leave blank for unauthenticated LAN servers. |
-| `model` | string | `"whisper-1"` | Model identifier expected by the server (e.g. `whisper-1`, `Systran/faster-whisper-large-v3`, `large-v3`). |
+| `model` | string | `"whisper-1"` | Model identifier expected by the server (e.g. `whisper-1`, `Systran/faster-whisper-large-v3`, `large-v3`). Settings offers it as a dropdown grouped by engine (see below); any other id can still be typed in. A VoxCtrl server ignores it and runs the model set up on the server. |
 | `language` | string | `""` | Optional ISO language code (e.g. `en`, `es`, `fr`, or blank for automatic detection). |
 | `timeout_secs` | integer | `30` | How long the server gets to answer, in seconds (5–300). For a dictation it is counted from the moment you stop speaking, so it does not limit how long you may talk. |
 | `fallback` | string | `"none"` | On-device engine used while the server is unreachable: `none`, `whisper-cpp`, `moonshine` or `parakeet`. |
@@ -500,7 +500,22 @@ effect at once.
 
 Both the **Onboarding Wizard** and **Settings → Engine** include an interactive **Test Connection** button:
 - **Ping & Auth Verification**: Submits a sample audio test payload to the configured endpoint.
-- **Model Discovery**: Queries `/v1/models` on the server and surfaces discovered models as clickable tag chips, allowing you to select models directly from the server's catalog.
+- **Model Discovery**: Queries `/v1/models` on the server and lists what it finds at the top of the **Model** dropdown, under **On this server**. A VoxCtrl server's model is shown by name (e.g. *Parakeet TDT · tdt-0.6b-v3*).
+
+The **Model** dropdown (`src/lib/Settings/RemoteModelPicker.svelte`, list in
+`src/lib/Settings/remote-models.ts`) groups the ids that well-known
+OpenAI-compatible services expect by engine, each from its lightest detail
+level to its most accurate:
+
+| Engine | Detail levels (id) |
+|---|---|
+| OpenAI | `gpt-4o-mini-transcribe`, `gpt-4o-transcribe`, `gpt-transcribe`, `whisper-1` (legacy) |
+| Groq | `whisper-large-v3-turbo`, `whisper-large-v3` |
+| Speaches / faster-whisper | `Systran/faster-whisper-tiny`, `-base`, `-small`, `-medium`, `Systran/faster-distil-whisper-large-v3`, `deepdml/faster-whisper-large-v3-turbo-ct2`, `Systran/faster-whisper-large-v3` |
+| vLLM / Hugging Face | `openai/whisper-large-v3-turbo`, `openai/whisper-large-v3` |
+
+**Other model…** at the bottom shows a text field for any other id; a saved
+id that isn't in the list opens in that field.
 - **Visual Feedback**: Displays connection latency, model readiness, and clear diagnostics on failure (connection refused, 401 unauthorized, timeouts).
 - **Onboarding Gate**: When selected during first-run setup, the wizard requires a successful test before proceeding to guarantee working dictation.
 
