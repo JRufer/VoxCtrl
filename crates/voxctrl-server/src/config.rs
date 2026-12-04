@@ -45,6 +45,10 @@ pub struct ServerConfig {
     #[serde(default = "TlsConfig::existing_file")]
     pub tls: TlsConfig,
     pub llm: LlmConfig,
+    /// An AI agent clients can talk to by voice. Off by default; left out of a
+    /// file the server writes while it is untouched.
+    #[serde(skip_serializing_if = "agent_untouched")]
+    pub agent: AgentConfig,
     /// The name or IP address clients use to reach this machine, put into the
     /// pairing code so a client need not type it. Empty = work it out, which
     /// a server in a container cannot do.
@@ -234,6 +238,70 @@ impl Default for LlmConfig {
     }
 }
 
+/// Voice conversations with an AI agent (docs/agents.md): a client says "Hey
+/// Vox, send this to Hermes", this server runs the turn on the agent and
+/// streams the reply back. Off until `enabled` is set and `url` and `api_key`
+/// name a running agent. Hermes is the only kind supported so far.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AgentConfig {
+    pub enabled: bool,
+    /// Which agent's API this is. Only `hermes` so far.
+    pub kind: String,
+    /// The name people say and see: "send this to Hermes".
+    pub name: String,
+    /// The agent's API address as this server reaches it, without `/v1`:
+    /// `http://hermes:8642` for a Hermes container on a shared Docker network,
+    /// `http://127.0.0.1:8642` on the same machine, a Tailscale name otherwise.
+    pub url: String,
+    /// The agent's own key (Hermes's `API_SERVER_KEY`). Clients never see it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub api_key: String,
+    /// Added to the agent's own system prompt on every turn. Empty = the
+    /// built-in "your reply will be spoken aloud" instructions.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub instructions: String,
+    /// Longest one turn may run, in seconds, before it is stopped.
+    pub timeout_secs: u64,
+    /// Minutes without a turn after which the next one starts a new
+    /// conversation.
+    pub idle_minutes: u64,
+}
+
+impl Default for AgentConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            kind: "hermes".into(),
+            name: "Hermes".into(),
+            url: "http://127.0.0.1:8642".into(),
+            api_key: String::new(),
+            instructions: String::new(),
+            timeout_secs: 300,
+            idle_minutes: 30,
+        }
+    }
+}
+
+impl AgentConfig {
+    /// What the agent connection needs from these settings.
+    pub fn settings(&self) -> voxctrl_agent::AgentConfig {
+        voxctrl_agent::AgentConfig {
+            kind: self.kind.clone(),
+            name: self.name.clone(),
+            url: self.url.clone(),
+            api_key: self.api_key.clone(),
+            instructions: self.instructions.clone(),
+            timeout_secs: self.timeout_secs,
+            idle_minutes: self.idle_minutes,
+        }
+    }
+}
+
+fn agent_untouched(agent: &AgentConfig) -> bool {
+    *agent == AgentConfig::default()
+}
+
 /// Dictation cleanup (the S1-mini model) for clients that ask this server to
 /// do it. Off by default: it is a second model to download and keep in memory.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -299,6 +367,7 @@ impl Default for ServerConfig {
             speech: SpeechConfig::default(),
             tls: TlsConfig::new_install(),
             llm: LlmConfig::default(),
+            agent: AgentConfig::default(),
             public_host: String::new(),
             voice_isolation: VoiceIsolationConfig::default(),
         }
@@ -429,6 +498,32 @@ impl ServerConfig {
         }
         if let Some(v) = var("VOXCTRL_SERVER_LLM_MODEL") {
             self.llm.model = v;
+        }
+        if let Some(v) = var("VOXCTRL_SERVER_AGENT") {
+            self.agent.enabled = parse_bool("VOXCTRL_SERVER_AGENT", &v)?;
+        }
+        if let Some(v) = var("VOXCTRL_SERVER_AGENT_KIND") {
+            self.agent.kind = v.to_ascii_lowercase();
+        }
+        if let Some(v) = var("VOXCTRL_SERVER_AGENT_NAME") {
+            self.agent.name = v;
+        }
+        if let Some(v) = var("VOXCTRL_SERVER_AGENT_URL") {
+            self.agent.url = v;
+        }
+        if let Some(v) = var("VOXCTRL_SERVER_AGENT_API_KEY") {
+            self.agent.api_key = v;
+        }
+        if let Some(v) = var("VOXCTRL_SERVER_AGENT_INSTRUCTIONS") {
+            self.agent.instructions = v;
+        }
+        if let Some(v) = var("VOXCTRL_SERVER_AGENT_TIMEOUT_SECS") {
+            self.agent.timeout_secs =
+                v.parse().with_context(|| format!("VOXCTRL_SERVER_AGENT_TIMEOUT_SECS must be a number, got '{v}'"))?;
+        }
+        if let Some(v) = var("VOXCTRL_SERVER_AGENT_IDLE_MINUTES") {
+            self.agent.idle_minutes =
+                v.parse().with_context(|| format!("VOXCTRL_SERVER_AGENT_IDLE_MINUTES must be a number, got '{v}'"))?;
         }
         if let Some(v) = var("VOXCTRL_SERVER_TLS") {
             self.tls.enabled = parse_bool("VOXCTRL_SERVER_TLS", &v)?;
@@ -591,6 +686,45 @@ mod tests {
                 timeout_secs: 60,
             }
         );
+    }
+
+    #[test]
+    fn the_agent_is_off_until_pointed_at_one_from_the_file_or_the_environment() {
+        let defaults = ServerConfig::default();
+        assert!(!defaults.agent.enabled);
+        let saved = toml::to_string_pretty(&defaults).unwrap();
+        assert!(!saved.contains("[agent]"), "an untouched section is not written out: {saved}");
+
+        let from_file =
+            ServerConfig::from_toml_str("[agent]\nenabled = true\nurl = \"http://hermes:8642\"\napi_key = \"hk\"\n")
+                .unwrap();
+        assert!(from_file.agent.enabled);
+        assert_eq!((from_file.agent.kind.as_str(), from_file.agent.name.as_str()), ("hermes", "Hermes"));
+        assert_eq!((from_file.agent.timeout_secs, from_file.agent.idle_minutes), (300, 30));
+
+        let mut from_env = ServerConfig::default();
+        from_env
+            .apply_env(env(&[
+                ("VOXCTRL_SERVER_AGENT", "true"),
+                ("VOXCTRL_SERVER_AGENT_URL", "http://gpu-box.tail1.ts.net:8642"),
+                ("VOXCTRL_SERVER_AGENT_API_KEY", "secret"),
+                ("VOXCTRL_SERVER_AGENT_NAME", "Hermes"),
+                ("VOXCTRL_SERVER_AGENT_TIMEOUT_SECS", "120"),
+                ("VOXCTRL_SERVER_AGENT_IDLE_MINUTES", "10"),
+            ]))
+            .unwrap();
+        assert_eq!(
+            from_env.agent,
+            AgentConfig {
+                enabled: true,
+                url: "http://gpu-box.tail1.ts.net:8642".into(),
+                api_key: "secret".into(),
+                timeout_secs: 120,
+                idle_minutes: 10,
+                ..AgentConfig::default()
+            }
+        );
+        assert!(ServerConfig::default().apply_env(env(&[("VOXCTRL_SERVER_AGENT_TIMEOUT_SECS", "soon")])).is_err());
     }
 
     #[test]

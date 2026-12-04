@@ -1,0 +1,652 @@
+//! Voice conversations with an AI agent ("Hey Vox, send this to Hermes"):
+//! deciding which dictations are meant for the agent, running the turn,
+//! showing it on the overlay, speaking the reply and holding the reply window
+//! open afterwards. See docs/agents.md.
+//!
+//! The turn itself runs either on the VoxCtrl server (which holds the agent's
+//! address and key, and the conversation your other devices share) or, with
+//! "Use the VoxCtrl server" off, straight on the agent from this app.
+//!
+//! Nothing said to the agent or by it is logged: lengths and outcomes only.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use tauri::Emitter;
+use voxctrl_agent::{Agent, AgentLink, RemoteAgent, SentenceBuffer, TurnEvent};
+use voxctrl_routing::{parse_agent_command, parse_yes_no, AgentCommand};
+
+use crate::state::AppState;
+
+/// How long an approval waits for a spoken yes or no once it has been read
+/// out. Silence is a no.
+const APPROVAL_WAIT: Duration = Duration::from_secs(20);
+/// How long an error stays on the overlay.
+const ERROR_SHOWN: Duration = Duration::from_secs(8);
+/// The overlay card keeps at most this much of a reply; the rest is spoken.
+const CARD_CHARS: usize = 600;
+
+/// What the overlay shows for the agent, sent as the `agent-card` event
+/// (`null` takes the card away).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct AgentCard {
+    /// `sent`, `working`, `replying`, `approval`, `reply` (the reply window
+    /// is open), `done` (a pinned reply) or `error`.
+    pub phase: &'static str,
+    /// The agent's name.
+    pub agent: String,
+    /// The reply so far, the command awaiting approval, or the error.
+    pub text: String,
+    /// The tool in use while `working`.
+    pub detail: String,
+    /// Seconds the reply window stays open, while `reply`.
+    pub reply_window_secs: u32,
+}
+
+/// What a dictation turned out to mean for the agent.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    Send {
+        text: String,
+        new_conversation: bool,
+    },
+    Approve(bool),
+    /// Something other than yes or no was said while an approval waits.
+    ApprovalUnclear,
+    Stop,
+    End,
+}
+
+struct PendingApproval {
+    run_id: String,
+    request_id: Option<String>,
+    generation: Option<i64>,
+}
+
+#[derive(Default)]
+struct Inner {
+    /// The connection in use and the settings it was built from.
+    link: Option<(String, AgentLink)>,
+    /// The agent's name once a server has told us; the configured one until then.
+    name: Option<String>,
+    /// Goes up with every turn, so a finished turn's timers know to stand down.
+    turn: u64,
+    run_id: Option<String>,
+    approval: Option<PendingApproval>,
+    reply_open: bool,
+    card: Option<AgentCard>,
+    stops: u8,
+}
+
+#[derive(Default)]
+pub struct AgentService {
+    inner: std::sync::Mutex<Inner>,
+}
+
+impl AgentService {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether the overlay has an agent card to show.
+    pub fn card_active(&self) -> bool {
+        self.lock().card.is_some()
+    }
+
+    /// The card now on screen, for an overlay window that has just appeared.
+    pub fn card(&self) -> Option<AgentCard> {
+        self.lock().card.clone()
+    }
+
+    fn turn(&self) -> u64 {
+        self.lock().turn
+    }
+
+    fn set_card(&self, card: Option<AgentCard>) {
+        self.lock().card = card.clone();
+        if let Some(app) = crate::window::get_app_handle() {
+            let _ = app.emit("agent-card", card);
+        }
+    }
+
+    /// Take a pinned reply off the overlay: an ordinary dictation has begun.
+    pub fn dismiss_pinned(&self) {
+        let pinned = self.lock().card.as_ref().is_some_and(|c| c.phase == "done");
+        if pinned {
+            self.set_card(None);
+        }
+    }
+
+    /// What `transcript` means for the agent, or `None` when it is ordinary
+    /// dictation or a command for something else.
+    pub fn intercept(&self, cfg: &voxctrl_config::AgentConfig, speaking: bool, transcript: &str) -> Option<Action> {
+        if !cfg.enabled || transcript.trim().is_empty() {
+            return None;
+        }
+        let inner = self.lock();
+        let name = inner.name.clone().unwrap_or_else(|| cfg.name.clone());
+        if inner.approval.is_some() {
+            if let Some(yes) = parse_yes_no(transcript) {
+                return Some(Action::Approve(yes));
+            }
+        }
+        match parse_agent_command(transcript, &name) {
+            // "Hey Vox, stop" belongs to the agent only while it has the floor.
+            Some(AgentCommand::Stop) => (inner.card.is_some() || speaking).then_some(Action::Stop),
+            Some(AgentCommand::End) => Some(Action::End),
+            Some(AgentCommand::Send { text, new_conversation }) => Some(Action::Send { text, new_conversation }),
+            Some(AgentCommand::Reply { text }) => Some(Action::Send { text, new_conversation: false }),
+            None => {
+                // No wake word at all: inside the reply window that is a reply.
+                let plain = voxctrl_routing::targets::after_wake_word(transcript).is_none();
+                if !plain {
+                    None
+                } else if inner.approval.is_some() {
+                    Some(Action::ApprovalUnclear)
+                } else if inner.reply_open {
+                    Some(Action::Send { text: transcript.trim().to_string(), new_conversation: false })
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    /// The connection for these settings, built on first use and again when
+    /// the settings change. The error is in words for the person.
+    async fn link(&self, cfg: &voxctrl_config::AppConfig) -> Result<AgentLink, String> {
+        let server = &cfg.engine.remote_openai;
+        let key = if cfg.agent.on_server {
+            format!("server|{}|{:?}|{:?}", server.endpoint, server.api_key, server.tls_fingerprint)
+        } else {
+            format!(
+                "direct|{}|{:?}|{}|{}|{}",
+                cfg.agent.url,
+                cfg.agent.api_key,
+                cfg.agent.instructions,
+                cfg.agent.timeout_secs,
+                cfg.agent.idle_minutes
+            )
+        };
+        if let Some((built_from, link)) = self.lock().link.clone() {
+            if built_from == key {
+                return Ok(link);
+            }
+        }
+        let link = if cfg.agent.on_server {
+            let remote =
+                RemoteAgent::connect(&server.endpoint, server.api_key.as_deref(), server.tls_fingerprint.as_deref())
+                    .await?
+                    .with_client_id(&voxctrl_tts::remote::default_client_id());
+            AgentLink::Server(Arc::new(remote))
+        } else {
+            let settings = voxctrl_agent::AgentConfig {
+                kind: "hermes".into(),
+                name: cfg.agent.name.clone(),
+                url: cfg.agent.url.clone(),
+                api_key: cfg.agent.api_key.clone().unwrap_or_default(),
+                instructions: cfg.agent.instructions.clone(),
+                timeout_secs: cfg.agent.timeout_secs,
+                idle_minutes: cfg.agent.idle_minutes,
+            };
+            AgentLink::Direct(Arc::new(Agent::prepare(&settings).await.map_err(|e| format!("{e:#}"))?))
+        };
+        let mut inner = self.lock();
+        inner.name = Some(link.name().to_string());
+        inner.link = Some((key, link.clone()));
+        Ok(link)
+    }
+}
+
+fn card(phase: &'static str, agent: &str, text: &str) -> AgentCard {
+    AgentCard {
+        phase,
+        agent: agent.to_string(),
+        text: tail(text, CARD_CHARS),
+        detail: String::new(),
+        reply_window_secs: 0,
+    }
+}
+
+/// The end of `text`, cut at a word, when it is longer than the card holds.
+fn tail(text: &str, max: usize) -> String {
+    let count = text.chars().count();
+    if count <= max {
+        return text.to_string();
+    }
+    let cut: String = text.chars().skip(count - max).collect();
+    match cut.split_once(char::is_whitespace) {
+        Some((_, rest)) => format!("…{rest}"),
+        None => cut,
+    }
+}
+
+async fn speak(state: &AppState, speak_replies: bool, agent: &str, text: &str) {
+    if !speak_replies || text.trim().is_empty() {
+        return;
+    }
+    if let Some(tts) = state.tts_handle.lock().await.as_ref() {
+        tts.speak_utterance(voxctrl_tts::Utterance {
+            text: text.to_string(),
+            voice: None,
+            source_label: Some(agent.to_string()),
+        });
+    }
+}
+
+async fn stop_speech(state: &AppState) {
+    if let Some(tts) = state.tts_handle.lock().await.as_ref() {
+        tts.stop();
+    }
+}
+
+/// Wait for the reply to finish being spoken, as long as `turn` is still the
+/// current one. False when another turn took over meanwhile.
+async fn speech_finished(state: &AppState, turn: u64) -> bool {
+    // The speaking flag rises a moment after the text is queued.
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    while state.is_speaking() {
+        if state.agent.turn() != turn {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    state.agent.turn() == turn
+}
+
+/// Carry out what a dictation meant. Returns at once; the work runs on `rt`.
+pub fn act(state: Arc<AppState>, rt: &tokio::runtime::Handle, action: Action) {
+    rt.spawn(async move {
+        match action {
+            Action::Send { text, new_conversation } => run_turn(state, text, new_conversation).await,
+            Action::Approve(yes) => answer_approval(&state, yes, "").await,
+            Action::ApprovalUnclear => {
+                let cfg = state.config.lock().await.data.agent.clone();
+                let name = state.agent.lock().name.clone().unwrap_or(cfg.name);
+                speak(&state, cfg.speak_replies, &name, "Say yes to approve, or no to deny.").await;
+            }
+            Action::Stop => stop(&state).await,
+            Action::End => end(&state).await,
+        }
+    });
+}
+
+/// Stop the reply being spoken; asked again, or with nothing being spoken,
+/// stop the agent's run too.
+pub async fn stop(state: &AppState) {
+    let was_speaking = state.is_speaking();
+    stop_speech(state).await;
+    let (run, link) = {
+        let mut inner = state.agent.lock();
+        inner.stops = inner.stops.saturating_add(1);
+        let stop_run = !was_speaking || inner.stops >= 2;
+        (stop_run.then(|| inner.run_id.clone()).flatten(), inner.link.as_ref().map(|(_, l)| l.clone()))
+    };
+    if let (Some(run_id), Some(link)) = (run, link) {
+        tracing::info!("Agent: stopping the run on request");
+        if let Err(e) = link.stop(&run_id).await {
+            tracing::warn!("Agent: the run could not be stopped: {e}");
+        }
+    }
+}
+
+/// Close the reply window and end the conversation.
+pub async fn end(state: &AppState) {
+    stop_speech(state).await;
+    let link = {
+        let mut inner = state.agent.lock();
+        inner.turn += 1;
+        inner.reply_open = false;
+        inner.approval = None;
+        inner.run_id = None;
+        inner.link.as_ref().map(|(_, l)| l.clone())
+    };
+    state.agent.set_card(None);
+    if let Some(link) = link {
+        if let Err(e) = link.end_conversation().await {
+            tracing::warn!("Agent: the conversation could not be ended: {e}");
+        }
+    }
+}
+
+async fn answer_approval(state: &AppState, approve: bool, why: &str) {
+    let (pending, link, name) = {
+        let mut inner = state.agent.lock();
+        (inner.approval.take(), inner.link.as_ref().map(|(_, l)| l.clone()), inner.name.clone().unwrap_or_default())
+    };
+    let (Some(pending), Some(link)) = (pending, link) else { return };
+    tracing::info!("Agent: approval {}{why}", if approve { "given" } else { "denied" });
+    let outcome =
+        link.answer_approval(&pending.run_id, pending.request_id.as_deref(), pending.generation, approve).await;
+    let mut working = card("working", &name, "");
+    working.detail = match (&outcome, approve) {
+        (Ok(()), true) => "Approved".into(),
+        (Ok(()), false) => "Denied".into(),
+        (Err(e), _) => format!("The answer did not reach {name}: {e}"),
+    };
+    state.agent.set_card(Some(working));
+}
+
+async fn fail(state: &AppState, speak_replies: bool, name: &str, message: &str, turn: u64) {
+    tracing::warn!("Agent turn failed: {message}");
+    state.agent.set_card(Some(card("error", name, message)));
+    speak(state, speak_replies, name, &voxctrl_agent::speakable(message)).await;
+    tokio::time::sleep(ERROR_SHOWN).await;
+    if state.agent.turn() == turn {
+        state.agent.set_card(None);
+    }
+}
+
+async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool) {
+    let cfg = state.config.lock().await.data.clone();
+    let agent_cfg = cfg.agent.clone();
+    // A new turn takes the floor from whatever the last one was still saying.
+    stop_speech(&state).await;
+    let turn = {
+        let mut inner = state.agent.lock();
+        inner.turn += 1;
+        inner.reply_open = false;
+        inner.approval = None;
+        inner.run_id = None;
+        inner.stops = 0;
+        inner.turn
+    };
+    let configured_name = state.agent.lock().name.clone().unwrap_or_else(|| agent_cfg.name.clone());
+    state.agent.set_card(Some(card("sent", &configured_name, "")));
+
+    let link = match state.agent.link(&cfg).await {
+        Ok(link) => link,
+        Err(message) => return fail(&state, agent_cfg.speak_replies, &configured_name, &message, turn).await,
+    };
+    let name = link.name().to_string();
+    let started = Instant::now();
+    let said_chars = text.chars().count();
+    record(&state, &format!("You → {name}"), &text);
+
+    let mut events = link.start_turn(text, new_conversation);
+    let mut sentences = SentenceBuffer::default();
+    let mut shown = String::new();
+    let mut streamed = false;
+    let mut cue_given = false;
+    while let Some(event) = events.recv().await {
+        if state.agent.turn() != turn {
+            // "Done with Hermes", or a newer turn: this one no longer has the overlay.
+            return;
+        }
+        match event {
+            TurnEvent::Started { run_id, .. } => {
+                state.agent.lock().run_id = Some(run_id);
+                state.agent.set_card(Some(card("working", &name, "")));
+            }
+            TurnEvent::Tool { tool, preview } => {
+                let mut working = card("working", &name, &shown);
+                working.detail = if preview.is_empty() { tool } else { format!("{tool}: {preview}") };
+                state.agent.set_card(Some(working));
+                if !cue_given && !streamed {
+                    cue_given = true;
+                    speak(&state, agent_cfg.speak_replies, &name, "Working on it.").await;
+                }
+            }
+            TurnEvent::Delta { text } => {
+                streamed = true;
+                shown.push_str(&text);
+                state.agent.set_card(Some(card("replying", &name, &shown)));
+                for sentence in sentences.push(&text) {
+                    speak(&state, agent_cfg.speak_replies, &name, &sentence).await;
+                }
+            }
+            TurnEvent::Approval { request_id, generation, command, description } => {
+                let run_id = state.agent.lock().run_id.clone().unwrap_or_default();
+                let asked = request_id.clone();
+                state.agent.lock().approval = Some(PendingApproval { run_id, request_id, generation });
+                let what = if description.trim().is_empty() { command.clone() } else { description };
+                let mut approval = card("approval", &name, &command);
+                approval.detail = what.clone();
+                state.agent.set_card(Some(approval));
+                let prompt =
+                    format!("{name} wants to run: {}. Say yes to approve, or no.", voxctrl_agent::speakable(&what));
+                speak(&state, agent_cfg.speak_replies, &name, &prompt).await;
+                // Silence never approves anything.
+                let state = state.clone();
+                tokio::spawn(async move {
+                    if !speech_finished(&state, turn).await {
+                        return;
+                    }
+                    let deadline = Instant::now() + APPROVAL_WAIT;
+                    while Instant::now() < deadline || state.is_recording() || state.is_processing() {
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                    }
+                    let still_waiting = {
+                        let inner = state.agent.lock();
+                        inner.turn == turn && inner.approval.as_ref().is_some_and(|p| p.request_id == asked)
+                    };
+                    if still_waiting {
+                        answer_approval(&state, false, " (no answer)").await;
+                    }
+                });
+            }
+            TurnEvent::Done { status, text, error } => {
+                {
+                    let mut inner = state.agent.lock();
+                    inner.run_id = None;
+                    inner.approval = None;
+                }
+                // Lengths and outcomes, never the words.
+                tracing::info!(
+                    "Agent turn: {said_chars} characters to {name}, {status} in {} ms, {} characters back",
+                    started.elapsed().as_millis(),
+                    text.chars().count()
+                );
+                if status == "cancelled" {
+                    state.agent.set_card(None);
+                    return;
+                }
+                if status != "completed" {
+                    let message = error.unwrap_or_else(|| format!("{name} could not finish the turn."));
+                    return fail(&state, agent_cfg.speak_replies, &name, &message, turn).await;
+                }
+                if streamed {
+                    if let Some(rest) = sentences.finish() {
+                        speak(&state, agent_cfg.speak_replies, &name, &rest).await;
+                    }
+                } else {
+                    speak(&state, agent_cfg.speak_replies, &name, &voxctrl_agent::speakable(&text)).await;
+                }
+                record(&state, &name, &text);
+                state.agent.set_card(Some(card("replying", &name, &text)));
+                reply_window(&state, &agent_cfg, &name, &text, turn).await;
+                return;
+            }
+        }
+    }
+}
+
+/// After the reply has been spoken, keep the reply window open for the
+/// configured time, then take the card away (or leave it pinned).
+async fn reply_window(state: &AppState, cfg: &voxctrl_config::AgentConfig, name: &str, reply: &str, turn: u64) {
+    if !speech_finished(state, turn).await {
+        return;
+    }
+    if cfg.reply_window_secs > 0 {
+        state.agent.lock().reply_open = true;
+        let mut open = card("reply", name, reply);
+        open.reply_window_secs = cfg.reply_window_secs;
+        state.agent.set_card(Some(open));
+        let deadline = Instant::now() + Duration::from_secs(u64::from(cfg.reply_window_secs));
+        // Someone who started speaking inside the window gets to finish.
+        while Instant::now() < deadline || state.is_recording() || state.is_processing() {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            if state.agent.turn() != turn {
+                return;
+            }
+        }
+        // The transcript of a reply begun at the last moment may still be on
+        // its way through the pipeline.
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        if state.agent.turn() != turn {
+            return;
+        }
+        state.agent.lock().reply_open = false;
+    }
+    state.agent.set_card(cfg.keep_card_pinned.then(|| card("done", name, reply)));
+}
+
+/// Keep a line of the conversation in the dictation history, when history is on.
+fn record(state: &AppState, label: &str, text: &str) {
+    if text.trim().is_empty() {
+        return;
+    }
+    if state.history.record("agent", label, text).is_some() {
+        if let Some(app) = crate::window::get_app_handle() {
+            let _ = app.emit("history-changed", ());
+        }
+    }
+}
+
+/// How often the server is asked what other devices said to the agent.
+const OTHER_TURNS_EVERY: Duration = Duration::from_secs(20);
+
+/// What History calls the device a turn was said on.
+fn source_label(source: &str) -> &'static str {
+    match source {
+        "keys" => "VoxCtrl Keys",
+        "assistant" => "Phone assistant",
+        "desktop" => "another computer",
+        _ => "another device",
+    }
+}
+
+/// While the agent runs through a VoxCtrl server, bring what was said to it
+/// from other devices (the phone keyboard, the phone's assistant button) into
+/// this computer's History, marked with where it was said. The server hands
+/// each turn over once and keeps them in memory only.
+pub fn spawn_other_turns_sync(state: Arc<AppState>) {
+    tokio::spawn(async move {
+        // Ask once straight away: a client the server has not met is only
+        // given turns from its first request on.
+        let mut wait = Duration::from_secs(3);
+        loop {
+            tokio::time::sleep(wait).await;
+            wait = OTHER_TURNS_EVERY;
+            let cfg = state.config.lock().await.data.clone();
+            if !cfg.agent.enabled || !cfg.agent.on_server || cfg.engine.remote_openai.endpoint.trim().is_empty() {
+                continue;
+            }
+            // A server that is down or has no agent is the Settings page's to
+            // report, not something to log every twenty seconds.
+            let Ok(AgentLink::Server(remote)) = state.agent.link(&cfg).await else { continue };
+            let Ok(turns) = remote.other_turns().await else { continue };
+            if turns.is_empty() {
+                continue;
+            }
+            tracing::info!("Agent: {} turn(s) from other devices added to History", turns.len());
+            let name = remote.name().to_string();
+            for turn in turns {
+                let from = source_label(&turn.source);
+                record(&state, &format!("You → {name} · {from}"), &turn.said);
+                record(&state, &format!("{name} · {from}"), &turn.reply);
+            }
+        }
+    });
+}
+
+/// What "Test connection" in Settings reports.
+#[derive(Debug, Clone, Serialize)]
+pub struct AgentCheck {
+    pub ok: bool,
+    pub name: String,
+    /// What to tell the person: that it works, or what to fix.
+    pub message: String,
+    /// Set when the agent's address sends the key unencrypted beyond a private network.
+    pub warning: Option<String>,
+}
+
+/// Check the connection described by `cfg` without keeping it.
+pub async fn check(cfg: &voxctrl_config::AppConfig) -> AgentCheck {
+    let service = AgentService::default();
+    let link = match service.link(cfg).await {
+        Ok(link) => link,
+        Err(message) => {
+            return AgentCheck { ok: false, name: cfg.agent.name.clone(), message, warning: None };
+        }
+    };
+    let name = link.name().to_string();
+    match link.check().await {
+        Ok(check) => match check.problem {
+            None => {
+                let via = if cfg.agent.on_server { " through your VoxCtrl server" } else { "" };
+                AgentCheck {
+                    ok: true,
+                    message: format!("{name} is reachable{via} and ready."),
+                    name,
+                    warning: check.warning,
+                }
+            }
+            Some(problem) => AgentCheck { ok: false, name, message: problem, warning: check.warning },
+        },
+        Err(message) => AgentCheck { ok: false, name, message, warning: None },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn on() -> voxctrl_config::AgentConfig {
+        voxctrl_config::AgentConfig { enabled: true, ..Default::default() }
+    }
+
+    #[test]
+    fn nothing_goes_to_the_agent_while_it_is_off_or_without_the_wake_word() {
+        let service = AgentService::default();
+        let off = voxctrl_config::AgentConfig::default();
+        assert_eq!(service.intercept(&off, false, "Hey Vox, tell Hermes hello"), None);
+        assert_eq!(service.intercept(&on(), false, "tell Hermes hello"), None);
+        assert_eq!(service.intercept(&on(), false, "an ordinary sentence"), None);
+        assert_eq!(service.intercept(&on(), false, "Hey Vox, notes buy milk"), None);
+    }
+
+    #[test]
+    fn commands_and_replies_are_recognised() {
+        let service = AgentService::default();
+        assert_eq!(
+            service.intercept(&on(), false, "Hey Vox, send this to Hermes: did the backup run?"),
+            Some(Action::Send { text: "did the backup run?".into(), new_conversation: false })
+        );
+        assert_eq!(
+            service.intercept(&on(), false, "Hey Vox, new Hermes conversation, hello"),
+            Some(Action::Send { text: "hello".into(), new_conversation: true })
+        );
+        assert_eq!(service.intercept(&on(), false, "Hey Vox, done with Hermes"), Some(Action::End));
+        // Stop is the agent's only while it is on screen or speaking.
+        assert_eq!(service.intercept(&on(), false, "Hey Vox, stop"), None);
+        assert_eq!(service.intercept(&on(), true, "Hey Vox, stop"), Some(Action::Stop));
+
+        // Inside the reply window, plain speech is a reply; a command for
+        // something else still goes where it was meant to.
+        service.lock().reply_open = true;
+        assert_eq!(
+            service.intercept(&on(), false, "Great, how big was it?"),
+            Some(Action::Send { text: "Great, how big was it?".into(), new_conversation: false })
+        );
+        assert_eq!(service.intercept(&on(), false, "Hey Vox, notes buy milk"), None);
+    }
+
+    #[test]
+    fn an_approval_takes_yes_or_no_and_nothing_else() {
+        let service = AgentService::default();
+        service.lock().approval = Some(PendingApproval { run_id: "run_1".into(), request_id: None, generation: None });
+        assert_eq!(service.intercept(&on(), false, "Yes."), Some(Action::Approve(true)));
+        assert_eq!(service.intercept(&on(), false, "no, don't"), Some(Action::Approve(false)));
+        assert_eq!(service.intercept(&on(), false, "what would that delete?"), Some(Action::ApprovalUnclear));
+    }
+
+    #[test]
+    fn a_long_reply_keeps_its_end_on_the_card() {
+        let long = "word ".repeat(400);
+        let shown = tail(&long, CARD_CHARS);
+        assert!(shown.chars().count() <= CARD_CHARS + 1 && shown.starts_with('…'));
+        assert_eq!(tail("short", CARD_CHARS), "short");
+    }
+}

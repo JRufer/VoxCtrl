@@ -135,6 +135,36 @@ When a voice command trigger is activated (e.g. saying *"VoxCtrl notes Help me!"
 - **Toggle**: Controlled via **Settings → Visual Feedback → Show overlay on voice command trigger** (`config.ui.show_command_overlay`).
 - **Catch-up**: The pill is announced to the overlay as a one-shot `command-executed` event the moment the command fires. Where the overlay window is built on demand and unmapped while idle — a desktop with no compositing manager, see *Mapped on Startup* above — that event can predate the window listening for it, which left the pill missing ([#187](https://github.com/JRufer/VoxCtrl/issues/187)). A window that has just become able to receive it catches up: the status ticker re-sends the pill when it builds or maps one, and a freshly mounted overlay asks for whatever it missed via the `active_command_overlay` command. Either way the pill is shown with only the time it has left, and an expired one is not put back.
 
+### The agent card
+
+While you talk to an AI agent ([Talking to an AI agent](./agents.md)) a card
+slides up under the overlay, in every style, built in or custom
+(`AgentCard.svelte`, drawn by `Overlay.svelte` like the pills above):
+
+| Phase | What it shows | Colour |
+|---|---|---|
+| `sent` | "SENT TO HERMES" | Blue |
+| `working` | "HERMES IS WORKING" and the tool in use | Blue |
+| `replying` | The reply as it streams in, newest words kept in view | Blue |
+| `approval` | "HERMES ASKS TO RUN", what it is for, the exact command, and "Say yes to approve or no to deny" | Amber |
+| `reply` | The reply, "Your next words go to Hermes", and a line that drains over the reply window | Green |
+| `done` | A reply kept on screen (**Keep the reply on screen**) until the next dictation | Blue |
+| `error` | What went wrong and what to fix | Red |
+
+The card replaces the SYSTEM RESPONDING pill while it is up, since it already
+says who is speaking. It is driven by the `agent-card` event; an overlay window
+built on demand asks for the current card with the `agent_card` command, the
+same catch-up the command pill uses.
+
+A custom overlay needs no changes to get the card. To react to it, style on
+the root's `data-agent` attribute, which holds the phase while a card is up:
+
+```css
+/* Dim my visualizer while the agent has the floor. */
+.overlay-root[data-agent] .my-visualizer { opacity: 0.35; }
+.overlay-root[data-agent="approval"] .my-frame { border-color: #fbbf24; }
+```
+
 ---
 
 ## Custom Overlay Styles

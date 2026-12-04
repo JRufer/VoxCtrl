@@ -12,6 +12,7 @@
     EMPTY_LIVE_TRANSCRIPT,
     type LiveTranscript,
   } from "../../stores/liveTranscript";
+  import AgentCard, { type AgentCardState } from "./AgentCard.svelte";
   import VoiceCard from "./VoiceCard.svelte";
   import Waveform from "./Waveform.svelte";
   import Pulse from "./Pulse.svelte";
@@ -44,6 +45,14 @@
   let commandOverlayName = $state("");
   let commandOverlayText = $state("");
   let commandTimerId: any = null;
+  // The AI agent's card (docs/agents.md): the backend decides what is on it.
+  let agentCard = $state<AgentCardState | null>(null);
+  // Only a well-formed card is drawn: anything else from the backend clears it.
+  function isAgentCard(value: unknown): value is AgentCardState {
+    const card = value as AgentCardState | null;
+    return !!card && typeof card.phase === "string" && typeof card.agent === "string";
+  }
+  let unlistenAgentCard: (() => void) | null = null;
   let unlistenCommandExecuted: (() => void) | null = null;
   let unlistenCommandWithdrawn: (() => void) | null = null;
   let unlistenOverlayStyleSelected: (() => void) | null = null;
@@ -53,7 +62,8 @@
     ($recording && $config.ui.show_overlay) ||
     ($speaking && $config.tts.enabled && $config.tts.response_overlay) ||
     ($mcpRecording && $config.mcp.visual_feedback) ||
-    (commandOverlayActive && $config.ui.show_command_overlay)
+    (commandOverlayActive && $config.ui.show_command_overlay) ||
+    agentCard !== null
   );
 
   // Recording wins: starting to dictate interrupts playback (begin_recording
@@ -402,6 +412,19 @@
         .catch(() => {});
     });
 
+    listen<AgentCardState | null>("agent-card", (event) => {
+      agentCard = isAgentCard(event.payload) ? event.payload : null;
+    }).then((unlisten) => {
+      unlistenAgentCard = unlisten;
+      // As with the command pill above: a window built on demand may have
+      // missed the event that put the card up, so ask for it once listening.
+      invoke<AgentCardState | null>("agent_card")
+        .then((card) => {
+          if (isAgentCard(card) && agentCard === null) agentCard = card;
+        })
+        .catch(() => {});
+    });
+
     // A command recognised mid-speech that the final transcript didn't confirm.
     listen("command-withdrawn", () => {
       if (commandTimerId) clearTimeout(commandTimerId);
@@ -416,6 +439,7 @@
       if (unlistenAudioLevel) unlistenAudioLevel();
       if (unlistenLiveTranscript) unlistenLiveTranscript();
       if (unlistenCommandExecuted) unlistenCommandExecuted();
+      if (unlistenAgentCard) unlistenAgentCard();
       if (unlistenCommandWithdrawn) unlistenCommandWithdrawn();
       if (unlistenOverlayStyleSelected) unlistenOverlayStyleSelected();
       if (commandTimerId) clearTimeout(commandTimerId);
@@ -445,7 +469,13 @@
   }
 </script>
 
-<div class="overlay-root" data-recording={$recording} data-speaking={$speaking} data-processing={$status.processing}>
+<div
+  class="overlay-root"
+  data-recording={$recording}
+  data-speaking={$speaking}
+  data-processing={$status.processing}
+  data-agent={agentCard?.phase}
+>
   {#if renderOverlay && visible}
     <div class="overlay-stack">
       {#if showPrimaryVisualizer}
@@ -485,7 +515,11 @@
         </div>
       {/if}
 
-      {#if isSystemResponding}
+      {#if agentCard}
+        <AgentCard card={agentCard} on={animateActive} />
+      {/if}
+
+      {#if isSystemResponding && !agentCard}
         <div class="system-response-box speaking" class:on={animateActive}>
           <span class="mini-eq">
             {#each [0, 1, 2, 3, 4] as i}

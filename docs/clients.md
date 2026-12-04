@@ -26,7 +26,7 @@ its contract is broken. **This page is that protection.**
 
 | Client | Repository | What it is | Uses |
 |---|---|---|---|
-| **VoxCtrl Keys** | [JRufer/voxctrl-keys](https://github.com/JRufer/voxctrl-keys) | A voice keyboard for Android: a thin client that records on the phone and has the server transcribe. Usually reaches the server over Tailscale | Speech recognition only; pairing codes; certificate pinning |
+| **VoxCtrl Keys** | [JRufer/voxctrl-keys](https://github.com/JRufer/voxctrl-keys) | A voice keyboard for Android: a thin client that records on the phone and has the server transcribe. Usually reaches the server over Tailscale | Speech recognition; pairing codes; certificate pinning; voice isolation; from Keys 0.5.0, agent conversations and speech for their replies |
 
 Its side of the contract is written down in its own repository:
 [`docs/protocol.md`](https://github.com/JRufer/voxctrl-keys/blob/main/docs/protocol.md)
@@ -52,11 +52,23 @@ trigger for the checklist below.
 | 8 | A bare host typed by a user means `http://<host>:8787/v1`; the default port is 8787 | `src/lib/Settings/server-setup.ts` (`normalizeServerAddress`); `crates/voxctrl-inference/src/remote_openai.rs` (`normalize_*_url`) | VoxCtrl Keys (completes addresses the same way) |
 | 9 | Live text is done by sending the recording so far to `/v1/audio/transcriptions` repeatedly, one request at a time. There is no separate live endpoint | [Live text and server load](./server.md#live-text-and-server-load) | VoxCtrl Keys |
 | 10 | The server handles one transcription at a time. A request without `X-VoxCtrl-Purpose: live` is a dictation and is queued; from 0.9.20 at most 8 wait, and past that the answer is `503` with `Retry-After` in the usual error envelope. A request with the header (a live-text clip) runs only when nothing else is running or waiting, else gets `503` at once | `crates/voxctrl-server/src/engine.rs` (`Gate`, `MAX_WAITING_DICTATIONS`); `http.rs` (`purpose`) | VoxCtrl Keys (marks its live clips from 0.1.2, treats `503` on one as skipped and on a dictation as "Server busy" with Retry); the VoxCtrl app (marks its live passes) |
+| 11 | `GET /v1/agent` answers `{"available": bool, "name": string}`; a server with no agent answers `{"available": false}`, and a 404 (a server before agent conversations) is read as the same | `http.rs` (`agent_status`) | VoxCtrl Keys 0.5.0 (asked after each successful check of the server) |
+| 12 | `POST /v1/agent/turns` takes `{"input", "new_conversation", "source"}` and answers `text/event-stream`. Each event's `data:` line is one JSON object with a `type` of `started` (`run_id`, `new_conversation`), `tool` (`tool`, `preview`), `delta` (`text`), `approval` (`request_id`, `generation`, `command`, `description`) or `done` (`status`, `text`, optional `error`). `done` is last, exactly once. A comment line arrives at least every 10 seconds. Clients skip a `type` they do not know, so adding one is safe; removing or renaming one, or a field above, is breaking | `http.rs` (`agent_turn`); `crates/voxctrl-agent/src/lib.rs` (`TurnEvent`) | VoxCtrl Keys 0.5.0 (35 s read timeout: three missed keep-alives); the VoxCtrl app (`RemoteAgent`) |
+| 13 | `POST /v1/agent/turns/{run}/stop` (body `{}`), `POST /v1/agent/turns/{run}/approval` (`{"approve", "request_id"?, "generation"?}`) and `DELETE /v1/agent/conversation` answer 200 | `http.rs` (`agent_stop`, `agent_approval`, `agent_end_conversation`) | VoxCtrl Keys 0.5.0; the VoxCtrl app |
+| 14 | `POST /v1/audio/speech` with `{"input", "response_format": "wav"}` and no engine or voice answers 200 with a WAV in 16-bit PCM, mono or stereo | `http.rs` (`speech`); `crates/voxctrl-server/src/speech.rs` | VoxCtrl Keys 0.5.0 (it plays nothing else: a float or 24-bit WAV would be silence on the phone) |
+| 15 | `source` on a turn is one of `desktop`, `keys`, `assistant`; `GET /v1/agent/history` hands a client the turns other clients ran | `crates/voxctrl-server/src/agent_log.rs` | VoxCtrl Keys 0.5.0 sends `keys` and `assistant`; the VoxCtrl app reads the history |
+
+The words that make a dictation an agent command, and what is spoken of a
+reply, are rules each client applies itself, so they exist twice: in
+`crates/voxctrl-routing/src/agent_command.rs` and
+`crates/voxctrl-agent/src/speech.rs` here, and in `AgentCommand.kt` and
+`Speakable.kt` in VoxCtrl Keys, with the same test cases. A phrase added to
+one is added to the other.
 
 VoxCtrl Keys does **not** use `/v1/cleanup`, `/v1/chat/completions`,
-`/v1/audio/speech`, `/v1/voices` or `/v1/voice-sample`, and does not send
-`X-VoxCtrl-Client`, so its dictations are not voice-isolated yet: voice
-isolation applies to a transcription only when it names an enrolled client.
+`/v1/voices` or `/v1/agent/history`. It sends `X-VoxCtrl-Client` on
+transcriptions only while its voice isolation is on, and on every agent
+request.
 The VoxCtrl app sends `X-VoxCtrl-Client` on every transcription from 0.9.25.
 It reads `contract` from `/health` (from Keys 0.1.2) but not `min_client`,
 which is about the desktop app.

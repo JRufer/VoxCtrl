@@ -10,6 +10,7 @@
 //! run as `voxctrl --server`, which is how one AppImage download covers both
 //! the client and the server. See [`main_with`].
 
+mod agent_log;
 mod audio;
 mod cleanup;
 #[cfg(test)]
@@ -76,6 +77,13 @@ ENVIRONMENT (each overrides the config file):
                                      e.g. http://localhost:11434 for Ollama
     VOXCTRL_SERVER_LLM_MODEL         The model it should answer with
     VOXCTRL_SERVER_LLM_API_KEY       The service's key, if it needs one
+    VOXCTRL_SERVER_AGENT             true = let clients talk to an AI agent by voice
+                                     (\"Hey Vox, send this to Hermes\")
+    VOXCTRL_SERVER_AGENT_URL         The agent's API address, e.g. http://hermes:8642
+    VOXCTRL_SERVER_AGENT_API_KEY     The agent's key (Hermes's API_SERVER_KEY)
+    VOXCTRL_SERVER_AGENT_NAME        The name people say, default Hermes
+    VOXCTRL_SERVER_AGENT_TIMEOUT_SECS    Longest one turn may run, default 300
+    VOXCTRL_SERVER_AGENT_IDLE_MINUTES    Minutes before a quiet conversation ends, default 30
     VOXCTRL_SERVER_VOICE_ISOLATION   true = keep only each client's enrolled voice
     VOXCTRL_SERVER_VOICE_ISOLATION_GPU         false = keep voice isolation on the CPU
     VOXCTRL_SERVER_VOICE_ISOLATION_PRECISION   auto | int8 | int8-full | fp16 | fp32
@@ -316,6 +324,9 @@ async fn run(cli: Cli) -> Result<()> {
         if !shown.llm.api_key.is_empty() {
             shown.llm.api_key = "(set)".into();
         }
+        if !shown.agent.api_key.is_empty() {
+            shown.agent.api_key = "(set)".into();
+        }
         if shown.tts.hf_token.as_deref().is_some_and(|t| !t.is_empty()) {
             shown.tts.hf_token = Some("(set)".into());
         }
@@ -365,6 +376,15 @@ async fn run(cli: Cli) -> Result<()> {
         None => "off (set llm.enabled or VOXCTRL_SERVER_LLM to offer it)".to_string(),
     };
 
+    let agent = match effective.agent.enabled {
+        true => Some(Arc::new(voxctrl_agent::Agent::prepare(&effective.agent.settings()).await?)),
+        false => None,
+    };
+    let agent_line = match &agent {
+        Some(agent) => format!("on ({} at {})", agent.name(), agent.base()),
+        None => "off (set agent.enabled or VOXCTRL_SERVER_AGENT to offer it)".to_string(),
+    };
+
     let speaker: Option<Arc<dyn speech::Speaker>> = if effective.tts.enabled {
         Some(Arc::new(speech::EngineSpeaker::prepare(effective.tts.clone(), &effective.speech.engines).await?))
     } else {
@@ -394,6 +414,8 @@ async fn run(cli: Cli) -> Result<()> {
         engine,
         cleanup: cleaner,
         llm: relay,
+        agent,
+        agent_log: Default::default(),
         voices: speaker.is_some().then(|| voices::VoiceStore::new(voices::VoiceStore::default_root())),
         isolation,
         speech: speaker,
@@ -424,6 +446,7 @@ async fn run(cli: Cli) -> Result<()> {
     info!("  Cleanup:  {cleanup_line}");
     info!("  Speech:   {speech_line}");
     info!("  AI processing: {llm_line}");
+    info!("  Agent:    {agent_line}");
     info!("  Voice isolation: {isolation_line}");
     info!("  Endpoint: {scheme}://{addr}/v1  (use this machine's address from a client)");
     match &identity {
@@ -721,6 +744,8 @@ mod tests {
             engine,
             cleanup: None,
             llm: None,
+            agent: None,
+            agent_log: Default::default(),
             speech: None,
             voices: None,
             isolation: None,

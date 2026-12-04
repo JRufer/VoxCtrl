@@ -641,6 +641,25 @@ interface VoiceIsolationStatus {
 
 ---
 
+### AI agent
+
+See [Talking to an AI agent](./agents.md).
+
+#### `check_agent(config: AppConfig) → AgentCheck`
+Settings → AI Agent → Test connection, for the settings as they are on screen
+(saved or not). `AgentCheck` is `{ ok, name, message, warning }`: `message` is
+shown as is, and `warning` is set when the agent's address would carry its key
+unencrypted beyond a private network.
+
+#### `agent_card() → AgentCard | null`
+The agent card now on the overlay, for an overlay window that has just mounted.
+
+#### `agent_stop()` / `agent_end()`
+Stop the reply being spoken (asked twice, stop the agent's run); end the
+conversation and close the reply window.
+
+---
+
 ### OpenAI API (LLM post-processing)
 
 #### `test_openai(endpoint: string, apiKey: string | null, timeoutSecs: number) → OpenAiTestResult`
@@ -927,6 +946,20 @@ The live text is the interim transcript after VoxCtrl's normal clean-up
 S1-mini or the hotkey's OpenAI rewrite, and a spoken voice-command trigger is
 still in it, so it can differ from what is finally delivered. Versions before
 0.8.4 sent only `session_id` and `text`.
+
+### `agent-card`
+
+The AI agent's overlay card, or `null` to take it away.
+
+```ts
+interface AgentCard {
+  phase: "sent" | "working" | "replying" | "approval" | "reply" | "done" | "error";
+  agent: string;             // the agent's name
+  text: string;              // the reply so far, the command to approve, or the error
+  detail: string;            // the tool in use, or what an approval is for
+  reply_window_secs: number; // while phase is "reply"
+}
+```
 
 ### `update-progress`
 Emitted while an update downloads, at most once per megabyte.

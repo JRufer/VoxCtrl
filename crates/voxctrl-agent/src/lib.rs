@@ -1,0 +1,1347 @@
+//! Voice conversations with an AI agent: someone says "Hey Vox, send this to
+//! Hermes", and the turn runs on the agent with its reply streamed back
+//! (docs/agents.md). [`Agent`] talks to the agent itself; the VoxCtrl server
+//! uses it, and so does the app when it is not using a server. [`RemoteAgent`]
+//! is the app's side of the server's `/v1/agent` API.
+//!
+//! The agent runs elsewhere — its own container, this machine, or another one
+//! on the tailnet — and is reached through its HTTP API. Whoever holds the
+//! [`Agent`] holds the one conversation: on a VoxCtrl server that is the
+//! conversation the desktop app and the phone share, and the agent's key never
+//! leaves the server.
+//!
+//! Hermes is the only kind supported so far. Its Runs API is used rather than
+//! Chat Completions because it is the one Hermes API with everything a spoken
+//! conversation needs: server-side history per session, a live event stream,
+//! a stop control and approval prompts.
+//!
+//! Privacy: nothing said to the agent or by it is logged here, only lengths,
+//! timings and outcomes. The conversation id lives in memory and is forgotten
+//! on restart; the agent keeps its own transcript, as it does for any chat.
+
+pub mod speech;
+pub use speech::{speakable, SentenceBuffer};
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{bail, Context, Result};
+use futures_util::StreamExt;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio::sync::mpsc;
+use tracing::{info, warn};
+
+/// What the agent connection needs. The server fills it from `server.toml`,
+/// the app from its own settings.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgentConfig {
+    /// Which agent's API. Only `hermes` so far.
+    pub kind: String,
+    /// The name people say and see: "send this to Hermes".
+    pub name: String,
+    /// The agent's API address, without `/v1`.
+    pub url: String,
+    /// The agent's own key (Hermes's `API_SERVER_KEY`).
+    pub api_key: String,
+    /// Added to the agent's own prompt on every turn; empty = [`DEFAULT_INSTRUCTIONS`].
+    pub instructions: String,
+    /// Longest one turn may run, in seconds.
+    pub timeout_secs: u64,
+    /// Minutes without a turn after which the next starts a new conversation.
+    pub idle_minutes: u64,
+}
+
+impl Default for AgentConfig {
+    fn default() -> Self {
+        Self {
+            kind: "hermes".into(),
+            name: "Hermes".into(),
+            url: "http://127.0.0.1:8642".into(),
+            api_key: String::new(),
+            instructions: String::new(),
+            timeout_secs: 300,
+            idle_minutes: 30,
+        }
+    }
+}
+
+/// Sent with every turn unless `agent.instructions` replaces it. The agent adds
+/// it on top of its own system prompt, so it keeps its tools and memory.
+pub const DEFAULT_INSTRUCTIONS: &str = "Your reply will be spoken aloud. Answer in one to three short \
+sentences of plain speech. No lists, tables, code or markdown unless asked. If you ran something, say \
+what happened, not how.";
+
+/// How long the agent gets to accept a connection.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long the quick calls (start a run, stop, approve, check) may take.
+const CALL_TIMEOUT: Duration = Duration::from_secs(15);
+/// Longest input passed on, in characters: a few minutes of speech.
+pub const MAX_INPUT_CHARS: usize = 20_000;
+/// A tool's argument preview is cut to this for the overlay.
+const PREVIEW_CHARS: usize = 160;
+
+/// One step of a turn, as clients receive it (`event: <type>`, JSON data).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TurnEvent {
+    /// The agent accepted the turn.
+    Started { run_id: String, new_conversation: bool },
+    /// The agent started using a tool.
+    Tool { tool: String, preview: String },
+    /// More of the reply.
+    Delta { text: String },
+    /// The agent wants a yes or no before it goes on. `request_id` and
+    /// `generation` go back unchanged with the answer.
+    Approval { request_id: Option<String>, generation: Option<i64>, command: String, description: String },
+    /// The turn is over. `status` is `completed`, `failed`, `cancelled` or
+    /// `timeout`; `text` is the whole reply, or as much as arrived.
+    Done {
+        status: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+}
+
+impl TurnEvent {
+    pub fn name(&self) -> &'static str {
+        match self {
+            TurnEvent::Started { .. } => "started",
+            TurnEvent::Tool { .. } => "tool",
+            TurnEvent::Delta { .. } => "delta",
+            TurnEvent::Approval { .. } => "approval",
+            TurnEvent::Done { .. } => "done",
+        }
+    }
+
+    fn done(status: &str, text: impl Into<String>, error: Option<String>) -> Self {
+        TurnEvent::Done { status: status.into(), text: text.into(), error }
+    }
+}
+
+/// What a connection check found, part by part, so the person is told which
+/// part to fix.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct Check {
+    pub reachable: bool,
+    /// `None` when the agent could not be reached to ask.
+    pub key_accepted: Option<bool>,
+    pub runs: bool,
+    pub stop: bool,
+    pub approvals: bool,
+    /// The first problem, in words; `None` when everything needed is there.
+    pub problem: Option<String>,
+    /// Set when the address sends the key and your words unencrypted outside
+    /// this machine, a Docker network or a tailnet.
+    pub warning: Option<String>,
+}
+
+/// Why a stop or an approval could not be passed on.
+#[derive(Debug)]
+pub enum ControlError {
+    Invalid(String),
+    Upstream(String),
+}
+
+impl std::fmt::Display for ControlError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ControlError::Invalid(m) | ControlError::Upstream(m) => f.write_str(m),
+        }
+    }
+}
+
+struct Conversation {
+    session_id: String,
+    last_used: Instant,
+}
+
+/// The agent behind this server, and the conversation clients share with it.
+pub struct Agent {
+    http: reqwest::Client,
+    base: String,
+    api_key: String,
+    name: String,
+    kind: String,
+    instructions: String,
+    timeout: Duration,
+    idle: Duration,
+    conversation: Mutex<Option<Conversation>>,
+}
+
+impl Agent {
+    /// Set up the connection and check it once, so a wrong address or key shows
+    /// in the log at startup. Neither is fatal: the agent may start later.
+    pub async fn prepare(config: &AgentConfig) -> Result<Self> {
+        let kind = config.kind.trim().to_ascii_lowercase();
+        if kind != "hermes" {
+            bail!("The agent kind '{}' is not supported. Use \"hermes\".", config.kind);
+        }
+        let url = config.url.trim().trim_end_matches('/');
+        if url.is_empty() {
+            bail!(
+                "The agent is on but its address is empty. Set it to the agent's API address, such as \
+                 http://hermes:8642 for a Hermes container on the same Docker network."
+            );
+        }
+        let parsed = reqwest::Url::parse(url)
+            .with_context(|| format!("The agent address '{url}' is not an address such as http://hermes:8642"))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            bail!("The agent address must start with http:// or https://, got '{url}'");
+        }
+        if config.api_key.trim().is_empty() {
+            bail!(
+                "The agent is on but its key is empty. Hermes needs its API_SERVER_KEY on every \
+                 request: copy it into the agent key setting."
+            );
+        }
+        let http = reqwest::Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .build()
+            .context("Could not set up the connection to the agent")?;
+        let agent = Self {
+            http,
+            base: url.trim_end_matches("/v1").to_string(),
+            api_key: config.api_key.trim().to_string(),
+            name: Some(config.name.trim()).filter(|n| !n.is_empty()).unwrap_or("Hermes").to_string(),
+            kind,
+            instructions: Some(config.instructions.trim())
+                .filter(|i| !i.is_empty())
+                .unwrap_or(DEFAULT_INSTRUCTIONS)
+                .to_string(),
+            timeout: Duration::from_secs(config.timeout_secs.max(10)),
+            idle: Duration::from_secs(config.idle_minutes.max(1) * 60),
+            conversation: Mutex::new(None),
+        };
+        if let Some(warning) = plain_http_warning(&agent.base) {
+            warn!("{warning}");
+        }
+        let check = agent.check().await;
+        match &check.problem {
+            None => info!("{} reachable at {}", agent.name, agent.base),
+            Some(problem) => warn!("{problem}"),
+        }
+        Ok(agent)
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
+    /// For `GET /v1/agent`.
+    pub fn status(&self) -> Value {
+        let conversation = self.conversation.lock().unwrap();
+        let active = conversation.as_ref().filter(|c| c.last_used.elapsed() < self.idle);
+        json!({
+            "available": true,
+            "kind": self.kind,
+            "name": self.name,
+            "conversation": {
+                "active": active.is_some(),
+                "idle_seconds": active.map(|c| c.last_used.elapsed().as_secs()),
+                "ends_after_idle_seconds": self.idle.as_secs(),
+            },
+        })
+    }
+
+    /// Ask the agent whether it is there, takes the key, and offers what a
+    /// voice conversation needs.
+    pub async fn check(&self) -> Check {
+        let mut check = Check { warning: plain_http_warning(&self.base), ..Check::default() };
+        let health = self.http.get(format!("{}/health", self.base)).timeout(CALL_TIMEOUT).send().await;
+        match health {
+            Ok(r) if r.status().is_success() => check.reachable = true,
+            Ok(r) => {
+                check.problem = Some(format!(
+                    "{} at {} answered HTTP {} to a health check. Is that the agent's API address \
+                     (Hermes's API server listens on port 8642)?",
+                    self.name,
+                    self.base,
+                    r.status().as_u16()
+                ));
+                return check;
+            }
+            Err(e) => {
+                check.problem = Some(format!(
+                    "{} is not reachable at {} ({}). Check the agent address, that {}'s API server is on \
+                     (API_SERVER_ENABLED=true) and that it listens where it can be reached from here.",
+                    self.name,
+                    self.base,
+                    describe(&e),
+                    self.name
+                ));
+                return check;
+            }
+        }
+        let capabilities = self
+            .http
+            .get(format!("{}/v1/capabilities", self.base))
+            .bearer_auth(&self.api_key)
+            .timeout(CALL_TIMEOUT)
+            .send()
+            .await;
+        let body = match capabilities {
+            Ok(r)
+                if r.status() == reqwest::StatusCode::UNAUTHORIZED || r.status() == reqwest::StatusCode::FORBIDDEN =>
+            {
+                check.key_accepted = Some(false);
+                check.problem =
+                    Some(format!("{} did not accept the key. The agent key must be its API_SERVER_KEY.", self.name));
+                return check;
+            }
+            Ok(r) if r.status().is_success() => {
+                check.key_accepted = Some(true);
+                r.json::<Value>().await.unwrap_or(Value::Null)
+            }
+            Ok(r) => {
+                check.problem = Some(format!(
+                    "{} answered HTTP {} when asked what it supports; it may be too old for voice \
+                     conversations. Update it.",
+                    self.name,
+                    r.status().as_u16()
+                ));
+                return check;
+            }
+            Err(e) => {
+                check.problem = Some(format!("{} stopped answering ({}).", self.name, describe(&e)));
+                return check;
+            }
+        };
+        let feature = |name: &str| body.pointer(&format!("/features/{name}")).and_then(Value::as_bool) == Some(true);
+        check.runs = feature("run_submission") && feature("run_events_sse");
+        check.stop = feature("run_stop");
+        // Older builds answer approvals without advertising them.
+        check.approvals = feature("run_approval") || check.runs;
+        if !check.runs {
+            check.problem = Some(format!(
+                "This version of {} does not offer the Runs API that voice conversations use. Update it.",
+                self.name
+            ));
+        } else if !check.stop {
+            check.problem = Some(format!("This version of {} cannot stop a run on request. Update it.", self.name));
+        }
+        check
+    }
+
+    /// The conversation a new turn belongs to, and whether it was just started.
+    fn conversation_for_turn(&self, start_new: bool) -> (String, bool) {
+        let mut conversation = self.conversation.lock().unwrap();
+        if !start_new {
+            if let Some(c) = conversation.as_mut().filter(|c| c.last_used.elapsed() < self.idle) {
+                c.last_used = Instant::now();
+                return (c.session_id.clone(), false);
+            }
+        }
+        let session_id = format!("voxctrl-{}", random_hex(12));
+        *conversation = Some(Conversation { session_id: session_id.clone(), last_used: Instant::now() });
+        (session_id, true)
+    }
+
+    fn touch(&self, session_id: &str) {
+        if let Some(c) = self.conversation.lock().unwrap().as_mut().filter(|c| c.session_id == session_id) {
+            c.last_used = Instant::now();
+        }
+    }
+
+    /// End the shared conversation. The agent keeps its own copy of it.
+    pub fn end_conversation(&self) -> bool {
+        self.conversation.lock().unwrap().take().is_some()
+    }
+
+    /// Start a turn; its events arrive on the returned channel, ending with
+    /// exactly one `Done`. The turn keeps running if the receiver is dropped:
+    /// the person may answer from another device.
+    pub fn start_turn(self: &Arc<Self>, input: String, start_new: bool) -> mpsc::Receiver<TurnEvent> {
+        let (tx, rx) = mpsc::channel(64);
+        let agent = self.clone();
+        tokio::spawn(async move {
+            let started = Instant::now();
+            let chars = input.chars().count();
+            let outcome = agent.run_turn(input, start_new, &tx).await;
+            // Lengths and outcomes, never the words: this log stays on disk.
+            if let TurnEvent::Done { status, text, .. } = &outcome {
+                info!(
+                    "Agent turn: {chars} characters to {}, {status} in {} ms, {} characters back",
+                    agent.name,
+                    started.elapsed().as_millis(),
+                    text.chars().count()
+                );
+            }
+            let _ = tx.send(outcome).await;
+        });
+        rx
+    }
+
+    /// Everything but the final `Done`, which is returned.
+    async fn run_turn(&self, input: String, start_new: bool, tx: &mpsc::Sender<TurnEvent>) -> TurnEvent {
+        let (session_id, fresh) = self.conversation_for_turn(start_new);
+        let run_id = match self.submit(&input, &session_id).await {
+            Ok(run_id) => run_id,
+            Err(message) => {
+                warn!("Agent turn not started: {message}");
+                return TurnEvent::done("failed", "", Some(message));
+            }
+        };
+        let _ = tx.send(TurnEvent::Started { run_id: run_id.clone(), new_conversation: fresh }).await;
+
+        let mut text = String::new();
+        let streamed = tokio::time::timeout(self.timeout, self.follow(&run_id, &mut text, tx)).await;
+        self.touch(&session_id);
+        match streamed {
+            Ok(Some(done)) => done,
+            Ok(None) => self.settle(&run_id, text).await,
+            Err(_) => {
+                let _ = self.stop(&run_id).await;
+                TurnEvent::done(
+                    "timeout",
+                    text,
+                    Some(format!(
+                        "{} took longer than {} seconds, so the turn was stopped. A longer agent timeout \
+                         gives it more time.",
+                        self.name,
+                        self.timeout.as_secs()
+                    )),
+                )
+            }
+        }
+    }
+
+    /// `POST /v1/runs`; the run's id.
+    async fn submit(&self, input: &str, session_id: &str) -> std::result::Result<String, String> {
+        let body = json!({ "input": input, "session_id": session_id, "instructions": self.instructions });
+        let response = self
+            .http
+            .post(format!("{}/v1/runs", self.base))
+            .bearer_auth(&self.api_key)
+            // A retry after a dropped connection must never run a command twice.
+            .header("Idempotency-Key", format!("voxctrl-{}", random_hex(16)))
+            .timeout(CALL_TIMEOUT)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| format!("{} could not be reached ({}).", self.name, describe(&e)))?;
+        let status = response.status();
+        let answer = response.json::<Value>().await.unwrap_or(Value::Null);
+        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+            return Err(format!("{} did not accept the agent key.", self.name));
+        }
+        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            return Err(format!("{} is busy with other runs. Try again in a moment.", self.name));
+        }
+        if !status.is_success() {
+            return Err(format!("{} refused the turn: {}", self.name, error_message(&answer, status.as_u16())));
+        }
+        answer
+            .get("run_id")
+            .and_then(Value::as_str)
+            .filter(|id| valid_run_id(id))
+            .map(str::to_string)
+            .ok_or_else(|| format!("{} accepted the turn but gave no run id.", self.name))
+    }
+
+    /// Follow the run's event stream. `Some(Done)` when it ended; `None` when
+    /// the stream closed first.
+    async fn follow(&self, run_id: &str, text: &mut String, tx: &mpsc::Sender<TurnEvent>) -> Option<TurnEvent> {
+        let response = self
+            .http
+            .get(format!("{}/v1/runs/{run_id}/events", self.base))
+            .bearer_auth(&self.api_key)
+            .header(reqwest::header::ACCEPT, "text/event-stream")
+            .send()
+            .await
+            .ok()
+            .filter(|r| r.status().is_success())?;
+        let mut parser = SseParser::default();
+        let mut stream = response.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let Ok(chunk) = chunk else { return None };
+            for data in parser.feed(&chunk) {
+                let Ok(event) = serde_json::from_str::<Value>(&data) else { continue };
+                match translate(&event, text) {
+                    Some(done @ TurnEvent::Done { .. }) => return Some(done),
+                    Some(step) => {
+                        // A client that hung up stops getting steps; the turn goes on.
+                        let _ = tx.send(step).await;
+                    }
+                    None => {}
+                }
+            }
+        }
+        None
+    }
+
+    /// The stream closed before the run said it was over: ask the run itself.
+    async fn settle(&self, run_id: &str, text: String) -> TurnEvent {
+        let polled = self
+            .http
+            .get(format!("{}/v1/runs/{run_id}", self.base))
+            .bearer_auth(&self.api_key)
+            .timeout(CALL_TIMEOUT)
+            .send()
+            .await
+            .ok();
+        let run = match polled {
+            Some(r) if r.status().is_success() => r.json::<Value>().await.unwrap_or(Value::Null),
+            _ => Value::Null,
+        };
+        let status = run.get("status").and_then(Value::as_str).unwrap_or("");
+        let output = run.get("output").and_then(Value::as_str).map(str::to_string);
+        match status {
+            "completed" => TurnEvent::done("completed", output.unwrap_or(text), None),
+            "cancelled" | "interrupted" => TurnEvent::done("cancelled", text, None),
+            "failed" => TurnEvent::done("failed", text, Some(error_text(&run, &self.name))),
+            _ => TurnEvent::done(
+                "failed",
+                text,
+                Some(format!("The connection to {} dropped before the reply finished.", self.name)),
+            ),
+        }
+    }
+
+    /// Ask the agent to stop a run.
+    pub async fn stop(&self, run_id: &str) -> std::result::Result<(), ControlError> {
+        if !valid_run_id(run_id) {
+            return Err(ControlError::Invalid("That is not a run id.".into()));
+        }
+        self.control(&format!("/v1/runs/{run_id}/stop"), json!({})).await
+    }
+
+    /// Answer an approval prompt: `approve` runs the action once, otherwise it
+    /// is denied. Never anything wider than once.
+    pub async fn answer_approval(
+        &self,
+        run_id: &str,
+        request_id: Option<&str>,
+        generation: Option<i64>,
+        approve: bool,
+    ) -> std::result::Result<(), ControlError> {
+        if !valid_run_id(run_id) {
+            return Err(ControlError::Invalid("That is not a run id.".into()));
+        }
+        let choice = if approve { "once" } else { "deny" };
+        // Hermes's session authority wants exactly these three fields; its
+        // older approval path takes the choice and, optionally, the request.
+        let body = match (request_id, generation) {
+            (Some(id), Some(generation)) => {
+                json!({ "request_id": id, "execution_generation": generation, "choice": choice })
+            }
+            (Some(id), None) => json!({ "request_id": id, "choice": choice }),
+            _ => json!({ "choice": choice }),
+        };
+        self.control(&format!("/v1/runs/{run_id}/approval"), body).await
+    }
+
+    async fn control(&self, path: &str, body: Value) -> std::result::Result<(), ControlError> {
+        let response = self
+            .http
+            .post(format!("{}{path}", self.base))
+            .bearer_auth(&self.api_key)
+            .timeout(CALL_TIMEOUT)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| ControlError::Upstream(format!("{} could not be reached ({}).", self.name, describe(&e))))?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(());
+        }
+        let answer = response.json::<Value>().await.unwrap_or(Value::Null);
+        let message = error_message(&answer, status.as_u16());
+        if status.is_client_error() {
+            Err(ControlError::Invalid(format!("{}: {message}", self.name)))
+        } else {
+            Err(ControlError::Upstream(format!("{}: {message}", self.name)))
+        }
+    }
+}
+
+/// The app's side of a VoxCtrl server's `/v1/agent` API: the same turns, run
+/// by the server, which holds the agent's address and key.
+pub struct RemoteAgent {
+    http: reqwest::Client,
+    /// The server's API base, ending in `/v1`.
+    base: String,
+    key: Option<String>,
+    name: String,
+    /// This client's id on the server (`X-VoxCtrl-Client`), so the server
+    /// knows which turns are its own.
+    client_id: Option<String>,
+    /// Where turns sent from here are said to come from: `desktop`.
+    source: &'static str,
+}
+
+/// A turn run from another client, for this one's History.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct OtherTurn {
+    /// `keys`, `assistant`, `desktop` or `unknown`.
+    pub source: String,
+    pub said: String,
+    pub reply: String,
+}
+
+/// The header that says which client a request is from.
+const CLIENT_HEADER: &str = "x-voxctrl-client";
+
+impl RemoteAgent {
+    /// `http` is the client the app already uses for this server (with its
+    /// pinned certificate, if paired with encryption on); `base` its `/v1`
+    /// address. `name` is the agent's name as the server reported it.
+    pub fn new(http: reqwest::Client, base: &str, key: Option<String>, name: impl Into<String>) -> Self {
+        let base = base.trim().trim_end_matches('/');
+        let base = if base.ends_with("/v1") { base.to_string() } else { format!("{base}/v1") };
+        Self {
+            http,
+            base,
+            key: key.filter(|k| !k.trim().is_empty()),
+            name: name.into(),
+            client_id: None,
+            source: "desktop",
+        }
+    }
+
+    /// Name this client to the server, so its own turns are not handed back
+    /// to it as someone else's.
+    pub fn with_client_id(mut self, client_id: &str) -> Self {
+        self.client_id = Some(client_id.trim().to_string()).filter(|id| !id.is_empty());
+        self
+    }
+
+    /// The turns other clients ran since this one last asked. Each is handed
+    /// over once.
+    pub async fn other_turns(&self) -> std::result::Result<Vec<OtherTurn>, String> {
+        let response = self
+            .with_key(self.http.get(format!("{}/agent/history", self.base)))
+            .timeout(CALL_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| format!("The VoxCtrl server could not be reached ({}).", describe(&e)))?;
+        let status = response.status();
+        let body = response.json::<Value>().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            return Err(error_message(&body, status.as_u16()));
+        }
+        Ok(serde_json::from_value(body.get("turns").cloned().unwrap_or(Value::Null)).unwrap_or_default())
+    }
+
+    /// Connect to the VoxCtrl server at `endpoint` (its `/v1` address, or the
+    /// transcription URL the app stores), trusting only its paired
+    /// certificate when `fingerprint` is set, and ask it which agent it has.
+    /// The error is in words for the person.
+    pub async fn connect(
+        endpoint: &str,
+        key: Option<&str>,
+        fingerprint: Option<&str>,
+    ) -> std::result::Result<Self, String> {
+        let trimmed = endpoint.trim().trim_end_matches('/');
+        let base = trimmed.strip_suffix("/audio/transcriptions").unwrap_or(trimmed);
+        if base.is_empty() {
+            return Err("No VoxCtrl server is set up under Settings → Engine.".into());
+        }
+        let builder = reqwest::Client::builder().connect_timeout(CONNECT_TIMEOUT * 2);
+        let http = voxctrl_pairing::pin(builder, endpoint, fingerprint)
+            .and_then(|b| b.build().map_err(Into::into))
+            .map_err(|e| format!("{e:#}"))?;
+        let status = Self::status(&http, base, key).await?;
+        if status.get("available").and_then(Value::as_bool) != Some(true) {
+            return Err("No agent is set up on your VoxCtrl server. Turn it on there (see docs/agents.md).".into());
+        }
+        let name = status.get("name").and_then(Value::as_str).unwrap_or("Hermes").to_string();
+        Ok(Self::new(http, base, key.map(str::to_string), name))
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn with_key(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        let request = match &self.client_id {
+            Some(id) => request.header(CLIENT_HEADER, id),
+            None => request,
+        };
+        match &self.key {
+            Some(key) => request.bearer_auth(key),
+            None => request,
+        }
+    }
+
+    /// `GET /v1/agent`: whether the server offers an agent, and its name.
+    pub async fn status(http: &reqwest::Client, base: &str, key: Option<&str>) -> std::result::Result<Value, String> {
+        let probe = Self::new(http.clone(), base, key.map(str::to_string), "");
+        let response = probe
+            .with_key(probe.http.get(format!("{}/agent", probe.base)))
+            .timeout(CALL_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| format!("The VoxCtrl server could not be reached ({}).", describe(&e)))?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Err("This VoxCtrl server is too old for agent conversations. Update it.".into());
+        }
+        let status = response.status();
+        let body = response.json::<Value>().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            return Err(error_message(&body, status.as_u16()));
+        }
+        Ok(body)
+    }
+
+    /// `POST /v1/agent/check`.
+    pub async fn check(&self) -> std::result::Result<Check, String> {
+        let response = self
+            .with_key(self.http.post(format!("{}/agent/check", self.base)))
+            .timeout(CALL_TIMEOUT * 3)
+            .send()
+            .await
+            .map_err(|e| format!("The VoxCtrl server could not be reached ({}).", describe(&e)))?;
+        let status = response.status();
+        let body = response.json::<Value>().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            return Err(error_message(&body, status.as_u16()));
+        }
+        serde_json::from_value(body.get("check").cloned().unwrap_or(Value::Null))
+            .map_err(|_| "The VoxCtrl server's answer could not be read.".to_string())
+    }
+
+    /// Start a turn on the server; events as from [`Agent::start_turn`],
+    /// ending with exactly one `Done`.
+    pub fn start_turn(self: &Arc<Self>, input: String, start_new: bool) -> mpsc::Receiver<TurnEvent> {
+        let (tx, rx) = mpsc::channel(64);
+        let this = self.clone();
+        tokio::spawn(async move {
+            let done = this.run_turn(input, start_new, &tx).await;
+            let _ = tx.send(done).await;
+        });
+        rx
+    }
+
+    async fn run_turn(&self, input: String, start_new: bool, tx: &mpsc::Sender<TurnEvent>) -> TurnEvent {
+        let response = self
+            .with_key(self.http.post(format!("{}/agent/turns", self.base)))
+            .header(reqwest::header::ACCEPT, "text/event-stream")
+            .json(&json!({ "input": input, "new_conversation": start_new, "source": self.source }))
+            .send()
+            .await;
+        let response = match response {
+            Ok(r) if r.status().is_success() => r,
+            Ok(r) => {
+                let status = r.status().as_u16();
+                let body = r.json::<Value>().await.unwrap_or(Value::Null);
+                return TurnEvent::done("failed", "", Some(error_message(&body, status)));
+            }
+            Err(e) => {
+                return TurnEvent::done(
+                    "failed",
+                    "",
+                    Some(format!("The VoxCtrl server could not be reached ({}).", describe(&e))),
+                )
+            }
+        };
+        let mut parser = SseParser::default();
+        let mut text = String::new();
+        let mut stream = response.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let Ok(chunk) = chunk else { break };
+            for data in parser.feed(&chunk) {
+                let Ok(event) = serde_json::from_str::<TurnEvent>(&data) else { continue };
+                match event {
+                    done @ TurnEvent::Done { .. } => return done,
+                    TurnEvent::Delta { text: piece } => {
+                        text.push_str(&piece);
+                        let _ = tx.send(TurnEvent::Delta { text: piece }).await;
+                    }
+                    step => {
+                        let _ = tx.send(step).await;
+                    }
+                }
+            }
+        }
+        TurnEvent::done(
+            "failed",
+            text,
+            Some("The connection to the VoxCtrl server dropped before the reply finished.".into()),
+        )
+    }
+
+    pub async fn stop(&self, run_id: &str) -> std::result::Result<(), ControlError> {
+        if !valid_run_id(run_id) {
+            return Err(ControlError::Invalid("That is not a run id.".into()));
+        }
+        self.control(&format!("/agent/turns/{run_id}/stop"), json!({})).await
+    }
+
+    pub async fn answer_approval(
+        &self,
+        run_id: &str,
+        request_id: Option<&str>,
+        generation: Option<i64>,
+        approve: bool,
+    ) -> std::result::Result<(), ControlError> {
+        if !valid_run_id(run_id) {
+            return Err(ControlError::Invalid("That is not a run id.".into()));
+        }
+        let body = json!({ "approve": approve, "request_id": request_id, "generation": generation });
+        self.control(&format!("/agent/turns/{run_id}/approval"), body).await
+    }
+
+    pub async fn end_conversation(&self) -> std::result::Result<(), ControlError> {
+        let response = self
+            .with_key(self.http.delete(format!("{}/agent/conversation", self.base)))
+            .timeout(CALL_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| {
+                ControlError::Upstream(format!("The VoxCtrl server could not be reached ({}).", describe(&e)))
+            })?;
+        if response.status().is_success() {
+            Ok(())
+        } else {
+            let status = response.status().as_u16();
+            Err(ControlError::Upstream(error_message(&response.json::<Value>().await.unwrap_or(Value::Null), status)))
+        }
+    }
+
+    async fn control(&self, path: &str, body: Value) -> std::result::Result<(), ControlError> {
+        let response = self
+            .with_key(self.http.post(format!("{}{path}", self.base)))
+            .timeout(CALL_TIMEOUT * 2)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| {
+                ControlError::Upstream(format!("The VoxCtrl server could not be reached ({}).", describe(&e)))
+            })?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(());
+        }
+        let message = error_message(&response.json::<Value>().await.unwrap_or(Value::Null), status.as_u16());
+        if status.is_client_error() {
+            Err(ControlError::Invalid(message))
+        } else {
+            Err(ControlError::Upstream(message))
+        }
+    }
+}
+
+/// Where the app's turns run: on the agent directly, or through its VoxCtrl
+/// server. Either way the same steps come back.
+#[derive(Clone)]
+pub enum AgentLink {
+    Direct(Arc<Agent>),
+    Server(Arc<RemoteAgent>),
+}
+
+impl AgentLink {
+    pub fn name(&self) -> &str {
+        match self {
+            AgentLink::Direct(a) => a.name(),
+            AgentLink::Server(a) => a.name(),
+        }
+    }
+
+    pub fn start_turn(&self, input: String, start_new: bool) -> mpsc::Receiver<TurnEvent> {
+        match self {
+            AgentLink::Direct(a) => a.start_turn(input, start_new),
+            AgentLink::Server(a) => a.start_turn(input, start_new),
+        }
+    }
+
+    pub async fn stop(&self, run_id: &str) -> std::result::Result<(), ControlError> {
+        match self {
+            AgentLink::Direct(a) => a.stop(run_id).await,
+            AgentLink::Server(a) => a.stop(run_id).await,
+        }
+    }
+
+    pub async fn answer_approval(
+        &self,
+        run_id: &str,
+        request_id: Option<&str>,
+        generation: Option<i64>,
+        approve: bool,
+    ) -> std::result::Result<(), ControlError> {
+        match self {
+            AgentLink::Direct(a) => a.answer_approval(run_id, request_id, generation, approve).await,
+            AgentLink::Server(a) => a.answer_approval(run_id, request_id, generation, approve).await,
+        }
+    }
+
+    pub async fn end_conversation(&self) -> std::result::Result<(), ControlError> {
+        match self {
+            AgentLink::Direct(a) => {
+                a.end_conversation();
+                Ok(())
+            }
+            AgentLink::Server(a) => a.end_conversation().await,
+        }
+    }
+
+    pub async fn check(&self) -> std::result::Result<Check, String> {
+        match self {
+            AgentLink::Direct(a) => Ok(a.check().await),
+            AgentLink::Server(a) => a.check().await,
+        }
+    }
+}
+
+/// One Hermes run event as a step clients understand; `None` for the ones they
+/// have no use for. Reply text is collected into `text` as it arrives.
+pub fn translate(event: &Value, text: &mut String) -> Option<TurnEvent> {
+    let name = event.get("event").and_then(Value::as_str)?;
+    let field = |key: &str| event.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+    match name {
+        "message.delta" => {
+            let delta = field("delta");
+            if delta.is_empty() {
+                return None;
+            }
+            text.push_str(&delta);
+            Some(TurnEvent::Delta { text: delta })
+        }
+        "tool.started" => Some(TurnEvent::Tool { tool: field("tool"), preview: cut(&field("preview"), PREVIEW_CHARS) }),
+        "approval.request" => {
+            let request_id = ["prompt_id", "request_id", "id"]
+                .iter()
+                .find_map(|k| event.get(*k).and_then(Value::as_str))
+                .filter(|id| !id.is_empty())
+                .map(str::to_string);
+            let generation = ["execution_generation", "generation"].iter().find_map(|k| event.get(*k)?.as_i64());
+            Some(TurnEvent::Approval {
+                request_id,
+                generation,
+                command: field("command"),
+                description: field("description"),
+            })
+        }
+        "run.completed" => {
+            let output = event.get("output").and_then(Value::as_str).filter(|o| !o.is_empty());
+            Some(TurnEvent::done("completed", output.map(str::to_string).unwrap_or_else(|| text.clone()), None))
+        }
+        "run.failed" => Some(TurnEvent::done("failed", text.clone(), Some(error_text(event, "The agent")))),
+        "run.cancelled" | "run.interrupted" => Some(TurnEvent::done("cancelled", text.clone(), None)),
+        _ => None,
+    }
+}
+
+fn error_text(value: &Value, name: &str) -> String {
+    match value.get("error") {
+        Some(Value::String(e)) if !e.is_empty() => e.clone(),
+        Some(e) if e.get("message").is_some() => e["message"].as_str().unwrap_or("").to_string(),
+        _ => format!("{name} could not finish the turn."),
+    }
+}
+
+fn error_message(answer: &Value, status: u16) -> String {
+    answer
+        .pointer("/error/message")
+        .or_else(|| answer.get("error"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("HTTP {status}"))
+}
+
+fn describe(e: &reqwest::Error) -> &'static str {
+    if e.is_connect() {
+        "connection refused or no route"
+    } else if e.is_timeout() {
+        "no answer in time"
+    } else {
+        "request failed"
+    }
+}
+
+fn cut(text: &str, max: usize) -> String {
+    let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= max {
+        flat
+    } else {
+        format!("{}…", flat.chars().take(max.saturating_sub(1)).collect::<String>())
+    }
+}
+
+/// Run ids go into URL paths, so only plain ones are passed on.
+pub fn valid_run_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
+fn random_hex(bytes: usize) -> String {
+    let mut buf = vec![0u8; bytes];
+    if getrandom::fill(&mut buf).is_err() {
+        // Ids, not secrets: the time is unique enough.
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        return format!("{nanos:x}");
+    }
+    buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A warning when `url` would carry the agent's key and the person's words
+/// unencrypted beyond this machine, a Docker network or a tailnet (where
+/// WireGuard already encrypts them). `None` when it would not.
+pub fn plain_http_warning(url: &str) -> Option<String> {
+    let parsed = reqwest::Url::parse(url).ok()?;
+    if parsed.scheme() != "http" {
+        return None;
+    }
+    let host = parsed.host_str()?.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+    let safe = match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => {
+            let [a, b, ..] = ip.octets();
+            ip.is_loopback()
+                // Docker's default bridge and user networks.
+                || (a == 172 && (16..=31).contains(&b))
+                // Tailscale's addresses (100.64.0.0/10).
+                || (a == 100 && (64..=127).contains(&b))
+        }
+        // Loopback, or Tailscale's IPv6 range (fd7a:115c:a1e0::/48).
+        Ok(std::net::IpAddr::V6(ip)) => ip.is_loopback() || (ip.segments()[0] == 0xfd7a && ip.segments()[1] == 0x115c),
+        // One-word names are containers on a Docker network or this machine.
+        Err(_) => {
+            !host.contains('.')
+                || host == "localhost"
+                || host.ends_with(".localhost")
+                || host.ends_with(".ts.net")
+                || host == "host.docker.internal"
+        }
+    };
+    (!safe).then(|| {
+        format!(
+            "The agent address {url} uses plain http to an address outside this machine, a Docker network and \
+             Tailscale: the agent's key and everything said to it travel unencrypted. Use https, or reach \
+             it over Tailscale."
+        )
+    })
+}
+
+/// Splits a server-sent event stream into the `data` of each event. Bytes may
+/// arrive cut anywhere, even inside a character.
+#[derive(Default)]
+pub struct SseParser {
+    pending: Vec<u8>,
+    data: Vec<String>,
+}
+
+impl SseParser {
+    pub fn feed(&mut self, bytes: &[u8]) -> Vec<String> {
+        self.pending.extend_from_slice(bytes);
+        let mut events = Vec::new();
+        while let Some(end) = self.pending.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = self.pending.drain(..=end).collect();
+            let line = String::from_utf8_lossy(&line);
+            let line = line.trim_end_matches(['\n', '\r']);
+            if line.is_empty() {
+                if !self.data.is_empty() {
+                    events.push(self.data.join("\n"));
+                    self.data.clear();
+                }
+            } else if let Some(value) = line.strip_prefix("data:") {
+                self.data.push(value.strip_prefix(' ').unwrap_or(value).to_string());
+            }
+            // `id:`, `event:`, `retry:` and `:` comments (keep-alives) are not needed.
+        }
+        events
+    }
+}
+
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
+    //! A stand-in Hermes for tests: accepts runs, streams a scripted reply, and
+    //! records what it was sent.
+
+    use std::sync::{Arc, Mutex};
+
+    use axum::extract::{Path, State};
+    use axum::http::{HeaderMap, StatusCode};
+    use axum::response::IntoResponse;
+    use axum::routing::{get, post};
+    use axum::{Json, Router};
+    use serde_json::{json, Value};
+
+    #[derive(Default)]
+    pub struct Seen {
+        pub runs: Mutex<Vec<Value>>,
+        pub controls: Mutex<Vec<(String, Value)>>,
+        pub idempotency_keys: Mutex<Vec<String>>,
+    }
+
+    pub const KEY: &str = "hermes-test-key";
+
+    fn authorized(headers: &HeaderMap) -> bool {
+        headers.get("authorization").and_then(|v| v.to_str().ok()) == Some(&format!("Bearer {KEY}"))
+    }
+
+    /// Start the stand-in; `script` is the run's event stream body.
+    pub async fn fake_hermes(script: &'static str) -> (String, Arc<Seen>) {
+        let seen = Arc::new(Seen::default());
+        let app = Router::new()
+            .route("/health", get(|| async { Json(json!({"status": "ok"})) }))
+            .route(
+                "/v1/capabilities",
+                get(|headers: HeaderMap| async move {
+                    if !authorized(&headers) {
+                        return StatusCode::UNAUTHORIZED.into_response();
+                    }
+                    Json(json!({"features": {"run_submission": true, "run_events_sse": true,
+                        "run_stop": true, "run_approval": true}}))
+                    .into_response()
+                }),
+            )
+            .route(
+                "/v1/runs",
+                post(|State(seen): State<Arc<Seen>>, headers: HeaderMap, Json(body): Json<Value>| async move {
+                    if !authorized(&headers) {
+                        return StatusCode::UNAUTHORIZED.into_response();
+                    }
+                    if let Some(key) = headers.get("idempotency-key").and_then(|v| v.to_str().ok()) {
+                        seen.idempotency_keys.lock().unwrap().push(key.to_string());
+                    }
+                    seen.runs.lock().unwrap().push(body);
+                    (StatusCode::ACCEPTED, Json(json!({"run_id": "run_abc123", "status": "started"}))).into_response()
+                }),
+            )
+            .route(
+                "/v1/runs/{id}/events",
+                get(move |Path(_id): Path<String>| async move {
+                    ([("content-type", "text/event-stream")], format!(": open\n\n{script}")).into_response()
+                }),
+            )
+            .route(
+                "/v1/runs/{id}/{action}",
+                post(
+                    |State(seen): State<Arc<Seen>>,
+                     Path((_id, action)): Path<(String, String)>,
+                     Json(body): Json<Value>| async move {
+                        seen.controls.lock().unwrap().push((action, body));
+                        Json(json!({"status": "ok"}))
+                    },
+                ),
+            )
+            .with_state(seen.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (format!("http://{addr}"), seen)
+    }
+
+    /// A run that uses one tool and answers in two pieces.
+    pub const SIMPLE_REPLY: &str = "id: 0\ndata: {\"event\": \"tool.started\", \"run_id\": \"run_abc123\", \"tool\": \"terminal\", \"preview\": \"ls  /backups\"}\n\n\
+: keepalive\n\n\
+id: 1\ndata: {\"event\": \"message.delta\", \"run_id\": \"run_abc123\", \"delta\": \"The backup \"}\n\n\
+id: 2\ndata: {\"event\": \"message.delta\", \"run_id\": \"run_abc123\", \"delta\": \"ran at 2 a.m.\"}\n\n\
+id: 3\ndata: {\"event\": \"run.completed\", \"run_id\": \"run_abc123\", \"output\": \"The backup ran at 2 a.m.\"}\n\n\
+: stream closed\n\n";
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(url: &str) -> AgentConfig {
+        AgentConfig { url: url.into(), api_key: testing::KEY.into(), ..AgentConfig::default() }
+    }
+
+    async fn collect(mut rx: mpsc::Receiver<TurnEvent>) -> Vec<TurnEvent> {
+        let mut events = Vec::new();
+        while let Some(event) = rx.recv().await {
+            events.push(event);
+        }
+        events
+    }
+
+    #[test]
+    fn sse_frames_split_anywhere_still_parse() {
+        let stream = "id: 1\r\ndata: {\"a\": \"caf\u{e9}\"}\r\n\r\n: keepalive\n\ndata: one\ndata: two\n\n";
+        let bytes = stream.as_bytes();
+        for cut in 0..bytes.len() {
+            let mut parser = SseParser::default();
+            let mut events = parser.feed(&bytes[..cut]);
+            events.extend(parser.feed(&bytes[cut..]));
+            assert_eq!(events, vec!["{\"a\": \"caf\u{e9}\"}".to_string(), "one\ntwo".to_string()], "cut at {cut}");
+        }
+    }
+
+    #[test]
+    fn hermes_events_become_turn_steps() {
+        let mut text = String::new();
+        let delta = json!({"event": "message.delta", "delta": "Hello "});
+        assert_eq!(translate(&delta, &mut text), Some(TurnEvent::Delta { text: "Hello ".into() }));
+        assert_eq!(text, "Hello ");
+        let tool = json!({"event": "tool.started", "tool": "terminal", "preview": "rm   -rf\n/tmp/x"});
+        assert_eq!(
+            translate(&tool, &mut text),
+            Some(TurnEvent::Tool { tool: "terminal".into(), preview: "rm -rf /tmp/x".into() })
+        );
+        assert_eq!(translate(&json!({"event": "reasoning.available", "text": "hm"}), &mut text), None);
+        assert_eq!(translate(&json!({"event": "message.interim", "text": "hm"}), &mut text), None);
+        assert_eq!(
+            translate(&json!({"event": "run.failed", "error": "provider down"}), &mut text),
+            Some(TurnEvent::done("failed", "Hello ", Some("provider down".into())))
+        );
+        assert_eq!(
+            translate(&json!({"event": "run.cancelled"}), &mut text),
+            Some(TurnEvent::done("cancelled", "Hello ", None))
+        );
+        // The final output wins over the pieces when the agent sends it.
+        assert_eq!(
+            translate(&json!({"event": "run.completed", "output": "Hello there."}), &mut text),
+            Some(TurnEvent::done("completed", "Hello there.", None))
+        );
+    }
+
+    #[test]
+    fn approval_prompts_keep_the_ids_needed_to_answer_them() {
+        let mut text = String::new();
+        let authority = json!({"event": "approval.request", "prompt_id": "p1", "execution_generation": 3,
+            "command": "rm -rf /backups/old", "description": "Delete old backups"});
+        assert_eq!(
+            translate(&authority, &mut text),
+            Some(TurnEvent::Approval {
+                request_id: Some("p1".into()),
+                generation: Some(3),
+                command: "rm -rf /backups/old".into(),
+                description: "Delete old backups".into(),
+            })
+        );
+        let legacy = json!({"event": "approval.request", "command": "shutdown now"});
+        let Some(TurnEvent::Approval { request_id, generation, .. }) = translate(&legacy, &mut text) else {
+            panic!("approval expected")
+        };
+        assert_eq!((request_id, generation), (None, None));
+    }
+
+    #[test]
+    fn plain_http_is_fine_only_where_it_stays_private() {
+        for quiet in [
+            "http://hermes:8642",
+            "http://127.0.0.1:8642",
+            "http://localhost:8642",
+            "http://host.docker.internal:8642",
+            "http://172.17.0.1:8642",
+            "http://100.101.102.103:8642",
+            "http://gpu-box.tail1234.ts.net:8642",
+            "https://hermes.example.com",
+        ] {
+            assert_eq!(plain_http_warning(quiet), None, "{quiet}");
+        }
+        for loud in ["http://192.168.1.20:8642", "http://hermes.example.com:8642", "http://8.8.8.8"] {
+            assert!(plain_http_warning(loud).is_some(), "{loud}");
+        }
+    }
+
+    #[test]
+    fn only_plain_run_ids_go_into_paths() {
+        assert!(valid_run_id("run_abc-123"));
+        for bad in ["", "../health", "run/1", "run?x=1", &"a".repeat(129)] {
+            assert!(!valid_run_id(bad), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn settings_that_cannot_work_are_refused_at_startup() {
+        let no_key = AgentConfig { api_key: String::new(), ..config("http://hermes:8642") };
+        assert!(Agent::prepare(&no_key).await.err().unwrap().to_string().contains("API_SERVER_KEY"));
+        let other = AgentConfig { kind: "openclaw".into(), ..config("http://hermes:8642") };
+        assert!(Agent::prepare(&other).await.err().unwrap().to_string().contains("not supported"));
+        let no_url = config("  ");
+        assert!(Agent::prepare(&no_url).await.err().unwrap().to_string().contains("address is empty"));
+    }
+
+    #[tokio::test]
+    async fn the_check_names_the_part_that_is_wrong() {
+        let (url, _) = testing::fake_hermes(testing::SIMPLE_REPLY).await;
+        let agent = Agent::prepare(&config(&url)).await.unwrap();
+        let check = agent.check().await;
+        assert!(check.reachable && check.runs && check.stop && check.approvals, "{check:?}");
+        assert_eq!(check.problem, None);
+
+        let wrong_key = Agent::prepare(&AgentConfig { api_key: "nope".into(), ..config(&url) }).await.unwrap();
+        let check = wrong_key.check().await;
+        assert_eq!(check.key_accepted, Some(false));
+        assert!(check.problem.unwrap().contains("API_SERVER_KEY"));
+
+        let nobody = Agent::prepare(&config("http://127.0.0.1:9")).await.unwrap();
+        let check = nobody.check().await;
+        assert!(!check.reachable);
+        assert!(check.problem.unwrap().contains("not reachable"));
+    }
+
+    #[tokio::test]
+    async fn a_turn_streams_the_reply_and_ends_with_the_whole_text() {
+        let (url, seen) = testing::fake_hermes(testing::SIMPLE_REPLY).await;
+        let agent = Arc::new(Agent::prepare(&config(&url)).await.unwrap());
+        let events = collect(agent.start_turn("Did the backup run?".into(), false)).await;
+        assert_eq!(
+            events,
+            vec![
+                TurnEvent::Started { run_id: "run_abc123".into(), new_conversation: true },
+                TurnEvent::Tool { tool: "terminal".into(), preview: "ls /backups".into() },
+                TurnEvent::Delta { text: "The backup ".into() },
+                TurnEvent::Delta { text: "ran at 2 a.m.".into() },
+                TurnEvent::done("completed", "The backup ran at 2 a.m.", None),
+            ]
+        );
+        let runs = seen.runs.lock().unwrap();
+        assert_eq!(runs[0]["input"], "Did the backup run?");
+        assert_eq!(runs[0]["instructions"], DEFAULT_INSTRUCTIONS);
+        assert!(runs[0]["session_id"].as_str().unwrap().starts_with("voxctrl-"));
+        assert_eq!(seen.idempotency_keys.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn replies_continue_the_conversation_until_it_is_ended() {
+        let (url, seen) = testing::fake_hermes(testing::SIMPLE_REPLY).await;
+        let agent = Arc::new(Agent::prepare(&config(&url)).await.unwrap());
+        collect(agent.start_turn("first".into(), false)).await;
+        let second = collect(agent.start_turn("a reply".into(), false)).await;
+        assert_eq!(second[0], TurnEvent::Started { run_id: "run_abc123".into(), new_conversation: false });
+        assert!(agent.status()["conversation"]["active"].as_bool().unwrap());
+
+        assert!(agent.end_conversation());
+        collect(agent.start_turn("fresh".into(), false)).await;
+        collect(agent.start_turn("forced fresh".into(), true)).await;
+
+        let runs = seen.runs.lock().unwrap();
+        let ids: Vec<&str> = runs.iter().map(|r| r["session_id"].as_str().unwrap()).collect();
+        assert_eq!(ids[0], ids[1], "a reply stays in the conversation");
+        assert_ne!(ids[1], ids[2], "ending it starts a new one");
+        assert_ne!(ids[2], ids[3], "asking for a new one starts a new one");
+        // Every turn gets its own key, so retries are safe and turns never collide.
+        let keys = seen.idempotency_keys.lock().unwrap();
+        assert_eq!(keys.len(), 4);
+        assert!(keys.iter().all(|k| keys.iter().filter(|o| *o == k).count() == 1));
+    }
+
+    #[tokio::test]
+    async fn approvals_and_stops_reach_the_agent_and_never_widen() {
+        let (url, seen) = testing::fake_hermes(testing::SIMPLE_REPLY).await;
+        let agent = Agent::prepare(&config(&url)).await.unwrap();
+        agent.answer_approval("run_abc123", Some("p1"), Some(3), true).await.unwrap();
+        agent.answer_approval("run_abc123", Some("p2"), None, false).await.unwrap();
+        agent.stop("run_abc123").await.unwrap();
+        assert!(matches!(agent.stop("../x").await, Err(ControlError::Invalid(_))));
+        let controls = seen.controls.lock().unwrap();
+        assert_eq!(
+            *controls,
+            vec![
+                ("approval".to_string(), json!({"request_id": "p1", "execution_generation": 3, "choice": "once"})),
+                ("approval".to_string(), json!({"request_id": "p2", "choice": "deny"})),
+                ("stop".to_string(), json!({})),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_agent_ends_the_turn_with_a_reason() {
+        let agent = Arc::new(Agent::prepare(&config("http://127.0.0.1:9")).await.unwrap());
+        let events = collect(agent.start_turn("hello".into(), false)).await;
+        let [TurnEvent::Done { status, error: Some(error), .. }] = events.as_slice() else {
+            panic!("one Done expected, got {events:?}")
+        };
+        assert_eq!(status, "failed");
+        assert!(error.contains("could not be reached"), "{error}");
+    }
+}

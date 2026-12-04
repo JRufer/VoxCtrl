@@ -1,0 +1,325 @@
+# Talking to an AI agent
+
+Say **"Hey Vox, send this to Hermes"** and what you said goes to your
+[Hermes](https://hermes-agent.nousresearch.com/) agent. Its reply is spoken
+back to you and shown on the overlay, never typed into the app you were in.
+You can answer by voice and Hermes keeps the thread.
+
+It works two ways. Through a **VoxCtrl server**, which holds the agent's
+address and key and shares one conversation between your computer and your
+phone. Or **directly** from the VoxCtrl app, when you don't run a server.
+
+The server and the desktop app are covered here. VoxCtrl Keys (the Android
+keyboard) documents its side in its own repository. The design, with the
+decisions behind it, is in the
+[VoxCtrl and Hermes design doc](https://claude.ai/artifact/MpVSJEj1tomFjfX8PjPKPf).
+
+- [What to say](#what-to-say)
+- [In the app](#in-the-app)
+- [How it fits together](#how-it-fits-together)
+- [Set up Hermes](#set-up-hermes)
+- [Connect the VoxCtrl server](#connect-the-voxctrl-server)
+- [Approvals](#approvals)
+- [Privacy](#privacy)
+- [Server API](#server-api)
+- [Troubleshooting](#troubleshooting)
+
+## What to say
+
+Nothing reaches the agent without the wake word and the agent's name, except
+inside the reply window, which the overlay shows.
+
+| Say | What happens |
+|---|---|
+| "Hey Vox, send this to Hermes …" (also "tell Hermes", "ask Hermes") | Sends the rest, continuing the conversation or starting one |
+| Just speak, while the reply window is open | A reply in the same conversation |
+| "Hey Vox, reply to Hermes …" | A reply to the last conversation, at any time |
+| "Hey Vox, new Hermes conversation …" | Starts fresh with the rest of the phrase |
+| "Yes" / "no" | Answers when Hermes asks to approve a command. Silence is a no |
+| "Hey Vox, stop" | Stops the speech; said again, stops Hermes's run |
+| "Hey Vox, done with Hermes" | Closes the reply window and ends the conversation |
+
+Common mishearings of "Hermes" ("her mess", "Hermies", "Hermès") are
+recognised, as the usual ones of "Vox" already are. The rules live in
+`crates/voxctrl-routing/src/agent_command.rs`; VoxCtrl Keys carries the same
+rules and the same test cases.
+
+A command for something else still goes where it was meant to: "Hey Vox, notes
+…" inside the reply window is a note, not a reply.
+
+## In the app
+
+**Settings → AI Agent.**
+
+| Setting | Default | |
+|---|---|---|
+| Agent commands | Off | Nothing is sent to an agent until this is on |
+| Use the VoxCtrl server | On | Turns go through the server under **Engine**. Off = this computer talks to the agent itself, with the address and key entered here |
+| Agent address, Agent key, Name you say, Longest turn | | Direct connection only. With a server, these are the server's |
+| Speak replies | On | Reads the reply with your text-to-speech voice, a sentence at a time as it arrives. Needs Text-to-Speech on |
+| Reply window | 15 s | How long after a reply your next dictation goes back to the agent. 0 = off |
+| Keep the reply on screen | Off | Leaves the reply on the overlay until your next dictation |
+
+**Test connection** says which part is wrong: the address, the key, or a
+Hermes too old for voice conversations.
+
+**The overlay** shows an agent card under whichever overlay style you use,
+built in or custom: sent, working (with the tool in use), the reply as it
+streams, an approval with the exact command, and the reply window with a
+countdown and "Your next words go to Hermes". See
+[Overlays](./overlays.md#the-agent-card).
+
+**Speech.** Markdown, code blocks, tables and links are left out of what is
+spoken ("There is code on screen"); the overlay has the full text. Starting to
+dictate interrupts the speech, as with any spoken response.
+
+**History.** With History on, each message and reply is kept as an entry
+labelled "You → Hermes" and "Hermes". Through a server, turns from your other
+devices arrive too, labelled with where they were said: "Hermes · VoxCtrl
+Keys", "Hermes · Phone assistant". The server keeps those in memory only and
+hands each to this computer once, so a server restart before this computer
+asks loses them.
+
+**In the config file** (`config.json`):
+
+```json
+"agent": {
+  "enabled": true,
+  "on_server": true,
+  "name": "Hermes",
+  "url": "http://127.0.0.1:8642",
+  "api_key": null,
+  "instructions": "",
+  "timeout_secs": 300,
+  "idle_minutes": 30,
+  "reply_window_secs": 15,
+  "speak_replies": true,
+  "keep_card_pinned": false
+}
+```
+
+## How it fits together
+
+```
+VoxCtrl (desktop) ─┐
+                   ├─ Tailscale ─► VoxCtrl server ─ runs, events, stop, approvals ─► Hermes (port 8642)
+VoxCtrl Keys ──────┘
+```
+
+With a server, the VoxCtrl server is the only thing that talks to the agent. It holds the
+agent's address and key, so neither is ever on your phone, and it holds the one
+conversation that all your devices share: start at your desk, reply from the
+phone.
+
+The agent is called through its **Runs API**, the one Hermes API with
+server-side history, a live event stream, a stop control and approval prompts.
+"Agent" is the general name in settings and code; Hermes is the first (and so
+far only) kind supported. The client for it is the `voxctrl-agent` crate, used
+by the server and, for a direct connection, by the app.
+
+## Set up Hermes
+
+Once, on the machine that runs Hermes. In `~/.hermes/.env`:
+
+```bash
+API_SERVER_ENABLED=true
+# A long random key. Generate one with: openssl rand -hex 32
+API_SERVER_KEY=<your key>
+```
+
+Then run `hermes gateway`. Its log shows
+`[API Server] API server listening on http://127.0.0.1:8642`.
+
+Where Hermes listens depends on where it and the VoxCtrl server run. Pick your
+row; the last column is what goes in the VoxCtrl server's settings.
+
+| Hermes runs | VoxCtrl server runs | Hermes listens on (`API_SERVER_HOST`) | Agent URL in VoxCtrl |
+|---|---|---|---|
+| In Docker, same machine | In Docker | `0.0.0.0` inside its container, port **not** published; both containers on one network (below) | `http://hermes:8642` (Hermes's container name) |
+| Installed directly, same machine | In Docker | The Docker bridge address, `172.17.0.1` | `http://host.docker.internal:8642` |
+| Installed directly, same machine | AppImage (`voxctrl --server`) or system service | `127.0.0.1` (the default) | `http://127.0.0.1:8642` |
+| In Docker, same machine | AppImage or system service | `0.0.0.0` in the container, published to localhost only: `127.0.0.1:8642:8642` | `http://127.0.0.1:8642` |
+| Another machine | Anywhere | That machine's Tailscale address | `http://<tailscale-name>:8642`, or `https://…` behind a reverse proxy |
+
+**Both in Docker on one machine.** Put the two containers on a shared network
+so they reach each other by name and Hermes's port is published nowhere:
+
+```bash
+docker network create voxctrl-hermes
+docker network connect voxctrl-hermes <hermes-container>
+```
+
+In the VoxCtrl server's `docker-compose.yml`, uncomment the `networks:` lines
+under the service and the `networks:` block at the end, then
+`docker compose up -d`. The agent URL is `http://<hermes-container>:8642`.
+
+Never publish Hermes's port on a public interface: its API runs terminal
+commands.
+
+## Connect the VoxCtrl server
+
+In `.env` beside the Compose file (Docker):
+
+```bash
+VOXCTRL_SERVER_AGENT=true
+VOXCTRL_SERVER_AGENT_URL=http://hermes:8642
+VOXCTRL_SERVER_AGENT_API_KEY=<Hermes's API_SERVER_KEY>
+```
+
+or in `server.toml`:
+
+```toml
+[agent]
+enabled = true
+kind = "hermes"
+name = "Hermes"
+url = "http://hermes:8642"
+api_key = "<Hermes's API_SERVER_KEY>"
+```
+
+Restart the server. Its log shows `Agent: on (Hermes at http://hermes:8642)`
+and then either `Hermes reachable at …` or what is wrong. A Hermes that is down
+does not stop the server from starting; turns fail with a reason until it is up.
+
+All settings:
+
+| `server.toml` | Environment | Default | Meaning |
+|---|---|---|---|
+| `agent.enabled` | `VOXCTRL_SERVER_AGENT` | `false` | Offer agent conversations to clients |
+| `agent.kind` | `VOXCTRL_SERVER_AGENT_KIND` | `hermes` | Which agent's API. Only `hermes` |
+| `agent.name` | `VOXCTRL_SERVER_AGENT_NAME` | `Hermes` | The name shown and said |
+| `agent.url` | `VOXCTRL_SERVER_AGENT_URL` | `http://127.0.0.1:8642` | The agent's API address, without `/v1` |
+| `agent.api_key` | `VOXCTRL_SERVER_AGENT_API_KEY` | (none) | The agent's key. Required. Never sent to clients |
+| `agent.instructions` | `VOXCTRL_SERVER_AGENT_INSTRUCTIONS` | (built in) | Added to the agent's own prompt every turn. The built-in text asks for short, plain, speakable answers |
+| `agent.timeout_secs` | `VOXCTRL_SERVER_AGENT_TIMEOUT_SECS` | `300` | Longest one turn may run before it is stopped |
+| `agent.idle_minutes` | `VOXCTRL_SERVER_AGENT_IDLE_MINUTES` | `30` | Minutes without a turn after which the next one starts a new conversation |
+
+**Plain `http`.** The server warns at startup when the URL would carry the key
+and your words unencrypted beyond this machine, a Docker network or a tailnet
+(Tailscale already encrypts its traffic). Use `https` or Tailscale for anything
+else.
+
+## Approvals
+
+Hermes runs real commands, and speech recognition mishears. Keep Hermes's
+approval policy on for anything that deletes, sends or spends. When a run
+pauses for approval, clients receive an `approval` event with the command, read
+it out, and send your yes or no back. VoxCtrl only ever answers "once" or
+"deny", never "always" or "for this session", and no answer means deny.
+
+## Privacy
+
+- The VoxCtrl server never logs what you say to the agent or what it says
+  back: only lengths, timings and outcomes.
+- The conversation id is kept in the server's memory and forgotten on restart.
+- The last 100 turns are kept in the server's memory, never on disk, so your
+  other devices' History can show them; see `GET /v1/agent/history`.
+- On this computer a turn is kept only if History is on, under History's own
+  rules (in memory by default, encrypted if kept between restarts).
+- Hermes keeps its own transcript of the conversation, as it does for any chat.
+  Ending the conversation in VoxCtrl does not delete Hermes's copy.
+
+## Server API
+
+All routes need the VoxCtrl server's key (`Authorization: Bearer <key>`), like
+every other `/v1` route. Errors use the usual envelope,
+`{"error": {"message", "type"}}`; with no agent set up they answer `501` with
+type `not_enabled`.
+
+### `GET /v1/agent`
+
+```json
+{"available": true, "kind": "hermes", "name": "Hermes",
+ "conversation": {"active": true, "idle_seconds": 42, "ends_after_idle_seconds": 1800}}
+```
+
+`{"available": false}` when no agent is set up. `GET /health` also has
+`"agent": "Hermes"` (or `null`).
+
+### `POST /v1/agent/check`
+
+The settings screen's **Test connection**. Asks the agent whether it is
+reachable, accepts the key, and offers what voice conversations need.
+
+```json
+{"name": "Hermes", "url": "http://hermes:8642",
+ "check": {"reachable": true, "key_accepted": true, "runs": true, "stop": true,
+           "approvals": true, "problem": null, "warning": null}}
+```
+
+`problem` names the first thing to fix, in words to show as is.
+
+### `POST /v1/agent/turns`
+
+```json
+{"input": "Check whether the backup ran last night", "new_conversation": false, "source": "desktop"}
+```
+
+Continues the shared conversation unless `new_conversation` is true or it has
+been idle longer than `agent.idle_minutes`. At most 20,000 characters.
+
+The answer is a stream of server-sent events, one JSON object each, with a
+keep-alive comment every 10 seconds:
+
+| `event:` | Data | When |
+|---|---|---|
+| `started` | `{"type":"started","run_id":"run_…","new_conversation":true}` | The agent accepted the turn |
+| `tool` | `{"type":"tool","tool":"terminal","preview":"ls /backups"}` | The agent started using a tool. The preview is cut to 160 characters |
+| `delta` | `{"type":"delta","text":"The backup "}` | More of the reply |
+| `approval` | `{"type":"approval","request_id":"p1","generation":3,"command":"…","description":"…"}` | The agent waits for a yes or no. `request_id` and `generation` may be `null` |
+| `done` | `{"type":"done","status":"completed","text":"The backup ran at 2 a.m."}` | Always last, exactly once. `status` is `completed`, `failed`, `cancelled` or `timeout`; `text` is the whole reply or as much as arrived; `error` explains a failure |
+
+A client that disconnects stops receiving events; the turn itself goes on, so
+the reply can be picked up from another device.
+
+### `POST /v1/agent/turns/{run_id}/stop`
+
+Asks the agent to stop the run. `{"stopping": true}`. The stream then ends with
+`done` and `status: "cancelled"`.
+
+### `POST /v1/agent/turns/{run_id}/approval`
+
+```json
+{"approve": true, "request_id": "p1", "generation": 3}
+```
+
+Pass `request_id` and `generation` back exactly as the `approval` event gave
+them. `approve: true` runs the action once; `false` denies it.
+
+`source` in the request (`desktop`, `keys` or `assistant`) says where the turn
+was said; it is shown beside the turn in other clients' History.
+
+### `GET /v1/agent/history`
+
+Needs `X-VoxCtrl-Client`. Answers the completed turns that *other* clients ran
+since this client last asked, each once:
+
+```json
+{"turns": [{"seq": 7, "at": 1796380000, "source": "keys",
+            "said": "Did the backup run?", "reply": "Yes, at 2 a.m."}]}
+```
+
+A client asking for the first time gets nothing older than that request. The
+server keeps the last 100 turns, in memory only.
+
+### `DELETE /v1/agent/conversation`
+
+Ends the shared conversation; the next turn starts a new one.
+`{"ended": true}`, or `false` when there was none.
+
+## Troubleshooting
+
+The server log names the problem at startup and on each failed turn. Common
+ones:
+
+- **`Hermes is not reachable at …`.** The URL is wrong from where the server
+  runs. In Docker, `127.0.0.1` is the VoxCtrl container itself: use the Hermes
+  container's name on a shared network, or `host.docker.internal` for Hermes
+  installed on the host. Check Hermes's own log shows its API server listening,
+  and on which address.
+- **`Hermes did not accept the key`.** `agent.api_key` must be Hermes's
+  `API_SERVER_KEY` exactly. A key in a Hermes profile's `.env` belongs to that
+  profile only.
+- **`does not offer the Runs API`.** Hermes is too old. Run `hermes update`.
+- **`is busy with other runs`.** Hermes's `max_concurrent_runs` is reached.
+- **`took longer than 300 seconds`.** Raise `agent.timeout_secs`.

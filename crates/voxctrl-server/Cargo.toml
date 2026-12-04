@@ -42,6 +42,8 @@ getrandom = "0.3"
 # Encryption (`[tls] enabled`): a self-made certificate, served with rustls on
 # the `ring` provider, and the pairing code that carries its fingerprint.
 voxctrl-pairing = { workspace = true }
+# Voice conversations with an AI agent (Hermes) for clients.
+voxctrl-agent = { workspace = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pemfile = "2"
 rcgen = { version = "0.13", default-features = false, features = ["crypto", "pem", "ring"] }
@@ -52,6 +54,7 @@ hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 tower-http = { version = "0.6", default-features = false, features = ["timeout"] }
 
 [dev-dependencies]
+voxctrl-agent = { workspace = true, features = ["testing"] }
 # The app's own AI-processing client and hotkey settings, for the contract tests.
 voxctrl-llm = { workspace = true }
 voxctrl-routing = { workspace = true }

@@ -112,6 +112,7 @@ fn make_test_state() -> AppState {
             std::env::temp_dir().join("voxctrl-test-history-never-written.bin"),
             Box::new(voxctrl_history::keys::MemoryKeyStore::default()),
         )),
+        agent: Arc::new(crate::agent::AgentService::default()),
     }
 }
 

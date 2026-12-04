@@ -12,6 +12,7 @@ use voxctrl_routing::{config_dir, load_bindings, load_targets, OutputTargetRoute
 use crate::commands::*;
 use crate::state::AppState;
 
+mod agent;
 mod bug_report;
 mod commands;
 mod custom_overlays;
@@ -420,6 +421,7 @@ pub fn run() {
         pending_update: Arc::new(Mutex::new(None)),
         updating: Arc::new(AtomicBool::new(false)),
         history: Arc::new(crate::history::HistoryService::system()),
+        agent: Arc::new(crate::agent::AgentService::default()),
     });
 
     // Bring history up to the saved settings off the main thread: loading a
@@ -688,6 +690,7 @@ pub fn run() {
             );
 
             remote_monitor::spawn(app.handle().clone(), app_state.clone());
+            agent::spawn_other_turns_sync(app_state.clone());
 
             // A VoxCtrl server isolates this client's voice by the id its
             // sample was uploaded under, so every transcription names it.
@@ -719,6 +722,10 @@ pub fn run() {
             check_server_cleanup,
             read_pairing_code,
             check_server_llm,
+            agent_card,
+            check_agent,
+            agent_stop,
+            agent_end,
             check_server_tts,
             list_own_voices,
             sync_server_voices,

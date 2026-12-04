@@ -2,6 +2,7 @@
 //! re-exported whole, so `use crate::commands::*` (and `generate_handler!`)
 //! see one flat namespace, exactly as when this was a single file.
 
+mod agent;
 mod audio;
 mod benchmark;
 mod core;
@@ -16,6 +17,7 @@ mod setup;
 mod tts;
 mod voice_isolation;
 
+pub use agent::*;
 pub use audio::*;
 pub use benchmark::*;
 pub use core::*;

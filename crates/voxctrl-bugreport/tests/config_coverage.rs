@@ -25,6 +25,7 @@ fn fully_populated() -> AppConfig {
     cfg.tts.pocket_tts.legacy_hf_token = Some("hf_legacy_not_a_real_token".into());
     cfg.tts.breeze_tts_2.legacy_hf_token = Some("hf_legacy_not_a_real_token".into());
     cfg.updates.skipped_version = Some("0.9.0".into());
+    cfg.agent.api_key = Some("agent-test-not-a-real-key".into());
     cfg.features.show_notification = Some(true);
     cfg.features.custom_vocabulary.push("a word the user added".into());
     cfg.features.snippets.insert("trigger".into(), "expansion the user wrote".into());
@@ -96,6 +97,9 @@ fn a_real_config_full_of_secrets_leaks_none_of_them() {
     cfg.openai.system_prompt = "my manager is called SECRETNAME".into();
     cfg.openai.endpoint = "https://SECRETHOST.internal.example/v1".into();
     cfg.tts.hf_token = Some("hf_SECRETTOKEN".into());
+    cfg.agent.api_key = Some("SECRETAGENTKEY".into());
+    cfg.agent.url = "http://SECRETAGENTHOST.internal.example:8642".into();
+    cfg.agent.instructions = "always greet SECRETAGENTNAME".into();
     cfg.tts.voice_dir = "/home/SECRETUSER/voices".into();
     cfg.features.custom_vocabulary = vec!["SECRETWORD".into()];
     cfg.features.snippets.insert("addr".into(), "SECRETADDRESS".into());
@@ -107,6 +111,9 @@ fn a_real_config_full_of_secrets_leaks_none_of_them() {
 
     for secret in [
         "SECRETKEY",
+        "SECRETAGENTKEY",
+        "SECRETAGENTHOST",
+        "SECRETAGENTNAME",
         "SECRETNAME",
         "SECRETHOST",
         "SECRETTOKEN",

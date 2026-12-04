@@ -497,6 +497,41 @@ Every check — manual, automatic or over D-Bus — is the same unauthenticated
 `User-Agent` of `VoxCtrl/<version>` and nothing else: no machine, user or
 install identifier. See [privacy.md](privacy.md#network).
 
+### `agent` section
+
+Voice conversations with an AI agent. See [Talking to an AI agent](./agents.md).
+
+```json
+"agent": {
+  "enabled": false,
+  "on_server": true,
+  "name": "Hermes",
+  "url": "http://127.0.0.1:8642",
+  "api_key": null,
+  "instructions": "",
+  "timeout_secs": 300,
+  "idle_minutes": 30,
+  "reply_window_secs": 15,
+  "speak_replies": true,
+  "keep_card_pinned": false
+}
+```
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | bool | `false` | Nothing is sent to an agent until this is on. |
+| `on_server` | bool | `true` | Run turns through the VoxCtrl server under `engine.remote_openai`, which holds the agent's address and key. `false` = this app talks to the agent itself, with `url` and `api_key`. |
+| `name` | string | `"Hermes"` | The name you say and see. With `on_server`, the server's name for its agent replaces it. |
+| `url` | string | `"http://127.0.0.1:8642"` | The agent's API address, without `/v1`. Direct connection only. |
+| `api_key` | string \| null | `null` | The agent's key (Hermes's `API_SERVER_KEY`). Direct connection only. |
+| `instructions` | string | `""` | Added to the agent's own prompt every turn. Empty = ask for short, speakable answers. Direct connection only. |
+| `timeout_secs` | number | `300` | Longest one turn may run. Direct connection only. |
+| `idle_minutes` | number | `30` | Minutes without a turn before the next one starts a new conversation. Direct connection only. |
+| `reply_window_secs` | number | `15` | Seconds after a reply in which the next dictation goes back to the agent with no wake word. `0` = off. |
+| `speak_replies` | bool | `true` | Read replies aloud with the text-to-speech engine (which must be enabled). |
+| `keep_card_pinned` | bool | `false` | Keep the reply on the overlay until the next dictation. |
+
+
 ---
 
 ## targets.toml

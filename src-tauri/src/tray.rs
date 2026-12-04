@@ -443,6 +443,7 @@ pub fn spawn_status_ticker(
                     || (state_for_ticker.is_speaking() && cfg.data.tts.enabled && cfg.data.tts.response_overlay)
                     || (state_for_ticker.is_mcp_recording() && cfg.data.mcp.visual_feedback)
                     || state_for_ticker.is_command_overlay_active()
+                    || state_for_ticker.agent.card_active()
             };
             // Built at startup when the desktop composites (see lib.rs).
             if !overlay_built && crate::window::overlay_exists(&handle) {

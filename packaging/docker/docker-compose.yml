@@ -43,6 +43,15 @@ services:
       VOXCTRL_SERVER_LLM_ENDPOINT: ${VOXCTRL_SERVER_LLM_ENDPOINT:-}
       VOXCTRL_SERVER_LLM_MODEL: ${VOXCTRL_SERVER_LLM_MODEL:-}
       VOXCTRL_SERVER_LLM_API_KEY: ${VOXCTRL_SERVER_LLM_API_KEY:-}
+      # true = let clients talk to an AI agent by voice ("Hey Vox, send this
+      # to Hermes"). URL examples: http://hermes:8642 (a Hermes container on
+      # the shared network below), http://host.docker.internal:8642 (Hermes
+      # installed on this machine), http://<tailscale-name>:8642 (another
+      # machine). See docs/agents.md.
+      VOXCTRL_SERVER_AGENT: ${VOXCTRL_SERVER_AGENT:-}
+      VOXCTRL_SERVER_AGENT_URL: ${VOXCTRL_SERVER_AGENT_URL:-}
+      VOXCTRL_SERVER_AGENT_API_KEY: ${VOXCTRL_SERVER_AGENT_API_KEY:-}
+      VOXCTRL_SERVER_AGENT_NAME: ${VOXCTRL_SERVER_AGENT_NAME:-}
       # true = keep only each client's enrolled voice before transcribing, so
       # other people talking nearby are not typed (VoxLock, 74 MB download).
       # Clients record their voice sample in Settings → Audio. See
@@ -64,6 +73,16 @@ services:
     volumes:
       # Downloaded models and server.toml (with the generated API key).
       - voxctrl-data:/var/lib/voxctrl
+    # Hermes in its own container on this machine: create the network once
+    # (`docker network create voxctrl-hermes`), attach Hermes to it too, and
+    # uncomment these lines and the `networks:` block at the end.
+    # networks:
+    #   - default
+    #   - voxctrl-hermes
 
 volumes:
   voxctrl-data:
+
+# networks:
+#   voxctrl-hermes:
+#     external: true

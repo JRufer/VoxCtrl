@@ -7137,6 +7137,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
+name = "voxctrl-agent"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "futures-util",
+ "getrandom 0.3.4",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "voxctrl-pairing",
+]
+
+[[package]]
 name = "voxctrl-app"
 version = "1.0.1"
 dependencies = [
@@ -7160,6 +7176,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "voxctrl-agent",
  "voxctrl-audio",
  "voxctrl-bugreport",
  "voxctrl-config",
@@ -7472,6 +7489,7 @@ dependencies = [
  "tower-http",
  "tracing",
  "tracing-subscriber",
+ "voxctrl-agent",
  "voxctrl-config",
  "voxctrl-inference",
  "voxctrl-isolate",

@@ -1199,7 +1199,7 @@ fn is_valid_pre_target_fillers(pre: &str) -> bool {
     true
 }
 
-fn clean_payload(post: &str) -> String {
+pub(crate) fn clean_payload(post: &str) -> String {
     let trimmed = post.trim();
     let text_without_punct = trimmed
         .trim_start_matches(|c: char| {
@@ -1249,7 +1249,7 @@ fn clean_payload(post: &str) -> String {
 /// found in the result are valid in `s` too. The few characters whose lowercase
 /// form is longer or shorter in UTF-8 (e.g. `İ`, `ẞ`) are left as they are,
 /// which only costs them case-insensitive matching.
-fn fold_case(s: &str) -> String {
+pub(crate) fn fold_case(s: &str) -> String {
     s.chars()
         .map(|c| {
             let mut lower = c.to_lowercase();
@@ -1273,7 +1273,7 @@ const MAX_LEAD_IN_WORDS: usize = 3;
 /// it, so a match on a word that is not the first can still be turned back
 /// into a position in the original string. (Searching for the word's text
 /// would find an earlier occurrence of the same word instead.)
-fn words_with_offsets(text: &str) -> Vec<(usize, &str)> {
+pub(crate) fn words_with_offsets(text: &str) -> Vec<(usize, &str)> {
     let base = text.as_ptr() as usize;
     text.split_whitespace().map(|w| (w.as_ptr() as usize - base, w)).collect()
 }
@@ -1292,6 +1292,14 @@ fn sounds_like_vox(word: &str) -> bool {
 /// misclassified as a command. Returns `Some(VoiceCommandParseResult)` if the
 /// trigger was found AND a target matched; otherwise `None`.
 pub fn parse_voice_command(text: &str, targets: &[OutputTarget]) -> Option<VoiceCommandParseResult> {
+    let after_trigger = after_wake_word(text)?;
+    parse_after_wake_word(after_trigger, targets)
+}
+
+/// What follows the wake word ("VoxCtrl", "Vox Control", "Hey Vox", or one of
+/// the ways speech recognition mishears them) in `text`, or `None` when the
+/// text holds no wake word and is ordinary dictation.
+pub fn after_wake_word(text: &str) -> Option<&str> {
     let lower_text = fold_case(text);
     let mut found_pos = None;
     let mut trigger_len = 0;
@@ -1398,8 +1406,10 @@ pub fn parse_voice_command(text: &str, targets: &[OutputTarget]) -> Option<Voice
     }
 
     let pos = found_pos?;
-    let after_trigger = &text[pos + trigger_len..];
+    Some(&text[pos + trigger_len..])
+}
 
+fn parse_after_wake_word(after_trigger: &str, targets: &[OutputTarget]) -> Option<VoiceCommandParseResult> {
     // Flatten all target candidates (IDs and Labels) and sort by string length descending
     // so longer/more specific target names (e.g. "Personal Notes") take precedence over shorter ones ("Notes").
     let mut candidate_entries: Vec<(&str, &str)> = Vec::new();
