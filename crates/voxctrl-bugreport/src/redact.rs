@@ -64,6 +64,9 @@ pub const CONFIG_HANDLING: &[(&str, Handling)] = &[
     ("engine.remote_openai.cleanup_on_server", Safe),
     // Identifies one particular server; only whether one is paired is kept.
     ("engine.remote_openai.tls_fingerprint", Secret),
+    // "http" or "realtime": which way dictations are sent is the first
+    // question when one fails against a server.
+    ("engine.remote_openai.protocol", Safe),
     ("engine.s1_mini.styling", Safe),
     ("engine.s1_mini.gpu", Safe),
     // App names say which apps someone uses: counted, never quoted.
