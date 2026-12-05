@@ -69,9 +69,23 @@ streams, an approval with the exact command, and the reply window with a
 countdown and "Your next words go to Hermes". See
 [Overlays](./overlays.md#the-agent-card).
 
-**Speech.** Markdown, code blocks, tables and links are left out of what is
-spoken ("There is code on screen"); the overlay has the full text. Starting to
-dictate interrupts the speech, as with any spoken response.
+**Speech.** Markdown, code blocks, tables, links and attachment lines
+(`MEDIA:…`) are left out of what is spoken ("There is code on screen"); the
+overlay has the full text. Starting to dictate interrupts the speech, as with
+any spoken response.
+
+**Where and in which voice.** A reply is spoken by VoxCtrl on the device you
+spoke into, never by the agent. On a VoxCtrl server, the voice is the one
+picked under Settings → Text-to-speech for the VoxCtrl server (engine and
+voice, an uploaded custom voice included). The app shares that choice with the
+server within 20 seconds of starting or of a change, and VoxCtrl Keys from
+0.5.4 speaks agent replies with it. Without a choice, the server's default
+voice is used.
+
+Hermes has text-to-speech of its own. VoxCtrl's default instructions ask it
+not to use it; if you replace the instructions, keep that sentence, or turn the
+`tts` toolset off for the API server in `hermes tools`. Otherwise "tell Hermes
+to say hello" can make Hermes produce its own audio.
 
 **History.** With History on, each message and reply is kept as an entry
 labelled "You → Hermes" and "Hermes". Through a server, turns from your other
@@ -301,6 +315,21 @@ since this client last asked, each once:
 
 A client asking for the first time gets nothing older than that request. The
 server keeps the last 100 turns, in memory only.
+
+### `GET`, `PUT`, `DELETE /v1/agent/voice`
+
+The voice agent replies are spoken in, shared by the desktop app so every
+device uses the one picked there. Needs text-to-speech on the server
+(`501 not_enabled` otherwise). `PUT` takes `{"engine"?, "voice"?}`, as the
+server's `GET /v1/audio/speech` names them; a `custom:<name>` voice needs the
+`X-VoxCtrl-Client` it was uploaded under, and the other clients then use that
+one voice of it. All three answer `{"shared": bool, "engine", "voice"}`.
+`DELETE` goes back to the server's defaults. Kept in `agent-voice.json` in the
+server's voices folder, so it survives a restart.
+
+A client asks for it with `"agent_voice": true` on `POST /v1/audio/speech`;
+`model`, `voice` and its own uploads are then ignored. A shared uploaded voice
+that has since been removed falls back to the engine's default voice.
 
 ### `DELETE /v1/agent/conversation`
 

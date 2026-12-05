@@ -526,6 +526,10 @@ pub fn spawn_other_turns_sync(state: Arc<AppState>) {
         // Ask once straight away: a client the server has not met is only
         // given turns from its first request on.
         let mut wait = Duration::from_secs(3);
+        // The engine and voice last shared with the server for agent replies.
+        let mut shared: Option<(Option<String>, Option<String>)> = None;
+        // The last one that could not be shared, so its warning is logged once.
+        let mut refused: Option<(Option<String>, Option<String>)> = None;
         loop {
             tokio::time::sleep(wait).await;
             wait = OTHER_TURNS_EVERY;
@@ -536,6 +540,25 @@ pub fn spawn_other_turns_sync(state: Arc<AppState>) {
             // A server that is down or has no agent is the Settings page's to
             // report, not something to log every twenty seconds.
             let Ok(AgentLink::Server(remote)) = state.agent.link(&cfg).await else { continue };
+            // Agent replies on the phone speak in the voice picked here.
+            let chosen = |value: &str| Some(value.trim().to_string()).filter(|v| !v.is_empty());
+            let voice = (chosen(&cfg.tts.server_engine), chosen(&cfg.tts.server_voice));
+            if shared.as_ref() != Some(&voice) {
+                match remote.share_voice(voice.0.as_deref(), voice.1.as_deref()).await {
+                    Ok(()) => {
+                        tracing::info!("Agent: shared this computer's speech voice for agent replies");
+                        shared = Some(voice);
+                    }
+                    // Tried again next round; an uploaded voice may not be on
+                    // the server yet.
+                    Err(e) => {
+                        if refused.as_ref() != Some(&voice) {
+                            tracing::warn!("Agent: could not share the speech voice: {e}");
+                        }
+                        refused = Some(voice);
+                    }
+                }
+            }
             let Ok(turns) = remote.other_turns().await else { continue };
             if turns.is_empty() {
                 continue;
