@@ -68,9 +68,10 @@ impl Default for AgentConfig {
 
 /// Sent with every turn unless `agent.instructions` replaces it. The agent adds
 /// it on top of its own system prompt, so it keeps its tools and memory.
-pub const DEFAULT_INSTRUCTIONS: &str = "Your reply will be spoken aloud. Answer in one to three short \
-sentences of plain speech. No lists, tables, code or markdown unless asked. If you ran something, say \
-what happened, not how.";
+pub const DEFAULT_INSTRUCTIONS: &str = "Your reply will be spoken aloud by VoxCtrl, on the device the \
+user spoke into, in the voice they chose. Answer in one to three short sentences of plain speech. No \
+lists, tables, code or markdown unless asked. If you ran something, say what happened, not how. Never \
+use a text-to-speech tool or play audio yourself: to say something, put it in your reply.";
 
 /// How long the agent gets to accept a connection.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -688,6 +689,30 @@ impl RemoteAgent {
             return Err(error_message(&body, status.as_u16()));
         }
         Ok(body)
+    }
+
+    /// `PUT /v1/agent/voice`: share the engine and voice picked in this app's
+    /// settings, so agent replies on every device speak with them. Both
+    /// `None` stops sharing (`DELETE`): replies use the server's default.
+    pub async fn share_voice(&self, engine: Option<&str>, voice: Option<&str>) -> std::result::Result<(), String> {
+        let url = format!("{}/agent/voice", self.base);
+        let request = if engine.is_none() && voice.is_none() {
+            self.http.delete(url)
+        } else {
+            self.http.put(url).json(&json!({ "engine": engine, "voice": voice }))
+        };
+        let response = self
+            .with_key(request)
+            .timeout(CALL_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| format!("The VoxCtrl server could not be reached ({}).", describe(&e)))?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(());
+        }
+        let body = response.json::<Value>().await.unwrap_or(Value::Null);
+        Err(error_message(&body, status.as_u16()))
     }
 
     /// `POST /v1/agent/check`.

@@ -16,8 +16,9 @@ pub fn speakable(text: &str) -> String {
             in_code = !in_code;
             continue;
         }
-        // A table's rows and rules read as noise.
-        if in_code || (trimmed.starts_with('|') && trimmed.ends_with('|')) {
+        // A table's rows and rules read as noise; a `MEDIA:<path>` line is an
+        // agent's attachment (Hermes's own speech, an image), not words.
+        if in_code || (trimmed.starts_with('|') && trimmed.ends_with('|')) || trimmed.starts_with("MEDIA:") {
             continue;
         }
         let line = trimmed.trim_start_matches(['#', '>', ' ']);
@@ -168,6 +169,11 @@ fn sentence_end(text: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_attachment_line_is_not_read_out() {
+        assert_eq!(speakable("Here you go.\nMEDIA:/root/voice-memos/hello.ogg\nDone."), "Here you go. Done.");
+    }
 
     #[test]
     fn markdown_is_left_on_the_screen() {
