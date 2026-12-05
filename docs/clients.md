@@ -57,6 +57,7 @@ trigger for the checklist below.
 | 13 | `POST /v1/agent/turns/{run}/stop` (body `{}`), `POST /v1/agent/turns/{run}/approval` (`{"approve", "request_id"?, "generation"?}`) and `DELETE /v1/agent/conversation` answer 200 | `http.rs` (`agent_stop`, `agent_approval`, `agent_end_conversation`) | VoxCtrl Keys 0.5.0; the VoxCtrl app |
 | 14 | `POST /v1/audio/speech` with `{"input", "response_format": "wav"}` and no engine or voice answers 200 with a WAV in 16-bit PCM, mono or stereo | `http.rs` (`speech`); `crates/voxctrl-server/src/speech.rs` | VoxCtrl Keys 0.5.0 (it plays nothing else: a float or 24-bit WAV would be silence on the phone) |
 | 15 | `source` on a turn is one of `desktop`, `keys`, `assistant`; `GET /v1/agent/history` hands a client the turns other clients ran | `crates/voxctrl-server/src/agent_log.rs` | VoxCtrl Keys 0.5.0 sends `keys` and `assistant`; the VoxCtrl app reads the history |
+| 16 | `POST /v1/audio/speech` with `"agent_voice": true` speaks in the voice shared with `PUT /v1/agent/voice`, or the server's default when none is; a server before 1.0.2 ignores the field and uses its default | `http.rs` (`speech`, `shared_agent_voice`, `share_agent_voice`) | VoxCtrl Keys 0.5.4 (every agent reply); the VoxCtrl app shares its server engine and voice |
 
 The words that make a dictation an agent command, and what is spoken of a
 reply, are rules each client applies itself, so they exist twice: in

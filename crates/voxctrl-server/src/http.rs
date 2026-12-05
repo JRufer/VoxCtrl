@@ -17,6 +17,9 @@
 //! | `GET /v1/voice-sample` | key + client id | Whether this client has enrolled its voice for isolation |
 //! | `PUT /v1/voice-sample` | key + client id | Enroll: upload a 3 to 30 s sample of the user's voice |
 //! | `DELETE /v1/voice-sample` | key + client id | Forget this client's voice sample |
+//! | `GET /v1/agent/voice` | key | The voice agent replies are spoken in, if one is shared |
+//! | `PUT /v1/agent/voice` | key (+ client id for an uploaded voice) | Share the voice agent replies are spoken in |
+//! | `DELETE /v1/agent/voice` | key | Stop sharing it: agent replies use the server's default voice |
 //!
 //! Matching OpenAI's shapes is what lets the desktop app's existing "Remote
 //! OpenAI" engine use this server unchanged, and lets any other client that
@@ -106,6 +109,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/agent/turns/{run_id}/approval", post(agent_approval))
         .route("/v1/agent/conversation", axum::routing::delete(agent_end_conversation))
         .route("/v1/agent/history", get(agent_history))
+        .route("/v1/agent/voice", get(agent_voice_status).put(share_agent_voice).delete(unshare_agent_voice))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_key))
         // axum's default cap is 2 MB — about a minute of speech.
         .layer(DefaultBodyLimit::max(max_upload_bytes));
@@ -667,6 +671,106 @@ struct SpeechBody {
     voice: Option<String>,
     #[serde(default)]
     response_format: Option<String>,
+    /// VoxCtrl's own: speak in the voice shared for agent replies
+    /// (`PUT /v1/agent/voice`) instead of `model`, `voice` and this client's
+    /// uploads. Without a shared voice, the server's defaults.
+    #[serde(default)]
+    agent_voice: bool,
+}
+
+/// The engine, voice and voice folder of the voice shared for agent replies;
+/// all `None` (the server's defaults) when none is shared. An uploaded voice
+/// its owner has since removed falls back to the engine's default voice, so a
+/// reply is still heard.
+fn shared_agent_voice(state: &AppState) -> (Option<String>, Option<String>, Option<std::path::PathBuf>) {
+    let Some(store) = state.voices.as_ref() else { return (None, None, None) };
+    let Some(shared) = store.agent_voice() else { return (None, None, None) };
+    let owner = shared.owner.as_deref().filter(|id| voices::valid_client_id(id));
+    let folder = owner.and_then(|id| store.client_dir(id));
+    let voice = match shared.voice.as_deref().and_then(|v| v.strip_prefix("custom:")) {
+        Some(name) if !owner.is_some_and(|id| store.exists(id, name)) => {
+            warn!("The voice shared for agent replies is no longer on this server; using the default voice");
+            None
+        }
+        _ => shared.voice,
+    };
+    (shared.engine, voice, folder)
+}
+
+#[derive(serde::Deserialize)]
+struct AgentVoiceBody {
+    #[serde(default)]
+    engine: Option<String>,
+    #[serde(default)]
+    voice: Option<String>,
+}
+
+fn agent_voice_json(shared: Option<&voices::AgentVoice>) -> serde_json::Value {
+    match shared {
+        Some(v) => json!({ "shared": true, "engine": v.engine, "voice": v.voice }),
+        None => json!({ "shared": false, "engine": null, "voice": null }),
+    }
+}
+
+async fn agent_voice_status(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, ApiError> {
+    let store = state.voices.as_ref().ok_or_else(|| ApiError::not_enabled(TTS_NOT_ENABLED))?;
+    Ok(Json(agent_voice_json(store.agent_voice().as_ref())))
+}
+
+/// The desktop app shares the engine and voice picked in its settings, so a
+/// phone hears agent replies in the same voice. Whoever shares last wins.
+async fn share_agent_voice(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    request: Result<Json<AgentVoiceBody>, JsonRejection>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let Json(request) = request.map_err(|e| {
+        ApiError::bad_request(format!(
+            "The request must be JSON such as {{\"engine\": \"…\", \"voice\": \"…\"}}: {}",
+            e.body_text()
+        ))
+    })?;
+    let store = state.voices.as_ref().ok_or_else(|| ApiError::not_enabled(TTS_NOT_ENABLED))?;
+    let clean = |v: Option<String>| v.map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    let (engine, voice) = (clean(request.engine), clean(request.voice));
+    let owner = client_id(&headers);
+    if let Some(name) = voice.as_deref().and_then(|v| v.strip_prefix("custom:")) {
+        let Some(id) = owner.as_deref() else {
+            return Err(ApiError::bad_request(
+                "An uploaded voice can only be shared with the client id it was uploaded under.",
+            ));
+        };
+        if !store.exists(id, name) {
+            return Err(ApiError::bad_request(format!(
+                "The voice \"{name}\" has not been uploaded to this server by this client."
+            )));
+        }
+    }
+    if let (Some(engine), Some(speaker)) = (engine.as_deref(), state.speech.as_ref()) {
+        if !speaker.engines().iter().any(|e| e.id == engine) {
+            return Err(ApiError::bad_request(format!("This server does not offer the speech engine \"{engine}\".")));
+        }
+    }
+    let shared = voices::AgentVoice { engine, voice, owner };
+    store.set_agent_voice(Some(&shared)).map_err(|e| {
+        warn!("Could not store the agent voice: {e:#}");
+        ApiError::server("The voice could not be stored. See the server log.")
+    })?;
+    info!(
+        "Agent replies now speak with engine {}, voice {}",
+        shared.engine.as_deref().unwrap_or("default"),
+        shared.voice.as_deref().unwrap_or("default")
+    );
+    Ok(Json(agent_voice_json(Some(&shared))))
+}
+
+async fn unshare_agent_voice(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, ApiError> {
+    let store = state.voices.as_ref().ok_or_else(|| ApiError::not_enabled(TTS_NOT_ENABLED))?;
+    store.set_agent_voice(None).map_err(|e| {
+        warn!("Could not forget the agent voice: {e:#}");
+        ApiError::server("The voice could not be forgotten. See the server log.")
+    })?;
+    Ok(Json(agent_voice_json(None)))
 }
 
 const TTS_NOT_ENABLED: &str = "Text-to-speech is not enabled on this server. Set enabled = true under [tts] in \
@@ -720,8 +824,12 @@ async fn speech(
         )));
     }
 
-    let client_voices =
-        client_id(&headers).and_then(|id| state.voices.as_ref().and_then(|store| store.client_dir(&id)));
+    let (engine, voice, client_voices) = if request.agent_voice {
+        shared_agent_voice(&state)
+    } else {
+        let mine = client_id(&headers).and_then(|id| state.voices.as_ref().and_then(|store| store.client_dir(&id)));
+        (request.model, request.voice, mine)
+    };
     // If this handler is dropped before it finishes, the client closed the
     // connection: it stopped the speech. Tell the speech thread, so a request
     // still waiting its turn is skipped.
@@ -736,8 +844,8 @@ async fn speech(
     let mut abandon = Abandon(Arc::default(), false);
     let job = crate::speech::SpeechRequest {
         text: request.input,
-        engine: request.model,
-        voice: request.voice,
+        engine,
+        voice,
         client_voices,
         abandoned: abandon.0.clone(),
     };
@@ -1217,6 +1325,138 @@ mod tests {
             max_upload_bytes: 1024 * 1024,
         });
         (router(state), speaker, tmp)
+    }
+
+    fn agent_voice_put(body: &str, client: Option<&str>) -> axum::http::Request<Body> {
+        let mut req = axum::http::Request::put("/v1/agent/voice")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, format!("Bearer {KEY}"));
+        if let Some(client) = client {
+            req = req.header(CLIENT_HEADER, client);
+        }
+        req.body(Body::from(body.to_string())).unwrap()
+    }
+
+    fn speech_from(body: &str, client: Option<&str>) -> axum::http::Request<Body> {
+        let mut req = speech_post(body, Some(KEY));
+        if let Some(client) = client {
+            req.headers_mut().insert(CLIENT_HEADER, client.parse().unwrap());
+        }
+        req
+    }
+
+    #[tokio::test]
+    async fn agent_replies_speak_in_the_voice_the_desktop_shared() {
+        let (app, speaker, _tmp) = app_with_voices();
+        // Nothing shared yet: the phone's request gets the server's defaults,
+        // whatever it names.
+        let none = body_json(
+            app.clone()
+                .oneshot(
+                    axum::http::Request::get("/v1/agent/voice")
+                        .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(none["shared"], false);
+        let res =
+            app.clone().oneshot(speech_from(r#"{"input": "Hi.", "agent_voice": true}"#, Some(BOB))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        // The desktop (Alice) uploads a voice and shares it.
+        let up =
+            app.clone().oneshot(voice_request("PUT", "Rick", Some(ALICE), &[("audio", &wav_bytes())])).await.unwrap();
+        assert_eq!(up.status(), StatusCode::OK);
+        let shared = app
+            .clone()
+            .oneshot(agent_voice_put(r#"{"engine": "piper", "voice": "custom:Rick"}"#, Some(ALICE)))
+            .await
+            .unwrap();
+        assert_eq!(shared.status(), StatusCode::OK);
+        assert_eq!(body_json(shared).await["voice"], "custom:Rick");
+
+        // The phone (Bob) asks for the agent voice and gets Alice's, from her folder.
+        let res =
+            app.clone().oneshot(speech_from(r#"{"input": "Hi.", "agent_voice": true}"#, Some(BOB))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        // Without agent_voice, Bob's own request is untouched.
+        let res =
+            app.clone().oneshot(speech_from(r#"{"input": "Hi.", "voice": "en-us-amy-low"}"#, Some(BOB))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let said = speaker.said.lock().unwrap().clone();
+        assert_eq!((said[0].engine.as_deref(), said[0].voice.as_deref()), (None, None));
+        assert_eq!(said[1].engine.as_deref(), Some("piper"));
+        assert_eq!(said[1].voice.as_deref(), Some("custom:Rick"));
+        assert!(said[1].client_voices.as_ref().unwrap().join("Rick.wav").is_file(), "Alice's folder, not Bob's");
+        assert_eq!(said[2].voice.as_deref(), Some("en-us-amy-low"));
+        assert!(!said[2].client_voices.as_ref().unwrap().join("Rick.wav").exists());
+    }
+
+    #[tokio::test]
+    async fn a_shared_voice_that_was_removed_falls_back_to_the_default() {
+        let (app, speaker, _tmp) = app_with_voices();
+        app.clone().oneshot(voice_request("PUT", "Rick", Some(ALICE), &[("audio", &wav_bytes())])).await.unwrap();
+        app.clone().oneshot(agent_voice_put(r#"{"voice": "custom:Rick"}"#, Some(ALICE))).await.unwrap();
+        app.clone().oneshot(voice_request("DELETE", "Rick", Some(ALICE), &[])).await.unwrap();
+        let res = app.clone().oneshot(speech_from(r#"{"input": "Hi.", "agent_voice": true}"#, None)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "still heard");
+        assert_eq!(speaker.said.lock().unwrap()[0].voice, None);
+    }
+
+    #[tokio::test]
+    async fn only_a_voice_the_sharer_owns_or_an_engine_on_offer_can_be_shared() {
+        let (app, _speaker, _tmp) = app_with_voices();
+        app.clone().oneshot(voice_request("PUT", "Rick", Some(ALICE), &[("audio", &wav_bytes())])).await.unwrap();
+        for (body, client) in [
+            (r#"{"voice": "custom:Rick"}"#, Some(BOB)),
+            (r#"{"voice": "custom:Rick"}"#, None),
+            (r#"{"engine": "nonesuch"}"#, Some(ALICE)),
+            ("not json", Some(ALICE)),
+        ] {
+            let res = app.clone().oneshot(agent_voice_put(body, client)).await.unwrap();
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{body}");
+        }
+        // A built-in voice needs no client id; DELETE forgets it.
+        let res = app
+            .clone()
+            .oneshot(agent_voice_put(r#"{"engine": "piper", "voice": "en-us-amy-low"}"#, None))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let gone = app
+            .clone()
+            .oneshot(
+                axum::http::Request::delete("/v1/agent/voice")
+                    .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(body_json(gone).await["shared"], false);
+    }
+
+    #[tokio::test]
+    async fn the_agent_voice_needs_text_to_speech_and_the_key() {
+        let (app, _) = app_with_speech(false, false);
+        let res = app.clone().oneshot(agent_voice_put(r#"{"engine": "piper"}"#, None)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_IMPLEMENTED);
+        let (app, _speaker, _tmp) = app_with_voices();
+        let res = app
+            .oneshot(
+                axum::http::Request::put("/v1/agent/voice")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     }
 
     fn wav_bytes() -> Vec<u8> {

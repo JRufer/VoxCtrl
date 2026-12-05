@@ -22,6 +22,23 @@ pub struct StoredVoice {
     pub fingerprint: String,
 }
 
+/// The voice agent replies are spoken in, as the desktop app shares it: the
+/// engine and voice picked there, and whose uploaded voices `custom:` names.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AgentVoice {
+    #[serde(default)]
+    pub engine: Option<String>,
+    #[serde(default)]
+    pub voice: Option<String>,
+    /// The client that shared it. Its folder is where a `custom:` voice is.
+    #[serde(default)]
+    pub owner: Option<String>,
+}
+
+/// File in the voices folder that holds the shared [`AgentVoice`]. Not a
+/// client id, so it can never be mistaken for a client's folder.
+const AGENT_VOICE_FILE: &str = "agent-voice.json";
+
 #[derive(Debug, Clone)]
 pub struct VoiceStore {
     root: PathBuf,
@@ -100,6 +117,34 @@ impl VoiceStore {
         write_or_remove(&wav_path.with_extension("txt"), transcript.map(str::trim).filter(|t| !t.is_empty()))?;
         write_or_remove(&wav_path.with_extension("fp"), Some(fingerprint.trim()))?;
         Ok(())
+    }
+
+    /// The voice shared for agent replies, if one has been.
+    pub fn agent_voice(&self) -> Option<AgentVoice> {
+        let text = std::fs::read_to_string(self.root.join(AGENT_VOICE_FILE)).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    /// Share `voice` for agent replies, or stop sharing one with `None`.
+    pub fn set_agent_voice(&self, voice: Option<&AgentVoice>) -> Result<()> {
+        let path = self.root.join(AGENT_VOICE_FILE);
+        match voice {
+            Some(voice) => {
+                std::fs::create_dir_all(&self.root).with_context(|| format!("create {}", self.root.display()))?;
+                let partial = self.root.join(format!("{AGENT_VOICE_FILE}.part"));
+                std::fs::write(&partial, serde_json::to_vec_pretty(voice)?).context("write the agent voice")?;
+                std::fs::rename(&partial, &path).context("store the agent voice")
+            }
+            None => {
+                let _ = std::fs::remove_file(&path);
+                Ok(())
+            }
+        }
+    }
+
+    /// Whether `client` has an uploaded voice called `name`.
+    pub fn exists(&self, client: &str, name: &str) -> bool {
+        valid_voice_name(name) && self.wav_path(client, name).is_some_and(|p| p.is_file())
     }
 
     /// Remove a voice. `Ok(false)` when there was none.
