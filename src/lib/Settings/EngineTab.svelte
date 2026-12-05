@@ -7,6 +7,7 @@
   import { fallbackModel, fallbackOptions, statusSummary, type RemoteStatus } from "./remote-fallback";
 
   import CustomSelect from "./CustomSelect.svelte";
+  import RemoteModelPicker from "./RemoteModelPicker.svelte";
   import GpuToggle from "./GpuToggle.svelte";
   import DeviceChip from "./DeviceChip.svelte";
   import BenchmarkPanel from "./BenchmarkPanel.svelte";
@@ -991,33 +992,17 @@
 
       <label class="field">
         <span>Model</span>
-        <input
-          type="text"
+        <RemoteModelPicker
           bind:value={cfg.engine.remote_openai.model}
-          placeholder="whisper-1"
+          discovered={remoteDiscoveredModels}
           onchange={markDirty}
         />
       </label>
-      {#if remoteDiscoveredModels.length > 0}
-        <div class="discovered-models">
-          <span class="hint">Discovered models from server:</span>
-          <div class="model-tags">
-            {#each remoteDiscoveredModels as m}
-              <button
-                type="button"
-                class="tag-btn"
-                class:active={cfg.engine.remote_openai.model === m}
-                onclick={() => {
-                  cfg.engine.remote_openai.model = m;
-                  markDirty();
-                }}
-              >
-                {m}
-              </button>
-            {/each}
-          </div>
-        </div>
-      {/if}
+      <p class="hint" data-testid="remote-model-hint">
+        Pick the engine your service runs and the detail level you want: lighter levels answer faster,
+        larger ones are more accurate. Testing the connection adds the models your server lists at the
+        top. A VoxCtrl server runs the model set up on the server whatever is picked here.
+      </p>
 
       <div class="vx-grid-2">
         <label class="field">
@@ -1398,48 +1383,6 @@
 
   .field-title-col .hint {
     margin: 3px 0 0;
-  }
-
-  .discovered-models {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-    margin-bottom: 10px;
-  }
-
-  .discovered-models .hint {
-    margin: 0;
-  }
-
-  .model-tags {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-
-  .tag-btn {
-    font-family: var(--vx-mono);
-    font-size: 11px;
-    padding: 3px 8px;
-    border-radius: var(--vx-r-sm);
-    background: var(--vx-bg-0);
-    border: 1px solid var(--vx-line);
-    color: var(--vx-txt-2);
-    cursor: pointer;
-    transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
-  }
-
-  .tag-btn:hover {
-    border-color: var(--vx-line-2);
-    color: var(--vx-txt-0);
-  }
-
-  .tag-btn.active {
-    border-color: var(--vx-cyan-0);
-    color: var(--vx-cyan-1);
-    background: var(--vx-cyan-bg);
   }
 
   .cleanup-row {

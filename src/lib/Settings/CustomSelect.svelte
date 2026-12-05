@@ -7,7 +7,8 @@
     onchange
   }: {
     value: any;
-    options: (string | { value: any; label: string; disabled?: boolean })[];
+    /** `group` puts an option under a heading; consecutive options with the same group share one. */
+    options: (string | { value: any; label: string; disabled?: boolean; group?: string })[];
     disabled?: boolean;
     defaultToFirst?: boolean;
     onchange?: (val: any) => void;
@@ -91,12 +92,13 @@
   let normalizedOptions = $derived(
     options.map(opt => {
       if (typeof opt === "string") {
-        return { value: opt, label: opt, disabled: false };
+        return { value: opt, label: opt, disabled: false, group: undefined as string | undefined };
       }
       return {
         value: opt.value,
         label: opt.label,
-        disabled: !!opt.disabled
+        disabled: !!opt.disabled,
+        group: opt.group
       };
     })
   );
@@ -171,7 +173,10 @@
   </button>
   {#if isOpen && !disabled}
     <div class="custom-dropdown-menu" style={menuStyle}>
-      {#each normalizedOptions as opt}
+      {#each normalizedOptions as opt, i}
+        {#if opt.group && opt.group !== normalizedOptions[i - 1]?.group}
+          <div class="custom-dropdown-group" role="presentation">{opt.group}</div>
+        {/if}
         <button
           type="button"
           class="custom-dropdown-item"
@@ -269,6 +274,21 @@
     background: var(--vx-cyan-bg);
     color: var(--vx-cyan-1);
     font-weight: 600;
+  }
+
+  .custom-dropdown-group {
+    padding: 8px 10px 3px;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--vx-txt-3);
+    user-select: none;
+  }
+
+  .custom-dropdown-group:not(:first-child) {
+    margin-top: 4px;
+    border-top: 1px solid var(--vx-line);
   }
 
   .custom-dropdown-item:disabled {

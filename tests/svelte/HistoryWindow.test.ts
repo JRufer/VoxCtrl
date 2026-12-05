@@ -214,7 +214,15 @@ describe("HistoryWindow", () => {
     });
 
     test("groups entries under the day they're from", async () => {
-      mockBackend();
+      // Both entries just after today's midnight, so the test can't straddle
+      // a day boundary (ENTRIES' "a minute ago" is yesterday at 00:00:30).
+      const midnight = new Date();
+      midnight.setHours(0, 0, 0, 0);
+      const start = Math.floor(midnight.getTime() / 1000);
+      mockBackend([
+        { ...ENTRIES[0], at: start + 61 },
+        { ...ENTRIES[1], at: start + 1 },
+      ]);
       render(HistoryWindow);
       await vi.waitFor(() => expect(screen.getByText("first thought")).toBeTruthy());
       expect([...document.querySelectorAll("h2.day")].map((h) => h.textContent)).toEqual(["Today"]);

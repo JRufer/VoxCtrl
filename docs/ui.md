@@ -71,7 +71,7 @@ The main configuration interface. Organized into a sidebar with eleven tabs:
 - Thread count control
 - Moonshine model and language settings (CPU by default)
 - Parakeet TDT model selector and download controls (CPU by default)
-- Remote Speech Engine settings (endpoint URL, Bearer API token, model identifier, ISO language, and interactive "Test Connection" button with server model discovery tag chips)
+- Remote Speech Engine settings (endpoint URL, Bearer API token, a Model dropdown grouped by engine and detail level with an "Other model…" text field, ISO language, and interactive "Test Connection" button whose discovered server models head the Model dropdown)
 - **Missing Model Warning & Auto-Redirection**: Startup check programmatically determines if the configured voice model file is downloaded. If missing, it immediately switches the active Settings tab to "Engine" and presents a yellow warning alert prompting the user to select and download a model.
 
 ### Post-Processing Tab

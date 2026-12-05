@@ -5,6 +5,7 @@
   import { patchConfig } from "./wizard-state.svelte";
   import VxModal from "../ui/VxModal.svelte";
   import VxIcon from "../ui/VxIcon.svelte";
+  import RemoteModelPicker from "../Settings/RemoteModelPicker.svelte";
 
   interface RemoteSttTestResult {
     success: boolean;
@@ -149,34 +150,11 @@
 
       <label class="rfield">
         <span class="rlabel">Model</span>
-        <input
-          type="text"
-          bind:value={model}
-          placeholder="whisper-1"
-          onchange={saveConfig}
-        />
+        <RemoteModelPicker bind:value={model} discovered={remoteDiscoveredModels} onchange={saveConfig} />
+        <span class="rhint">
+          Pick your service's engine and detail level. Testing the connection adds the models your server lists.
+        </span>
       </label>
-
-      {#if remoteDiscoveredModels.length > 0}
-        <div class="discovered-models">
-          <span class="rhint">Discovered models from server:</span>
-          <div class="model-tags">
-            {#each remoteDiscoveredModels as m}
-              <button
-                type="button"
-                class="tag-btn"
-                class:active={model === m}
-                onclick={() => {
-                  model = m;
-                  saveConfig();
-                }}
-              >
-                {m}
-              </button>
-            {/each}
-          </div>
-        </div>
-      {/if}
 
       <div class="vx-grid-2">
         <label class="rfield">
@@ -277,41 +255,6 @@
     font-size: 11.5px;
     line-height: 1.45;
     color: var(--vx-txt-2);
-  }
-
-  .discovered-models {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  .model-tags {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .tag-btn {
-    font-family: var(--vx-mono);
-    font-size: 11px;
-    padding: 3px 8px;
-    border-radius: var(--vx-r-sm);
-    background: var(--vx-bg-0);
-    border: 1px solid var(--vx-line);
-    color: var(--vx-txt-1);
-    cursor: pointer;
-    transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
-  }
-
-  .tag-btn:hover {
-    border-color: var(--vx-line-2);
-    color: var(--vx-txt-0);
-  }
-
-  .tag-btn.active {
-    border-color: var(--vx-cyan-border);
-    color: var(--vx-cyan-1);
-    background: var(--vx-cyan-bg);
   }
 
   .test-row {
