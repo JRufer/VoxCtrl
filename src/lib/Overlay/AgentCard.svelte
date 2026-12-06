@@ -1,6 +1,6 @@
 <script module lang="ts">
   export interface AgentCardState {
-    phase: "sent" | "working" | "replying" | "approval" | "reply" | "done" | "error";
+    phase: "sent" | "working" | "replying" | "approval" | "reply" | "done" | "typing" | "typed" | "error";
     agent: string;
     text: string;
     detail: string;
@@ -31,6 +31,10 @@
         return `${name} ASKS TO RUN`;
       case "error":
         return `${name} · PROBLEM`;
+      case "typing":
+        return `${name} IS WRITING`;
+      case "typed":
+        return `TYPED FROM ${name}`;
       default:
         return name;
     }
@@ -46,7 +50,7 @@
 
 <div class="agent-card {card.phase}" class:on role="status" aria-live="polite">
   <div class="head">
-    {#if card.phase === "sent" || card.phase === "working"}
+    {#if card.phase === "sent" || card.phase === "working" || card.phase === "typing"}
       <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
     {:else if card.phase === "approval"}
       <span class="mark" aria-hidden="true">?</span>
@@ -72,6 +76,10 @@
     <div class="foot">Say <strong>yes</strong> to approve or <strong>no</strong> to deny. Silence is a no.</div>
   {:else if card.text}
     <div class="text" bind:this={body}>{card.text}</div>
+  {/if}
+
+  {#if card.phase === "typed"}
+    <div class="foot">Typed at the cursor. Say <strong>"Hey Vox, tell {card.agent} …"</strong> to ask again.</div>
   {/if}
 
   {#if card.phase === "reply"}

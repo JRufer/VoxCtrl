@@ -916,6 +916,52 @@ struct TurnBody {
     /// the turn in other clients' History.
     #[serde(default)]
     source: Option<String>,
+    /// What the reply is for: `speak` (the default), `type` (text to type at
+    /// the cursor) or `rewrite` (a replacement for text in the field, which
+    /// then needs `field`). VoxCtrl 1.0.3.
+    #[serde(default)]
+    deliver: Option<String>,
+    #[serde(default)]
+    field: Option<FieldBody>,
+}
+
+/// The person's text field, for a `rewrite` turn.
+#[derive(serde::Deserialize)]
+struct FieldBody {
+    /// Everything in the field.
+    #[serde(default)]
+    text: String,
+    /// The part to rewrite; the whole field when left out.
+    #[serde(default)]
+    target: Option<String>,
+}
+
+/// What `deliver` and `field` ask for, or the 400 that explains why not.
+fn deliver_of(request: &TurnBody) -> Result<voxctrl_agent::Deliver, ApiError> {
+    use voxctrl_agent::Deliver;
+    let max = voxctrl_agent::MAX_INPUT_CHARS;
+    match request.deliver.as_deref().map(str::trim).unwrap_or("speak") {
+        "" | "speak" => Ok(Deliver::Speak),
+        "type" => Ok(Deliver::Type),
+        "rewrite" => {
+            let field = request.field.as_ref().ok_or_else(|| {
+                ApiError::bad_request("A rewrite needs \"field\": {\"text\": \"…\"}, the text it rewrites.")
+            })?;
+            let target = field.target.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| field.text.clone());
+            if target.trim().is_empty() {
+                return Err(ApiError::bad_request("The field is empty: there is nothing to rewrite."));
+            }
+            if field.text.chars().count() > max || target.chars().count() > max {
+                return Err(ApiError::bad_request(format!(
+                    "At most {max} characters of the field are sent at a time."
+                )));
+            }
+            Ok(Deliver::Rewrite { target, field: field.text.clone() })
+        }
+        other => {
+            Err(ApiError::bad_request(format!("deliver must be \"speak\", \"type\" or \"rewrite\", not \"{other}\".")))
+        }
+    }
 }
 
 /// Start a turn and stream it back as server-sent events: `started`, then any
@@ -940,9 +986,11 @@ async fn agent_turn(
             voxctrl_agent::MAX_INPUT_CHARS
         )));
     }
+    let deliver = deliver_of(&request)?;
     let source = crate::agent_log::source_of(request.source.as_deref());
     let client = client_id(&headers);
-    let mut from_agent = agent.start_turn(input.clone(), request.new_conversation);
+    // History shows what was said, never the field's text.
+    let mut from_agent = agent.start_turn_for(input.clone(), request.new_conversation, deliver);
     // Pass the events on through a task of its own, so a turn is logged for
     // other clients' History even when this client hangs up before the end.
     let (tx, events) = tokio::sync::mpsc::channel(64);
@@ -1791,6 +1839,47 @@ mod tests {
         assert_eq!(names, ["started", "tool", "delta", "delta", "done"]);
         assert!(body.contains(r#""type":"done","status":"completed","text":"The backup ran at 2 a.m.""#), "{body}");
         assert_eq!(seen.runs.lock().unwrap()[0]["input"], "Did the backup run?");
+    }
+
+    #[tokio::test]
+    async fn type_and_rewrite_turns_reach_the_agent_with_their_instructions() {
+        let (app, seen) = app_with_agent().await;
+        let res = app
+            .clone()
+            .oneshot(agent_post(
+                "/v1/agent/turns",
+                r#"{"input": "type a shorter version", "deliver": "type"}"#,
+                Some(KEY),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let rewrite = r#"{"input": "make it formal", "deliver": "rewrite", "field": {"text": "hey sam, all good"}}"#;
+        let res = app.clone().oneshot(agent_post("/v1/agent/turns", rewrite, Some(KEY))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        {
+            let runs = seen.runs.lock().unwrap();
+            assert!(runs[0]["instructions"].as_str().unwrap().ends_with(voxctrl_agent::TYPE_INSTRUCTIONS));
+            assert!(runs[1]["input"].as_str().unwrap().contains("<<<\nhey sam, all good\n>>>"));
+            assert!(runs[1]["instructions"].as_str().unwrap().ends_with(voxctrl_agent::REWRITE_INSTRUCTIONS));
+        }
+
+        for bad in [
+            r#"{"input": "x", "deliver": "shout"}"#,
+            r#"{"input": "x", "deliver": "rewrite"}"#,
+            r#"{"input": "x", "deliver": "rewrite", "field": {"text": "  "}}"#,
+        ] {
+            let res = app.clone().oneshot(agent_post("/v1/agent/turns", bad, Some(KEY))).await.unwrap();
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{bad}");
+        }
+        let status = Request::builder()
+            .uri("/v1/agent")
+            .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(body_json(app.oneshot(status).await.unwrap()).await["deliver"], json!(["speak", "type", "rewrite"]));
     }
 
     #[tokio::test]
