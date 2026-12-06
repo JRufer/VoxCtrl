@@ -57,14 +57,17 @@ trigger for the checklist below.
 | 13 | `POST /v1/agent/turns/{run}/stop` (body `{}`), `POST /v1/agent/turns/{run}/approval` (`{"approve", "request_id"?, "generation"?}`) and `DELETE /v1/agent/conversation` answer 200 | `http.rs` (`agent_stop`, `agent_approval`, `agent_end_conversation`) | VoxCtrl Keys 0.5.0; the VoxCtrl app |
 | 14 | `POST /v1/audio/speech` with `{"input", "response_format": "wav"}` and no engine or voice answers 200 with a WAV in 16-bit PCM, mono or stereo | `http.rs` (`speech`); `crates/voxctrl-server/src/speech.rs` | VoxCtrl Keys 0.5.0 (it plays nothing else: a float or 24-bit WAV would be silence on the phone) |
 | 15 | `source` on a turn is one of `desktop`, `keys`, `assistant`; `GET /v1/agent/history` hands a client the turns other clients ran | `crates/voxctrl-server/src/agent_log.rs` | VoxCtrl Keys 0.5.0 sends `keys` and `assistant`; the VoxCtrl app reads the history |
+| 17 | `POST /v1/agent/turns` also takes `"deliver"` (`speak`, `type` or `rewrite`) and, for `rewrite`, `"field": {"text", "target"?}`; an unknown `deliver` or a `rewrite` without text is `400`. `GET /v1/agent` lists the values in `deliver`. A server before 1.0.3 ignores both and has no `deliver` in `/v1/agent` | `http.rs` (`agent_turn`, `deliver_of`, `agent_status`); `crates/voxctrl-agent/src/lib.rs` (`Deliver`) | VoxCtrl Keys 0.7.0 (sends `type` and `rewrite` only when listed); the VoxCtrl app (`RemoteAgent::start_turn_for`, `type`) |
 | 16 | `POST /v1/audio/speech` with `"agent_voice": true` speaks in the voice shared with `PUT /v1/agent/voice`, or the server's default when none is; a server before 1.0.2 ignores the field and uses its default | `http.rs` (`speech`, `shared_agent_voice`, `share_agent_voice`) | VoxCtrl Keys 0.5.4 (every agent reply); the VoxCtrl app shares its server engine and voice |
 
-The words that make a dictation an agent command, and what is spoken of a
-reply, are rules each client applies itself, so they exist twice: in
-`crates/voxctrl-routing/src/agent_command.rs` and
-`crates/voxctrl-agent/src/speech.rs` here, and in `AgentCommand.kt` and
-`Speakable.kt` in VoxCtrl Keys, with the same test cases. A phrase added to
-one is added to the other.
+The words that make a dictation an agent command, which requests put the
+agent's words in the text field ("type that"), and what is spoken of a reply,
+are rules each client applies itself, so they exist twice: in
+`crates/voxctrl-routing/src/agent_command.rs`, `field_command.rs` and
+`crates/voxctrl-agent/src/speech.rs` here, and in `AgentCommand.kt`,
+`FieldCommand.kt` and `Speakable.kt` in VoxCtrl Keys, with the same test
+cases. A phrase added to one is added to the other. Rewrites of the field are
+recognised only where the field can be read (VoxCtrl Keys).
 
 VoxCtrl Keys does **not** use `/v1/cleanup`, `/v1/chat/completions`,
 `/v1/voices` or `/v1/agent/history`. It sends `X-VoxCtrl-Client` on

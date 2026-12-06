@@ -73,6 +73,68 @@ user spoke into, in the voice they chose. Answer in one to three short sentences
 lists, tables, code or markdown unless asked. If you ran something, say what happened, not how. Never \
 use a text-to-speech tool or play audio yourself: to say something, put it in your reply.";
 
+/// Added to the instructions of a turn whose reply is typed, not spoken.
+pub const TYPE_INSTRUCTIONS: &str = "This reply will not be spoken. VoxCtrl types it into the text field the \
+user is writing in, exactly as you write it. Reply with only the text to type: no greeting, no explanation, \
+no quotation marks around it, and no markdown unless asked. When the request refers to an earlier answer, \
+base the text on that answer.";
+
+/// Added to the instructions of a turn that rewrites text in the person's field.
+pub const REWRITE_INSTRUCTIONS: &str = "Your reply will be read aloud for the user to approve, then VoxCtrl \
+puts it into their text field in place of the text marked TEXT TO CHANGE. Reply with only the new text that \
+replaces it: no greeting, no explanation, no quotation marks around it, and no markdown unless the text \
+already used it. Keep everything the request does not ask you to change.";
+
+/// What a turn's reply is for. Every turn is spoken unless the client asks
+/// for text to put into the field the person is writing in.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Deliver {
+    #[default]
+    Speak,
+    /// Text to type at the cursor: "type a shorter version".
+    Type,
+    /// A replacement for `target`, which sits in `field` (everything in the
+    /// field, which may be the same text): "make it more formal".
+    Rewrite { target: String, field: String },
+}
+
+impl Deliver {
+    /// The `deliver` value clients send.
+    pub fn wire_name(&self) -> &'static str {
+        match self {
+            Deliver::Speak => "speak",
+            Deliver::Type => "type",
+            Deliver::Rewrite { .. } => "rewrite",
+        }
+    }
+
+    /// What the agent is sent for `request`, and what is added to its
+    /// instructions for this turn.
+    pub fn compose(&self, request: &str) -> (String, Option<&'static str>) {
+        match self {
+            Deliver::Speak => (request.to_string(), None),
+            Deliver::Type => (request.to_string(), Some(TYPE_INSTRUCTIONS)),
+            Deliver::Rewrite { target, field } => {
+                let mut input = format!("{request}\n\nTEXT TO CHANGE:\n<<<\n{target}\n>>>");
+                if field.trim() != target.trim() && !field.trim().is_empty() {
+                    input.push_str(&format!(
+                        "\n\nIt is part of everything in the text field, shown here for context only:\n<<<\n{field}\n>>>"
+                    ));
+                }
+                (input, Some(REWRITE_INSTRUCTIONS))
+            }
+        }
+    }
+
+    /// The characters of the person's text this turn carries.
+    pub fn field_chars(&self) -> usize {
+        match self {
+            Deliver::Rewrite { target, field } => target.chars().count().max(field.chars().count()),
+            _ => 0,
+        }
+    }
+}
+
 /// How long the agent gets to accept a connection.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long the quick calls (start a run, stop, approve, check) may take.
@@ -243,6 +305,8 @@ impl Agent {
             "available": true,
             "kind": self.kind,
             "name": self.name,
+            // Turns may ask for a reply to type or a rewrite (VoxCtrl 1.0.3).
+            "deliver": ["speak", "type", "rewrite"],
             "conversation": {
                 "active": active.is_some(),
                 "idle_seconds": active.map(|c| c.last_used.elapsed().as_secs()),
@@ -359,12 +423,22 @@ impl Agent {
     /// exactly one `Done`. The turn keeps running if the receiver is dropped:
     /// the person may answer from another device.
     pub fn start_turn(self: &Arc<Self>, input: String, start_new: bool) -> mpsc::Receiver<TurnEvent> {
+        self.start_turn_for(input, start_new, Deliver::Speak)
+    }
+
+    /// [`Agent::start_turn`], with the reply meant for `deliver`.
+    pub fn start_turn_for(
+        self: &Arc<Self>,
+        input: String,
+        start_new: bool,
+        deliver: Deliver,
+    ) -> mpsc::Receiver<TurnEvent> {
         let (tx, rx) = mpsc::channel(64);
         let agent = self.clone();
         tokio::spawn(async move {
             let started = Instant::now();
-            let chars = input.chars().count();
-            let outcome = agent.run_turn(input, start_new, &tx).await;
+            let chars = input.chars().count() + deliver.field_chars();
+            let outcome = agent.run_turn(input, start_new, deliver, &tx).await;
             // Lengths and outcomes, never the words: this log stays on disk.
             if let TurnEvent::Done { status, text, .. } = &outcome {
                 info!(
@@ -380,9 +454,16 @@ impl Agent {
     }
 
     /// Everything but the final `Done`, which is returned.
-    async fn run_turn(&self, input: String, start_new: bool, tx: &mpsc::Sender<TurnEvent>) -> TurnEvent {
+    async fn run_turn(
+        &self,
+        input: String,
+        start_new: bool,
+        deliver: Deliver,
+        tx: &mpsc::Sender<TurnEvent>,
+    ) -> TurnEvent {
         let (session_id, fresh) = self.conversation_for_turn(start_new);
-        let run_id = match self.submit(&input, &session_id).await {
+        let (input, extra) = deliver.compose(&input);
+        let run_id = match self.submit(&input, &session_id, extra).await {
             Ok(run_id) => run_id,
             Err(message) => {
                 warn!("Agent turn not started: {message}");
@@ -414,8 +495,12 @@ impl Agent {
     }
 
     /// `POST /v1/runs`; the run's id.
-    async fn submit(&self, input: &str, session_id: &str) -> std::result::Result<String, String> {
-        let body = json!({ "input": input, "session_id": session_id, "instructions": self.instructions });
+    async fn submit(&self, input: &str, session_id: &str, extra: Option<&str>) -> std::result::Result<String, String> {
+        let instructions = match extra {
+            Some(extra) => format!("{}\n\n{extra}", self.instructions),
+            None => self.instructions.clone(),
+        };
+        let body = json!({ "input": input, "session_id": session_id, "instructions": instructions });
         let response = self
             .http
             .post(format!("{}/v1/runs", self.base))
@@ -735,20 +820,44 @@ impl RemoteAgent {
     /// Start a turn on the server; events as from [`Agent::start_turn`],
     /// ending with exactly one `Done`.
     pub fn start_turn(self: &Arc<Self>, input: String, start_new: bool) -> mpsc::Receiver<TurnEvent> {
+        self.start_turn_for(input, start_new, Deliver::Speak)
+    }
+
+    /// [`RemoteAgent::start_turn`], with the reply meant for `deliver`. The
+    /// server composes the agent's input and instructions.
+    pub fn start_turn_for(
+        self: &Arc<Self>,
+        input: String,
+        start_new: bool,
+        deliver: Deliver,
+    ) -> mpsc::Receiver<TurnEvent> {
         let (tx, rx) = mpsc::channel(64);
         let this = self.clone();
         tokio::spawn(async move {
-            let done = this.run_turn(input, start_new, &tx).await;
+            let done = this.run_turn(input, start_new, deliver, &tx).await;
             let _ = tx.send(done).await;
         });
         rx
     }
 
-    async fn run_turn(&self, input: String, start_new: bool, tx: &mpsc::Sender<TurnEvent>) -> TurnEvent {
+    async fn run_turn(
+        &self,
+        input: String,
+        start_new: bool,
+        deliver: Deliver,
+        tx: &mpsc::Sender<TurnEvent>,
+    ) -> TurnEvent {
+        let mut body = json!({ "input": input, "new_conversation": start_new, "source": self.source });
+        if deliver != Deliver::Speak {
+            body["deliver"] = json!(deliver.wire_name());
+        }
+        if let Deliver::Rewrite { target, field } = &deliver {
+            body["field"] = json!({ "target": target, "text": field });
+        }
         let response = self
             .with_key(self.http.post(format!("{}/agent/turns", self.base)))
             .header(reqwest::header::ACCEPT, "text/event-stream")
-            .json(&json!({ "input": input, "new_conversation": start_new, "source": self.source }))
+            .json(&body)
             .send()
             .await;
         let response = match response {
@@ -870,9 +979,13 @@ impl AgentLink {
     }
 
     pub fn start_turn(&self, input: String, start_new: bool) -> mpsc::Receiver<TurnEvent> {
+        self.start_turn_for(input, start_new, Deliver::Speak)
+    }
+
+    pub fn start_turn_for(&self, input: String, start_new: bool, deliver: Deliver) -> mpsc::Receiver<TurnEvent> {
         match self {
-            AgentLink::Direct(a) => a.start_turn(input, start_new),
-            AgentLink::Server(a) => a.start_turn(input, start_new),
+            AgentLink::Direct(a) => a.start_turn_for(input, start_new, deliver),
+            AgentLink::Server(a) => a.start_turn_for(input, start_new, deliver),
         }
     }
 
@@ -1314,6 +1427,38 @@ mod tests {
         assert_eq!(runs[0]["instructions"], DEFAULT_INSTRUCTIONS);
         assert!(runs[0]["session_id"].as_str().unwrap().starts_with("voxctrl-"));
         assert_eq!(seen.idempotency_keys.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_type_turn_asks_for_text_to_type_and_a_rewrite_carries_the_field() {
+        let (url, seen) = testing::fake_hermes(testing::SIMPLE_REPLY).await;
+        let agent = Arc::new(Agent::prepare(&config(&url)).await.unwrap());
+        collect(agent.start_turn_for("type a shorter version".into(), false, Deliver::Type)).await;
+        let rewrite = Deliver::Rewrite {
+            target: "The backup ran at 2 a.m.".into(),
+            field: "Status: The backup ran at 2 a.m.".into(),
+        };
+        collect(agent.start_turn_for("make it more formal".into(), false, rewrite)).await;
+
+        let runs = seen.runs.lock().unwrap();
+        assert_eq!(runs[0]["input"], "type a shorter version");
+        assert_eq!(runs[0]["instructions"], format!("{DEFAULT_INSTRUCTIONS}\n\n{TYPE_INSTRUCTIONS}"));
+        let input = runs[1]["input"].as_str().unwrap();
+        assert!(input.starts_with("make it more formal\n\nTEXT TO CHANGE:\n<<<\nThe backup ran at 2 a.m.\n>>>"));
+        assert!(input.contains("Status: The backup ran at 2 a.m."));
+        assert_eq!(runs[1]["instructions"], format!("{DEFAULT_INSTRUCTIONS}\n\n{REWRITE_INSTRUCTIONS}"));
+        // Both stay in the one conversation, so "that" still means the last answer.
+        assert_eq!(runs[0]["session_id"], runs[1]["session_id"]);
+    }
+
+    #[test]
+    fn a_rewrite_of_the_whole_field_shows_it_once() {
+        let whole = Deliver::Rewrite { target: "Hi Sam".into(), field: "Hi Sam".into() };
+        let (input, extra) = whole.compose("make it warmer");
+        assert_eq!(input, "make it warmer\n\nTEXT TO CHANGE:\n<<<\nHi Sam\n>>>");
+        assert_eq!(extra, Some(REWRITE_INSTRUCTIONS));
+        assert_eq!(Deliver::Speak.compose("hi"), ("hi".to_string(), None));
+        assert_eq!(Deliver::Type.wire_name(), "type");
     }
 
     #[tokio::test]

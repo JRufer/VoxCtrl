@@ -47,6 +47,26 @@ rules and the same test cases.
 A command for something else still goes where it was meant to: "Hey Vox, notes
 …" inside the reply window is a note, not a reply.
 
+### Typing the answer
+
+Instead of saying the answer back yourself, have VoxCtrl type it where your
+cursor is. The agent only writes text, so this works with any agent behind the
+server.
+
+| Say | What happens |
+|---|---|
+| "Hey Vox, type that" (also "paste that", "type Hermes's answer"); "type that" in the reply window | The last reply is typed at the cursor, as it is. Nothing is sent to the agent |
+| "Type a shorter version" in the reply window, or "Hey Vox, tell Hermes to type a shorter version" | The agent is asked for text to type: no greeting or explanation. It shows on the overlay as **HERMES IS WRITING**, is not spoken, and is typed at the cursor |
+
+Afterwards the overlay shows **TYPED FROM HERMES** for the reply-window time,
+and dictation types as usual. The rules live in
+`crates/voxctrl-routing/src/field_command.rs`, with the same cases as
+VoxCtrl Keys. On the phone you can also have the agent **rewrite the text in
+the field** ("make it more formal"), read out for a yes first; this app cannot
+read another app's text field, so here such a request goes to the agent as an
+ordinary message. Typing a variant needs the server, when you use one, to be
+1.0.3 or newer.
+
 ## In the app
 
 **Settings → AI Agent.**
@@ -230,6 +250,9 @@ it out, and send your yes or no back. VoxCtrl only ever answers "once" or
   other devices' History can show them; see `GET /v1/agent/history`.
 - On this computer a turn is kept only if History is on, under History's own
   rules (in memory by default, encrypted if kept between restarts).
+- A text field's contents reach the server only for a rewrite asked for from
+  VoxCtrl Keys ("make it more formal"), as part of that turn, and are not kept
+  in the turn history: History shows what was said, not the field.
 - Hermes keeps its own transcript of the conversation, as it does for any chat.
   Ending the conversation in VoxCtrl does not delete Hermes's copy.
 
@@ -243,9 +266,12 @@ type `not_enabled`.
 ### `GET /v1/agent`
 
 ```json
-{"available": true, "kind": "hermes", "name": "Hermes",
+{"available": true, "kind": "hermes", "name": "Hermes", "deliver": ["speak", "type", "rewrite"],
  "conversation": {"active": true, "idle_seconds": 42, "ends_after_idle_seconds": 1800}}
 ```
+
+`deliver` (1.0.3) lists what a turn's reply may be for; a server without it
+offers spoken replies only.
 
 `{"available": false}` when no agent is set up. `GET /health` also has
 `"agent": "Hermes"` (or `null`).
@@ -271,6 +297,25 @@ reachable, accepts the key, and offers what voice conversations need.
 
 Continues the shared conversation unless `new_conversation` is true or it has
 been idle longer than `agent.idle_minutes`. At most 20,000 characters.
+
+From 1.0.3 a turn can ask for a reply to put into the user's text field
+instead of one to speak:
+
+```json
+{"input": "type a shorter version", "deliver": "type"}
+{"input": "make it more formal", "deliver": "rewrite",
+ "field": {"text": "<everything in the field>", "target": "<the part to rewrite; the whole field if left out>"}}
+```
+
+`deliver` is `speak` (the default), `type` or `rewrite`; anything else, a
+`rewrite` without `field`, or an empty field is a `400`. For `type` the agent's
+instructions gain one asking for only the text to type (`TYPE_INSTRUCTIONS` in
+`voxctrl-agent`). For `rewrite` the agent is sent the request, the text to
+change marked `TEXT TO CHANGE`, and the rest of the field for context, with
+instructions asking for only the replacement (`REWRITE_INSTRUCTIONS`); the
+client reads it out and puts it in only after a yes. The events are the same.
+The turn stays in the shared conversation, so "that" still means the last
+answer. History records only `input`, never the field.
 
 The answer is a stream of server-sent events, one JSON object each, with a
 keep-alive comment every 10 seconds:

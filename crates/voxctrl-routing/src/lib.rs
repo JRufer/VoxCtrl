@@ -1,4 +1,5 @@
 pub mod agent_command;
+pub mod field_command;
 pub mod loader;
 pub mod models;
 pub mod router;
@@ -6,6 +7,7 @@ pub mod targets;
 pub mod timestamp;
 
 pub use agent_command::{parse_agent_command, parse_yes_no, AgentCommand};
+pub use field_command::{parse_field_command, parse_field_command_after_wake_word, FieldCommand};
 pub use loader::{config_dir, load_bindings, load_targets, save_bindings, save_targets};
 pub use models::{
     targets_display_label, DeliveryResult, DeliveryType, GestureType, HotkeyBinding, OutputTarget,

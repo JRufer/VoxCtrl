@@ -14,8 +14,11 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::Emitter;
-use voxctrl_agent::{Agent, AgentLink, RemoteAgent, SentenceBuffer, TurnEvent};
-use voxctrl_routing::{parse_agent_command, parse_yes_no, AgentCommand};
+use voxctrl_agent::{Agent, AgentLink, Deliver, RemoteAgent, SentenceBuffer, TurnEvent};
+use voxctrl_routing::{
+    parse_agent_command, parse_field_command, parse_field_command_after_wake_word, parse_yes_no, AgentCommand,
+    FieldCommand,
+};
 
 use crate::state::AppState;
 
@@ -32,7 +35,8 @@ const CARD_CHARS: usize = 600;
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct AgentCard {
     /// `sent`, `working`, `replying`, `approval`, `reply` (the reply window
-    /// is open), `done` (a pinned reply) or `error`.
+    /// is open), `done` (a pinned reply), `typing` (text for the cursor is
+    /// arriving), `typed` (it was typed) or `error`.
     pub phase: &'static str,
     /// The agent's name.
     pub agent: String,
@@ -49,6 +53,13 @@ pub struct AgentCard {
 pub enum Action {
     Send {
         text: String,
+        new_conversation: bool,
+    },
+    /// "Type that": type the agent's last reply at the cursor as it is.
+    TypeLast,
+    /// "Type a shorter version": ask the agent for text and type it at the cursor.
+    Type {
+        request: String,
         new_conversation: bool,
     },
     Approve(bool),
@@ -75,6 +86,8 @@ struct Inner {
     run_id: Option<String>,
     approval: Option<PendingApproval>,
     reply_open: bool,
+    /// The agent's last reply (or the last text typed for it), for "type that".
+    last_reply: Option<String>,
     card: Option<AgentCard>,
     stops: u8,
 }
@@ -131,12 +144,16 @@ impl AgentService {
                 return Some(Action::Approve(yes));
             }
         }
+        // "Hey Vox, type that": the last reply, at the cursor.
+        if parse_field_command_after_wake_word(transcript, &name).is_some() {
+            return Some(Action::TypeLast);
+        }
         match parse_agent_command(transcript, &name) {
             // "Hey Vox, stop" belongs to the agent only while it has the floor.
             Some(AgentCommand::Stop) => (inner.card.is_some() || speaking).then_some(Action::Stop),
             Some(AgentCommand::End) => Some(Action::End),
-            Some(AgentCommand::Send { text, new_conversation }) => Some(Action::Send { text, new_conversation }),
-            Some(AgentCommand::Reply { text }) => Some(Action::Send { text, new_conversation: false }),
+            Some(AgentCommand::Send { text, new_conversation }) => Some(for_agent(text, new_conversation, &name)),
+            Some(AgentCommand::Reply { text }) => Some(for_agent(text, false, &name)),
             None => {
                 // No wake word at all: inside the reply window that is a reply.
                 let plain = voxctrl_routing::targets::after_wake_word(transcript).is_none();
@@ -145,7 +162,7 @@ impl AgentService {
                 } else if inner.approval.is_some() {
                     Some(Action::ApprovalUnclear)
                 } else if inner.reply_open {
-                    Some(Action::Send { text: transcript.trim().to_string(), new_conversation: false })
+                    Some(for_agent(transcript.trim().to_string(), false, &name))
                 } else {
                     None
                 }
@@ -197,6 +214,31 @@ impl AgentService {
         inner.link = Some((key, link.clone()));
         Ok(link)
     }
+}
+
+/// A message for the agent, unless it asks for text at the cursor ("type
+/// that", "type a shorter version"). This app cannot read the focused field,
+/// so rewrites of it are not recognised here: VoxCtrl Keys has them.
+fn for_agent(text: String, new_conversation: bool, name: &str) -> Action {
+    match parse_field_command(&text, name, false, false) {
+        Some(FieldCommand::TypeLast) => Action::TypeLast,
+        Some(FieldCommand::Type { request }) => Action::Type { request, new_conversation },
+        _ => Action::Send { text, new_conversation },
+    }
+}
+
+/// The agent's text as it goes into a field: no surrounding blank lines or
+/// quotation marks it wrapped the whole thing in.
+fn typeable(text: &str) -> String {
+    let trimmed = text.trim();
+    for (open, close) in [('"', '"'), ('“', '”'), ('\'', '\''), ('`', '`')] {
+        if let Some(inner) = trimmed.strip_prefix(open).and_then(|t| t.strip_suffix(close)) {
+            if !inner.contains(open) && !inner.contains(close) {
+                return inner.trim().to_string();
+            }
+        }
+    }
+    trimmed.to_string()
 }
 
 fn card(phase: &'static str, agent: &str, text: &str) -> AgentCard {
@@ -259,7 +301,11 @@ async fn speech_finished(state: &AppState, turn: u64) -> bool {
 pub fn act(state: Arc<AppState>, rt: &tokio::runtime::Handle, action: Action) {
     rt.spawn(async move {
         match action {
-            Action::Send { text, new_conversation } => run_turn(state, text, new_conversation).await,
+            Action::Send { text, new_conversation } => run_turn(state, text, new_conversation, Deliver::Speak).await,
+            Action::Type { request, new_conversation } => {
+                run_turn(state, request, new_conversation, Deliver::Type).await
+            }
+            Action::TypeLast => type_last(&state).await,
             Action::Approve(yes) => answer_approval(&state, yes, "").await,
             Action::ApprovalUnclear => {
                 let cfg = state.config.lock().await.data.agent.clone();
@@ -338,7 +384,48 @@ async fn fail(state: &AppState, speak_replies: bool, name: &str, message: &str, 
     }
 }
 
-async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool) {
+/// Type `text` at the cursor and show it on the card for the reply-window
+/// time. Dictation types as usual meanwhile: the window is not opened.
+async fn type_for_agent(state: &AppState, cfg: &voxctrl_config::AgentConfig, name: &str, text: &str, turn: u64) {
+    let text = typeable(text);
+    if text.is_empty() {
+        return fail(state, cfg.speak_replies, name, &format!("{name} sent nothing to type."), turn).await;
+    }
+    if let Err(e) = voxctrl_inject::inject_text(&text).await {
+        let message = format!("The text could not be typed: {e:#}");
+        return fail(state, cfg.speak_replies, name, &message, turn).await;
+    }
+    record(state, &format!("{name} · typed"), &text);
+    state.agent.lock().last_reply = Some(text.clone());
+    let mut typed = card("typed", name, &text);
+    typed.reply_window_secs = cfg.reply_window_secs.max(3);
+    state.agent.set_card(Some(typed));
+    tokio::time::sleep(Duration::from_secs(u64::from(cfg.reply_window_secs.max(3)))).await;
+    if state.agent.turn() == turn {
+        state.agent.set_card(None);
+    }
+}
+
+/// "Type that": the last reply, at the cursor, without asking the agent again.
+async fn type_last(state: &AppState) {
+    let cfg = state.config.lock().await.data.agent.clone();
+    let (turn, last, name) = {
+        let mut inner = state.agent.lock();
+        inner.turn += 1;
+        inner.reply_open = false;
+        (inner.turn, inner.last_reply.clone(), inner.name.clone().unwrap_or_else(|| cfg.name.clone()))
+    };
+    stop_speech(state).await;
+    match last {
+        Some(text) => type_for_agent(state, &cfg, &name, &text, turn).await,
+        None => {
+            fail(state, cfg.speak_replies, &name, &format!("There is no answer from {name} to type yet."), turn).await
+        }
+    }
+}
+
+async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool, deliver: Deliver) {
+    let typing = deliver == Deliver::Type;
     let cfg = state.config.lock().await.data.clone();
     let agent_cfg = cfg.agent.clone();
     // A new turn takes the floor from whatever the last one was still saying.
@@ -364,7 +451,7 @@ async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool) {
     let said_chars = text.chars().count();
     record(&state, &format!("You → {name}"), &text);
 
-    let mut events = link.start_turn(text, new_conversation);
+    let mut events = link.start_turn_for(text, new_conversation, deliver);
     let mut sentences = SentenceBuffer::default();
     let mut shown = String::new();
     let mut streamed = false;
@@ -383,7 +470,7 @@ async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool) {
                 let mut working = card("working", &name, &shown);
                 working.detail = if preview.is_empty() { tool } else { format!("{tool}: {preview}") };
                 state.agent.set_card(Some(working));
-                if !cue_given && !streamed {
+                if !cue_given && !streamed && !typing {
                     cue_given = true;
                     speak(&state, agent_cfg.speak_replies, &name, "Working on it.").await;
                 }
@@ -391,6 +478,11 @@ async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool) {
             TurnEvent::Delta { text } => {
                 streamed = true;
                 shown.push_str(&text);
+                if typing {
+                    // Text for the cursor is shown as it arrives, never spoken.
+                    state.agent.set_card(Some(card("typing", &name, &shown)));
+                    continue;
+                }
                 state.agent.set_card(Some(card("replying", &name, &shown)));
                 for sentence in sentences.push(&text) {
                     speak(&state, agent_cfg.speak_replies, &name, &sentence).await;
@@ -446,6 +538,10 @@ async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool) {
                     let message = error.unwrap_or_else(|| format!("{name} could not finish the turn."));
                     return fail(&state, agent_cfg.speak_replies, &name, &message, turn).await;
                 }
+                if typing {
+                    return type_for_agent(&state, &agent_cfg, &name, &text, turn).await;
+                }
+                state.agent.lock().last_reply = Some(text.clone());
                 if streamed {
                     if let Some(rest) = sentences.finish() {
                         speak(&state, agent_cfg.speak_replies, &name, &rest).await;
@@ -654,6 +750,38 @@ mod tests {
             Some(Action::Send { text: "Great, how big was it?".into(), new_conversation: false })
         );
         assert_eq!(service.intercept(&on(), false, "Hey Vox, notes buy milk"), None);
+    }
+
+    #[test]
+    fn type_that_and_type_requests_are_recognised() {
+        let service = AgentService::default();
+        assert_eq!(service.intercept(&on(), false, "Hey Vox, type that."), Some(Action::TypeLast));
+        assert_eq!(service.intercept(&on(), false, "Hey Vox, tell Hermes to type that"), Some(Action::TypeLast));
+        assert_eq!(
+            service.intercept(&on(), false, "Hey Vox, ask Hermes to type a shorter version"),
+            Some(Action::Type { request: "to type a shorter version".into(), new_conversation: false })
+        );
+        // Without the wake word or the reply window, "type that" is dictation.
+        assert_eq!(service.intercept(&on(), false, "type that"), None);
+        service.lock().reply_open = true;
+        assert_eq!(service.intercept(&on(), false, "Type that out."), Some(Action::TypeLast));
+        assert_eq!(
+            service.intercept(&on(), false, "type just the engine names"),
+            Some(Action::Type { request: "type just the engine names".into(), new_conversation: false })
+        );
+        // This app cannot read the field, so a rewrite is an ordinary message.
+        assert_eq!(
+            service.intercept(&on(), false, "Rewrite my text to sound formal"),
+            Some(Action::Send { text: "Rewrite my text to sound formal".into(), new_conversation: false })
+        );
+    }
+
+    #[test]
+    fn typed_text_loses_wrapping_quotes_only() {
+        assert_eq!(typeable("  \"Short version.\"\n"), "Short version.");
+        assert_eq!(typeable("“Hi”"), "Hi");
+        assert_eq!(typeable("He said \"hi\" twice"), "He said \"hi\" twice");
+        assert_eq!(typeable("\"a\" and \"b\""), "\"a\" and \"b\"");
     }
 
     #[test]
