@@ -67,6 +67,14 @@ pub fn stop_current_playback() {
     *guard = None;
 }
 
+/// Change the volume of whatever is playing right now, so moving the slider
+/// while VoxCtrl is talking is heard at once instead of on the next utterance.
+fn set_current_playback_volume(volume: f32) {
+    if let Some(ref sink) = *ACTIVE_SINK.lock().unwrap() {
+        sink.set_volume(volume);
+    }
+}
+
 #[derive(Clone)]
 pub struct TtsEngineHandle {
     tx: Sender<TtsCommand>,
@@ -114,6 +122,9 @@ impl TtsEngineHandle {
     }
 
     pub fn update_config(&self, config: TtsConfig) {
+        // The worker only reads a new config between utterances; volume is
+        // the one setting worth applying to the utterance already playing.
+        set_current_playback_volume(config.playback_volume());
         let _ = self.tx.send(TtsCommand::UpdateConfig(Box::new(config)));
     }
 
@@ -356,6 +367,7 @@ impl TtsEngineWorker {
                     let sink = sink_res.unwrap();
                     let speed = if current_config.speed <= 0.0 { 1.0 } else { current_config.speed };
                     sink.set_speed(speed.clamp(0.5, 2.5));
+                    sink.set_volume(current_config.playback_volume());
 
                     {
                         let mut guard = ACTIVE_SINK.lock().unwrap();
@@ -372,7 +384,7 @@ impl TtsEngineWorker {
                     let result =
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match current_config.engine {
                             TtsEngine::Piper => self.speak_piper(&utterance, &sink),
-                            TtsEngine::Espeak => self.speak_espeak(&utterance),
+                            TtsEngine::Espeak => self.speak_espeak(&current_config, &utterance),
                             TtsEngine::PocketTts => speak_pocket_tts(
                                 &current_config,
                                 &utterance,
@@ -510,7 +522,7 @@ impl TtsEngineWorker {
         Ok(())
     }
 
-    fn speak_espeak(&self, u: &Utterance) -> Result<()> {
+    fn speak_espeak(&self, config: &TtsConfig, u: &Utterance) -> Result<()> {
         if voxctrl_config::find_in_path("espeak-ng").is_none() {
             anyhow::bail!(
                 "espeak-ng is not installed on this system. Install it with your \
@@ -525,10 +537,15 @@ impl TtsEngineWorker {
             }
         }
 
-        let wpm = (175.0 * self.config.speed) as i32;
+        // eSpeak plays through its own audio output, not the Rodio sink, so
+        // speed and volume go to it as arguments. Read from the live config:
+        // `self.config` is only the one the worker started with.
+        let wpm = (175.0 * config.speed) as i32;
         let status = std::process::Command::new("espeak-ng")
             .arg("-s")
             .arg(wpm.to_string())
+            .arg("-a")
+            .arg(espeak_amplitude(config.playback_volume()).to_string())
             .arg(&u.text)
             .status()
             .context("spawn espeak-ng")?;
@@ -621,6 +638,12 @@ fn speak_on_server(
 
 // ── Audio playback ────────────────────────────────────────────────────────────
 
+/// eSpeak's `-a` amplitude for a volume multiplier: 100 is its default level
+/// and 200 its maximum.
+fn espeak_amplitude(volume: f32) -> u32 {
+    (volume * 100.0).round().clamp(0.0, 200.0) as u32
+}
+
 fn play_raw_audio(sink: &rodio::Sink, raw: &[u8], sample_rate: u32) -> Result<()> {
     let samples: Vec<i16> = raw.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
 
@@ -641,6 +664,15 @@ mod tests {
     // Pocket-TTS's frame-by-frame streaming loop (which only checks the counter
     // between frames) kept appending new audio — and `Sink::append()` resets the
     // sink's `stopped` flag, so playback silently resumed after the "stop".
+
+    #[test]
+    fn espeak_amplitude_follows_the_volume() {
+        assert_eq!(espeak_amplitude(1.0), 100);
+        assert_eq!(espeak_amplitude(0.0), 0);
+        assert_eq!(espeak_amplitude(0.5), 50);
+        assert_eq!(espeak_amplitude(1.5), 150);
+        assert_eq!(espeak_amplitude(9.0), 200);
+    }
 
     #[test]
     fn test_handle_stop_increments_generation_counter() {

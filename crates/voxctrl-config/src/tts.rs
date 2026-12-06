@@ -65,6 +65,14 @@ fn default_tts_speed() -> f32 {
     1.0
 }
 
+fn default_tts_volume() -> f32 {
+    1.0
+}
+
+/// The loudest [`TtsConfig::volume`] honoured: 150%. Past that, the louder
+/// engines clip.
+pub const MAX_TTS_VOLUME: f32 = 1.5;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PocketTtsConfig {
     /// Bundled reference voice name, e.g. "alba", "anna", "vera", "charles", "michael",
@@ -404,6 +412,11 @@ pub struct TtsConfig {
     pub response_overlay: bool,
     #[serde(default = "default_tts_speed")]
     pub speed: f32,
+    /// Playback volume for spoken output, as a multiplier: 0.0 is silent,
+    /// 1.0 the engine's own level, up to [`MAX_TTS_VOLUME`]. Applied on this
+    /// machine, so it covers the `server` engine too.
+    #[serde(default = "default_tts_volume")]
+    pub volume: f32,
     /// Enable GPU acceleration for Piper
     #[serde(default)]
     pub gpu: bool,
@@ -464,6 +477,7 @@ impl Default for TtsConfig {
             stop_key: vec!["KEY_ESC".into()],
             response_overlay: true,
             speed: 1.0,
+            volume: 1.0,
             gpu: false,
             hf_token: None,
             pocket_tts: PocketTtsConfig::default(),
@@ -489,6 +503,16 @@ impl Default for TtsConfig {
 }
 
 impl TtsConfig {
+    /// [`Self::volume`] clamped to 0..=[`MAX_TTS_VOLUME`]; a NaN from a
+    /// hand-edited file plays at the normal level rather than not at all.
+    pub fn playback_volume(&self) -> f32 {
+        if self.volume.is_nan() {
+            1.0
+        } else {
+            self.volume.clamp(0.0, MAX_TTS_VOLUME)
+        }
+    }
+
     /// True when the model should be dropped after an idle period.
     pub fn unloads_when_idle(&self) -> bool {
         self.memory_mode == TtsMemoryMode::OnDemand

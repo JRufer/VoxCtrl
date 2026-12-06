@@ -785,7 +785,7 @@ the server or that they upload themselves.
 The `[tts]` section takes the same keys as the `tts` section of the app's own
 config file, so anything you can set for an engine in the app you can set here;
 see [Text-to-speech configuration](./configuration.md#tts-section). The keys
-that only concern playing audio (`stop_key`, `response_overlay`, `speed`) do
+that only concern playing audio (`stop_key`, `response_overlay`, `speed`, `volume`) do
 nothing on a server.
 
 | `engine` | What the server downloads on the next start | Voice setting |

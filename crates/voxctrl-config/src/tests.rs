@@ -783,3 +783,22 @@ fn a_recording_is_limited_to_ten_minutes_unless_told_otherwise() {
     let unlimited = AudioConfig { max_recording_secs: 0, ..AudioConfig::default() };
     assert_eq!(unlimited.max_recording_samples(), None);
 }
+
+/// A config written before the volume setting existed plays at the normal
+/// level, and out-of-range values are held to what the player honours.
+#[test]
+fn tts_volume_defaults_to_full_and_is_clamped() {
+    let old =
+        tts_json(r#"{"enabled": true, "engine": "piper", "voice": "v", "stop_key": [], "response_overlay": true}"#);
+    assert_eq!(old.volume, 1.0);
+    assert_eq!(old.playback_volume(), 1.0);
+
+    let mut cfg = TtsConfig { volume: 0.4, ..TtsConfig::default() };
+    assert_eq!(cfg.playback_volume(), 0.4);
+    cfg.volume = -1.0;
+    assert_eq!(cfg.playback_volume(), 0.0);
+    cfg.volume = 7.0;
+    assert_eq!(cfg.playback_volume(), MAX_TTS_VOLUME);
+    cfg.volume = f32::NAN;
+    assert_eq!(cfg.playback_volume(), 1.0);
+}

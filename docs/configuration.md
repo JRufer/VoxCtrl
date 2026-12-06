@@ -111,6 +111,7 @@ Full schema with defaults:
     "stop_key": ["KEY_ESCAPE"],
     "response_overlay": true,
     "speed": 1.0,
+    "volume": 1.0,
     "gpu": false,
     "hf_token": null,
     "pocket_tts": {
@@ -352,6 +353,7 @@ text) and the **user prompt** (the message itself). The user prompt must contain
 | `stop_key` | string[] | `["KEY_ESCAPE"]` | Keys that cancel current TTS playback |
 | `response_overlay` | bool | `true` | Show overlay indicator while TTS is speaking |
 | `speed` | float | `1.0` | Speech synthesis speed multiplier (0.5 – 2.0); not used by Pocket-TTS, Kitten TTS 2 or Reverb-TTS |
+| `volume` | float | `1.0` | Playback volume of spoken output (0.0 – 1.5): `0.0` is silent, `1.0` the engine's own level, above `1.0` louder (the loudest engines may clip). Works with every engine, including `"server"`, since it is applied where the audio plays. Saving a change also applies it to speech already playing |
 | `gpu` | bool | `false` | Enable GPU acceleration (CUDA) for Piper |
 | `breeze_tts_2` | object | | Breeze-TTS-2 engine sub-configuration (see below) |
 | `vox_cpm_2` | object | | VoxCPM2 engine sub-configuration (see below) |
