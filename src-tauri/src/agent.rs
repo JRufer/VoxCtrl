@@ -14,7 +14,9 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::Emitter;
-use voxctrl_agent::{Agent, AgentLink, Deliver, RemoteAgent, SentenceBuffer, TurnEvent};
+use voxctrl_agent::{
+    Agent, AgentLink, Deliver, FieldAccess, Marked, MarkerState, RemoteAgent, SentenceBuffer, TurnEvent,
+};
 use voxctrl_routing::{
     parse_agent_command, parse_field_command, parse_field_command_after_wake_word, parse_yes_no, AgentCommand,
     FieldCommand,
@@ -451,7 +453,15 @@ async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool, de
     let said_chars = text.chars().count();
     record(&state, &format!("You → {name}"), &text);
 
-    let mut events = link.start_turn_for(text, new_conversation, deliver);
+    // This app can type at the cursor but cannot read another app's field, so
+    // the agent may answer "write Sam a reply" with text to type, never ask
+    // for the field to rewrite it.
+    let access = FieldAccess { type_text: true, rewrite: false };
+    let mut events = link.start_turn_with(text, new_conversation, deliver, access, None);
+    // A spoken turn's reply may turn out to be text for the cursor: nothing is
+    // spoken until its first characters say which.
+    let mut decided = typing;
+    let mut marked_reply = false;
     let mut sentences = SentenceBuffer::default();
     let mut shown = String::new();
     let mut streamed = false;
@@ -478,9 +488,31 @@ async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool, de
             TurnEvent::Delta { text } => {
                 streamed = true;
                 shown.push_str(&text);
-                if typing {
+                if !decided {
+                    match voxctrl_agent::marker_state(&shown) {
+                        MarkerState::Undecided => continue,
+                        MarkerState::Marked => {
+                            decided = true;
+                            marked_reply = true;
+                        }
+                        MarkerState::Plain => {
+                            decided = true;
+                            state.agent.set_card(Some(card("replying", &name, &shown)));
+                            for sentence in sentences.push(&shown) {
+                                speak(&state, agent_cfg.speak_replies, &name, &sentence).await;
+                            }
+                            continue;
+                        }
+                    }
+                }
+                if typing || marked_reply {
                     // Text for the cursor is shown as it arrives, never spoken.
-                    state.agent.set_card(Some(card("typing", &name, &shown)));
+                    let body = match voxctrl_agent::marked(&shown) {
+                        Marked::Type(rest) => rest,
+                        _ if marked_reply => String::new(),
+                        _ => shown.clone(),
+                    };
+                    state.agent.set_card(Some(card("typing", &name, &body)));
                     continue;
                 }
                 state.agent.set_card(Some(card("replying", &name, &shown)));
@@ -541,8 +573,22 @@ async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool, de
                 if typing {
                     return type_for_agent(&state, &agent_cfg, &name, &text, turn).await;
                 }
+                match voxctrl_agent::marked(&text) {
+                    Marked::Type(body) => return type_for_agent(&state, &agent_cfg, &name, &body, turn).await,
+                    Marked::Rewrite { .. } => {
+                        let message = format!(
+                            "{name} wants the text in your field to rewrite it, which this app cannot read. \
+                             VoxCtrl Keys can rewrite text in a field."
+                        );
+                        return fail(&state, agent_cfg.speak_replies, &name, &message, turn).await;
+                    }
+                    Marked::Plain => {}
+                }
                 state.agent.lock().last_reply = Some(text.clone());
-                if streamed {
+                if streamed && !decided {
+                    // Too short to tell before it ended: it is all still to say.
+                    speak(&state, agent_cfg.speak_replies, &name, &voxctrl_agent::speakable(&text)).await;
+                } else if streamed {
                     if let Some(rest) = sentences.finish() {
                         speak(&state, agent_cfg.speak_replies, &name, &rest).await;
                     }

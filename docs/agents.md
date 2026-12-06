@@ -58,6 +58,16 @@ server.
 | "Hey Vox, type that" (also "paste that", "type Hermes's answer"); "type that" in the reply window | The last reply is typed at the cursor, as it is. Nothing is sent to the agent |
 | "Type a shorter version" in the reply window, or "Hey Vox, tell Hermes to type a shorter version" | The agent is asked for text to type: no greeting or explanation. It shows on the overlay as **HERMES IS WRITING**, is not spoken, and is typed at the cursor |
 
+**In any other words, the agent decides.** Every spoken turn tells the agent
+that this app can type at your cursor, so "write Sam a reply saying I'm
+running late" works too: the agent starts its reply with `[[type]]`, and
+VoxCtrl types the rest instead of speaking it. Nothing is spoken until the
+reply's first characters show which kind it is. VoxCtrl Keys also tells it
+that it can rewrite the field; the agent then answers a request to change the
+field's text with `[[rewrite]]` (everything) or `[[rewrite last]]` (what it
+typed last), and the keyboard sends the text. A custom `agent.instructions`
+replaces only the default speaking instructions; this part is always added.
+
 Afterwards the overlay shows **TYPED FROM HERMES** for the reply-window time,
 and dictation types as usual. The rules live in
 `crates/voxctrl-routing/src/field_command.rs`, with the same cases as
@@ -250,9 +260,11 @@ it out, and send your yes or no back. VoxCtrl only ever answers "once" or
   other devices' History can show them; see `GET /v1/agent/history`.
 - On this computer a turn is kept only if History is on, under History's own
   rules (in memory by default, encrypted if kept between restarts).
-- A text field's contents reach the server only for a rewrite asked for from
-  VoxCtrl Keys ("make it more formal"), as part of that turn, and are not kept
-  in the turn history: History shows what was said, not the field.
+- From VoxCtrl Keys, the text already in the field you are in goes with what
+  you say to the agent (so it can finish or rewrite it), never from a password
+  field. It is part of that turn only and is not kept in the turn history:
+  History shows what was said, not the field. This app cannot read another
+  app's field and sends none.
 - Hermes keeps its own transcript of the conversation, as it does for any chat.
   Ending the conversation in VoxCtrl does not delete Hermes's copy.
 
@@ -271,7 +283,8 @@ type `not_enabled`.
 ```
 
 `deliver` (1.0.3) lists what a turn's reply may be for; a server without it
-offers spoken replies only.
+offers spoken replies only. `field_access` (1.0.4) lists what a turn may say
+the device can do with the user's text field.
 
 `{"available": false}` when no agent is set up. `GET /health` also has
 `"agent": "Hermes"` (or `null`).
@@ -316,6 +329,21 @@ instructions asking for only the replacement (`REWRITE_INSTRUCTIONS`); the
 client reads it out and puts it in only after a yes. The events are the same.
 The turn stays in the shared conversation, so "that" still means the last
 answer. History records only `input`, never the field.
+
+From 1.0.4 a spoken turn can also say what the device can do with the field,
+`"field_access": ["type", "rewrite"]`. The agent's instructions for that turn
+then say so (`FieldAccess::instructions` in `voxctrl-agent`): a request for
+text in the field is answered with a reply that starts `[[type]]`, followed by
+only the text; a request to change text already there, with exactly
+`[[rewrite]]` or `[[rewrite last]]`, after which the client sends a `rewrite`
+turn with the field. The markers come back in the events like any reply; the
+client reads them (`marker_state`, `marked`) and does not speak them.
+
+A spoken or `type` turn may also carry `"field": {"text", "cursor"}`, the text
+already in the field and where the cursor is (in characters; left out means
+the end). It is shown to the agent below the request, with `[CURSOR]` where
+new text goes, so "finish this for me" continues the user's words. An empty
+field adds nothing.
 
 The answer is a stream of server-sent events, one JSON object each, with a
 keep-alive comment every 10 seconds:
