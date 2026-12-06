@@ -75,15 +75,162 @@ use a text-to-speech tool or play audio yourself: to say something, put it in yo
 
 /// Added to the instructions of a turn whose reply is typed, not spoken.
 pub const TYPE_INSTRUCTIONS: &str = "This reply will not be spoken. VoxCtrl types it into the text field the \
-user is writing in, exactly as you write it. Reply with only the text to type: no greeting, no explanation, \
-no quotation marks around it, and no markdown unless asked. When the request refers to an earlier answer, \
-base the text on that answer.";
+user is writing in, at the cursor, exactly as you write it. Reply with only the text to type: no greeting, no \
+explanation, no quotation marks around it, and no markdown unless asked. When the request refers to an earlier \
+answer, base the text on that answer. When the field's text is shown, write only what goes at the cursor so it \
+reads on naturally, without repeating what is there.";
 
 /// Added to the instructions of a turn that rewrites text in the person's field.
 pub const REWRITE_INSTRUCTIONS: &str = "Your reply will be read aloud for the user to approve, then VoxCtrl \
 puts it into their text field in place of the text marked TEXT TO CHANGE. Reply with only the new text that \
 replaces it: no greeting, no explanation, no quotation marks around it, and no markdown unless the text \
 already used it. Keep everything the request does not ask you to change.";
+
+/// What the device a turn comes from can do with the text field the user is
+/// writing in. When it can do something, the agent is told so on that turn and
+/// answers a request for it with a marker ([`marked`]) the client acts on, so
+/// the agent, not a phrase list, decides what was asked.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FieldAccess {
+    /// Can type text at the cursor (VoxCtrl Keys, this app).
+    pub type_text: bool,
+    /// Can read the field and replace text in it after a yes (VoxCtrl Keys).
+    pub rewrite: bool,
+}
+
+/// Starts a reply that is text for the user's field, not speech.
+pub const TYPE_MARKER: &str = "[[type]]";
+/// A whole reply asking for the field's text so everything in it can be rewritten.
+pub const REWRITE_MARKER: &str = "[[rewrite]]";
+/// As [`REWRITE_MARKER`], for only the text the agent last put in the field.
+pub const REWRITE_LAST_MARKER: &str = "[[rewrite last]]";
+
+impl FieldAccess {
+    /// From the `field_access` names a client sends: `type`, `rewrite`.
+    pub fn from_names<S: AsRef<str>>(names: &[S]) -> Self {
+        let has = |n: &str| names.iter().any(|x| x.as_ref().trim().eq_ignore_ascii_case(n));
+        Self { type_text: has("type"), rewrite: has("rewrite") }
+    }
+
+    /// The names to send for this access.
+    pub fn names(&self) -> Vec<&'static str> {
+        let mut names = Vec::new();
+        if self.type_text {
+            names.push("type");
+        }
+        if self.rewrite {
+            names.push("rewrite");
+        }
+        names
+    }
+
+    /// What the agent is told about the field on an ordinary (spoken) turn.
+    pub fn instructions(&self) -> Option<String> {
+        if !self.type_text {
+            return None;
+        }
+        let mut text = format!(
+            "VoxCtrl can also put text into the text field the user is writing in on this device (a message, \
+             note, email or document). When they ask you to write, draft, type, compose or put something there, \
+             never say you cannot: start your reply with {TYPE_MARKER} and follow it with only the text to put \
+             in, with no greeting, explanation or quotation marks; VoxCtrl types it for them at the cursor and \
+             does not speak it. When the field's text is shown below the request and they ask you to finish, \
+             continue or add to it, write only what goes at the cursor so it reads on naturally. Use \
+             {TYPE_MARKER} only when they want text in their field; otherwise answer as usual."
+        );
+        if self.rewrite {
+            text.push_str(&format!(
+                " When they ask you to change, rewrite, shorten, fix or reword text that is already in their \
+                 field, you have not been given it yet: reply with exactly {REWRITE_MARKER} to work on everything \
+                 in the field, or {REWRITE_LAST_MARKER} for only the text you put there last, and nothing else. \
+                 VoxCtrl then sends you that text with the same request."
+            ));
+        }
+        Some(text)
+    }
+}
+
+/// The text already in the user's field, sent with a turn so the agent can
+/// write something that fits it ("finish this for me"). `cursor` counts
+/// characters from the start; past the end means the end.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FieldContext {
+    pub text: String,
+    pub cursor: usize,
+}
+
+impl FieldContext {
+    /// How the field is shown to the agent, below the request.
+    fn describe(&self) -> Option<String> {
+        if self.text.trim().is_empty() {
+            return None;
+        }
+        let count = self.text.chars().count();
+        let shown = if self.cursor >= count {
+            format!("{}[CURSOR]", self.text)
+        } else {
+            let at = self.text.char_indices().nth(self.cursor).map(|(i, _)| i).unwrap_or(self.text.len());
+            format!("{}[CURSOR]{}", &self.text[..at], &self.text[at..])
+        };
+        Some(format!(
+            "TEXT ALREADY IN THE FIELD, for context ([CURSOR] is where new text goes; use it only when the \
+             request is about this text, and never repeat it):\n<<<\n{shown}\n>>>"
+        ))
+    }
+}
+
+/// What an agent's reply asks of the field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Marked {
+    /// An ordinary reply, to speak.
+    Plain,
+    /// Text to type at the cursor: the reply after [`TYPE_MARKER`].
+    Type(String),
+    /// Send the field's text and ask again; `last` is only what the agent typed last.
+    Rewrite { last: bool },
+}
+
+/// Whether a reply that has begun with `prefix` carries a marker, as far as can be told yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkerState {
+    /// Too little has arrived to tell: hold the speech back.
+    Undecided,
+    Plain,
+    Marked,
+}
+
+const MARKERS: [&str; 3] = [TYPE_MARKER, REWRITE_LAST_MARKER, REWRITE_MARKER];
+
+/// See [`MarkerState`]. A marker counts only at the very start of the reply.
+pub fn marker_state(prefix: &str) -> MarkerState {
+    let start = prefix.trim_start().to_ascii_lowercase();
+    if start.is_empty() {
+        return MarkerState::Undecided;
+    }
+    if MARKERS.iter().any(|m| start.starts_with(m)) {
+        return MarkerState::Marked;
+    }
+    if MARKERS.iter().any(|m| m.starts_with(start.as_str())) {
+        return MarkerState::Undecided;
+    }
+    MarkerState::Plain
+}
+
+/// What a whole reply asks of the field.
+pub fn marked(reply: &str) -> Marked {
+    let start = reply.trim_start();
+    let lower = start.to_ascii_lowercase();
+    if lower.starts_with(TYPE_MARKER) {
+        return Marked::Type(start[TYPE_MARKER.len()..].trim().to_string());
+    }
+    if lower.starts_with(REWRITE_LAST_MARKER) {
+        return Marked::Rewrite { last: true };
+    }
+    if lower.starts_with(REWRITE_MARKER) {
+        return Marked::Rewrite { last: false };
+    }
+    Marked::Plain
+}
 
 /// What a turn's reply is for. Every turn is spoken unless the client asks
 /// for text to put into the field the person is writing in.
@@ -124,6 +271,19 @@ impl Deliver {
                 (input, Some(REWRITE_INSTRUCTIONS))
             }
         }
+    }
+
+    /// [`Deliver::compose`], with the text already in the field shown to the
+    /// agent on a spoken or type turn (a rewrite carries its own).
+    pub fn compose_with(&self, request: &str, context: Option<&FieldContext>) -> (String, Option<&'static str>) {
+        let (mut input, extra) = self.compose(request);
+        if !matches!(self, Deliver::Rewrite { .. }) {
+            if let Some(shown) = context.and_then(FieldContext::describe) {
+                input.push_str("\n\n");
+                input.push_str(&shown);
+            }
+        }
+        (input, extra)
     }
 
     /// The characters of the person's text this turn carries.
@@ -307,6 +467,8 @@ impl Agent {
             "name": self.name,
             // Turns may ask for a reply to type or a rewrite (VoxCtrl 1.0.3).
             "deliver": ["speak", "type", "rewrite"],
+            // Turns may say what the device can do with the text field (1.0.4).
+            "field_access": ["type", "rewrite"],
             "conversation": {
                 "active": active.is_some(),
                 "idle_seconds": active.map(|c| c.last_used.elapsed().as_secs()),
@@ -433,12 +595,25 @@ impl Agent {
         start_new: bool,
         deliver: Deliver,
     ) -> mpsc::Receiver<TurnEvent> {
+        self.start_turn_with(input, start_new, deliver, FieldAccess::default(), None)
+    }
+
+    /// [`Agent::start_turn_for`], from a device that can do `access` with the
+    /// user's field, showing the agent `context`, the text already in it.
+    pub fn start_turn_with(
+        self: &Arc<Self>,
+        input: String,
+        start_new: bool,
+        deliver: Deliver,
+        access: FieldAccess,
+        context: Option<FieldContext>,
+    ) -> mpsc::Receiver<TurnEvent> {
         let (tx, rx) = mpsc::channel(64);
         let agent = self.clone();
         tokio::spawn(async move {
             let started = Instant::now();
             let chars = input.chars().count() + deliver.field_chars();
-            let outcome = agent.run_turn(input, start_new, deliver, &tx).await;
+            let outcome = agent.run_turn(input, start_new, deliver, access, context, &tx).await;
             // Lengths and outcomes, never the words: this log stays on disk.
             if let TurnEvent::Done { status, text, .. } = &outcome {
                 info!(
@@ -459,11 +634,20 @@ impl Agent {
         input: String,
         start_new: bool,
         deliver: Deliver,
+        access: FieldAccess,
+        context: Option<FieldContext>,
         tx: &mpsc::Sender<TurnEvent>,
     ) -> TurnEvent {
         let (session_id, fresh) = self.conversation_for_turn(start_new);
-        let (input, extra) = deliver.compose(&input);
-        let run_id = match self.submit(&input, &session_id, extra).await {
+        let (input, extra) = deliver.compose_with(&input, context.as_ref());
+        // A spoken turn from a device that can type is told so, so the agent
+        // can answer "write Sam a reply" with text for the field.
+        let extra = match (extra, deliver == Deliver::Speak) {
+            (Some(extra), _) => Some(extra.to_string()),
+            (None, true) => access.instructions(),
+            (None, false) => None,
+        };
+        let run_id = match self.submit(&input, &session_id, extra.as_deref()).await {
             Ok(run_id) => run_id,
             Err(message) => {
                 warn!("Agent turn not started: {message}");
@@ -831,10 +1015,23 @@ impl RemoteAgent {
         start_new: bool,
         deliver: Deliver,
     ) -> mpsc::Receiver<TurnEvent> {
+        self.start_turn_with(input, start_new, deliver, FieldAccess::default(), None)
+    }
+
+    /// [`RemoteAgent::start_turn_for`], saying what this device can do with
+    /// the field and, as `context`, what is already in it.
+    pub fn start_turn_with(
+        self: &Arc<Self>,
+        input: String,
+        start_new: bool,
+        deliver: Deliver,
+        access: FieldAccess,
+        context: Option<FieldContext>,
+    ) -> mpsc::Receiver<TurnEvent> {
         let (tx, rx) = mpsc::channel(64);
         let this = self.clone();
         tokio::spawn(async move {
-            let done = this.run_turn(input, start_new, deliver, &tx).await;
+            let done = this.run_turn(input, start_new, deliver, access, context, &tx).await;
             let _ = tx.send(done).await;
         });
         rx
@@ -845,9 +1042,17 @@ impl RemoteAgent {
         input: String,
         start_new: bool,
         deliver: Deliver,
+        access: FieldAccess,
+        context: Option<FieldContext>,
         tx: &mpsc::Sender<TurnEvent>,
     ) -> TurnEvent {
         let mut body = json!({ "input": input, "new_conversation": start_new, "source": self.source });
+        if let (Some(context), false) = (&context, matches!(deliver, Deliver::Rewrite { .. })) {
+            body["field"] = json!({ "text": context.text, "cursor": context.cursor });
+        }
+        if access != FieldAccess::default() {
+            body["field_access"] = json!(access.names());
+        }
         if deliver != Deliver::Speak {
             body["deliver"] = json!(deliver.wire_name());
         }
@@ -983,9 +1188,20 @@ impl AgentLink {
     }
 
     pub fn start_turn_for(&self, input: String, start_new: bool, deliver: Deliver) -> mpsc::Receiver<TurnEvent> {
+        self.start_turn_with(input, start_new, deliver, FieldAccess::default(), None)
+    }
+
+    pub fn start_turn_with(
+        &self,
+        input: String,
+        start_new: bool,
+        deliver: Deliver,
+        access: FieldAccess,
+        context: Option<FieldContext>,
+    ) -> mpsc::Receiver<TurnEvent> {
         match self {
-            AgentLink::Direct(a) => a.start_turn_for(input, start_new, deliver),
-            AgentLink::Server(a) => a.start_turn_for(input, start_new, deliver),
+            AgentLink::Direct(a) => a.start_turn_with(input, start_new, deliver, access, context),
+            AgentLink::Server(a) => a.start_turn_with(input, start_new, deliver, access, context),
         }
     }
 
@@ -1449,6 +1665,70 @@ mod tests {
         assert_eq!(runs[1]["instructions"], format!("{DEFAULT_INSTRUCTIONS}\n\n{REWRITE_INSTRUCTIONS}"));
         // Both stay in the one conversation, so "that" still means the last answer.
         assert_eq!(runs[0]["session_id"], runs[1]["session_id"]);
+    }
+
+    #[tokio::test]
+    async fn a_device_that_can_type_tells_the_agent_on_spoken_turns_only() {
+        let (url, seen) = testing::fake_hermes(testing::SIMPLE_REPLY).await;
+        let agent = Arc::new(Agent::prepare(&config(&url)).await.unwrap());
+        let both = FieldAccess { type_text: true, rewrite: true };
+        collect(agent.start_turn_with("write Sam a reply".into(), false, Deliver::Speak, both, None)).await;
+        collect(agent.start_turn_with("type it".into(), false, Deliver::Type, both, None)).await;
+        collect(agent.start_turn("plain".into(), false)).await;
+        let runs = seen.runs.lock().unwrap();
+        let first = runs[0]["instructions"].as_str().unwrap();
+        assert!(
+            first.starts_with(DEFAULT_INSTRUCTIONS) && first.contains(TYPE_MARKER) && first.contains(REWRITE_MARKER)
+        );
+        assert_eq!(runs[1]["instructions"], format!("{DEFAULT_INSTRUCTIONS}\n\n{TYPE_INSTRUCTIONS}"));
+        assert_eq!(runs[2]["instructions"], DEFAULT_INSTRUCTIONS);
+        let typing_only = FieldAccess { type_text: true, rewrite: false }.instructions().unwrap();
+        assert!(typing_only.contains(TYPE_MARKER) && !typing_only.contains(REWRITE_MARKER));
+        assert_eq!(FieldAccess::default().instructions(), None);
+        assert_eq!(FieldAccess::from_names(&["type", "REWRITE", "x"]), both);
+    }
+
+    #[tokio::test]
+    async fn the_fields_text_goes_with_a_request_so_the_agent_can_finish_it() {
+        let (url, seen) = testing::fake_hermes(testing::SIMPLE_REPLY).await;
+        let agent = Arc::new(Agent::prepare(&config(&url)).await.unwrap());
+        let access = FieldAccess { type_text: true, rewrite: true };
+        let at_end = FieldContext { text: "Dear Sam, the server is".into(), cursor: 99 };
+        collect(agent.start_turn_with("finish this for me".into(), false, Deliver::Speak, access, Some(at_end))).await;
+        let middle = FieldContext { text: "Hi café friends".into(), cursor: 7 };
+        collect(agent.start_turn_with("add a word".into(), false, Deliver::Type, access, Some(middle))).await;
+        let empty = FieldContext { text: "  ".into(), cursor: 0 };
+        collect(agent.start_turn_with("write a haiku".into(), false, Deliver::Speak, access, Some(empty))).await;
+
+        let runs = seen.runs.lock().unwrap();
+        let first = runs[0]["input"].as_str().unwrap();
+        assert!(first.starts_with("finish this for me\n\nTEXT ALREADY IN THE FIELD"), "{first}");
+        assert!(first.ends_with("<<<\nDear Sam, the server is[CURSOR]\n>>>"), "{first}");
+        assert!(runs[1]["input"].as_str().unwrap().contains("<<<\nHi café[CURSOR] friends\n>>>"));
+        // Nothing in the field: the request alone.
+        assert_eq!(runs[2]["input"], "write a haiku");
+    }
+
+    #[test]
+    fn markers_are_read_only_at_the_start_of_a_reply() {
+        assert_eq!(
+            marked("[[type]] Running ten minutes late, sorry!"),
+            Marked::Type("Running ten minutes late, sorry!".into())
+        );
+        assert_eq!(marked("  [[TYPE]]\nHi Sam"), Marked::Type("Hi Sam".into()));
+        assert_eq!(marked("[[rewrite]]"), Marked::Rewrite { last: false });
+        assert_eq!(marked("[[rewrite last]]"), Marked::Rewrite { last: true });
+        assert_eq!(marked("Sure, I wrote [[type]] below"), Marked::Plain);
+        assert_eq!(marked("It is 8 p.m."), Marked::Plain);
+
+        assert_eq!(marker_state(""), MarkerState::Undecided);
+        assert_eq!(marker_state(" ["), MarkerState::Undecided);
+        assert_eq!(marker_state("[[ty"), MarkerState::Undecided);
+        assert_eq!(marker_state("[[rewrite"), MarkerState::Undecided);
+        assert_eq!(marker_state("[[type]] Hi"), MarkerState::Marked);
+        assert_eq!(marker_state("[[rewrite]]"), MarkerState::Marked);
+        assert_eq!(marker_state("It"), MarkerState::Plain);
+        assert_eq!(marker_state("[note]"), MarkerState::Plain);
     }
 
     #[test]

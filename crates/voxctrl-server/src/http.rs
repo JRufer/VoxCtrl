@@ -923,6 +923,11 @@ struct TurnBody {
     deliver: Option<String>,
     #[serde(default)]
     field: Option<FieldBody>,
+    /// What the device can do with the user's text field: `type`, `rewrite`.
+    /// The agent is told on spoken turns, and marks a reply meant for the
+    /// field (`[[type]]`, `[[rewrite]]`). VoxCtrl 1.0.4.
+    #[serde(default)]
+    field_access: Vec<String>,
 }
 
 /// The person's text field, for a `rewrite` turn.
@@ -934,6 +939,9 @@ struct FieldBody {
     /// The part to rewrite; the whole field when left out.
     #[serde(default)]
     target: Option<String>,
+    /// On a spoken or `type` turn: where the cursor is, in characters (1.0.4).
+    #[serde(default)]
+    cursor: Option<usize>,
 }
 
 /// What `deliver` and `field` ask for, or the 400 that explains why not.
@@ -990,7 +998,22 @@ async fn agent_turn(
     let source = crate::agent_log::source_of(request.source.as_deref());
     let client = client_id(&headers);
     // History shows what was said, never the field's text.
-    let mut from_agent = agent.start_turn_for(input.clone(), request.new_conversation, deliver);
+    let access = voxctrl_agent::FieldAccess::from_names(&request.field_access);
+    // On a spoken or type turn, the field's text is context for the agent
+    // ("finish this for me"); a rewrite carries it in `deliver`.
+    let context = match (&deliver, &request.field) {
+        (voxctrl_agent::Deliver::Rewrite { .. }, _) | (_, None) => None,
+        (_, Some(field)) => {
+            let max = voxctrl_agent::MAX_INPUT_CHARS;
+            if field.text.chars().count() > max {
+                return Err(ApiError::bad_request(format!(
+                    "At most {max} characters of the field are sent at a time."
+                )));
+            }
+            Some(voxctrl_agent::FieldContext { text: field.text.clone(), cursor: field.cursor.unwrap_or(usize::MAX) })
+        }
+    };
+    let mut from_agent = agent.start_turn_with(input.clone(), request.new_conversation, deliver, access, context);
     // Pass the events on through a task of its own, so a turn is logged for
     // other clients' History even when this client hangs up before the end.
     let (tx, events) = tokio::sync::mpsc::channel(64);
@@ -1879,7 +1902,22 @@ mod tests {
             .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
             .body(Body::empty())
             .unwrap();
-        assert_eq!(body_json(app.oneshot(status).await.unwrap()).await["deliver"], json!(["speak", "type", "rewrite"]));
+        let status = body_json(app.clone().oneshot(status).await.unwrap()).await;
+        assert_eq!(status["deliver"], json!(["speak", "type", "rewrite"]));
+        assert_eq!(status["field_access"], json!(["type", "rewrite"]));
+
+        let finish =
+            r#"{"input": "finish this", "field_access": ["type"], "field": {"text": "Dear Sam,", "cursor": 9}}"#;
+        let res = app.clone().oneshot(agent_post("/v1/agent/turns", finish, Some(KEY))).await.unwrap();
+        axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        assert!(seen.runs.lock().unwrap().last().unwrap()["input"].as_str().unwrap().contains("Dear Sam,[CURSOR]"));
+
+        let spoken = r#"{"input": "write Sam a reply", "field_access": ["type"]}"#;
+        let res = app.oneshot(agent_post("/v1/agent/turns", spoken, Some(KEY))).await.unwrap();
+        axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let runs = seen.runs.lock().unwrap();
+        let told = runs.last().unwrap()["instructions"].as_str().unwrap().to_string();
+        assert!(told.contains(voxctrl_agent::TYPE_MARKER) && !told.contains(voxctrl_agent::REWRITE_MARKER));
     }
 
     #[tokio::test]
