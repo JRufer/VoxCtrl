@@ -51,15 +51,22 @@ COPY . .
 # still works, on a much slower built-in engine. It is a separate build
 # because the two packages do not share feature names: of FEATURES, only
 # `vulkan` applies to it.
+#
+# voxctrl-cohere-sidecar runs Cohere Transcribe (engine.backend = "cohere")
+# through transcribe.cpp. Same story: beside the server binary, and only
+# `vulkan` of FEATURES applies.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked -p voxctrl-server ${FEATURES:+--features "${FEATURES}"} \
     && if echo ",${FEATURES}," | grep -q ",vulkan,"; then \
-         cargo build --release --locked -p voxctrl-llm-sidecar --features vulkan; \
+         cargo build --release --locked -p voxctrl-llm-sidecar --features vulkan \
+         && cargo build --release --locked -p voxctrl-cohere-sidecar --features vulkan; \
        else \
-         cargo build --release --locked -p voxctrl-llm-sidecar; \
+         cargo build --release --locked -p voxctrl-llm-sidecar \
+         && cargo build --release --locked -p voxctrl-cohere-sidecar; \
        fi \
-    && cp target/release/voxctrl-server target/release/voxctrl-llm-sidecar /usr/local/bin/
+    && cp target/release/voxctrl-server target/release/voxctrl-llm-sidecar target/release/voxctrl-cohere-sidecar \
+       /usr/local/bin/
 
 # ── audio.cpp server (optional) ───────────────────────────────────────────────
 # Built on the runtime image itself, so it links the same glibc and libstdc++
@@ -116,7 +123,8 @@ ENV HOME=/var/lib/voxctrl \
     XDG_DATA_HOME=/var/lib/voxctrl/data \
     VOXCTRL_SERVER_BIND=0.0.0.0:8787
 
-COPY --from=build /usr/local/bin/voxctrl-server /usr/local/bin/voxctrl-llm-sidecar /usr/local/bin/
+COPY --from=build /usr/local/bin/voxctrl-server /usr/local/bin/voxctrl-llm-sidecar \
+     /usr/local/bin/voxctrl-cohere-sidecar /usr/local/bin/
 # The server looks for a bundled audiocpp_server in ../lib/voxctrl beside its
 # own binary and prefers it to the runtime it would download. Empty unless
 # AUDIOCPP_REF was set.

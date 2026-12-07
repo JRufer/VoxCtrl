@@ -223,39 +223,7 @@ impl S1MiniEngine {
 }
 
 pub fn find_llm_sidecar_binary() -> Option<PathBuf> {
-    let bin_name = if cfg!(target_os = "windows") { "voxctrl-llm-sidecar.exe" } else { "voxctrl-llm-sidecar" };
-
-    if let Ok(mut exe) = std::env::current_exe() {
-        exe.pop();
-        let p = exe.join(bin_name);
-        if p.exists() {
-            return Some(p);
-        }
-        exe.pop();
-        let p = exe.join(bin_name);
-        if p.exists() {
-            return Some(p);
-        }
-    }
-
-    if let Ok(cwd) = std::env::current_dir() {
-        for sub in &["target/release", "target/debug", "src-tauri/target/release", "src-tauri/target/debug"] {
-            let p = cwd.join(sub).join(bin_name);
-            if p.exists() {
-                return Some(p);
-            }
-        }
-    }
-
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for sub in &["target/release", "target/debug"] {
-        let p = root.join(sub).join(bin_name);
-        if p.exists() {
-            return Some(p);
-        }
-    }
-
-    None
+    crate::util::find_helper_binary("voxctrl-llm-sidecar")
 }
 
 pub fn sidecar_available() -> bool {

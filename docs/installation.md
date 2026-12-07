@@ -81,7 +81,7 @@ What goes where:
 
 | Path | What |
 |---|---|
-| `/usr/bin/voxctrl`, `/usr/bin/voxctrl-llm-sidecar` | The app and its S1-mini cleanup process |
+| `/usr/bin/voxctrl`, `/usr/bin/voxctrl-llm-sidecar`, `/usr/bin/voxctrl-cohere-sidecar` | The app, its S1-mini cleanup process, and the process that runs Cohere Transcribe |
 | `/usr/lib/voxctrl/libwebgpu_dawn.so` | The WebGPU library, private to VoxCtrl |
 | `/usr/share/applications/ai.voxctrl.app.desktop` | The menu launcher, named after the app id the desktop portal uses |
 | `/usr/share/icons/hicolor/*/apps/voxctrl.png` | Icons |

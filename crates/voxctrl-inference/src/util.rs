@@ -50,6 +50,47 @@ pub(crate) fn expand_tilde(path: &str) -> PathBuf {
     PathBuf::from(path)
 }
 
+// ── Helper binaries ───────────────────────────────────────────────────────────
+
+/// Find one of VoxCtrl's helper executables (`voxctrl-llm-sidecar`,
+/// `voxctrl-cohere-sidecar`): next to this binary or one folder up (installed
+/// layouts and the AppImage), then a cargo `target/` folder (development).
+pub(crate) fn find_helper_binary(name: &str) -> Option<PathBuf> {
+    let bin_name = if cfg!(target_os = "windows") { format!("{name}.exe") } else { name.to_string() };
+
+    if let Ok(mut exe) = std::env::current_exe() {
+        exe.pop();
+        let p = exe.join(&bin_name);
+        if p.exists() {
+            return Some(p);
+        }
+        exe.pop();
+        let p = exe.join(&bin_name);
+        if p.exists() {
+            return Some(p);
+        }
+    }
+
+    if let Ok(cwd) = std::env::current_dir() {
+        for sub in &["target/release", "target/debug", "src-tauri/target/release", "src-tauri/target/debug"] {
+            let p = cwd.join(sub).join(&bin_name);
+            if p.exists() {
+                return Some(p);
+            }
+        }
+    }
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for sub in &["target/release", "target/debug"] {
+        let p = root.join(sub).join(&bin_name);
+        if p.exists() {
+            return Some(p);
+        }
+    }
+
+    None
+}
+
 // ── Model downloads ───────────────────────────────────────────────────────────
 
 /// Stream `url` to `path` through a `.part` file, renamed into place only once

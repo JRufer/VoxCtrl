@@ -450,7 +450,8 @@ pub fn auto_download_speech_model_if_needed(app: &tauri::App, cfg_data: &Arc<App
         && (cfg_data.engine.backend != voxctrl_config::BackendChoice::Moonshine
             || !voxctrl_inference::MOONSHINE_COMPILED)
         && (cfg_data.engine.backend != voxctrl_config::BackendChoice::Parakeet
-            || !voxctrl_inference::PARAKEET_COMPILED);
+            || !voxctrl_inference::PARAKEET_COMPILED)
+        && (cfg_data.engine.backend != voxctrl_config::BackendChoice::Cohere || !voxctrl_inference::cohere_available());
     if uses_whisper_model {
         let model_size = cfg_data.engine.whisper_cpp.model_size.clone();
         let model_dir = cfg_data.engine.whisper_cpp.model_dir.clone();

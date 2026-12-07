@@ -60,6 +60,7 @@ package() {
   cd "$pkgname"
   install -Dm755 target/release/voxctrl             "$pkgdir/usr/bin/voxctrl"
   install -Dm755 target/release/voxctrl-llm-sidecar "$pkgdir/usr/bin/voxctrl-llm-sidecar"
+  install -Dm755 target/release/voxctrl-cohere-sidecar "$pkgdir/usr/bin/voxctrl-cohere-sidecar"
   install -Dm755 "$(realpath target/release/libwebgpu_dawn.so)" \
     "$pkgdir/usr/lib/voxctrl/libwebgpu_dawn.so"
 

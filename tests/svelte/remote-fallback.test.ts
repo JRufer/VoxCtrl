@@ -54,6 +54,13 @@ describe("fallback choices", () => {
     expect(options[3].label).toBe("Parakeet TDT (tdt-0.6b-v3)");
   });
 
+  test("Cohere Transcribe is offered when its sidecar is installed", () => {
+    const options = fallbackOptions(engine, { moonshine: false, parakeet: false, cohere: true });
+    expect(options.map((o) => o.value)).toEqual(["none", "whisper-cpp", "cohere"]);
+    // Configs from before Cohere have no section: the default model applies.
+    expect(options[2].label).toBe("Cohere Transcribe (nano)");
+  });
+
   test("an engine this build lacks is not offered", () => {
     const options = fallbackOptions(engine, { moonshine: false, parakeet: false });
     expect(options.map((o) => o.value)).toEqual(["none", "whisper-cpp"]);

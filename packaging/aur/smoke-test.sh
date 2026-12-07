@@ -86,7 +86,10 @@ if ! readelf -d /usr/bin/voxctrl | grep -q 'lib/voxctrl'; then
   echo "warning: this .deb predates the /usr/lib/voxctrl RUNPATH; checking with LD_LIBRARY_PATH" >&2
   export LD_LIBRARY_PATH=/usr/lib/voxctrl
 fi
-missing="$(ldd /usr/bin/voxctrl /usr/bin/voxctrl-llm-sidecar | grep 'not found' || true)"
+# The Cohere Transcribe sidecar ships from 1.0.7; older releases lack it.
+helpers=(/usr/bin/voxctrl-llm-sidecar)
+[ -e /usr/bin/voxctrl-cohere-sidecar ] && helpers+=(/usr/bin/voxctrl-cohere-sidecar)
+missing="$(ldd /usr/bin/voxctrl "${helpers[@]}" | grep 'not found' || true)"
 if [ -n "$missing" ]; then
   echo "error: unresolved libraries:" >&2
   echo "$missing" >&2

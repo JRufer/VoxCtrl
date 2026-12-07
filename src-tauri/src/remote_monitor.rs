@@ -61,6 +61,7 @@ pub fn fallback_label(choice: FallbackChoice, cfg: &AppConfig) -> Option<String>
         FallbackChoice::WhisperCpp => Some(format!("Whisper.cpp {}", cfg.engine.whisper_cpp.model_size)),
         FallbackChoice::Moonshine => Some(format!("Moonshine {}", cfg.engine.moonshine.model_size)),
         FallbackChoice::Parakeet => Some(format!("Parakeet {}", cfg.engine.parakeet.model_size)),
+        FallbackChoice::Cohere => Some(format!("Cohere Transcribe {}", cfg.engine.cohere.model_size)),
     }
 }
 

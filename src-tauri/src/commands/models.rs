@@ -81,6 +81,24 @@ pub async fn download_parakeet_model(model_size: String) -> Result<(), String> {
     }
 }
 
+/// Whether this install can run Cohere Transcribe: `voxctrl-cohere-sidecar`
+/// ships beside the app. Without it a Cohere selection falls back to
+/// whisper-cpp.
+#[tauri::command]
+pub fn cohere_available() -> bool {
+    voxctrl_inference::cohere_available()
+}
+
+#[tauri::command]
+pub async fn check_cohere_downloaded(model_size: String) -> Result<bool, String> {
+    Ok(voxctrl_inference::cohere::is_model_downloaded(&model_size, ""))
+}
+
+#[tauri::command]
+pub async fn download_cohere_model(model_size: String) -> Result<(), String> {
+    voxctrl_inference::cohere::download_model(&model_size, "").await.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn check_s1_mini_downloaded(model_dir: Option<String>) -> Result<bool, String> {
     Ok(voxctrl_inference::s1_mini::is_s1_mini_downloaded(model_dir.as_deref()))

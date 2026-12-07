@@ -127,6 +127,12 @@ pub fn plan(cfg: &AppConfig, bindings: &[HotkeyBinding], fallback: FallbackChoic
         "Parakeet",
         speech.as_ref().filter(|s| s.engine == BackendChoice::Parakeet),
     ));
+    items.extend(folder_per_model_items(
+        &layout.models().join("cohere"),
+        "cohere",
+        "Cohere Transcribe",
+        speech.as_ref().filter(|s| s.engine == BackendChoice::Cohere),
+    ));
     items.extend(cleanup_model_item(cfg, bindings, layout));
     items.extend(piper_items(cfg, layout));
     items.extend(tts_folder_items(cfg, layout));
@@ -182,6 +188,7 @@ fn speech_in_use(cfg: &AppConfig, fallback: FallbackChoice) -> Option<SpeechInUs
         BackendChoice::WhisperCpp => cfg.engine.whisper_cpp.model_size.clone(),
         BackendChoice::Moonshine => cfg.engine.moonshine.model_size.clone(),
         BackendChoice::Parakeet => cfg.engine.parakeet.model_size.clone(),
+        BackendChoice::Cohere => cfg.engine.cohere.model_size.clone(),
         BackendChoice::RemoteOpenAi => return None,
     };
     Some(SpeechInUse { engine, model, reason })
@@ -486,6 +493,7 @@ mod tests {
         write(&models.join("parakeet/tdt-0.6b-v3/encoder-model.int8.onnx"), 600);
         write(&models.join("parakeet/tdt-0.6b-v3/vocab.txt"), 5);
         write(&models.join("parakeet/phonon-2/encoder.onnx"), 400);
+        write(&models.join("cohere/nano/model.gguf"), 380);
         write(&models.join("s1-mini/s1-mini-q4_k_m.gguf"), 480);
         write(&models.join("pocket-tts/pocket-tts-english-q8_0.gguf"), 250);
         write(&models.join("pocket-tts/embeddings/alba.safetensors"), 10);
@@ -533,6 +541,7 @@ mod tests {
                 "moonshine:base",
                 "parakeet:phonon-2",
                 "parakeet:tdt-0.6b-v3",
+                "cohere:nano",
                 "s1-mini",
                 "piper:en-us-lessac-low",
                 "piper:en-gb-alan-low",
@@ -547,6 +556,21 @@ mod tests {
         assert_eq!(item(&plan, "piper:en-us-lessac-low").bytes, 62);
         assert_eq!(item(&plan, "pocket-tts").bytes, 260);
         assert_eq!(item(&plan, "whisper:base").label, "Whisper.cpp base");
+        assert_eq!(item(&plan, "cohere:nano").label, "Cohere Transcribe nano");
+    }
+
+    #[test]
+    fn the_selected_cohere_model_is_kept() {
+        let fx = fixture();
+        let mut cfg = AppConfig::default();
+        cfg.engine.backend = BackendChoice::Cohere;
+        cfg.engine.cohere.model_size = "nano".into();
+        let kept = plan(&cfg, &[], FallbackChoice::None, &fx.layout);
+        assert_eq!(item(&kept, "cohere:nano").kept_because.as_deref(), Some("Selected speech engine"));
+
+        remote(&mut cfg);
+        let picked = plan(&cfg, &[], FallbackChoice::Cohere, &fx.layout);
+        assert_eq!(item(&picked, "cohere:nano").kept_because.as_deref(), Some("Fallback engine"));
     }
 
     #[test]

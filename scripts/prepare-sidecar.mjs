@@ -60,26 +60,22 @@ if (isDirectRun) {
   const destDir = join(repoRoot, 'src-tauri', 'binaries');
   mkdirSync(destDir, { recursive: true });
 
-  // Stage voxctrl-llm-sidecar
-  const llmCandidates = [
-    join(repoRoot, 'target', 'release', `voxctrl-llm-sidecar${exeSuffix}`),
-    join(repoRoot, 'target', 'debug', `voxctrl-llm-sidecar${exeSuffix}`),
-  ];
-  const existingLlm = llmCandidates.filter((p) => existsSync(p));
-  if (existingLlm.length > 0) {
-    let srcLlm = existingLlm[0];
-    if (existingLlm.length > 1) {
-      const stats = existingLlm.map((p) => ({ path: p, mtime: statSync(p).mtimeMs }));
-      stats.sort((a, b) => b.mtime - a.mtime);
-      srcLlm = stats[0].path;
+  // Stage every sidecar listed in tauri.conf.json's externalBin.
+  for (const name of ['voxctrl-llm-sidecar', 'voxctrl-cohere-sidecar']) {
+    const candidates = [
+      join(repoRoot, 'target', 'release', `${name}${exeSuffix}`),
+      join(repoRoot, 'target', 'debug', `${name}${exeSuffix}`),
+    ];
+    if (!candidates.some((p) => existsSync(p))) {
+      console.warn(`[prepare-sidecar] Note: ${name} binary not found yet in target/release or target/debug`);
+      continue;
     }
-    const destLlm = join(destDir, `voxctrl-llm-sidecar-${triple}${exeSuffix}`);
-    copyFileSync(srcLlm, destLlm);
+    const src = selectBinary(candidates, existsSync, statSync);
+    const dest = join(destDir, `${name}-${triple}${exeSuffix}`);
+    copyFileSync(src, dest);
     if (!isWindows) {
-      chmodSync(destLlm, 0o755);
+      chmodSync(dest, 0o755);
     }
-    console.log(`[prepare-sidecar] staged ${srcLlm} -> ${destLlm}`);
-  } else {
-    console.warn(`[prepare-sidecar] Note: voxctrl-llm-sidecar binary not found yet in target/release or target/debug`);
+    console.log(`[prepare-sidecar] staged ${src} -> ${dest}`);
   }
 }

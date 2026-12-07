@@ -278,7 +278,9 @@ jobs:
       # ONNX engines are in every build without naming them here.
       - name: Build LLM sidecar (Linux, Vulkan)
         if: runner.os == 'Linux' && matrix.vulkan
-        run: cargo build --bin voxctrl-llm-sidecar --release --features vulkan
+        run: |
+          cargo build --bin voxctrl-llm-sidecar --release --features vulkan
+          cargo build --bin voxctrl-cohere-sidecar --release --features vulkan
 
       # This row builds on ubuntu-22.04 so it runs on 22.04 and Debian 12.
       # ort's prebuilt ONNX Runtime 1.31 is built against glibc 2.38 and GCC

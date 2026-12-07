@@ -211,6 +211,9 @@ pub struct AcceleratorSupport {
     pub parakeet_gpu: Option<String>,
     /// `"vulkan"` or `None`.
     pub s1_mini_gpu: Option<String>,
+    /// What `voxctrl-cohere-sidecar` was built with: `"vulkan"`, `"cuda"`,
+    /// `"metal"`, or `None` (CPU build, or no sidecar).
+    pub cohere_gpu: Option<String>,
 }
 
 /// Whether pasting dictations is available on this system, and if not, why.
@@ -234,5 +237,6 @@ pub fn accelerator_support() -> AcceleratorSupport {
         moonshine_gpu: voxctrl_inference::moonshine_gpu_backend().map(str::to_string),
         parakeet_gpu: voxctrl_inference::parakeet_gpu_backend().map(str::to_string),
         s1_mini_gpu: voxctrl_inference::s1_mini_gpu_backend().map(str::to_string),
+        cohere_gpu: voxctrl_inference::cohere::gpu_backend().map(str::to_string),
     }
 }

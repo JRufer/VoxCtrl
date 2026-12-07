@@ -227,7 +227,7 @@ describe("EngineStep", () => {
     render(EngineStep, { registerGate: noopGate, setBlocker: noopBlocker });
 
     const cards = await screen.findAllByRole("radio");
-    const [whisper, moonshine, parakeet, remote] = cards;
+    const [whisper, moonshine, parakeet, cohere, remote] = cards;
     expect(whisper.getAttribute("aria-checked")).toBe("true");
 
     await fireEvent.click(moonshine);
@@ -240,6 +240,10 @@ describe("EngineStep", () => {
     await waitFor(() => expect(parakeet.getAttribute("aria-checked")).toBe("true"));
     expect(whisper.getAttribute("aria-checked")).toBe("false");
     expect(moonshine.getAttribute("aria-checked")).toBe("false");
+
+    await fireEvent.click(cohere);
+    await waitFor(() => expect(cohere.getAttribute("aria-checked")).toBe("true"));
+    expect(parakeet.getAttribute("aria-checked")).toBe("false");
 
     await fireEvent.click(remote);
     await waitFor(() => expect(remote.getAttribute("aria-checked")).toBe("true"));
@@ -493,7 +497,7 @@ describe("EngineStep", () => {
     });
 
     const cards = await screen.findAllByRole("radio");
-    const remote = cards[3];
+    const remote = cards[4];
     await fireEvent.click(remote);
 
     // Modal pops up
@@ -523,7 +527,7 @@ describe("EngineStep", () => {
     });
 
     const cards = await screen.findAllByRole("radio");
-    const remote = cards[3];
+    const remote = cards[4];
     await fireEvent.click(remote);
 
     // Click test button

@@ -43,7 +43,7 @@ VoxCtrl/
     ├── voxctrl-config/     # AppConfig struct, TOML/JSON persistence
     ├── voxctrl-audio/      # Microphone capture, resampling, VU meter
     ├── voxctrl-hotkeys/    # Global shortcuts (XDG portal / evdev / Windows hook / D-Bus)
-    ├── voxctrl-inference/  # whisper.cpp/Moonshine/Parakeet/Remote STT + post-processing
+    ├── voxctrl-inference/  # whisper.cpp/Moonshine/Parakeet/Cohere/Remote STT + post-processing
     ├── voxctrl-ort/        # The one ONNX Runtime environment the ONNX engines (Moonshine, Parakeet, Inflect-Micro) share
     ├── voxctrl-isolate/    # Voice isolation: VoxLock target-speaker extraction on ONNX Runtime (enroll a voice, keep only it); pinned model download; `cuda`/`webgpu`/`coreml` features
     ├── voxctrl-routing/    # OutputTarget + HotkeyBinding data models, 11-target router
@@ -60,6 +60,7 @@ VoxCtrl/
     ├── voxctrl-bugreport/  # Diagnostic collection, allowlist redaction, telemetry-free reporting
     ├── voxctrl-pairing/    # Pairing codes and certificate pinning between the app and an encrypted server
     ├── voxctrl-llm-sidecar/# Vulkan-accelerated llama.cpp sidecar for S1-mini dictation cleanup
+    ├── voxctrl-cohere-sidecar/# transcribe.cpp sidecar for Cohere Transcribe 2 / Nano (own process: its ggml differs from whisper.cpp's)
     └── voxctrl-server/     # Headless speech server: OpenAI-compatible HTTP API over voxctrl-inference, plus S1-mini cleanup (`/v1/cleanup`) text-to-speech (`/v1/audio/speech`) and clients' uploaded voices (`/v1/voices`), voice isolation per client (`/v1/voice-sample`), and AI processing passed on to a language model service (`/v1/chat/completions`)
 ```
 
@@ -98,7 +99,7 @@ voxctrl-hotkeys ──gesture_tx──► lib.rs coordinator
                   InferenceEngine.process()
                   (voxctrl-inference)
                     │  Noise gate (VAD)
-                    │  Speech transcription (whisper.cpp / Moonshine / Parakeet / Remote)
+                    │  Speech transcription (whisper.cpp / Moonshine / Parakeet / Cohere / Remote)
                     │  Filler removal
                     │  Spoken punctuation
                     │  Auto-format lists

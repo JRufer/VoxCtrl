@@ -9,7 +9,7 @@
  * is still reachable in Settings afterwards.
  */
 
-export type SttEngineId = "whisper-cpp" | "moonshine" | "parakeet" | "remote-openai";
+export type SttEngineId = "whisper-cpp" | "moonshine" | "parakeet" | "cohere" | "remote-openai";
 
 export interface ModelOption {
   /** Value written into the config (`whisper_cpp.model_size` / `moonshine.model_size` / `parakeet.model_size`). */
@@ -40,6 +40,12 @@ export const MOONSHINE_MODELS: ModelOption[] = [
 /** NVIDIA Parakeet TDT 0.6B v3. */
 export const PARAKEET_MODELS: ModelOption[] = [
   { id: "tdt-0.6b-v3", mb: 665, speed: 0.95, accuracy: 0.94 },
+];
+
+/** Cohere Transcribe 2: Nano for a first run, the 2B model for accuracy. */
+export const COHERE_MODELS: ModelOption[] = [
+  { id: "nano", mb: 390, speed: 0.9, accuracy: 0.94 },
+  { id: "2b", mb: 1700, speed: 0.6, accuracy: 0.98 },
 ];
 
 /** Remote OpenAI-compatible Speech Engine (offloaded, network-based). */
@@ -89,6 +95,16 @@ export const STT_ENGINES: SttEngineInfo[] = [
     models: PARAKEET_MODELS,
     gpu: true,
     noiseRetention: 0.88,
+  },
+  {
+    id: "cohere",
+    name: "Cohere Transcribe",
+    glyph: "◆",
+    tagline:
+      "Cohere's open ASR models in 14 languages. Clean dictation without fillers, strong in noisy rooms, GPU or CPU.",
+    models: COHERE_MODELS,
+    gpu: true,
+    noiseRetention: 0.93,
   },
   {
     id: "remote-openai",

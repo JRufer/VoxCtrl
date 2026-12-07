@@ -5,7 +5,7 @@
 import type { EngineConfig } from "../../stores/config";
 
 /** `engine.remote_openai.fallback`: which on-device engine takes over. */
-export type RemoteFallback = "none" | "whisper-cpp" | "moonshine" | "parakeet";
+export type RemoteFallback = "none" | "whisper-cpp" | "moonshine" | "parakeet" | "cohere";
 
 /** The payload of the `get_remote_status` command and `remote-status` event. */
 export interface RemoteStatus {
@@ -30,6 +30,8 @@ export function fallbackModel(engine: EngineConfig, choice: RemoteFallback | und
       return engine.moonshine?.model_size ?? null;
     case "parakeet":
       return engine.parakeet?.model_size ?? null;
+    case "cohere":
+      return engine.cohere?.model_size ?? "nano";
     default:
       return null;
   }
@@ -41,7 +43,7 @@ export function fallbackModel(engine: EngineConfig, choice: RemoteFallback | und
  */
 export function fallbackOptions(
   engine: EngineConfig,
-  available: { moonshine: boolean; parakeet: boolean },
+  available: { moonshine: boolean; parakeet: boolean; cohere?: boolean },
 ): { value: RemoteFallback; label: string }[] {
   const options: { value: RemoteFallback; label: string }[] = [
     { value: "none", label: "None — dictation fails with an error" },
@@ -52,6 +54,9 @@ export function fallbackOptions(
   }
   if (available.parakeet) {
     options.push({ value: "parakeet", label: `Parakeet TDT (${fallbackModel(engine, "parakeet")})` });
+  }
+  if (available.cohere) {
+    options.push({ value: "cohere", label: `Cohere Transcribe (${fallbackModel(engine, "cohere")})` });
   }
   return options;
 }

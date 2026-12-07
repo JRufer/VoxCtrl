@@ -1,5 +1,6 @@
 pub mod backend;
 pub mod bench;
+pub mod cohere;
 pub mod decode_guard;
 pub mod finalize;
 #[cfg(feature = "moonshine")]
@@ -30,6 +31,14 @@ pub const MOONSHINE_COMPILED: bool = cfg!(feature = "moonshine");
 /// Whether the Parakeet ONNX backend was compiled into this build. When false,
 /// selecting Parakeet transparently falls back to whisper-cpp.
 pub const PARAKEET_COMPILED: bool = cfg!(feature = "parakeet");
+
+/// Whether this install can run Cohere Transcribe: unlike the other engines it
+/// is not compiled in but runs in `voxctrl-cohere-sidecar`, so this is "is the
+/// sidecar next to the app". When false, selecting Cohere transparently falls
+/// back to whisper-cpp.
+pub fn cohere_available() -> bool {
+    cohere::available()
+}
 
 /// Which GPU backend whisper.cpp can offload to in this build, or `None` for a
 /// CPU-only build.
@@ -442,6 +451,7 @@ impl InferenceEngine {
                 Some(BackendChoice::WhisperCpp) => self.config.engine.whisper_cpp != new_config.engine.whisper_cpp,
                 Some(BackendChoice::Moonshine) => self.config.engine.moonshine != new_config.engine.moonshine,
                 Some(BackendChoice::Parakeet) => self.config.engine.parakeet != new_config.engine.parakeet,
+                Some(BackendChoice::Cohere) => self.config.engine.cohere != new_config.engine.cohere,
                 // Remote with no fallback: the backend is the HTTP client itself.
                 _ => self.config.engine.remote_openai != new_config.engine.remote_openai,
             };
@@ -661,6 +671,19 @@ fn build_backend_for(choice: &BackendChoice, config: &AppConfig) -> Box<dyn Tran
             {
                 // Parakeet feature not compiled — fall back to whisper-cpp.
                 tracing::warn!("Parakeet backend selected but not compiled in this build; using whisper-cpp");
+                Box::new(WhisperCppBackend::new(config.engine.whisper_cpp.clone()))
+            }
+        }
+        BackendChoice::Cohere => {
+            if cohere::available() {
+                info!("Using Cohere Transcribe backend ({} model)", config.engine.cohere.model_size);
+                Box::new(cohere::CohereBackend::new(config.engine.cohere.clone()))
+            } else {
+                // No sidecar beside this binary — fall back to whisper-cpp.
+                tracing::warn!(
+                    "Cohere Transcribe selected but {} is not installed; using whisper-cpp",
+                    cohere::SIDECAR_NAME
+                );
                 Box::new(WhisperCppBackend::new(config.engine.whisper_cpp.clone()))
             }
         }

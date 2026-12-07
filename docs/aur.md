@@ -19,6 +19,7 @@ install the same files:
 |---|---|
 | `/usr/bin/voxctrl` | The app |
 | `/usr/bin/voxctrl-llm-sidecar` | S1-mini sidecar; found next to the app by `find_llm_sidecar_binary()` |
+| `/usr/bin/voxctrl-cohere-sidecar` | Cohere Transcribe sidecar (transcribe.cpp); found next to the app the same way. `voxctrl-bin` has it from release 1.0.7 |
 | `/usr/lib/voxctrl/libwebgpu_dawn.so` | Dawn, private to VoxCtrl; on the binary's RUNPATH (`src-tauri/build.rs`) |
 | `/usr/share/applications/ai.voxctrl.app.desktop` | Launcher, named after the portal app id |
 | `/usr/share/icons/hicolor/{32x32,128x128,256x256}/apps/voxctrl.png` | Icons |
@@ -41,6 +42,7 @@ can be installed on one machine.
 |---|---|
 | `/usr/bin/voxctrl-server` | Symlink to the binary below |
 | `/usr/lib/voxctrl-server/voxctrl-server` | The server |
+| `/usr/lib/voxctrl-server/voxctrl-cohere-sidecar` | Cohere Transcribe sidecar, for `engine.backend = "cohere"`; beside the server for the same reason |
 | `/usr/lib/voxctrl-server/voxctrl-llm-sidecar` | S1-mini sidecar for dictation cleanup. Beside the server, where `find_llm_sidecar_binary()` looks (it resolves the symlink), and not in `/usr/bin`, which the app packages own |
 | `/usr/lib/systemd/system/voxctrl-server.service` | `packaging/systemd/voxctrl-server.service` with `ExecStart` pointed at `/usr/bin` |
 | `/usr/lib/sysusers.d/voxctrl-server.conf` | The `voxctrl` system user, in the `render` and `video` groups for GPU access |

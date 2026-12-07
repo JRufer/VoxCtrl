@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Build `voxctrl-llm-sidecar` for Tauri's beforeBuildCommand / beforeDevCommand,
-// then stage it with prepare-sidecar.mjs.
+// Build the sidecars (`voxctrl-llm-sidecar`, `voxctrl-cohere-sidecar`) for
+// Tauri's beforeBuildCommand / beforeDevCommand, then stage them with
+// prepare-sidecar.mjs.
 //
 // This exists because the command used to be a bare
 // `cargo build --bin voxctrl-llm-sidecar --release`. Cargo keys the output on
@@ -23,12 +24,16 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const release = process.argv.includes('--release');
 const features = (process.env.VOXCTRL_SIDECAR_FEATURES ?? '').trim();
 
-const args = ['build', '--bin', 'voxctrl-llm-sidecar'];
-if (release) args.push('--release');
-if (features) args.push('--features', features);
+// One cargo run per sidecar: `--features` names features of the package being
+// built, and each sidecar declares its own `vulkan`.
+for (const bin of ['voxctrl-llm-sidecar', 'voxctrl-cohere-sidecar']) {
+  const args = ['build', '--bin', bin];
+  if (release) args.push('--release');
+  if (features) args.push('--features', features);
 
-console.log(`[build-sidecar] cargo ${args.join(' ')}`);
-execFileSync('cargo', args, { cwd: repoRoot, stdio: 'inherit' });
+  console.log(`[build-sidecar] cargo ${args.join(' ')}`);
+  execFileSync('cargo', args, { cwd: repoRoot, stdio: 'inherit' });
+}
 execFileSync(process.execPath, [resolve(repoRoot, 'scripts', 'prepare-sidecar.mjs')], {
   cwd: repoRoot,
   stdio: 'inherit',

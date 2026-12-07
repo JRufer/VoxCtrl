@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use voxctrl_config::{AppConfig, BackendChoice, MoonshineConfig, ParakeetConfig, WhisperCppConfig};
+use voxctrl_config::{AppConfig, BackendChoice, CohereConfig, MoonshineConfig, ParakeetConfig, WhisperCppConfig};
 
 /// Port chosen to stay clear of the ones a speech box usually already has in
 /// use (8000 and 8080 for other model servers, 11434 for Ollama).
@@ -352,6 +352,7 @@ pub struct ServerEngineConfig {
     pub whisper_cpp: WhisperCppConfig,
     pub moonshine: MoonshineConfig,
     pub parakeet: ParakeetConfig,
+    pub cohere: CohereConfig,
 }
 
 impl Default for ServerConfig {
@@ -431,6 +432,7 @@ impl ServerConfig {
                 BackendChoice::WhisperCpp => self.engine.whisper_cpp.model_size = v,
                 BackendChoice::Moonshine => self.engine.moonshine.model_size = v,
                 BackendChoice::Parakeet => self.engine.parakeet.model_size = v,
+                BackendChoice::Cohere => self.engine.cohere.model_size = v,
                 BackendChoice::RemoteOpenAi => {}
             }
         }
@@ -439,6 +441,7 @@ impl ServerConfig {
                 BackendChoice::WhisperCpp => self.engine.whisper_cpp.device = v,
                 BackendChoice::Moonshine => self.engine.moonshine.device = v,
                 BackendChoice::Parakeet => self.engine.parakeet.device = v,
+                BackendChoice::Cohere => self.engine.cohere.device = v,
                 BackendChoice::RemoteOpenAi => {}
             }
         }
@@ -447,6 +450,7 @@ impl ServerConfig {
                 BackendChoice::WhisperCpp => self.engine.whisper_cpp.language = v,
                 BackendChoice::Moonshine => self.engine.moonshine.language = v,
                 BackendChoice::Parakeet => self.engine.parakeet.language = v,
+                BackendChoice::Cohere => self.engine.cohere.language = v,
                 BackendChoice::RemoteOpenAi => {}
             }
         }
@@ -562,7 +566,7 @@ impl ServerConfig {
         if self.engine.backend == BackendChoice::RemoteOpenAi {
             bail!(
                 "engine.backend is 'remote-openai', which forwards audio to another server. \
-                 A VoxCtrl server runs the model itself: use 'whisper-cpp', 'moonshine' or 'parakeet'."
+                 A VoxCtrl server runs the model itself: use 'whisper-cpp', 'moonshine', 'parakeet' or 'cohere'."
             );
         }
         if self.max_upload_mb == 0 {
@@ -589,6 +593,7 @@ impl ServerConfig {
         app.engine.whisper_cpp = self.engine.whisper_cpp.clone();
         app.engine.moonshine = self.engine.moonshine.clone();
         app.engine.parakeet = self.engine.parakeet.clone();
+        app.engine.cohere = self.engine.cohere.clone();
         app
     }
 }
@@ -604,7 +609,9 @@ fn parse_bool(name: &str, value: &str) -> Result<bool> {
 fn parse_backend(value: &str) -> Result<BackendChoice> {
     // Through serde, so the names and aliases are exactly the config file's.
     serde_json::from_value(serde_json::Value::String(value.to_ascii_lowercase())).map_err(|_| {
-        anyhow::anyhow!("VOXCTRL_SERVER_BACKEND must be 'whisper-cpp', 'moonshine' or 'parakeet', got '{value}'")
+        anyhow::anyhow!(
+            "VOXCTRL_SERVER_BACKEND must be 'whisper-cpp', 'moonshine', 'parakeet' or 'cohere', got '{value}'"
+        )
     })
 }
 

@@ -767,7 +767,8 @@ pub async fn setup_blocker(state: &Arc<AppState>) -> Option<String> {
     // still needs the model.
     let uses_whisper_model = eng.backend != voxctrl_config::BackendChoice::RemoteOpenAi
         && (eng.backend != voxctrl_config::BackendChoice::Moonshine || !voxctrl_inference::MOONSHINE_COMPILED)
-        && (eng.backend != voxctrl_config::BackendChoice::Parakeet || !voxctrl_inference::PARAKEET_COMPILED);
+        && (eng.backend != voxctrl_config::BackendChoice::Parakeet || !voxctrl_inference::PARAKEET_COMPILED)
+        && (eng.backend != voxctrl_config::BackendChoice::Cohere || !voxctrl_inference::cohere_available());
     if !uses_whisper_model {
         return None;
     }

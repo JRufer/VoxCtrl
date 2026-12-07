@@ -20,7 +20,7 @@ const SILENCE_RMS: f32 = 1e-4;
 /// What the server is running, for `/v1/models`, `/health` and the logs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EngineInfo {
-    /// The backend's config name: `whisper-cpp`, `moonshine` or `parakeet`.
+    /// The backend's config name: `whisper-cpp`, `moonshine`, `parakeet` or `cohere`.
     pub backend: String,
     /// The model within it, e.g. `large-v3-turbo` or `tdt-0.6b-v3`.
     pub model: String,
@@ -35,6 +35,7 @@ impl EngineInfo {
             BackendChoice::WhisperCpp => ("whisper-cpp", &e.whisper_cpp.model_size, &e.whisper_cpp.language),
             BackendChoice::Moonshine => ("moonshine", &e.moonshine.model_size, &e.moonshine.language),
             BackendChoice::Parakeet => ("parakeet", &e.parakeet.model_size, &e.parakeet.language),
+            BackendChoice::Cohere => ("cohere", &e.cohere.model_size, &e.cohere.language),
             // `ServerConfig::validate` refuses this before an engine is built.
             BackendChoice::RemoteOpenAi => ("remote-openai", &e.whisper_cpp.model_size, &e.whisper_cpp.language),
         };
@@ -362,6 +363,12 @@ fn require_compiled(backend: &BackendChoice) -> Result<()> {
             "engine.backend is 'parakeet', but this server was built without it. \
              Rebuild with `--features parakeet`, or choose another backend."
         ),
+        BackendChoice::Cohere if !voxctrl_inference::cohere_available() => bail!(
+            "engine.backend is 'cohere', but {} is not installed next to the server. \
+             Build it with `cargo build --release -p voxctrl-cohere-sidecar` and put it beside \
+             voxctrl-server, or choose another backend.",
+            voxctrl_inference::cohere::SIDECAR_NAME
+        ),
         _ => Ok(()),
     }
 }
@@ -403,6 +410,15 @@ async fn ensure_model_downloaded(cfg: &ServerConfig) -> Result<()> {
                         .await
                         .with_context(|| format!("Could not download the Parakeet '{size}' model"))?;
                 }
+            }
+        }
+        BackendChoice::Cohere => {
+            let size = &e.cohere.model_size;
+            if !voxctrl_inference::cohere::is_model_downloaded(size, "") {
+                info!("Downloading the Cohere Transcribe '{size}' model (first start only)");
+                voxctrl_inference::cohere::download_model(size, "")
+                    .await
+                    .with_context(|| format!("Could not download the Cohere Transcribe '{size}' model"))?;
             }
         }
         BackendChoice::RemoteOpenAi => {}
