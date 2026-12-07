@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "VoxCtrl",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "identifier": "ai.voxctrl.app",
   "build": {
     "frontendDist": "../dist",
@@ -69,7 +69,8 @@
       "icons/icon.ico"
     ],
     "externalBin": [
-      "binaries/voxctrl-llm-sidecar"
+      "binaries/voxctrl-llm-sidecar",
+      "binaries/voxctrl-cohere-sidecar"
     ],
     "linux": {
       "deb": {

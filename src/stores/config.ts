@@ -50,10 +50,12 @@ export interface AppStyleRule {
 }
 
 export interface EngineConfig {
-  backend: "whisper-cpp" | "moonshine" | "parakeet" | "remote-openai";
+  backend: "whisper-cpp" | "moonshine" | "parakeet" | "cohere" | "remote-openai";
   whisper_cpp: WhisperCppConfig;
   moonshine: MoonshineConfig;
   parakeet: ParakeetConfig;
+  /** Absent in configs written before 1.0.7; the backend fills in defaults. */
+  cohere?: CohereConfig;
   remote_openai: RemoteOpenAiConfig;
   s1_mini: S1MiniConfig;
 }
@@ -68,7 +70,7 @@ export interface RemoteOpenAiConfig {
    * The on-device engine that transcribes while the server is unreachable.
    * Absent in configs written before 0.9.0, which means "none".
    */
-  fallback?: "none" | "whisper-cpp" | "moonshine" | "parakeet";
+  fallback?: "none" | "whisper-cpp" | "moonshine" | "parakeet" | "cohere";
   /**
    * Send dictation cleanup to this server instead of running S1-mini here.
    * Absent in configs written before 0.9.5, which means off.
@@ -107,6 +109,18 @@ export interface ParakeetConfig {
   language: string;
   /** "auto" = GPU when this build has one, "cpu" = never use the GPU. */
   device: string;
+}
+
+/** Cohere Transcribe 2 / Nano, run by voxctrl-cohere-sidecar. */
+export interface CohereConfig {
+  /** "nano" | "nano-q8" | "2b" | "2b-q8" */
+  model_size: string;
+  /** One of the 14 supported languages, or "auto". */
+  language: string;
+  /** "auto" = GPU when the sidecar has one, "cpu" = never use the GPU. */
+  device: string;
+  /** "clean" drops fillers and repeats; "verbatim" keeps them. */
+  style: string;
 }
 
 export interface AudioConfig {
@@ -315,6 +329,7 @@ const defaultConfig: AppConfig = {
     },
     moonshine: { model_size: "base", language: "en", device: "cpu" },
     parakeet: { model_size: "tdt-0.6b-v3", language: "auto", device: "cpu" },
+    cohere: { model_size: "nano", language: "auto", device: "auto", style: "clean" },
     remote_openai: {
       endpoint: "http://localhost:8000/v1",
       api_key: null,

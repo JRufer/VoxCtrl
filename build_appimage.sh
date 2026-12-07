@@ -348,6 +348,8 @@ if [ "$BUILD_MODE" = "vulkan" ]; then
     fi
     info "Compiling voxctrl-llm-sidecar with Vulkan GPU acceleration..."
     cargo build --bin voxctrl-llm-sidecar --release --features vulkan
+    info "Compiling voxctrl-cohere-sidecar (Cohere Transcribe) with Vulkan GPU acceleration..."
+    cargo build --bin voxctrl-cohere-sidecar --release --features vulkan
     # Tauri's beforeBuildCommand rebuilds the sidecar; without this it would do
     # so without Vulkan and bundle that CPU-only copy over the one built above.
     export VOXCTRL_SIDECAR_FEATURES=vulkan
@@ -365,6 +367,7 @@ else
     # Moonshine and Inflect-Micro are default features; only GPU backends and
     # `custom-protocol` need naming here.
     cargo build --bin voxctrl-llm-sidecar --release
+    cargo build --bin voxctrl-cohere-sidecar --release
     npx tauri build --verbose
 fi
 

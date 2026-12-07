@@ -9,7 +9,7 @@
 # https://github.com/JRufer/VoxCtrl/issues
 
 pkgname=voxctrl-server
-pkgver=1.0.6
+pkgver=1.0.7
 pkgrel=1
 pkgdesc='Headless speech server for VoxCtrl: speech recognition, cleanup and text-to-speech for clients on your network'
 arch=('x86_64')
@@ -53,6 +53,8 @@ build() {
   # The llama.cpp helper that runs dictation cleanup. A separate build because
   # the two crates do not share feature names.
   cargo build --frozen --release -p voxctrl-llm-sidecar --features vulkan
+  # The transcribe.cpp helper for engine.backend = "cohere".
+  cargo build --frozen --release -p voxctrl-cohere-sidecar --features vulkan
 }
 
 package() {
@@ -64,6 +66,7 @@ package() {
   # real location through the symlink.
   install -Dm755 target/release/voxctrl-server      "$pkgdir/usr/lib/voxctrl-server/voxctrl-server"
   install -Dm755 target/release/voxctrl-llm-sidecar "$pkgdir/usr/lib/voxctrl-server/voxctrl-llm-sidecar"
+  install -Dm755 target/release/voxctrl-cohere-sidecar "$pkgdir/usr/lib/voxctrl-server/voxctrl-cohere-sidecar"
   install -d "$pkgdir/usr/bin"
   ln -s ../lib/voxctrl-server/voxctrl-server "$pkgdir/usr/bin/voxctrl-server"
 

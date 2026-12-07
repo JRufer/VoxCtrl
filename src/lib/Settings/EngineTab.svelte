@@ -47,6 +47,7 @@
   let whisperGpu = $state<string | null>(null);
   let moonshineGpu = $state<string | null>(null);
   let parakeetGpu = $state<string | null>(null);
+  let cohereGpu = $state<string | null>(null);
 
   interface BackendOption {
     value: string;
@@ -76,6 +77,13 @@
       label: "Parakeet TDT",
       badge: "Local · INT8",
       desc: "FastConformer & Phonon-2 local ONNX models.",
+      icon: "sparkles",
+    },
+    {
+      value: "cohere",
+      label: "Cohere Transcribe",
+      badge: "Local · GGUF",
+      desc: "Cohere Transcribe 2 & Nano: 14 languages, clean dictation.",
       icon: "sparkles",
     },
     {
@@ -174,6 +182,85 @@
     }
   }
 
+  // ── Cohere Transcribe ─────────────────────────────────────────────────────
+  const cohereModelSizeOptions = [
+    { value: "nano", label: "Nano (450M, Q5_K_M, ~390 MB)" },
+    { value: "nano-q8", label: "Nano (450M, Q8_0, ~530 MB)" },
+    { value: "2b", label: "Transcribe 2 (2B, Q5_K_M, ~1.7 GB)" },
+    { value: "2b-q8", label: "Transcribe 2 (2B, Q8_0, ~2.4 GB)" },
+  ];
+
+  const cohereStyleOptions = [
+    { value: "clean", label: "Clean — drop fillers and repeated words" },
+    { value: "verbatim", label: "Verbatim — keep everything that was said" },
+  ];
+
+  const cohereLanguageOptions = [
+    { value: "auto", label: "Detect automatically" },
+    { value: "en", label: "English" },
+    { value: "de", label: "German" },
+    { value: "fr", label: "French" },
+    { value: "es", label: "Spanish" },
+    { value: "it", label: "Italian" },
+    { value: "pt", label: "Portuguese" },
+    { value: "nl", label: "Dutch" },
+    { value: "pl", label: "Polish" },
+    { value: "el", label: "Greek" },
+    { value: "ar", label: "Arabic" },
+    { value: "zh", label: "Chinese (Mandarin)" },
+    { value: "ja", label: "Japanese" },
+    { value: "ko", label: "Korean" },
+    { value: "vi", label: "Vietnamese" },
+  ];
+
+  let cohereAvailable = $state(true);
+  let cohereDownloadedMap = $state<Record<string, boolean>>({});
+  let cohereChecking = $state(false);
+  let cohereDownloading = $state(false);
+
+  function ensureCohereConfig() {
+    if (!cfg.engine.cohere) {
+      cfg.engine.cohere = { model_size: "nano", language: "auto", device: "auto", style: "clean" };
+    }
+  }
+
+  async function checkCohereDownloaded() {
+    cohereChecking = true;
+    const newMap: Record<string, boolean> = {};
+    for (const m of cohereModelSizeOptions) {
+      try {
+        newMap[m.value] = await invoke<boolean>("check_cohere_downloaded", { modelSize: m.value });
+      } catch (e) {
+        console.error("Failed to check Cohere Transcribe download status for " + m.value, e);
+        newMap[m.value] = false;
+      }
+    }
+    cohereDownloadedMap = newMap;
+    cohereChecking = false;
+  }
+
+  async function triggerCohereDownload(model: string) {
+    if (cohereDownloading) return;
+    cohereDownloading = true;
+    downloadError = null;
+    try {
+      await invoke("download_cohere_model", { modelSize: model });
+      cohereDownloadedMap[model] = true;
+    } catch (e) {
+      downloadError = `Failed to download Cohere Transcribe model: ${e}`;
+    } finally {
+      cohereDownloading = false;
+    }
+  }
+
+  async function onCohereModelChanged() {
+    markDirty();
+    const selected = cfg.engine.cohere?.model_size ?? "nano";
+    if (cohereAvailable && !cohereDownloadedMap[selected]) {
+      await triggerCohereDownload(selected);
+    }
+  }
+
   // ── Remote Speech Engine (OpenAI API) ────────────────────────────────────
   interface RemoteSttTestResult {
     success: boolean;
@@ -202,7 +289,7 @@
   let remoteSummary = $derived(statusSummary(remoteStatus));
 
   let remoteFallbackOptions = $derived(
-    fallbackOptions(cfg.engine, { moonshine: moonshineAvailable, parakeet: parakeetAvailable }),
+    fallbackOptions(cfg.engine, { moonshine: moonshineAvailable, parakeet: parakeetAvailable, cohere: cohereAvailable }),
   );
   let cleanupOpen = $state(false);
 
@@ -315,11 +402,15 @@
         return !moonshineChecking && moonshineDownloadedMap[model] === false;
       case "parakeet":
         return !parakeetChecking && parakeetDownloadedMap[model] === false;
+      case "cohere":
+        return !cohereChecking && cohereDownloadedMap[model] === false;
       default:
         return false;
     }
   });
-  let remoteFallbackDownloading = $derived(downloading || moonshineDownloading || parakeetDownloading);
+  let remoteFallbackDownloading = $derived(
+    downloading || moonshineDownloading || parakeetDownloading || cohereDownloading,
+  );
 
   async function downloadRemoteFallback() {
     const model = remoteFallbackModel;
@@ -331,6 +422,8 @@
         return triggerMoonshineDownload(model);
       case "parakeet":
         return triggerParakeetDownload(model);
+      case "cohere":
+        return triggerCohereDownload(model);
     }
   }
 
@@ -535,15 +628,23 @@
     }
     checkParakeetDownloaded();
     try {
+      cohereAvailable = await invoke<boolean>("cohere_available");
+    } catch (e) {
+      console.error("Failed to query Cohere Transcribe availability", e);
+    }
+    checkCohereDownloaded();
+    try {
       const support = await invoke<{
         whisper_gpu: string | null;
         moonshine_gpu: string | null;
         parakeet_gpu: string | null;
         s1_mini_gpu: string | null;
+        cohere_gpu?: string | null;
       }>("accelerator_support");
       whisperGpu = support.whisper_gpu ?? null;
       moonshineGpu = support.moonshine_gpu ?? null;
       parakeetGpu = support.parakeet_gpu ?? null;
+      cohereGpu = support.cohere_gpu ?? null;
     } catch (e) {
       console.error("Failed to query GPU support", e);
     }
@@ -867,6 +968,81 @@
           NVIDIA FastConformer TDT 0.6B with 128-mel ONNX preprocessor and INT8 quantization (~665 MB total).
         </p>
       {/if}
+    </div>
+  {:else if cfg.engine.backend === "cohere"}
+    {@const _c = ensureCohereConfig()}
+    <div class="field-group">
+      <div class="field-label-row">
+        <h3>Cohere Transcribe Settings</h3>
+        <DeviceChip
+          state={cohereChecking ? "checking" : cohereDownloading ? "downloading" : cohereDownloadedMap[cfg.engine.cohere!.model_size] ? "ready" : "missing"}
+          backend={cohereGpu}
+          on={cfg.engine.cohere!.device === "auto"}
+        />
+      </div>
+
+      {#if !cohereAvailable}
+        <div class="vx-banner warn">
+          <VxIcon name="alert" size={18} />
+          <div class="banner-copy">
+            <strong>Cohere Transcribe is not installed with this copy of VoxCtrl</strong>
+            <p>
+              It runs in a helper program, <code>voxctrl-cohere-sidecar</code>, which was not found next to VoxCtrl, so
+              selecting it will fall back to Whisper.cpp. Build it with
+              <code>cargo build --release -p voxctrl-cohere-sidecar</code>.
+            </p>
+          </div>
+        </div>
+      {/if}
+
+      <label class="field">
+        <span>Model</span>
+        <CustomSelect bind:value={cfg.engine.cohere!.model_size} options={cohereModelSizeOptions} onchange={onCohereModelChanged} />
+      </label>
+
+      <div class="vx-model-bar">
+        {#if cohereChecking}
+          <span class="model-state muted"><span class="vx-spinner" aria-hidden="true"></span> Checking local model files…</span>
+        {:else if cohereDownloading}
+          <span class="model-state accent"><span class="vx-spinner" aria-hidden="true"></span> Downloading Cohere Transcribe {cfg.engine.cohere!.model_size} (GGUF)…</span>
+        {:else if cohereDownloadedMap[cfg.engine.cohere!.model_size]}
+          <span class="model-state good"><VxIcon name="check" size={15} /> Model downloaded and ready</span>
+        {:else}
+          <span class="model-state bad"><VxIcon name="alert" size={15} /> Model not downloaded</span>
+          <button
+            type="button"
+            class="vx-btn vx-primary vx-sm"
+            onclick={() => triggerCohereDownload(cfg.engine.cohere!.model_size)}
+          >
+            <VxIcon name="download" size={14} /> Download {cfg.engine.cohere!.model_size}
+          </button>
+        {/if}
+      </div>
+
+      <GpuToggle
+        backend={cohereGpu}
+        on={cfg.engine.cohere!.device === "auto"}
+        onchange={(v) => {
+          cfg.engine.cohere!.device = v ? "auto" : "cpu";
+          markDirty();
+        }}
+        hint="On by default: the whole model runs on the GPU through ggml, so it is faster there. Nano is also quick on a modern CPU. Takes effect the next time the model loads."
+      />
+
+      <label class="field">
+        <span>Transcript style</span>
+        <CustomSelect bind:value={cfg.engine.cohere!.style} options={cohereStyleOptions} onchange={markDirty} />
+      </label>
+
+      <label class="field">
+        <span>Language</span>
+        <CustomSelect bind:value={cfg.engine.cohere!.language} options={cohereLanguageOptions} onchange={markDirty} />
+      </label>
+      <p class="hint">
+        Cohere's open ASR models (Apache 2.0), run on-device through transcribe.cpp. Nano is the everyday pick;
+        the 2B model is the most accurate open model on the Open ASR Leaderboard but wants a GPU or a fast CPU.
+        Set the language if you know it: detection is less reliable on clips shorter than about four seconds.
+      </p>
     </div>
   {:else if cfg.engine.backend === "remote-openai"}
     {@const _ = ensureRemoteConfig()}

@@ -30,6 +30,7 @@
    *  to know before they pick it. */
   let moonshineAvailable = $state(true);
   let parakeetAvailable = $state(true);
+  let cohereAvailable = $state(true);
   /** The GPU backend whisper.cpp was compiled against, or null on a CPU-only
    *  build. Null is the honest default: a build that cannot answer cannot
    *  offload either, and naming a backend it does not have is how the toggle
@@ -39,11 +40,13 @@
    *  compile-time choice from whisper.cpp's. */
   let moonshineGpu = $state<string | null>(null);
   let parakeetGpu = $state<string | null>(null);
+  let cohereGpu = $state<string | null>(null);
 
   /** model id → on disk, per engine. */
   let whisperDownloaded = $state<Record<string, boolean>>({});
   let moonshineDownloaded = $state<Record<string, boolean>>({});
   let parakeetDownloaded = $state<Record<string, boolean>>({});
+  let cohereDownloaded = $state<Record<string, boolean>>({});
 
   let downloading = $state<string | null>(null);
   let downloadError = $state<string | null>(null);
@@ -59,6 +62,8 @@
       ? "remote-openai"
       : $config.engine.backend === "parakeet"
       ? "parakeet"
+      : $config.engine.backend === "cohere"
+      ? "cohere"
       : $config.engine.backend === "moonshine"
       ? "moonshine"
       : "whisper-cpp",
@@ -81,6 +86,8 @@
       ? moonshineGpu
       : selectedEngine === "parakeet"
       ? parakeetGpu
+      : selectedEngine === "cohere"
+      ? cohereGpu
       : null,
   );
   /** Whether the selected engine is set to use the GPU its build offers. */
@@ -90,6 +97,8 @@
         ? $config.engine.whisper_cpp.device !== "cpu"
         : selectedEngine === "moonshine"
         ? $config.engine.moonshine.device !== "cpu"
+        : selectedEngine === "cohere"
+        ? ($config.engine.cohere?.device ?? "auto") !== "cpu"
         : $config.engine.parakeet.device === "auto"),
   );
   const gpuPath = $derived(engineGpu ? (GPU_LABELS[engineGpu] ?? engineGpu) : "");
@@ -100,6 +109,8 @@
       ? ($config.engine.remote_openai?.model || "whisper-1")
       : selectedEngine === "parakeet" && parakeetAvailable
       ? $config.engine.parakeet.model_size
+      : selectedEngine === "cohere" && cohereAvailable
+      ? ($config.engine.cohere?.model_size ?? "nano")
       : selectedEngine === "moonshine" && moonshineAvailable
       ? $config.engine.moonshine.model_size
       : $config.engine.whisper_cpp.model_size,
@@ -110,6 +121,8 @@
       ? remoteTestedSuccessfully
       : selectedEngine === "parakeet" && parakeetAvailable
       ? !!parakeetDownloaded[selectedModel]
+      : selectedEngine === "cohere" && cohereAvailable
+      ? !!cohereDownloaded[selectedModel]
       : selectedEngine === "moonshine" && moonshineAvailable
       ? !!moonshineDownloaded[selectedModel]
       : !!whisperDownloaded[selectedModel],
@@ -121,6 +134,8 @@
       ? ($config.engine.remote_openai?.model || "whisper-1")
       : engine === "parakeet"
       ? $config.engine.parakeet.model_size
+      : engine === "cohere"
+      ? ($config.engine.cohere?.model_size ?? "nano")
       : engine === "moonshine"
       ? $config.engine.moonshine.model_size
       : $config.engine.whisper_cpp.model_size);
@@ -129,12 +144,16 @@
   function downloadedFor(engine: SttEngineId, model: ModelOption): boolean {
     if (engine === "remote-openai") return remoteTestedSuccessfully;
     if (engine === "parakeet") return !!parakeetDownloaded[model.id];
+    if (engine === "cohere") return !!cohereDownloaded[model.id];
     return engine === "moonshine" ? !!moonshineDownloaded[model.id] : !!whisperDownloaded[model.id];
   }
 
   function pickEngine(id: SttEngineId) {
     patchConfig((cfg) => {
       cfg.engine.backend = id;
+      if (id === "cohere" && !cfg.engine.cohere) {
+        cfg.engine.cohere = { model_size: "nano", language: "auto", device: "auto", style: "clean" };
+      }
       if (id === "remote-openai" && !cfg.engine.remote_openai) {
         cfg.engine.remote_openai = {
           endpoint: "http://localhost:8000/v1",
@@ -156,6 +175,12 @@
     patchConfig((cfg) => {
       cfg.engine.backend = engine;
       if (engine === "parakeet") cfg.engine.parakeet.model_size = model.id;
+      else if (engine === "cohere") {
+        cfg.engine.cohere = {
+          ...(cfg.engine.cohere ?? { language: "auto", device: "auto", style: "clean" }),
+          model_size: model.id,
+        };
+      }
       else if (engine === "moonshine") cfg.engine.moonshine.model_size = model.id;
       else if (engine === "remote-openai") {
         if (!cfg.engine.remote_openai) {
@@ -186,6 +211,7 @@
       const next = gpuOn ? "cpu" : "auto";
       if (selectedEngine === "moonshine") cfg.engine.moonshine.device = next;
       else if (selectedEngine === "parakeet") cfg.engine.parakeet.device = next;
+      else if (selectedEngine === "cohere" && cfg.engine.cohere) cfg.engine.cohere.device = next;
       else cfg.engine.whisper_cpp.device = next;
     });
   }
@@ -239,6 +265,22 @@
     parakeetDownloaded = next;
   }
 
+  async function refreshCohere() {
+    const next: Record<string, boolean> = {};
+    const cohereEngine = STT_ENGINES.find((e) => e.id === "cohere");
+    if (cohereEngine) {
+      for (const m of cohereEngine.models) {
+        try {
+          next[m.id] = await invoke<boolean>("check_cohere_downloaded", { modelSize: m.id });
+        } catch (e) {
+          console.error("Wizard: cohere model check failed for", m.id, e);
+          next[m.id] = false;
+        }
+      }
+    }
+    cohereDownloaded = next;
+  }
+
   /**
    * Fetch whichever model the user just chose, and only then let the wizard
    * move on. Downloading here rather than in the background is the point of
@@ -263,6 +305,9 @@
       if (engine === "parakeet" && parakeetAvailable) {
         await invoke("download_parakeet_model", { modelSize: model });
         parakeetDownloaded = { ...parakeetDownloaded, [model]: true };
+      } else if (engine === "cohere" && cohereAvailable) {
+        await invoke("download_cohere_model", { modelSize: model });
+        cohereDownloaded = { ...cohereDownloaded, [model]: true };
       } else if (engine === "moonshine" && moonshineAvailable) {
         await invoke("download_moonshine_model", { modelSize: model });
         moonshineDownloaded = { ...moonshineDownloaded, [model]: true };
@@ -321,7 +366,7 @@
 
   async function refreshReadiness() {
     readinessChecked = false;
-    await Promise.all([refreshWhisper(), refreshMoonshine(), refreshParakeet()]);
+    await Promise.all([refreshWhisper(), refreshMoonshine(), refreshParakeet(), refreshCohere()]);
     readinessChecked = true;
   }
 
@@ -333,20 +378,26 @@
     invoke<boolean>("parakeet_available")
       .then((v) => (parakeetAvailable = v))
       .catch(() => (parakeetAvailable = false));
+    invoke<boolean>("cohere_available")
+      .then((v) => (cohereAvailable = v))
+      .catch(() => (cohereAvailable = false));
     invoke<{
       whisper_gpu: string | null;
       moonshine_gpu: string | null;
       parakeet_gpu: string | null;
+      cohere_gpu?: string | null;
     }>("accelerator_support")
       .then((v) => {
         whisperGpu = v?.whisper_gpu ?? null;
         moonshineGpu = v?.moonshine_gpu ?? null;
         parakeetGpu = v?.parakeet_gpu ?? null;
+        cohereGpu = v?.cohere_gpu ?? null;
       })
       .catch(() => {
         whisperGpu = null;
         moonshineGpu = null;
         parakeetGpu = null;
+        cohereGpu = null;
       });
     void refreshReadiness();
     return () => {
@@ -382,6 +433,8 @@
     const chosen =
       engine.id === "parakeet"
         ? $config.engine.parakeet.model_size
+        : engine.id === "cohere"
+        ? ($config.engine.cohere?.model_size ?? "nano")
         : engine.id === "moonshine"
         ? $config.engine.moonshine.model_size
         : $config.engine.whisper_cpp.model_size;
@@ -418,7 +471,7 @@
       <span class="vx-eyebrow">// 01 · transcription engine</span>
       <h2 class="vx-title">Which ears should VoxCtrl use?</h2>
       <p class="vx-lede">
-        Choose between on-device engines (<b>whisper.cpp</b>, <b>Moonshine</b>, <b>Parakeet TDT</b>) or connect to a <b>Remote Speech Engine</b> over your network.
+        Choose between on-device engines (<b>whisper.cpp</b>, <b>Moonshine</b>, <b>Parakeet TDT</b>, <b>Cohere Transcribe</b>) or connect to a <b>Remote Speech Engine</b> over your network.
         Pick a model size inside each card or configure your remote endpoint to get started.
       </p>
     </div>
@@ -499,6 +552,11 @@
           {:else if engine.id === "parakeet" && !parakeetAvailable}
             <div class="warn">
               This build was compiled without the Parakeet backend — choosing it runs whisper.cpp
+              with the model above instead.
+            </div>
+          {:else if engine.id === "cohere" && !cohereAvailable}
+            <div class="warn">
+              This install has no <code>voxctrl-cohere-sidecar</code> — choosing it runs whisper.cpp
               with the model above instead.
             </div>
           {/if}
@@ -769,6 +827,8 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
+    /* Five engines make a third row; scroll it rather than push the footer off. */
+    overflow-y: auto;
   }
 
   .engine-card {

@@ -85,6 +85,7 @@ VoxCtrl/
 │   ├── voxctrl-update/     # Self-updating engine and release asset installer
 │   ├── voxctrl-bugreport/  # Diagnostic collection, allowlist redaction, telemetry-free reporting
 │   ├── voxctrl-llm-sidecar/# Vulkan-accelerated llama.cpp sidecar for S1-mini dictation cleanup
+│   ├── voxctrl-cohere-sidecar/# transcribe.cpp sidecar for Cohere Transcribe 2 / Nano
 │   └── voxctrl-server/     # Headless speech server binary (docs/server.md)
 │
 ├── packaging/third-party-licenses/ # Licence texts shipped with bundled native libraries
@@ -235,6 +236,7 @@ GPU support is decided at compile time and differs by engine — which is why th
 |---|---|---|
 | whisper.cpp | `vulkan` (or `cuda`) | ggml links exactly one backend. |
 | Moonshine / Parakeet | `moonshine-webgpu`, `parakeet-webgpu` (also `-cuda`, `-coreml`) | ONNX Runtime has no Vulkan provider; WebGPU runs on Dawn (Direct3D 12 on Windows, Vulkan underneath on Linux). On Linux the build links a shared `libwebgpu_dawn.so` that needs glibc 2.38+, so it ships as a separate `-vulkan-webgpu` artifact and `src-tauri/build.rs` adds an rpath for it. |
+| Cohere Transcribe | `vulkan` (or `cuda`, `metal`) on `voxctrl-cohere-sidecar` | Built separately from the app, by the same `scripts/build-sidecar.mjs` run and with the same `VOXCTRL_SIDECAR_FEATURES`. It cannot be linked into the app: transcribe.cpp's ggml (1.x) and whisper.cpp's (0.9) would collapse into one copy. The app asks the sidecar (`ping`) which backend it has. |
 | S1-mini | `vulkan` on `voxctrl-llm-sidecar` | Built separately from the app. Tauri's `beforeBuildCommand` runs `scripts/build-sidecar.mjs`, which takes its features from `VOXCTRL_SIDECAR_FEATURES` — set it to `vulkan` for GPU builds, or the CPU-only sidecar gets bundled. The app asks the sidecar (`ping`) which backend it really has. |
 
 `./build_appimage.sh` builds the WebGPU variant automatically when the host glibc is 2.38 or newer (`--webgpu` / `--no-webgpu` override). The Speed test (`crates/voxctrl-inference/src/bench.rs`, commands in `src-tauri/src/commands/benchmark.rs`) is how a user finds out which device wins on their hardware.

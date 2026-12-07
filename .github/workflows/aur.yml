@@ -105,6 +105,7 @@ jobs:
           for path in /usr/bin/voxctrl-server \
                       /usr/lib/voxctrl-server/voxctrl-server \
                       /usr/lib/voxctrl-server/voxctrl-llm-sidecar \
+                      /usr/lib/voxctrl-server/voxctrl-cohere-sidecar \
                       /usr/lib/systemd/system/voxctrl-server.service \
                       /usr/lib/sysusers.d/voxctrl-server.conf \
                       /usr/lib/tmpfiles.d/voxctrl-server.conf \
@@ -117,7 +118,8 @@ jobs:
           fi
 
           echo "── libraries"
-          for bin in /usr/lib/voxctrl-server/voxctrl-server /usr/lib/voxctrl-server/voxctrl-llm-sidecar; do
+          for bin in /usr/lib/voxctrl-server/voxctrl-server /usr/lib/voxctrl-server/voxctrl-llm-sidecar \
+                     /usr/lib/voxctrl-server/voxctrl-cohere-sidecar; do
             ldd "$bin" | (! grep 'not found')
           done
 

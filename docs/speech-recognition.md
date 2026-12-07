@@ -4,12 +4,13 @@
 
 ## Overview
 
-VoxCtrl supports four speech-to-text engine backends to match your hardware and workflow:
+VoxCtrl supports five speech-to-text engine backends to match your hardware and workflow:
 
 1. **`whisper.cpp`**: Reference-grade on-device Whisper transcription (via `whisper-rs`) supporting multi-threaded CPU, Vulkan, and CUDA GPU acceleration.
 2. **`Moonshine`**: Streaming ONNX speech recognition tuned for real rooms with ambient background noise; runs efficiently on CPU.
 3. **`Parakeet TDT`**: NVIDIA FastConformer TDT 0.6B delivering ultra-fast non-autoregressive transcription that rarely falls into repetition loops.
-4. **`Remote Speech Engine (Bring Your Own Voice Engine)`**: Offload transcription to any local network or remote speech-to-text service implementing the OpenAI-compatible `/v1/audio/transcriptions` API (e.g. Faster-Whisper-Server, vLLM, LocalAI, Whisper standalone, or cloud providers).
+4. **`Cohere Transcribe`**: Cohere Transcribe 2 (2B) and Transcribe 2 Nano (450M): FastConformer encoder–decoder models for 14 languages with a "clean" dictation mode, run through transcribe.cpp in the `voxctrl-cohere-sidecar` process.
+5. **`Remote Speech Engine (Bring Your Own Voice Engine)`**: Offload transcription to any local network or remote speech-to-text service implementing the OpenAI-compatible `/v1/audio/transcriptions` API (e.g. Faster-Whisper-Server, vLLM, LocalAI, Whisper standalone, or cloud providers).
 
 By default, VoxCtrl runs 100% on-device and offline with no data leaving your machine. If you configure a Remote Speech Engine, audio is streamed directly to your designated endpoint.
 
@@ -335,6 +336,7 @@ Every engine uses the same **GPU acceleration** checkbox — whisper.cpp, Moonsh
 | whisper.cpp | Vulkan (or CUDA) | `engine.whisper_cpp.device` (`auto` / `cpu`) |
 | Moonshine | ONNX Runtime WebGPU / CUDA / CoreML | `engine.moonshine.device` (`auto` / `cpu`) |
 | Parakeet TDT | ONNX Runtime WebGPU / CUDA / CoreML | `engine.parakeet.device` (`auto` / `cpu`) |
+| Cohere Transcribe | ggml Vulkan (or CUDA / Metal) in the sidecar | `engine.cohere.device` (`auto` / `cpu`) |
 | S1-mini | Vulkan sidecar | `engine.s1_mini.gpu` |
 
 **Speed test.** Settings → Engine → Speed test times each downloaded engine that has a GPU path on the CPU and on the GPU (one untimed warm-up, then the median of three runs on a short bundled clip) and recommends the GPU only where it is more than 10% faster. It shows an estimated duration before it starts and a progress bar with time remaining while it runs, and "Apply fastest settings" sets each engine's checkbox. The measuring lives in `crates/voxctrl-inference/src/bench.rs`.
@@ -356,6 +358,34 @@ Moonshine and Parakeet default to the CPU: they run part of their work on the CP
   - Licence: CC-BY-4.0 (Parakeet TDT 0.6B v3 by NVIDIA; Phonon-2 by Fermion Research; ONNX conversion by Tiyuvta).
 - **Long recordings**: every Parakeet model splits audio longer than 35 s into windows of 25–35 s, each cut at the quietest 200 ms in that range so that it falls in a pause, and joins the transcripts with a space. This is how Phonon-2's own runtime works. It also keeps the encoder's memory use flat, because attention cost grows with the square of the input length.
 - **Downloads** stream straight to disk through a `.part` file, which is renamed into place only once complete and is discarded if the transfer ends short.
+
+## Cohere Transcribe Backend
+
+[Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) (2B parameters) and [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) (450M) are Cohere's open ASR models (`backend = "cohere"`). At release (December 2026) the 2B model was the most accurate open model on the Open ASR Leaderboard (4.97% average English WER), and Nano (5.77%) beat Parakeet TDT 0.6B v3 in English and by a wide margin in the other languages they share. Licence: Apache 2.0.
+
+- **Languages**: Arabic, Chinese (Mandarin), Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish, Vietnamese. `engine.cohere.language` is one of their codes or `auto`. **Set it if you know it:** the models detect the language reliably on clips of 4 s or more, and less reliably on shorter ones, which is most of a dictation's commands. A code outside the 14 is treated as `auto`.
+- **Transcript style** (`engine.cohere.style`): `clean` (the default) leaves out fillers such as "uh", repeated words and false starts, which suits dictation; `verbatim` keeps everything that was said.
+- **Models** (`engine.cohere.model_size`), from [`handy-computer/cohere-transcribe-2.0-nano-gguf`](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf) and [`handy-computer/cohere-transcribe-2.0-gguf`](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf), GGUF conversions validated against the Transformers reference by their publisher:
+
+  | `model_size` | Model | Quantisation | Download |
+  |---|---|---|---|
+  | `nano` (default) | Nano, 450M | Q5_K_M | ~390 MB |
+  | `nano-q8` | Nano, 450M | Q8_0 | ~530 MB |
+  | `2b` | Transcribe 2, 2B | Q5_K_M | ~1.7 GB |
+  | `2b-q8` | Transcribe 2, 2B | Q8_0 | ~2.4 GB |
+
+  The publisher measured every quantisation within 0.03 points of BF16 on LibriSpeech, so the Q5_K_M files are the defaults.
+- **Storage**: `~/.local/share/voxctrl/models/cohere/<model_size>/model.gguf`.
+- **GPU**: on by default (`engine.cohere.device = "auto"`). Unlike the ONNX engines, the whole model runs on the GPU through ggml, so the GPU is faster. The sidecar uses the GPU backend it was built with (Vulkan in the Linux release builds); `cpu` keeps it on the CPU. Nano runs comfortably faster than real time on a laptop CPU.
+- **Silence**: the models rarely produce text for non-speech audio (Cohere reports no output on any HushBench clip for the 2B model).
+- **Limits**: no streaming (live text in overlays comes from repeated passes over the recording so far, as with Whisper), no custom vocabulary or prompt (VoxCtrl's own custom-vocabulary correction still runs on the transcript), no speaker labels.
+- **Long recordings**: transcribe.cpp splits audio longer than the model's 35 s window at quiet points and joins the pieces.
+
+### Why a sidecar
+
+The engine runs in **`voxctrl-cohere-sidecar`**, a helper program next to the VoxCtrl binary (`crates/voxctrl-cohere-sidecar/`), not inside the app. transcribe.cpp vendors ggml 1.x and whisper-rs vendors ggml 0.9; linked into one binary they leave a single copy of each `ggml_*` symbol, so one of the two engines would run against the other's ggml. `voxctrl-llm-sidecar` keeps llama.cpp apart for the same reason.
+
+`voxctrl_inference::cohere` starts the sidecar when the engine loads and stops it when the engine unloads, so the memory comes back. They talk newline-delimited JSON-RPC over the sidecar's stdin and stdout (`ping`, `load`, `transcribe`, `unload`; audio goes as base64 16 kHz `f32` samples). A sidecar that dies is started again on the next dictation and reloads the model itself. If the sidecar is not installed next to VoxCtrl, the Engine tab says so and a Cohere selection falls back to whisper.cpp, as a Parakeet selection does in a build without Parakeet. `voxctrl-server` refuses to start instead.
 
 ---
 
@@ -385,7 +415,7 @@ Under `engine.remote_openai` in `config.json`:
 | `model` | string | `"whisper-1"` | Model identifier expected by the server (e.g. `whisper-1`, `Systran/faster-whisper-large-v3`, `large-v3`). Settings offers it as a dropdown grouped by engine (see below); any other id can still be typed in. A VoxCtrl server ignores it and runs the model set up on the server. |
 | `language` | string | `""` | Optional ISO language code (e.g. `en`, `es`, `fr`, or blank for automatic detection). |
 | `timeout_secs` | integer | `30` | How long the server gets to answer, in seconds (5–300). For a dictation it is counted from the moment you stop speaking, so it does not limit how long you may talk. |
-| `fallback` | string | `"none"` | On-device engine used while the server is unreachable: `none`, `whisper-cpp`, `moonshine` or `parakeet`. |
+| `fallback` | string | `"none"` | On-device engine used while the server is unreachable: `none`, `whisper-cpp`, `moonshine`, `parakeet` or `cohere`. |
 | `protocol` | string | `"http"` | `http` uploads to `/v1/audio/transcriptions`; `realtime` streams to `/v1/realtime` over a WebSocket. See [Realtime protocol](#realtime-protocol-llamacpp). |
 
 ### Fallback when the server is unreachable
@@ -531,16 +561,16 @@ When you press your dictation hotkey:
 
 ## STT Engine Comparison
 
-| Feature | `whisper.cpp` | `Moonshine` | `Parakeet TDT` | `Remote Speech Engine` |
-|---|---|---|---|---|
-| **Location** | 100% On-device | 100% On-device | 100% On-device | Network / Server |
-| **Local RAM** | 75 MB – 3.1 GB | ~240 – 530 MB | ~665 MB | **~0 MB** |
-| **Local VRAM** | 0 – 3.5 GB (CUDA/Vulkan) | 0 MB (CPU native) | 0 – 1 GB (optional) | **0 MB** |
-| **Speed** | Fast (GPU) / Medium (CPU) | Fast (CPU) | Ultra-fast (non-autoregressive) | Network + Server speed |
-| **Quiet Room Accuracy** | Reference-grade (0.97) | High (0.77) | SOTA (0.94) | Server-model dependent |
-| **Noisy Room Accuracy** | Moderate | Very high (0.93 retention) | High (0.88 retention) | Server-model dependent |
-| **Repetition Loops** | Possible on silent/noisy audio | Rare | Rare | Server-model dependent |
-| **Offline Operation** | Yes | Yes | Yes | LAN / Internet |
+| Feature | `whisper.cpp` | `Moonshine` | `Parakeet TDT` | `Cohere Transcribe` | `Remote Speech Engine` |
+|---|---|---|---|---|---|
+| **Location** | 100% On-device | 100% On-device | 100% On-device | 100% On-device | Network / Server |
+| **Local RAM** | 75 MB – 3.1 GB | ~240 – 530 MB | ~665 MB | ~0.4 – 2.4 GB | **~0 MB** |
+| **Local VRAM** | 0 – 3.5 GB (CUDA/Vulkan) | 0 MB (CPU native) | 0 – 1 GB (optional) | 0 – 2.5 GB (Vulkan) | **0 MB** |
+| **Speed** | Fast (GPU) / Medium (CPU) | Fast (CPU) | Ultra-fast (non-autoregressive) | Fast (GPU) / Fast (CPU, Nano) | Network + Server speed |
+| **Quiet Room Accuracy** | Reference-grade (0.97) | High (0.77) | SOTA (0.94) | SOTA (2B) / High (Nano) | Server-model dependent |
+| **Noisy Room Accuracy** | Moderate | Very high (0.93 retention) | High (0.88 retention) | Very high (leads far-field benchmarks) | Server-model dependent |
+| **Repetition Loops** | Possible on silent/noisy audio | Rare | Rare | Rare (silent on non-speech) | Server-model dependent |
+| **Offline Operation** | Yes | Yes | Yes | Yes | LAN / Internet |
 
 ---
 
@@ -570,7 +600,7 @@ used at all.
 
 | Model | Kept when |
 |-------|-----------|
-| The selected speech engine's model | A local engine (Whisper.cpp, Moonshine, Parakeet) is the backend |
+| The selected speech engine's model | A local engine (Whisper.cpp, Moonshine, Parakeet, Cohere Transcribe) is the backend |
 | The fallback engine's model | The backend is a Remote Speech Engine and a fallback is set |
 | S1-mini | Dictation cleanup is on, overall or for any one hotkey, and runs on this computer rather than [on the server](./server.md#dictation-cleanup-on-the-server) |
 | The selected text-to-speech model or Piper voice | Text-to-speech is on and that engine is selected |

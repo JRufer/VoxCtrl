@@ -5,6 +5,7 @@ import {
   OVERLAY_POSITIONS,
   OVERLAY_STYLES,
   PARAKEET_MODELS,
+  COHERE_MODELS,
   STEP_LABELS,
   STT_ENGINES,
   TTS_ENGINES,
@@ -177,15 +178,16 @@ describe("wizard tables", () => {
   });
 
   test("STT engines carry the backend values the config expects", () => {
-    expect(STT_ENGINES.map((e) => e.id)).toEqual(["whisper-cpp", "moonshine", "parakeet", "remote-openai"]);
+    expect(STT_ENGINES.map((e) => e.id)).toEqual(["whisper-cpp", "moonshine", "parakeet", "cohere", "remote-openai"]);
     expect(STT_ENGINES[0].models).toBe(WHISPER_MODELS);
     expect(STT_ENGINES[1].models).toBe(MOONSHINE_MODELS);
     expect(STT_ENGINES[2].models).toBe(PARAKEET_MODELS);
-    expect(STT_ENGINES[3].models).toBeDefined();
+    expect(STT_ENGINES[3].models).toBe(COHERE_MODELS);
+    expect(STT_ENGINES[4].models).toBeDefined();
   });
 
   test("model tables are ordered smallest to largest", () => {
-    for (const models of [WHISPER_MODELS, MOONSHINE_MODELS, PARAKEET_MODELS]) {
+    for (const models of [WHISPER_MODELS, MOONSHINE_MODELS, PARAKEET_MODELS, COHERE_MODELS]) {
       const sizes = models.map((m) => m.mb);
       expect([...sizes].sort((a, b) => a - b)).toEqual(sizes);
     }

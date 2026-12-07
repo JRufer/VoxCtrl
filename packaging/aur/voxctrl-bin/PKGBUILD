@@ -9,7 +9,7 @@
 # https://github.com/JRufer/VoxCtrl/issues
 
 pkgname=voxctrl-bin
-pkgver=1.0.6
+pkgver=1.0.7
 pkgrel=1
 pkgdesc='Private, on-device voice dictation and voice command router for Linux (Wayland and X11)'
 arch=('x86_64')
@@ -58,6 +58,10 @@ prepare() {
 package() {
   install -Dm755 root/usr/bin/voxctrl             "$pkgdir/usr/bin/voxctrl"
   install -Dm755 root/usr/bin/voxctrl-llm-sidecar "$pkgdir/usr/bin/voxctrl-llm-sidecar"
+  # Releases before 1.0.7 have no Cohere Transcribe sidecar.
+  if [ -f root/usr/bin/voxctrl-cohere-sidecar ]; then
+    install -Dm755 root/usr/bin/voxctrl-cohere-sidecar "$pkgdir/usr/bin/voxctrl-cohere-sidecar"
+  fi
 
   # Dawn, private to VoxCtrl. Releases up to 0.8.7 put it in usr/lib; the
   # binary's RUNPATH looks in $ORIGIN/../lib/voxctrl from 0.8.8 on.

@@ -98,6 +98,7 @@ as in the app.
 | `parakeet` | `tdt-0.6b-v3`, `tdt-0.6b-v3-int8`, `tdt-0.6b-v3-redux`, `phonon-2` | ~665 MB (`redux` ~420 MB) | Fast on a CPU; no GPU needed. A good default for a server. |
 | `whisper-cpp` | `tiny`, `base`, `small`, `medium`, `large-v2`, `large-v3`, `large-v3-turbo`, and the English-only `tiny.en`, `base.en`, `small.en`, `medium.en` | 75 MB (`tiny`) to 3.1 GB (`large-v3`) | Widest language coverage. `medium` and larger are slow without a GPU. |
 | `moonshine` | `tiny`, `base` | ~240–530 MB | Small and fast on a CPU. English. |
+| `cohere` | `nano`, `nano-q8`, `2b`, `2b-q8` | ~0.4 GB (`nano`) to ~2.4 GB (`2b-q8`) | Cohere Transcribe 2 / Nano, 14 languages, clean dictation. Uses the GPU in the `vulkan` image. Needs `voxctrl-cohere-sidecar` beside the server (in every image and release build). |
 
 The memory figures are the ones in [Speech Recognition](./speech-recognition.md),
 which also compares the engines' accuracy.
@@ -469,13 +470,15 @@ git clone https://github.com/JRufer/VoxCtrl.git
 cd VoxCtrl
 cargo build --release -p voxctrl-server
 cargo build --release -p voxctrl-llm-sidecar   # only needed for dictation cleanup
+cargo build --release -p voxctrl-cohere-sidecar  # only needed for the cohere engine
 ```
 
 Only the server and the crates it needs are compiled; the desktop app and its
 GTK/WebKit dependencies are not. The results are `target/release/voxctrl-server`
 and `target/release/voxctrl-llm-sidecar`. The second is the helper that runs
 the cleanup model; skip it if you won't turn on
-[cleanup](#dictation-cleanup-on-the-server).
+[cleanup](#dictation-cleanup-on-the-server). `voxctrl-cohere-sidecar` runs
+Cohere Transcribe; skip it unless `backend = "cohere"`.
 
 The default build includes all three engines and downloads ONNX Runtime while
 compiling (for Moonshine and Parakeet). For a whisper.cpp-only build that needs
@@ -497,6 +500,8 @@ with `curl -k https://localhost:8787/health`, then stop it with `Ctrl-C`.
 sudo install -m 755 target/release/voxctrl-server /usr/local/bin/voxctrl-server
 # If you built it: the server looks for the cleanup helper beside its own binary.
 sudo install -m 755 target/release/voxctrl-llm-sidecar /usr/local/bin/voxctrl-llm-sidecar
+# Likewise the Cohere Transcribe helper, if you built it.
+sudo install -m 755 target/release/voxctrl-cohere-sidecar /usr/local/bin/voxctrl-cohere-sidecar
 sudo useradd --system --create-home --home-dir /var/lib/voxctrl \
      --shell /usr/sbin/nologin voxctrl
 sudo install -m 644 packaging/systemd/voxctrl-server.service /etc/systemd/system/
@@ -1065,7 +1070,7 @@ require_api_key = true
 max_upload_mb = 256
 
 [engine]
-# "whisper-cpp", "moonshine" or "parakeet"
+# "whisper-cpp", "moonshine", "parakeet" or "cohere"
 backend = "whisper-cpp"
 
 [engine.whisper_cpp]
@@ -1084,6 +1089,12 @@ device = "cpu"
 model_size = "tdt-0.6b-v3"
 language = "auto"
 device = "cpu"
+
+[engine.cohere]
+model_size = "nano"      # "nano", "nano-q8", "2b" or "2b-q8"
+language = "auto"        # one of the 14 supported codes, or "auto"
+device = "auto"          # "auto" uses the GPU the sidecar was built with; "cpu" never does
+style = "clean"          # "clean" drops fillers and repeats; "verbatim" keeps them
 
 [cleanup]
 # true = clean up dictation for clients that ask. Downloads the S1-mini model
@@ -1320,6 +1331,7 @@ time:
 ```bash
 cargo build --release -p voxctrl-server --features vulkan
 cargo build --release -p voxctrl-llm-sidecar --features vulkan   # GPU dictation cleanup
+cargo build --release -p voxctrl-cohere-sidecar --features vulkan # GPU Cohere Transcribe
 ```
 
 **Docker — experimental.** A Vulkan build of the image is published with each
@@ -1724,6 +1736,16 @@ VoxCtrl has already downloaded them (`~/.local/share/voxctrl/models/`).
 
 The server was built with `--no-default-features`. Rebuild without that flag,
 or choose `whisper-cpp`.
+
+### "engine.backend is 'cohere', but voxctrl-cohere-sidecar is not installed next to the server"
+
+Cohere Transcribe runs in a helper program the server looks for beside its own
+binary. The Docker images, the AppImage and the release packages include it. For
+a server built from source, build it too and put it next to `voxctrl-server`:
+
+```bash
+cargo build --release -p voxctrl-cohere-sidecar --features vulkan   # or without --features for CPU
+```
 
 ### "Could not listen on 0.0.0.0:8787"
 

@@ -445,6 +445,23 @@ Downloads the Parakeet TDT ONNX model files.
 
 ---
 
+#### `cohere_available() → boolean`
+Whether `voxctrl-cohere-sidecar` is installed next to VoxCtrl. Without it a
+`"cohere"` backend selection falls back to whisper.cpp.
+
+---
+
+#### `check_cohere_downloaded(modelSize: string) → boolean`
+Whether the Cohere Transcribe GGUF for `modelSize` (`nano`, `nano-q8`, `2b`,
+`2b-q8`) is on disk.
+
+---
+
+#### `download_cohere_model(modelSize: string) → void`
+Downloads the Cohere Transcribe GGUF for `modelSize`.
+
+---
+
 #### `check_s1_mini_downloaded(modelDir?: string) → boolean`
 Checks whether the S1-mini GGUF model and tokenizer are downloaded locally.
 
@@ -531,7 +548,7 @@ interface ServerCleanupStatus {
 
 #### `plan_model_cleanup(fallback) → CleanupPlan`
 Lists every downloaded model with its size and whether it is in use.
-`fallback` (`"none" | "whisper-cpp" | "moonshine" | "parakeet"`) is the
+`fallback` (`"none" | "whisper-cpp" | "moonshine" | "parakeet" | "cohere"`) is the
 fallback engine to plan for, which need not be saved yet; it only matters when
 the saved backend is a Remote Speech Engine. Deletes nothing.
 
@@ -996,10 +1013,11 @@ interface AppConfig {
 }
 
 interface EngineConfig {
-  backend: "whisper-cpp" | "moonshine" | "parakeet" | "remote-openai";
+  backend: "whisper-cpp" | "moonshine" | "parakeet" | "cohere" | "remote-openai";
   whisper_cpp: WhisperCppConfig;
   moonshine: MoonshineConfig;
   parakeet: ParakeetConfig;
+  cohere: CohereConfig;
   remote_openai: RemoteOpenAiConfig;
   s1_mini: S1MiniConfig;
 }
@@ -1019,6 +1037,13 @@ interface MoonshineConfig {
 interface ParakeetConfig {
   model_size: string;
   language: string;
+}
+
+interface CohereConfig {
+  model_size: string; // "nano" | "nano-q8" | "2b" | "2b-q8"
+  language: string;   // one of the 14 supported codes, or "auto"
+  device: string;     // "auto" | "cpu"
+  style: string;      // "clean" | "verbatim"
 }
 
 interface RemoteOpenAiConfig {

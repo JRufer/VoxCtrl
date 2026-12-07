@@ -1,0 +1,34 @@
+[package]
+name = "voxctrl-cohere-sidecar"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+# Runs Cohere Transcribe 2 (and Nano) through transcribe.cpp in its own
+# process. It cannot live in the app binary: transcribe.cpp vendors ggml 1.x
+# while whisper-rs vendors ggml 0.9, and linking both into one binary leaves a
+# single copy of every `ggml_*` symbol, so one engine would run against the
+# other's ggml. See docs/speech-recognition.md ("Cohere Transcribe").
+
+[[bin]]
+name = "voxctrl-cohere-sidecar"
+path = "src/main.rs"
+
+[features]
+default = []
+# GPU backends, forwarded to transcribe.cpp's CMake build. The release builds
+# turn on the same one as the app's whisper.cpp (`vulkan` on Linux).
+vulkan = ["transcribe-cpp/vulkan"]
+cuda = ["transcribe-cpp/cuda"]
+metal = ["transcribe-cpp/metal"]
+
+[dependencies]
+# default-features = false: its default turns on Metal, which only means
+# something on Apple targets; `metal` above asks for it explicitly.
+transcribe-cpp = { version = "0.6", default-features = false }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+base64 = { workspace = true }

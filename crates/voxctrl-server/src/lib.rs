@@ -66,7 +66,7 @@ ENVIRONMENT (each overrides the config file):
     VOXCTRL_SERVER_BIND              Address and port to listen on
     VOXCTRL_SERVER_API_KEY           Key clients must present
     VOXCTRL_SERVER_REQUIRE_API_KEY   false = accept requests with no key
-    VOXCTRL_SERVER_BACKEND           whisper-cpp | moonshine | parakeet
+    VOXCTRL_SERVER_BACKEND           whisper-cpp | moonshine | parakeet | cohere
     VOXCTRL_SERVER_MODEL             Model for that backend, e.g. large-v3-turbo
     VOXCTRL_SERVER_DEVICE            auto | cpu
     VOXCTRL_SERVER_LANGUAGE          Language code, or auto

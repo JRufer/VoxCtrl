@@ -75,7 +75,8 @@ pub async fn get_setup_status(
             eng.whisper_cpp.model_dir.clone(),
             eng.backend != voxctrl_config::BackendChoice::RemoteOpenAi
                 && (eng.backend != voxctrl_config::BackendChoice::Moonshine || !voxctrl_inference::MOONSHINE_COMPILED)
-                && (eng.backend != voxctrl_config::BackendChoice::Parakeet || !voxctrl_inference::PARAKEET_COMPILED),
+                && (eng.backend != voxctrl_config::BackendChoice::Parakeet || !voxctrl_inference::PARAKEET_COMPILED)
+                && (eng.backend != voxctrl_config::BackendChoice::Cohere || !voxctrl_inference::cohere_available()),
         )
     };
 

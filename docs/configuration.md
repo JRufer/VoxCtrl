@@ -40,6 +40,12 @@ Full schema with defaults:
       "language": "auto",
       "device": "cpu"
     },
+    "cohere": {
+      "model_size": "nano",
+      "language": "auto",
+      "device": "auto",
+      "style": "clean"
+    },
     "remote_openai": {
       "endpoint": "http://localhost:8000/v1",
       "api_key": null,
@@ -196,7 +202,7 @@ The engine config supports four distinct speech-recognition backends.
 
 | Key | Type | Values | Description |
 |---|---|---|---|
-| `backend` | string | `"whisper-cpp"` (default), `"moonshine"`, `"parakeet"`, `"remote-openai"` | Which speech-recognition backend to use. |
+| `backend` | string | `"whisper-cpp"` (default), `"moonshine"`, `"parakeet"`, `"cohere"`, `"remote-openai"` | Which speech-recognition backend to use. |
 
 **`whisper_cpp` sub-object:**
 
@@ -234,6 +240,20 @@ The `.en` variants are English-only but slightly faster. `large-v3-turbo` is a d
 | `language` | string | `"auto"` | Target language code (ignored by `"phonon-2"`, which is English-only) |
 | `device` | string | `"cpu"` | `"cpu"` or `"auto"` (GPU when the build has an ONNX Runtime GPU provider). Opt-in for the same reason as Moonshine: Parakeet's INT8 operations have no GPU kernel, so the GPU measured slower. |
 
+**`cohere` sub-object** (only used when `backend = "cohere"`; added in 1.0.7, older files get these defaults):
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `model_size` | string | `"nano"` | `"nano"` (Nano 450M, Q5_K_M, ~390 MB), `"nano-q8"` (~530 MB), `"2b"` (Transcribe 2 2B, Q5_K_M, ~1.7 GB) or `"2b-q8"` (~2.4 GB) |
+| `language` | string | `"auto"` | One of `ar`, `de`, `el`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `nl`, `pl`, `pt`, `vi`, `zh`, or `"auto"`. Setting it helps short dictations; any other code is treated as `"auto"`. |
+| `device` | string | `"auto"` | `"auto"` (the GPU backend `voxctrl-cohere-sidecar` was built with) or `"cpu"`. On by default: the whole model runs on the GPU. |
+| `style` | string | `"clean"` | `"clean"` leaves out fillers, repeated words and false starts; `"verbatim"` keeps them. |
+
+> **Install requirement:** Cohere Transcribe runs in the `voxctrl-cohere-sidecar`
+> helper, which the release builds ship next to `voxctrl`. Without it, selecting
+> `"cohere"` falls back to `whisper-cpp`. See
+> [Speech recognition → Cohere Transcribe](./speech-recognition.md#cohere-transcribe-backend).
+
 **`remote_openai` sub-object** (used when `backend = "remote-openai"` — Bring Your Own Voice Engine):
 
 | Key | Type | Default | Description |
@@ -243,7 +263,7 @@ The `.en` variants are English-only but slightly faster. `large-v3-turbo` is a d
 | `model` | string | `"whisper-1"` | Remote model name (e.g. `whisper-1`, `large-v3`). |
 | `language` | string | `""` | Language code for transcription, or blank/auto. |
 | `timeout_secs` | integer | `30` | How long the server gets to answer, in seconds (min 5, max 300). For a dictation it is counted from the moment you stop speaking, so it does not limit how long you may talk. |
-| `fallback` | string | `"none"` | The on-device engine that transcribes while the server is unreachable: `"none"`, `"whisper-cpp"`, `"moonshine"` or `"parakeet"`. It runs with that engine's own section of this file (model, language, device) and is loaded only while the server is unreachable. With `"none"`, a dictation fails with an error instead. See [Remote Speech Engine → Fallback](./speech-recognition.md#fallback-when-the-server-is-unreachable). |
+| `fallback` | string | `"none"` | The on-device engine that transcribes while the server is unreachable: `"none"`, `"whisper-cpp"`, `"moonshine"`, `"parakeet"` or `"cohere"`. It runs with that engine's own section of this file (model, language, device) and is loaded only while the server is unreachable. With `"none"`, a dictation fails with an error instead. See [Remote Speech Engine → Fallback](./speech-recognition.md#fallback-when-the-server-is-unreachable). |
 | `cleanup_on_server` | bool | `false` | Send S1-mini dictation cleanup to this server instead of running it on this computer. Needs a `voxctrl-server` 0.9.5 or newer with cleanup enabled. `engine.s1_mini` still decides whether and in which style a dictation is cleaned; when the server can't clean one, the text is typed as it was said. Ignored unless `backend` is `"remote-openai"`. See [Dictation cleanup on the server](./server.md#dictation-cleanup-on-the-server). |
 | `tls_fingerprint` | string \| null | `null` | SHA-256 fingerprint of the server's certificate, filled in by pasting a pairing code under **Settings → Engine**. When set, the connection is encrypted, only that certificate is accepted, and `endpoint` must be an `https://` address. See [Encryption](./server.md#encryption). |
 | `protocol` | string | `"http"` | How dictations reach the server. `"http"` uploads each one to `/v1/audio/transcriptions` and works with any OpenAI-compatible service, `voxctrl-server` included. `"realtime"` streams the microphone over a WebSocket to `/v1/realtime` (llama.cpp's `llama-server` with a streaming speech model) and gets the text back while you speak. See [Realtime protocol](./speech-recognition.md#realtime-protocol-llamacpp). |

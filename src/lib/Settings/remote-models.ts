@@ -73,6 +73,7 @@ const VOXCTRL_BACKENDS: Record<string, string> = {
   "whisper-cpp": "whisper.cpp",
   moonshine: "Moonshine",
   parakeet: "Parakeet TDT",
+  cohere: "Cohere Transcribe",
 };
 
 /** How a model id the server listed is shown: friendlier for a VoxCtrl server's `<backend>/<model>`. */

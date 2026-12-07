@@ -84,6 +84,30 @@ impl Default for ParakeetConfig {
     }
 }
 
+/// Cohere Transcribe 2 / Nano, run by `voxctrl-cohere-sidecar`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct CohereConfig {
+    /// "nano" | "nano-q8" | "2b" | "2b-q8"
+    pub model_size: String,
+    /// One of the 14 languages the models know ("en", "de", …), or "auto".
+    /// Setting it helps short dictations: the models detect the language
+    /// less reliably on clips under about 4 seconds.
+    pub language: String,
+    /// "auto" (GPU when the sidecar was built with one) | "cpu". Unlike the
+    /// ONNX engines this runs whole on the GPU, so the GPU is the default.
+    pub device: String,
+    /// "clean" drops fillers ("uh"), repeated words and false starts, which
+    /// suits dictation; "verbatim" keeps everything that was said.
+    pub style: String,
+}
+
+impl Default for CohereConfig {
+    fn default() -> Self {
+        Self { model_size: "nano".into(), language: "auto".into(), device: "auto".into(), style: "clean".into() }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RemoteOpenAiConfig {
     /// Remote OpenAI-compatible endpoint URL, e.g. "http://localhost:8000/v1"
@@ -142,6 +166,7 @@ pub enum FallbackChoice {
     WhisperCpp,
     Moonshine,
     Parakeet,
+    Cohere,
 }
 
 impl FallbackChoice {
@@ -152,6 +177,7 @@ impl FallbackChoice {
             Self::WhisperCpp => Some(BackendChoice::WhisperCpp),
             Self::Moonshine => Some(BackendChoice::Moonshine),
             Self::Parakeet => Some(BackendChoice::Parakeet),
+            Self::Cohere => Some(BackendChoice::Cohere),
         }
     }
 }
@@ -183,6 +209,8 @@ pub enum BackendChoice {
     WhisperCpp,
     Moonshine,
     Parakeet,
+    /// Cohere Transcribe 2 / Nano (`voxctrl-cohere-sidecar`).
+    Cohere,
     #[serde(
         rename = "remote-openai",
         alias = "remote-open-ai",
@@ -262,6 +290,8 @@ pub struct EngineConfig {
     pub moonshine: MoonshineConfig,
     #[serde(default)]
     pub parakeet: ParakeetConfig,
+    #[serde(default)]
+    pub cohere: CohereConfig,
     #[serde(default)]
     pub remote_openai: RemoteOpenAiConfig,
     #[serde(default)]
