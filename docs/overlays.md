@@ -63,7 +63,7 @@ If the configured target monitor is unplugged or disconnected at runtime, the Ta
 
 ## Built-in Styles
 
-Eight built-in styles are available — each with its own visual identity, its own kind of audio visualizer, its own load/unload animation, and a clear indicator of the active routing target. The default is **Ocean Wave**.
+Ten built-in styles are available — each with its own visual identity, its own kind of audio visualizer, its own load/unload animation, and a clear indicator of the active routing target. The default is **Ocean Wave**.
 
 All styles share three state palettes: **Recording** (the style's signature color), **Initializing** (amber, while the microphone stream is connecting), and **Processing** (sky blue, while the AI is transcribing).
 
@@ -121,6 +121,28 @@ A warm, vintage VU meter in cream and amber tones with a real dial face.
 - **Target indicator**: a caption beneath the meter face showing the active target label.
 - **Load/unload**: the panel fades in and settles upward slightly into place on load, and reverses on unload.
 - **States**: red LED + needle resting at `-20` (idle/standby), amber LED (initializing), blue LED with the needle sweeping on its own (processing), red LED with the needle tracking your voice (recording).
+
+### Dark Pill (`"dark_pill"`)
+A translucent black glass card with a soft blue glow breathing behind it. Originally a custom overlay in [VoxCtrl-Scripts-and-Overlays](https://github.com/JRufer/VoxCtrl-Scripts-and-Overlays), now built in.
+- **Visualizer**: a status bubble that swells with your voice, beside a 9-bar waveform whose resting shape already reads as a silhouette (short at the edges, tall in the middle).
+- **Target indicator**: a `Target:` label and the active target's name along the top row.
+- **Live text**: about two lines under a hairline rule, newest at the bottom; the card collapses to its top row when live text is off.
+- **Load/unload**: a centre-out iris wipe that crops rather than squashes the content.
+- **States**: the bubble's colour is the state — red (listening), slate (connecting), amber (transcribing), teal (speaking), violet (MCP).
+
+### Future (`"future"`)
+A wide cyberpunk HUD card in neon yellow over a faded circuit board whose traces carry slow travelling light pulses, with HUD corner brackets, a drifting scanline and a rare glitch flicker. Originally the "Future" custom overlay in VoxCtrl-Scripts-and-Overlays, now built in.
+- **Visualizer**: a 64-bar mirrored waveform silhouette that blends from white to neon yellow as the level rises.
+- **Target indicator**: a `TARGET <name> >> ACTION` command line, where the action word follows the state (`DICTATE`, `INITIALIZING`, `PROCESSING`, `SPEAKING`, `MCP TASK`), plus a `REC`/`INIT`/`PROC`/`TTS`/`MCP` stamp in the header.
+- **Live text**: a two-line `›` stream between the waveform and the command line.
+- **Load/unload**: a horizontal iris wipe from the centre.
+- **States**: one hue throughout; states differ by how brightly the glow and accents burn.
+
+A custom overlay folder named `Future` (or `dark_pill`) still loads: it is listed as `Future_custom` so it doesn't clash with the built-in.
+
+### Preview images
+
+The thumbnails in Settings → Visual & Feedback and the setup wizard's overlay step are `src/assets/overlays/{style id}.webm` and `.webp`, captured from the real components by `scripts/overlay-capture/capture.py` on one shared backdrop. See [`src/assets/overlays/README.md`](../src/assets/overlays/README.md).
 
 ### Speaking Pill
 

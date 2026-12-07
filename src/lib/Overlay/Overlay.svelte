@@ -21,6 +21,8 @@
   import Spectrum from "./Spectrum.svelte";
   import Terminal from "./Terminal.svelte";
   import Vinyl from "./Vinyl.svelte";
+  import DarkPill from "./DarkPill.svelte";
+  import Future from "./Future.svelte";
 
   interface CustomOverlay {
     name: string;
@@ -32,7 +34,7 @@
   // {#if overlay-style === ...} chain in the markup below), plus "none" —
   // anything outside this set is looked up as a custom overlay folder.
   const BUILTIN_STYLES = new Set([
-    "waveform", "pulse", "blue_wave", "mono_bars", "spectrum", "terminal", "vinyl", "voice_card", "none",
+    "waveform", "pulse", "blue_wave", "mono_bars", "spectrum", "terminal", "vinyl", "dark_pill", "future", "voice_card", "none",
   ]);
 
   let visible = $state(true);
@@ -494,6 +496,10 @@
             <Terminal recording={$recording} active={animateActive} />
           {:else if $config.ui.overlay_style === "vinyl"}
             <Vinyl recording={$recording} active={animateActive} />
+          {:else if $config.ui.overlay_style === "dark_pill"}
+            <DarkPill recording={$recording} speaking={$speaking} active={animateActive} />
+          {:else if $config.ui.overlay_style === "future"}
+            <Future recording={$recording} speaking={$speaking} active={animateActive} />
           {:else if activeCustomOverlay}
             {@html `<style>${activeCustomOverlay.css}</style>`}
             <div class="custom-overlay-content" class:active={animateActive} bind:this={customContentEl} use:executeScripts>

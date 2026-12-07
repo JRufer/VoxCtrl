@@ -218,6 +218,14 @@ A green-phosphor oscilloscope with a live scrolling line trace of the microphone
 #### `pulse` — Pulse Ring
 A sonar/radar dial: rotating sweep arm with trailing wedge, expanding audio pulse rings, contact blips, and an audio-reactive core — paired with a pulsing "TARGET LOCK" plate showing the active target. Component: `Pulse.svelte`.
 
+#### `dark_pill` — Dark Pill
+A translucent black glass card with a breathing blue glow: a state-coloured audio bubble, a 9-bar waveform and the target along the top, and the live transcript underneath. Opens with a centre-out iris wipe. Component: `DarkPill.svelte`.
+
+#### `future` — Future
+A wide neon-yellow cyberpunk HUD over a shimmering circuit board: a 64-bar waveform, a live-text stream, and a `TARGET … >> DICTATE` command line whose action word follows the state. Opens with a horizontal iris wipe. Component: `Future.svelte`.
+
+Mono Bars, Neon Spectrum, Retro Terminal and Analog VU are described in the [Overlay UI Guide](./overlays.md).
+
 #### `none`
 Overlay is disabled entirely.
 

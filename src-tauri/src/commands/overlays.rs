@@ -18,8 +18,19 @@ pub struct CustomOverlayInfo {
 /// unless it collides with a built-in style's internal name, in which case
 /// `_custom` is appended so it stays selectable without clashing.
 fn custom_overlay_display_name(folder_name: &str) -> String {
-    const RESERVED: &[&str] =
-        &["waveform", "pulse", "blue_wave", "voice_card", "none", "mono_bars", "spectrum", "terminal", "vinyl"];
+    const RESERVED: &[&str] = &[
+        "waveform",
+        "pulse",
+        "blue_wave",
+        "voice_card",
+        "none",
+        "mono_bars",
+        "spectrum",
+        "terminal",
+        "vinyl",
+        "dark_pill",
+        "future",
+    ];
     if RESERVED.contains(&folder_name.to_lowercase().as_str()) {
         format!("{folder_name}_custom")
     } else {
@@ -91,8 +102,18 @@ pub const LIVE_TEXT_MARKER: &str = "data-voxctrl-live-text";
 const LIVE_TEXT_MARKERS: [&str; 3] = [LIVE_TEXT_MARKER, "data-voxctrl-live-committed", "data-voxctrl-live-tentative"];
 
 /// The built-in styles, all of which show live text when it is switched on.
-const BUILTIN_STYLES: [&str; 8] =
-    ["voice_card", "waveform", "pulse", "blue_wave", "mono_bars", "spectrum", "terminal", "vinyl"];
+const BUILTIN_STYLES: [&str; 10] = [
+    "voice_card",
+    "waveform",
+    "pulse",
+    "blue_wave",
+    "mono_bars",
+    "spectrum",
+    "terminal",
+    "vinyl",
+    "dark_pill",
+    "future",
+];
 
 /// Whether the overlay style `name` shows live text: every built-in style
 /// does, and a custom one does when its HTML has a live-text element.
@@ -172,6 +193,18 @@ mod tests {
     fn built_in_styles_show_live_text() {
         for style in BUILTIN_STYLES {
             assert!(overlay_has_live_text(style), "{style}");
+        }
+    }
+
+    #[test]
+    fn custom_folders_named_like_a_built_in_stay_selectable() {
+        // Dark Pill and Future started life as custom overlays, so people
+        // have folders with these names; they must not shadow the built-ins.
+        assert_eq!(custom_overlay_display_name("Future"), "Future_custom");
+        assert_eq!(custom_overlay_display_name("dark_pill"), "dark_pill_custom");
+        assert_eq!(custom_overlay_display_name("Dark Pill"), "Dark Pill");
+        for style in BUILTIN_STYLES {
+            assert_ne!(custom_overlay_display_name(style), style, "{style}");
         }
     }
 
