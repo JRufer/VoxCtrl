@@ -159,6 +159,8 @@ describe("wizard tables", () => {
       "spectrum",
       "terminal",
       "vinyl",
+      "dark_pill",
+      "future",
     ]);
     expect(OVERLAY_POSITIONS.map((p) => p.id)).toEqual(["top", "center", "bottom"]);
   });

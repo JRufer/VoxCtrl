@@ -170,6 +170,8 @@ export const OVERLAY_STYLES: OverlayInfo[] = [
   { id: "spectrum", name: "Neon Spectrum", meta: "16-band equalizer", glyph: "▦" },
   { id: "terminal", name: "Retro Terminal", meta: "DOS-blue ASCII meter", glyph: "▸" },
   { id: "vinyl", name: "Analog VU", meta: "vintage needle meter", glyph: "◔" },
+  { id: "dark_pill", name: "Dark Pill", meta: "glass card · live caption", glyph: "▭" },
+  { id: "future", name: "Future", meta: "neon circuit HUD", glyph: "⌁" },
 ];
 
 export const OVERLAY_POSITIONS: { id: string; label: string; glyph: string }[] = [

@@ -1045,7 +1045,7 @@ interface AudioConfig {
 
 interface UiConfig {
   show_overlay: boolean;
-  overlay_style: "voice_card" | "waveform" | "pulse" | "blue_wave" | "none";
+  overlay_style: "voice_card" | "waveform" | "pulse" | "blue_wave" | "mono_bars" | "spectrum" | "terminal" | "vinyl" | "dark_pill" | "future" | "none" | string; // any other value names a custom overlay folder
   overlay_position: string;
   overlay_monitor: string;
   auto_show_settings: boolean;

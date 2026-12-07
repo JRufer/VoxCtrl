@@ -15,6 +15,8 @@
   import spectrumImg from "../../assets/overlays/spectrum.webp";
   import terminalImg from "../../assets/overlays/terminal.webp";
   import vinylImg from "../../assets/overlays/vinyl.webp";
+  import darkPillImg from "../../assets/overlays/dark_pill.webp";
+  import futureImg from "../../assets/overlays/future.webp";
 
   let { cfg = $bindable() } = $props<{ cfg: AppConfig }>();
 
@@ -44,6 +46,8 @@
     { value: "spectrum", label: "Neon Spectrum", img: spectrumImg },
     { value: "terminal", label: "Retro Terminal", img: terminalImg },
     { value: "vinyl", label: "Analog VU", img: vinylImg },
+    { value: "dark_pill", label: "Dark Pill", img: darkPillImg },
+    { value: "future", label: "Future", img: futureImg },
   ];
 
   const overlayPositions = [

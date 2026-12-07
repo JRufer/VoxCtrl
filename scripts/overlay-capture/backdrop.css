@@ -1,0 +1,23 @@
+/* The one backdrop every overlay preview is shot on. Change it here and
+   recapture all of them, never one style alone, or the grid stops matching.
+
+   A dark, slightly blue desktop with two soft colour pools, so glassy
+   overlays (backdrop-filter, translucent fills) have something to blur and
+   tint, and dark-on-dark overlays still read at thumbnail size. Built from
+   gradients only: no image to ship, and it renders the same every time. */
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+html body {
+  background:
+    radial-gradient(60% 80% at 18% 22%, rgba(56, 92, 160, 0.38), transparent 70%),
+    radial-gradient(55% 75% at 85% 85%, rgba(118, 64, 150, 0.30), transparent 70%),
+    radial-gradient(120% 120% at 50% 50%, #161b26 0%, #0c0f15 60%, #07090d 100%);
+  font-family: "Outfit", "Inter", system-ui, sans-serif;
+  color-scheme: dark;
+}
