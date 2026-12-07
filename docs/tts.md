@@ -467,6 +467,15 @@ After synthesis, audio is played using `rodio` (cross-platform):
 - **Piper** produces raw 16-bit signed LE PCM; rodio plays it directly via `SamplesBuffer`.
 - **Pocket-TTS, Breeze-TTS-2, VoxCPM2, and Kitten TTS 2** each synthesize the whole utterance in one `POST /v1/audio/speech` request to their resident `audiocpp_server` session; the WAV bytes come back in the response body and VoxCtrl decodes them in memory with `rodio::Decoder` (no temp file). Unlike the earlier in-process Candle implementation, playback cannot be interrupted mid-generation — only once the request completes — the same limitation Piper already has.
 
+**Volume.** `tts.volume` (Settings → TTS → Volume, 0–150%) sets the level of
+every engine's speech. For every engine but eSpeak it is the volume of the
+rodio sink, so it is applied on this machine after synthesis, which means it
+works with the VoxCtrl server engine too. eSpeak-NG plays through its own
+audio output, so it gets the volume as its `-a` amplitude (100 = 100%). When
+the settings are saved, the new volume also applies to speech that is already
+playing (except eSpeak's, which picks it up from the next utterance). Above
+100% the audio is amplified and the loudest engines can clip.
+
 The TTS engine queues requests in a bounded channel (capacity 32). Utterances play sequentially — subsequent calls are queued and played in order without overlapping.
 
 ---
@@ -591,6 +600,7 @@ Under `tts` in `config.json`:
 | `voice_dir` | string | `""` | Directory for Piper voice files; empty = `~/.local/share/voxctrl/piper-voices/` |
 | `stop_key` | string[] | `["KEY_ESCAPE"]` | Keys that interrupt playback |
 | `response_overlay` | bool | `true` | Show overlay indicator while TTS is speaking |
+| `volume` | float | `1.0` | Playback volume, 0.0 – 1.5 (0–150%); see [Audio Playback](#audio-playback) |
 | `gpu` | bool | `false` | Enable GPU acceleration (CUDA) for Piper. Pocket-TTS, Breeze-TTS-2, VoxCPM2, and Kitten TTS 2 have their own Vulkan GPU settings |
 | `hf_token` | string or null | `null` | An optional HuggingFace access token. Not required by any of the audio.cpp-backed engines today (their GGUF mirror is ungated) — kept for parity in case a future model needs it. An exported `HF_TOKEN` takes precedence and is never saved here |
 | `pocket_tts.voice` | string | `"alba"` | Default Pocket-TTS voice ID: `"alba"`, `"anna"`, `"vera"`, `"charles"`, `"michael"` |

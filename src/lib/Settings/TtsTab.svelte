@@ -1180,6 +1180,16 @@
         class="range-input"
       />
     </label>
+    <label class="field">
+      <span>Volume ({Math.round((cfg.tts.volume ?? 1) * 100)}%)</span>
+      <input
+        type="range" min="0" max="1.5" step="0.05"
+        bind:value={cfg.tts.volume}
+        onchange={markDirty}
+        class="range-input"
+        aria-label="Spoken output volume"
+      />
+    </label>
     <div class="tts-test-row">
       <button
         type="button"

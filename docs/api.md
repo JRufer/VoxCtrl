@@ -1139,6 +1139,7 @@ interface TtsConfig {
   stop_key: string[];       // singular field name, plural value
   response_overlay: boolean;
   speed: number;            // not used by pocket_tts
+  volume: number;           // playback volume, 0.0 – 1.5; 1.0 = normal
   gpu: boolean;             // applies to piper; Breeze, VoxCPM2 and Kitten TTS 2 have their own flag
   hf_token: string | null;  // one token for every gated model download
   pocket_tts: PocketTtsConfig;

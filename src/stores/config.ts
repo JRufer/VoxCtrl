@@ -256,6 +256,8 @@ export interface TtsConfig {
   stop_key: string[];
   response_overlay: boolean;
   speed: number;
+  /** Playback volume for spoken output: 0 silent, 1 normal, up to 1.5. */
+  volume: number;
   gpu: boolean;
   /** One HuggingFace token for every gated model the app downloads. */
   hf_token: string | null;
@@ -379,6 +381,7 @@ const defaultConfig: AppConfig = {
     stop_key: ["KEY_ESCAPE"],
     response_overlay: true,
     speed: 1.0,
+    volume: 1.0,
     gpu: false,
     hf_token: null,
     pocket_tts: {
