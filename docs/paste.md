@@ -41,7 +41,7 @@ Where the compositor delivers VoxCtrl's shortcuts (the XDG `GlobalShortcuts` por
 
 This is because a synthetic keystroke ends a held portal shortcut. KDE reports a held shortcut released as soon as *any* key is released, the paste's own `V` included, and does not report it active again — so the recording you were in the middle of would stop, and the rest of the sentence would never be recorded. A paste sent under a held modifier is also a different shortcut (`Super+Ctrl+V`) and pastes nothing.
 
-The key counts as down from the moment it is pressed, before the hold threshold has passed, until its release — or until the hold's two-minute safety timeout gives up on it (see [hotkeys](hotkeys.md)). As a last resort text is sent anyway after 130 seconds. The wait is logged: `text was kept until the dictation key was released`.
+The key counts as down from the moment it is pressed, before the hold threshold has passed, until its release — or until the hold's safety timeout gives up on it, 30 seconds past the recording limit (see [hotkeys](hotkeys.md#stuck-hold-safety-timeout)). As a last resort text is sent anyway after two hours. The wait is logged: `text was kept until the dictation key was released`.
 
 Toggle bindings never cause a wait: nothing is held while they record. Neither do the X11, evdev and Windows backends, which see individual keys and ignore VoxCtrl's own.
 

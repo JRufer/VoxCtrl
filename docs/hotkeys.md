@@ -446,11 +446,15 @@ For `hold` and `double_tap_hold` gestures, VoxCtrl incorporates a 50ms release g
 - If a modifier key-up event is delayed, swallowed by the OS/compositor, or held down by a resting finger past 50ms, the grace timer automatically fires and stops recording cleanly.
 - This ensures the recording session never gets stuck open while avoiding accidental recording cutoffs during rapid key releases.
 
-### Stuck-Hold Safety Timeout (2 minutes)
+### Stuck-Hold Safety Timeout
 
-A `hold` or `double_tap_hold` whose release never arrives — the compositor dropped the portal's `Deactivated`, or the key is physically stuck — would otherwise record forever, so each one stops itself 120 seconds after it starts.
+A `hold` or `double_tap_hold` whose release never arrives — the compositor dropped the portal's `Deactivated`, or the key is physically stuck — would otherwise record forever, so each one is given up on 30 seconds after the recording limit (`audio.max_recording_secs`, ten minutes by default; Settings → Audio Input → Longest recording). With no limit set it is given up on after an hour.
 
-The timeout belongs to the one hold that armed it and is cancelled the moment that hold is released. It never carries over: a dictation is only ever stopped by its own release, or by its own timeout if it really has been held for two minutes.
+It follows the recording limit rather than a fixed time so that a long dictation is never mistaken for a stuck key. Before 1.0.8 it was a fixed two minutes: anyone holding the key to read a longer script had the recording cut off at two minutes, key still down, and the text pasted under that held key — which pastes nothing.
+
+The recording limit itself ends an over-long recording first and says so in a notification; the 30 seconds after it give the user time to let go of the key before the hold is given up on, since text is not sent while a hold key is down.
+
+The timeout belongs to the one hold that armed it and is cancelled the moment that hold is released. It never carries over: a dictation is only ever stopped by its own release, by the recording limit, or by its own timeout.
 
 ---
 

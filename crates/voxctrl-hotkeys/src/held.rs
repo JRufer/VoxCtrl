@@ -19,10 +19,12 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// A key recorded as down for longer than this is a release that went
-/// missing, not a hold. Slightly past `gestures::STUCK_HOLD_MAX`, which ends
+/// missing, not a hold. Slightly past `gestures::stuck_hold_max`, which ends
 /// the recording itself — and clears the entry — before this is reached; this
 /// only covers a press that never became a recording.
-const STALE_AFTER: Duration = Duration::from_secs(125);
+fn stale_after() -> Duration {
+    crate::gestures::stuck_hold_max() + Duration::from_secs(5)
+}
 
 static DOWN: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
 
@@ -48,7 +50,7 @@ pub(crate) fn released(id: &str) {
 /// Is the trigger of binding `id` recorded as down? Read by the gesture tests.
 #[cfg(test)]
 pub(crate) fn is_down(id: &str) -> bool {
-    with(|m| m.get(id).is_some_and(|at| at.elapsed() < STALE_AFTER))
+    with(|m| m.get(id).is_some_and(|at| at.elapsed() < stale_after()))
 }
 
 /// True while the user is holding a `hold` or `double_tap_hold` key: from the
@@ -56,7 +58,7 @@ pub(crate) fn is_down(id: &str) -> bool {
 /// the release, or until the hold's own safety timeout gives up on it.
 pub fn hold_key_down() -> bool {
     with(|m| {
-        m.retain(|_, at| at.elapsed() < STALE_AFTER);
+        m.retain(|_, at| at.elapsed() < stale_after());
         !m.is_empty()
     })
 }

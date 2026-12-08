@@ -294,6 +294,7 @@ pub fn run() {
     let config = Config::load();
     voxctrl_inject::set_paste_mode(config.data.features.paste_instead_of_typing);
     voxctrl_inject::set_paste_shortcut(&config.data.features.paste_shortcut);
+    voxctrl_hotkeys::set_longest_recording(config.data.audio.max_recording_secs);
 
     // Log the sanitized configuration parameters at startup
     tracing::info!("=== System Startup Config ===");
