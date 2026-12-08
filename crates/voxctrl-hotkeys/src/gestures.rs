@@ -48,7 +48,40 @@ pub enum GestureKind {
 /// one (`xdg-desktop-portal-hyprland`, manually bound via `hl.dsp.global`) has
 /// been seen not sending one at all — so `hold` needs the same backstop
 /// `double_tap_hold` already had.
-const STUCK_HOLD_MAX: Duration = Duration::from_secs(120);
+///
+/// It follows the user's own recording limit (`audio.max_recording_secs`, see
+/// [`set_longest_recording`]) instead of a fixed time. It used to be a fixed
+/// two minutes, which cut off every dictation held for longer than that —
+/// key still down, the user still talking, nothing to say why — even though
+/// the recording limit allows ten. The text was then pasted while the key
+/// was still held, so it arrived as a different shortcut and pasted nothing.
+/// The recording limit ends an over-long recording itself, and tells the user;
+/// this only has to come after it.
+pub(crate) fn stuck_hold_max() -> Duration {
+    match LONGEST_RECORDING_SECS.load(std::sync::atomic::Ordering::Relaxed) {
+        // No recording limit: still give up on a release that never came.
+        0 => Duration::from_secs(UNLIMITED_HOLD_BACKSTOP_SECS),
+        secs => Duration::from_secs(secs + STUCK_HOLD_GRACE_SECS),
+    }
+}
+
+/// `audio.max_recording_secs`; 0 means no limit. Defaults to the config's own
+/// default until the app sets it.
+static LONGEST_RECORDING_SECS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(600);
+/// How long past the recording limit a hold is given up on. Long enough for
+/// the user, told the recording has stopped, to let go of the key: text is
+/// not sent while a hold key is down.
+const STUCK_HOLD_GRACE_SECS: u64 = 30;
+/// Where recordings have no limit, a hold whose release never arrives is
+/// still given up on after an hour.
+const UNLIMITED_HOLD_BACKSTOP_SECS: u64 = 3600;
+
+/// Tell the gesture engine the longest a recording may run
+/// (`audio.max_recording_secs`, 0 for no limit). Holds are only given up on
+/// once that has passed. Takes effect from the next hold.
+pub fn set_longest_recording(secs: u32) {
+    LONGEST_RECORDING_SECS.store(secs as u64, std::sync::atomic::Ordering::Relaxed);
+}
 
 /// Shortest gap between releasing the first tap and pressing the second that
 /// still counts as two deliberate taps.
@@ -330,7 +363,7 @@ impl BindingState {
                 let was_recording = self.hold_active.swap(false, std::sync::atomic::Ordering::SeqCst);
                 // Cancelled whether or not Start had fired. Before the
                 // threshold this stops the recording from ever starting; after
-                // it, it retires the hold's `STUCK_HOLD_MAX` timeout. Dropping
+                // it, it retires the hold's `stuck_hold_max()` timeout. Dropping
                 // the token is not enough — the timer task holds its own clone
                 // and would sleep on, then clear `hold_active` two minutes
                 // after this hold *started*. That flag is shared with every
@@ -416,11 +449,11 @@ impl BindingState {
             active.store(true, std::sync::atomic::Ordering::SeqCst);
             let _ = tx.send(start);
 
-            // See `STUCK_HOLD_MAX`: a release that never arrives — most often
+            // See `stuck_hold_max()`: a release that never arrives — most often
             // the portal backend on a compositor that drops `Deactivated` —
             // must not leave the microphone open indefinitely.
             tokio::select! {
-                _ = tokio::time::sleep(STUCK_HOLD_MAX) => {
+                _ = tokio::time::sleep(stuck_hold_max()) => {
                     // Given up on: whatever is waiting for this key to come
                     // up must not wait on a release that is not coming.
                     crate::held::released(&id);
@@ -461,7 +494,7 @@ impl BindingState {
             let _ = tx.send(start);
 
             tokio::select! {
-                _ = tokio::time::sleep(STUCK_HOLD_MAX) => {
+                _ = tokio::time::sleep(stuck_hold_max()) => {
                     // Given up on: whatever is waiting for this key to come
                     // up must not wait on a release that is not coming.
                     crate::held::released(&id);
@@ -825,7 +858,7 @@ mod tests {
         sleep(150).await;
         assert_eq!(rx.try_recv().unwrap().kind, GestureKind::Start);
 
-        sleep(121_000).await;
+        sleep(stuck_hold_max().as_millis() as u64 + 1_000).await;
         assert_eq!(rx.try_recv().unwrap().kind, GestureKind::Stop);
 
         engine.apply("dth", Transition::Released, &tx);
@@ -917,7 +950,7 @@ mod tests {
         sleep(150).await;
         assert_eq!(rx.try_recv().unwrap().kind, GestureKind::Start);
 
-        sleep(121_000).await;
+        sleep(stuck_hold_max().as_millis() as u64 + 1_000).await;
         assert_eq!(rx.try_recv().unwrap().kind, GestureKind::Stop);
 
         // The real release, arriving late, must not send a duplicate stop.
@@ -990,7 +1023,41 @@ mod tests {
         assert_eq!(rx.try_recv().unwrap().kind, GestureKind::Stop);
     }
 
-    /// Every hold arms a safety timeout (`STUCK_HOLD_MAX`) in case its release
+    /// A long dictation is not a stuck key. Holds used to be given up on after
+    /// a fixed two minutes, whatever the recording limit said: anyone reading
+    /// a few minutes of script had the recording cut off part-way, with the
+    /// key still down, and the text then pasted under that key — which pasted
+    /// nothing at all.
+    #[tokio::test(start_paused = true)]
+    async fn a_hold_longer_than_two_minutes_keeps_recording_until_released() {
+        let (tx, mut rx) = crate::channel();
+        let mut engine =
+            GestureEngine::new(vec![binding("long-hold", GestureType::Hold, &["KEY_LEFTMETA", "KEY_SPACE"])]);
+
+        engine.apply("long-hold", Transition::Activated, &tx);
+        sleep(150).await;
+        assert_eq!(rx.try_recv().unwrap().kind, GestureKind::Start);
+
+        // Five minutes of talking, well inside the default ten-minute limit.
+        sleep(300_000).await;
+        assert!(rx.try_recv().is_err(), "a five-minute dictation was stopped while the key was still down");
+        assert!(crate::held::is_down("long-hold"), "text would be sent under the held key");
+
+        engine.apply("long-hold", Transition::Deactivated, &tx);
+        engine.apply("long-hold", Transition::Released, &tx);
+        assert_eq!(rx.try_recv().unwrap().kind, GestureKind::Stop);
+        assert!(!crate::held::is_down("long-hold"));
+    }
+
+    /// The backstop follows the recording limit, and still exists with none.
+    #[test]
+    fn the_stuck_hold_backstop_follows_the_recording_limit() {
+        // The default, which no test changes: other tests share this global.
+        assert_eq!(stuck_hold_max(), Duration::from_secs(600 + STUCK_HOLD_GRACE_SECS));
+        assert!(stuck_hold_max() > Duration::from_secs(120));
+    }
+
+    /// Every hold arms a safety timeout (`stuck_hold_max()`) in case its release
     /// never arrives. That timeout has to die with the hold it belongs to. It
     /// shares the binding's "recording" flag with every later hold, so one that
     /// outlived its own recording fired two minutes after that recording
@@ -1071,7 +1138,7 @@ mod tests {
         assert_eq!(rx.try_recv().unwrap().kind, GestureKind::Start);
         assert!(crate::held::is_down("held-stuck"));
 
-        sleep(121_000).await;
+        sleep(stuck_hold_max().as_millis() as u64 + 1_000).await;
         assert_eq!(rx.try_recv().unwrap().kind, GestureKind::Stop);
         assert!(!crate::held::is_down("held-stuck"));
     }

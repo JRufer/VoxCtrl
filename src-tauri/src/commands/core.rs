@@ -105,6 +105,7 @@ pub async fn save_config(
     state.set_live_text_capable(crate::pipeline::live_text_capable(&new_config));
     voxctrl_inject::set_paste_mode(new_config.features.paste_instead_of_typing);
     voxctrl_inject::set_paste_shortcut(&new_config.features.paste_shortcut);
+    voxctrl_hotkeys::set_longest_recording(new_config.audio.max_recording_secs);
 
     // Dynamic TTS engine lifecycle management: a running worker takes the new
     // settings live; one is started only when TTS was off until now.

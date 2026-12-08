@@ -526,7 +526,7 @@ async fn run(
     // survives, which is the bug this fixes. If no such reactivation arrives,
     // the user genuinely did let go and the release is applied late instead of
     // never. Dropping it outright would leave a recording running until
-    // `gestures::STUCK_HOLD_MAX` whenever the guess went the wrong way.
+    // `gestures::stuck_hold_max` whenever the guess went the wrong way.
     let mut deferred: Vec<(String, tokio::time::Instant)> = Vec::new();
 
     loop {
@@ -606,7 +606,7 @@ async fn run(
                     // about for the same reason, and the two have to be told
                     // apart — a `Deactivated` for a shortcut VoxCtrl still
                     // holds active would otherwise look identical to one that
-                    // simply never arrives (see `gestures::STUCK_HOLD_MAX` for
+                    // simply never arrives (see `gestures::stuck_hold_max` for
                     // what covers the latter).
                     None => tracing::debug!(
                         "portal hotkeys: `{}` released but matches no binding",

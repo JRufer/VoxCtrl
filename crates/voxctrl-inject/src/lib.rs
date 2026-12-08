@@ -171,10 +171,13 @@ fn key_held() -> bool {
     HOLD_GATE.get().is_some_and(|held| held())
 }
 
-/// The longest injection waits for a held key. Past the two minutes after
-/// which a hold is stopped anyway, so this only ends a wait that something
-/// has gone wrong with; the text is then sent rather than kept for ever.
-const HOLD_WAIT_MAX: Duration = Duration::from_secs(130);
+/// The longest injection waits for a held key. Only a backstop: the gate
+/// itself stops reporting a key down once its hold has run past the
+/// recording limit (see `voxctrl_hotkeys::set_longest_recording`). This used
+/// to be 130 seconds, from when holds were given up on after two minutes; a
+/// fixed wait that short would send a long dictation's text under a key the
+/// user is still holding.
+const HOLD_WAIT_MAX: Duration = Duration::from_secs(2 * 60 * 60);
 /// How often the key is looked at while waiting.
 const HOLD_POLL: Duration = Duration::from_millis(15);
 /// How long the key has to have been up before a keystroke is sent, once

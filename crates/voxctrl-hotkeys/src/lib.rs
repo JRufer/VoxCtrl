@@ -26,7 +26,7 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 use voxctrl_routing::HotkeyBinding;
 
-pub use gestures::{GestureEvent, GestureKind};
+pub use gestures::{set_longest_recording, GestureEvent, GestureKind};
 pub use health::{Backend, BoundShortcut, ListenerHealth};
 pub use held::hold_key_down;
 pub use trigger::{accelerator, is_modifier, is_reserved_for_the_desktop, TriggerProblem};
