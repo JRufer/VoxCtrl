@@ -241,12 +241,15 @@ impl Default for LlmConfig {
 /// Voice conversations with an AI agent (docs/agents.md): a client says "Hey
 /// Vox, send this to Hermes", this server runs the turn on the agent and
 /// streams the reply back. Off until `enabled` is set and `url` and `api_key`
-/// name a running agent. Hermes is the only kind supported so far.
+/// name a running agent: a Hermes you run, or the hosted VoxCtrl agent with
+/// your own account's key. Either way this server holds one key and runs one
+/// person's conversation; it never serves several accounts.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct AgentConfig {
     pub enabled: bool,
-    /// Which agent's API this is. Only `hermes` so far.
+    /// Which agent's API this is: `hermes`, or `voxagent` for the hosted
+    /// VoxCtrl agent (adds local actions and a usage meter).
     pub kind: String,
     /// The name people say and see: "send this to Hermes".
     pub name: String,

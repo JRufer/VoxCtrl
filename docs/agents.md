@@ -20,6 +20,7 @@ decisions behind it, is in the
 - [Set up Hermes](#set-up-hermes)
 - [Connect the VoxCtrl server](#connect-the-voxctrl-server)
 - [Approvals](#approvals)
+- [The hosted VoxCtrl agent](#the-hosted-voxctrl-agent)
 - [Privacy](#privacy)
 - [Server API](#server-api)
 - [Troubleshooting](#troubleshooting)
@@ -138,9 +139,15 @@ asks loses them.
   "idle_minutes": 30,
   "reply_window_secs": 15,
   "speak_replies": true,
-  "keep_card_pinned": false
+  "keep_card_pinned": false,
+  "kind": "hermes",
+  "local_targets": []
 }
 ```
+
+`kind` (direct connection only) is `hermes` or `voxagent`; `local_targets`
+lists the ids of the targets a hosted agent may ask to use (see
+[below](#the-hosted-voxctrl-agent)).
 
 ## How it fits together
 
@@ -250,6 +257,43 @@ approval policy on for anything that deletes, sends or spends. When a run
 pauses for approval, clients receive an `approval` event with the command, read
 it out, and send your yes or no back. VoxCtrl only ever answers "once" or
 "deny", never "always" or "for this session", and no answer means deny.
+
+## The hosted VoxCtrl agent
+
+Instead of running Hermes yourself you can use the hosted VoxCtrl agent, a
+paid service run separately from this open-source app. It speaks the same
+Runs API, so everything above works unchanged. Set **Agent type** to
+**VoxCtrl hosted agent** with the address and key from your account (direct
+connection), or set `kind = "voxagent"` under `[agent]` in your server's
+`server.toml`. Your own VoxCtrl server stays yours: it holds your one key and
+your one conversation, exactly as with Hermes. It never serves other people's
+accounts.
+
+What the hosted agent adds, and what VoxCtrl does with it:
+
+- **Plan limits.** When your plan's allowance is used up, the agent refuses
+  the turn with a reason ("You've used this month's 2,000 turns…"), and that
+  reason is what you see and hear, not a generic "busy".
+- **Usage.** Settings → AI Agent → **Check usage** shows turns, searches and
+  page reads left this month (`GET /v1/me/usage` on the agent; through a
+  server, `GET /v1/agent/usage`).
+- **Local actions.** Tick the targets the agent may use under **Targets … may
+  use on this computer** (none are ticked at first). On each turn the agent is
+  told their ids and labels, never what they run. When it wants one ("add that
+  to my journal"), you get the usual approval prompt; only on your yes does
+  VoxCtrl send the text to that target, here, and tell the agent whether it
+  worked (`POST /v1/runs/{id}/tool_result`, at most 4 KB). A target you have
+  not ticked is refused whatever the agent asks. Hermes is never told of your
+  targets.
+- **Developer mode.** A test deployment says so in its capabilities, and
+  **Test connection** warns that what you say there is not end-to-end
+  encrypted.
+- **Not yet: the encrypted session.** The production service only takes
+  requests inside an attested, end-to-end encrypted session (sealed
+  transport). This version of VoxCtrl cannot set one up yet, and **Test
+  connection** says so rather than sending anything in the clear. It arrives
+  with the service's encrypted API, together with the account sign-in that
+  replaces the static key.
 
 ## Privacy
 
@@ -403,6 +447,18 @@ server's voices folder, so it survives a restart.
 A client asks for it with `"agent_voice": true` on `POST /v1/audio/speech`;
 `model`, `voice` and its own uploads are then ignored. A shared uploaded voice
 that has since been removed falls back to the engine's default voice.
+
+### `POST /v1/agent/turns/{run_id}/tool_result`
+
+What a local action did, from the device that ran it, passed on to a hosted
+agent (1.0.9). Body `{"request_id", "ok", "output"}`; `output` is cut to 4 KB.
+Answers `{"sent": true}`; the server logs whether it worked, never the output.
+
+### `GET /v1/agent/usage`
+
+A hosted agent's usage meter (1.0.9), `{"name", "usage": {"plan",
+"period_start", "period_end", "turns", "searches", "fetches", "skills_max"}}`,
+each counter `{"used", "limit", "remaining"}`. A Hermes agent has none: `502`.
 
 ### `DELETE /v1/agent/conversation`
 

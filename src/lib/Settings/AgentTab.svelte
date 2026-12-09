@@ -3,6 +3,8 @@
   import { config, configDirty } from "../../stores/config";
   import { invoke } from "@tauri-apps/api/core";
   import VxIcon from "../ui/VxIcon.svelte";
+  import CustomSelect from "./CustomSelect.svelte";
+  import type { OutputTarget } from "./routing-types";
 
   let { cfg = $bindable() } = $props<{ cfg: AppConfig }>();
   function markDirty() {
@@ -15,10 +17,73 @@
     name: string;
     message: string;
     warning: string | null;
+    /** The agent can ask to use this computer's targets (a hosted agent). */
+    local_actions: boolean;
   }
+
+  interface UsageCounter {
+    used: number;
+    limit: number | null;
+    remaining: number | null;
+  }
+
+  interface Usage {
+    plan: string | null;
+    period_end: string | null;
+    turns: UsageCounter | null;
+    searches: UsageCounter | null;
+    fetches: UsageCounter | null;
+  }
+
+  const kindOptions = [
+    { value: "hermes", label: "Hermes (your own)" },
+    { value: "voxagent", label: "VoxCtrl hosted agent" },
+  ];
 
   let testing = $state(false);
   let check = $state<AgentCheck | null>(null);
+  let usage = $state<Usage | null>(null);
+  let usageError = $state<string | null>(null);
+  let loadingUsage = $state(false);
+  let targets = $state<OutputTarget[]>([]);
+
+  /** Local actions and the usage meter belong to a hosted agent; through a
+   * server, the server's agent decides, so both are offered there too. */
+  const hosted = $derived(cfg.agent.on_server || cfg.agent.kind === "voxagent");
+
+  $effect(() => {
+    invoke<OutputTarget[]>("get_targets")
+      .then((t) => (targets = t ?? []))
+      .catch(() => (targets = []));
+  });
+
+  async function loadUsage() {
+    loadingUsage = true;
+    usageError = null;
+    try {
+      usage = await invoke<Usage>("agent_usage", { config: cfg });
+    } catch (e: any) {
+      usage = null;
+      usageError = e.toString();
+    } finally {
+      loadingUsage = false;
+    }
+  }
+
+  function counter(label: string, c: UsageCounter | null): string | null {
+    if (!c) return null;
+    if (c.limit === null) return `${c.used.toLocaleString()} ${label} used`;
+    return `${(c.remaining ?? 0).toLocaleString()} of ${c.limit.toLocaleString()} ${label} left`;
+  }
+
+  function toggleTarget(id: string) {
+    return (e: Event) => {
+      const on = (e.currentTarget as HTMLInputElement).checked;
+      const rest = (cfg.agent.local_targets ?? []).filter((t: string) => t !== id);
+      cfg.agent.local_targets = on ? [...rest, id] : rest;
+      markDirty();
+    };
+  }
 
   const name = $derived(cfg.agent.name?.trim() || "Hermes");
   const ttsOff = $derived(cfg.agent.speak_replies && !cfg.tts.enabled);
@@ -30,7 +95,7 @@
     try {
       check = await invoke<AgentCheck>("check_agent", { config: cfg });
     } catch (e: any) {
-      check = { ok: false, name, message: e.toString(), warning: null };
+      check = { ok: false, name, message: e.toString(), warning: null, local_actions: false };
     } finally {
       testing = false;
     }
@@ -105,6 +170,26 @@
       {/if}
 
       {#if !cfg.agent.on_server}
+        <div class="vx-row">
+          <div class="vx-row-copy">
+            <span class="vx-row-label">Agent type</span>
+            <span class="vx-row-hint">
+              A Hermes you run yourself, or the hosted VoxCtrl agent with your account's key. Both use the same
+              voice commands.
+            </span>
+          </div>
+          <div class="select-wrap">
+            <CustomSelect
+              bind:value={cfg.agent.kind}
+              options={kindOptions}
+              onchange={() => {
+                check = null;
+                usage = null;
+                markDirty();
+              }}
+            />
+          </div>
+        </div>
         <div class="vx-grid-2">
           <label class="col-field">
             <span class="vx-row-label">Agent address</span>
@@ -123,7 +208,7 @@
               class="full"
               bind:value={cfg.agent.api_key}
               onchange={markDirty}
-              placeholder="Hermes's API_SERVER_KEY"
+              placeholder={cfg.agent.kind === "voxagent" ? "Your hosted agent key" : "Hermes's API_SERVER_KEY"}
               autocomplete="off"
             />
           </label>
@@ -138,10 +223,16 @@
             <input type="number" class="full" min="10" max="3600" bind:value={cfg.agent.timeout_secs} onchange={markDirty} />
           </label>
         </div>
-        <span class="hint">
-          In Hermes, set <code>API_SERVER_ENABLED=true</code> and an <code>API_SERVER_KEY</code> in
-          <code>~/.hermes/.env</code>, then run <code>hermes gateway</code>. It listens on port 8642.
-        </span>
+        {#if cfg.agent.kind === "voxagent"}
+          <span class="hint">
+            Use the address and key from your hosted agent account. Always use an <code>https://</code> address.
+          </span>
+        {:else}
+          <span class="hint">
+            In Hermes, set <code>API_SERVER_ENABLED=true</code> and an <code>API_SERVER_KEY</code> in
+            <code>~/.hermes/.env</code>, then run <code>hermes gateway</code>. It listens on port 8642.
+          </span>
+        {/if}
       {/if}
 
       <div class="action-row">
@@ -166,6 +257,64 @@
       {/if}
     </div>
   </div>
+
+  {#if hosted}
+    <div class="vx-card">
+      <div class="vx-card-head">
+        <h3 class="vx-card-title"><VxIcon name="shield" size={14} /> Hosted agent</h3>
+      </div>
+      <div class="vx-card-body padded">
+        <div class="vx-row" style="padding-top: 0;">
+          <div class="vx-row-copy">
+            <span class="vx-row-label">Usage this month</span>
+            <span class="vx-row-hint" data-testid="agent-usage">
+              {#if usage}
+                {[counter("turns", usage.turns), counter("searches", usage.searches), counter("page reads", usage.fetches)]
+                  .filter(Boolean)
+                  .join(" · ")}{usage.plan ? ` on the ${usage.plan} plan` : ""}.
+              {:else if usageError}
+                {usageError}
+              {:else}
+                A hosted agent's plan has a monthly allowance. A Hermes you run has none.
+              {/if}
+            </span>
+          </div>
+          <button type="button" class="vx-btn" onclick={loadUsage} disabled={loadingUsage || noServer}>
+            {#if loadingUsage}<span class="vx-spinner"></span>{:else}<VxIcon name="refresh" size={14} />{/if} Check usage
+          </button>
+        </div>
+
+        <div class="vx-row-copy targets-head">
+          <span class="vx-row-label">Targets {name} may use on this computer</span>
+          <span class="vx-row-hint">
+            {name} may ask to send text to these, such as "add that to my journal". It is told their names, never what
+            they run, and each one waits for your yes. Silence is a no. None are allowed until you tick them.
+          </span>
+        </div>
+        {#if targets.length === 0}
+          <span class="hint">No targets yet. Add them under <strong>Commands</strong>.</span>
+        {:else}
+          {#each targets as target (target.id)}
+            <label class="vx-row target-row">
+              <div class="vx-row-copy">
+                <span class="vx-row-label">{target.label || target.id}</span>
+                <span class="vx-row-hint mono">{target.id} · {target.delivery}</span>
+              </div>
+              <input
+                type="checkbox"
+                checked={(cfg.agent.local_targets ?? []).includes(target.id)}
+                onchange={toggleTarget(target.id)}
+                data-testid={`agent-target-${target.id}`}
+              />
+            </label>
+          {/each}
+        {/if}
+        {#if check?.ok && !check.local_actions && (cfg.agent.local_targets ?? []).length > 0}
+          <span class="hint">{name} does not use targets on your computer yet; they are offered once it does.</span>
+        {/if}
+      </div>
+    </div>
+  {/if}
 
   <div class="vx-card">
     <div class="vx-card-head">
@@ -283,6 +432,18 @@
   .mono {
     font-family: var(--vx-mono);
     font-size: 12.5px;
+  }
+
+  .select-wrap {
+    min-width: 220px;
+  }
+
+  .targets-head {
+    padding: 12px 0 4px;
+  }
+
+  .target-row:last-child {
+    border-bottom: none;
   }
 
   .num-sm {

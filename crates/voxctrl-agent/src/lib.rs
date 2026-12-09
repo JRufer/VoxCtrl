@@ -19,7 +19,9 @@
 //! timings and outcomes. The conversation id lives in memory and is forgotten
 //! on restart; the agent keeps its own transcript, as it does for any chat.
 
+pub mod hosted;
 pub mod speech;
+pub use hosted::{LocalTarget, Usage, UsageCounter, MAX_TOOL_OUTPUT_BYTES};
 pub use speech::{speakable, SentenceBuffer};
 
 use std::sync::{Arc, Mutex};
@@ -36,7 +38,8 @@ use tracing::{info, warn};
 /// the app from its own settings.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentConfig {
-    /// Which agent's API. Only `hermes` so far.
+    /// Which agent's API: `hermes`, or `voxagent` for the hosted VoxCtrl
+    /// agent (the same Runs API, plus local actions and a usage meter).
     pub kind: String,
     /// The name people say and see: "send this to Hermes".
     pub name: String,
@@ -65,6 +68,9 @@ impl Default for AgentConfig {
         }
     }
 }
+
+/// The agent kinds [`Agent::prepare`] accepts.
+pub const KINDS: [&str; 2] = ["hermes", hosted::KIND];
 
 /// Sent with every turn unless `agent.instructions` replaces it. The agent adds
 /// it on top of its own system prompt, so it keeps its tools and memory.
@@ -317,6 +323,14 @@ pub enum TurnEvent {
     /// The agent wants a yes or no before it goes on. `request_id` and
     /// `generation` go back unchanged with the answer.
     Approval { request_id: Option<String>, generation: Option<i64>, command: String, description: String },
+    /// The agent asks this device to send `text` to its target `target`
+    /// (a hosted agent's local action). It comes with an [`TurnEvent::Approval`]
+    /// carrying the same `request_id`: the target runs only after a yes, and
+    /// its outcome goes back with `send_tool_result`.
+    LocalAction { request_id: String, target: String, text: String },
+    /// What is left of the plan's allowance (a hosted agent), as
+    /// `{"turns": n, "searches": n, "fetches": n}`.
+    Usage { remaining: Value },
     /// The turn is over. `status` is `completed`, `failed`, `cancelled` or
     /// `timeout`; `text` is the whole reply, or as much as arrived.
     Done {
@@ -334,6 +348,8 @@ impl TurnEvent {
             TurnEvent::Tool { .. } => "tool",
             TurnEvent::Delta { .. } => "delta",
             TurnEvent::Approval { .. } => "approval",
+            TurnEvent::LocalAction { .. } => "local_action",
+            TurnEvent::Usage { .. } => "usage",
             TurnEvent::Done { .. } => "done",
         }
     }
@@ -359,6 +375,10 @@ pub struct Check {
     /// Set when the address sends the key and your words unencrypted outside
     /// this machine, a Docker network or a tailnet.
     pub warning: Option<String>,
+    /// What the agent says it is (`voxagent`, `hermes`), when it says.
+    pub platform: Option<String>,
+    /// The agent can ask this device to use its targets (local actions).
+    pub local_actions: bool,
 }
 
 /// Why a stop or an approval could not be passed on.
@@ -399,8 +419,8 @@ impl Agent {
     /// in the log at startup. Neither is fatal: the agent may start later.
     pub async fn prepare(config: &AgentConfig) -> Result<Self> {
         let kind = config.kind.trim().to_ascii_lowercase();
-        if kind != "hermes" {
-            bail!("The agent kind '{}' is not supported. Use \"hermes\".", config.kind);
+        if !KINDS.contains(&kind.as_str()) {
+            bail!("The agent kind '{}' is not supported. Use \"hermes\" or \"voxagent\".", config.kind);
         }
         let url = config.url.trim().trim_end_matches('/');
         if url.is_empty() {
@@ -415,6 +435,9 @@ impl Agent {
             bail!("The agent address must start with http:// or https://, got '{url}'");
         }
         if config.api_key.trim().is_empty() {
+            if kind == hosted::KIND {
+                bail!("The agent is on but its key is empty. Copy your hosted agent key into the agent key setting.");
+            }
             bail!(
                 "The agent is on but its key is empty. Hermes needs its API_SERVER_KEY on every \
                  request: copy it into the agent key setting."
@@ -429,13 +452,13 @@ impl Agent {
             base: url.trim_end_matches("/v1").to_string(),
             api_key: config.api_key.trim().to_string(),
             name: Some(config.name.trim()).filter(|n| !n.is_empty()).unwrap_or("Hermes").to_string(),
-            kind,
             instructions: Some(config.instructions.trim())
                 .filter(|i| !i.is_empty())
                 .unwrap_or(DEFAULT_INSTRUCTIONS)
                 .to_string(),
             timeout: Duration::from_secs(config.timeout_secs.max(10)),
             idle: Duration::from_secs(config.idle_minutes.max(1) * 60),
+            kind,
             conversation: Mutex::new(None),
         };
         if let Some(warning) = plain_http_warning(&agent.base) {
@@ -469,6 +492,9 @@ impl Agent {
             "deliver": ["speak", "type", "rewrite"],
             // Turns may say what the device can do with the text field (1.0.4).
             "field_access": ["type", "rewrite"],
+            // Turns may carry local actions and the usage meter (1.0.9).
+            "local_actions": self.kind == hosted::KIND,
+            "usage": self.kind == hosted::KIND,
             "conversation": {
                 "active": active.is_some(),
                 "idle_seconds": active.map(|c| c.last_used.elapsed().as_secs()),
@@ -518,8 +544,11 @@ impl Agent {
                 if r.status() == reqwest::StatusCode::UNAUTHORIZED || r.status() == reqwest::StatusCode::FORBIDDEN =>
             {
                 check.key_accepted = Some(false);
-                check.problem =
-                    Some(format!("{} did not accept the key. The agent key must be its API_SERVER_KEY.", self.name));
+                check.problem = Some(if self.kind == hosted::KIND {
+                    format!("{} did not accept the key. Check the hosted agent key.", self.name)
+                } else {
+                    format!("{} did not accept the key. The agent key must be its API_SERVER_KEY.", self.name)
+                });
                 return check;
             }
             Ok(r) if r.status().is_success() => {
@@ -553,6 +582,7 @@ impl Agent {
         } else if !check.stop {
             check.problem = Some(format!("This version of {} cannot stop a run on request. Update it.", self.name));
         }
+        hosted::read_capabilities(&body, &self.name, &mut check);
         check
     }
 
@@ -608,12 +638,27 @@ impl Agent {
         access: FieldAccess,
         context: Option<FieldContext>,
     ) -> mpsc::Receiver<TurnEvent> {
+        self.start_turn_offering(input, start_new, deliver, access, context, Vec::new())
+    }
+
+    /// [`Agent::start_turn_with`], offering a hosted agent the device's
+    /// `targets` for local actions. Other agents are never told of them.
+    pub fn start_turn_offering(
+        self: &Arc<Self>,
+        input: String,
+        start_new: bool,
+        deliver: Deliver,
+        access: FieldAccess,
+        context: Option<FieldContext>,
+        targets: Vec<LocalTarget>,
+    ) -> mpsc::Receiver<TurnEvent> {
         let (tx, rx) = mpsc::channel(64);
         let agent = self.clone();
+        let targets = if agent.kind == hosted::KIND { hosted::clean_targets(&targets) } else { Vec::new() };
         tokio::spawn(async move {
             let started = Instant::now();
             let chars = input.chars().count() + deliver.field_chars();
-            let outcome = agent.run_turn(input, start_new, deliver, access, context, &tx).await;
+            let outcome = agent.run_turn(input, start_new, deliver, access, context, &targets, &tx).await;
             // Lengths and outcomes, never the words: this log stays on disk.
             if let TurnEvent::Done { status, text, .. } = &outcome {
                 info!(
@@ -629,6 +674,8 @@ impl Agent {
     }
 
     /// Everything but the final `Done`, which is returned.
+    // One turn's every part, passed straight on from the public start_turn_* calls.
+    #[allow(clippy::too_many_arguments)]
     async fn run_turn(
         &self,
         input: String,
@@ -636,6 +683,7 @@ impl Agent {
         deliver: Deliver,
         access: FieldAccess,
         context: Option<FieldContext>,
+        targets: &[LocalTarget],
         tx: &mpsc::Sender<TurnEvent>,
     ) -> TurnEvent {
         let (session_id, fresh) = self.conversation_for_turn(start_new);
@@ -647,7 +695,7 @@ impl Agent {
             (None, true) => access.instructions(),
             (None, false) => None,
         };
-        let run_id = match self.submit(&input, &session_id, extra.as_deref()).await {
+        let run_id = match self.submit(&input, &session_id, extra.as_deref(), targets).await {
             Ok(run_id) => run_id,
             Err(message) => {
                 warn!("Agent turn not started: {message}");
@@ -679,12 +727,22 @@ impl Agent {
     }
 
     /// `POST /v1/runs`; the run's id.
-    async fn submit(&self, input: &str, session_id: &str, extra: Option<&str>) -> std::result::Result<String, String> {
+    async fn submit(
+        &self,
+        input: &str,
+        session_id: &str,
+        extra: Option<&str>,
+        targets: &[LocalTarget],
+    ) -> std::result::Result<String, String> {
         let instructions = match extra {
             Some(extra) => format!("{}\n\n{extra}", self.instructions),
             None => self.instructions.clone(),
         };
-        let body = json!({ "input": input, "session_id": session_id, "instructions": instructions });
+        let mut body = json!({ "input": input, "session_id": session_id, "instructions": instructions });
+        // Names and descriptions only: what a target runs never leaves this device.
+        if !targets.is_empty() {
+            body["local_targets"] = json!(targets);
+        }
         let response = self
             .http
             .post(format!("{}/v1/runs", self.base))
@@ -701,8 +759,10 @@ impl Agent {
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             return Err(format!("{} did not accept the agent key.", self.name));
         }
-        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-            return Err(format!("{} is busy with other runs. Try again in a moment.", self.name));
+        if status == reqwest::StatusCode::TOO_MANY_REQUESTS || status == reqwest::StatusCode::SERVICE_UNAVAILABLE {
+            // A hosted agent says why: the plan's allowance is used up, or it is busy.
+            return Err(stated_error(&answer)
+                .unwrap_or_else(|| format!("{} is busy with other runs. Try again in a moment.", self.name)));
         }
         if !status.is_success() {
             return Err(format!("{} refused the turn: {}", self.name, error_message(&answer, status.as_u16())));
@@ -805,6 +865,44 @@ impl Agent {
             _ => json!({ "choice": choice }),
         };
         self.control(&format!("/v1/runs/{run_id}/approval"), body).await
+    }
+
+    /// Report what a local action did (`POST /v1/runs/{id}/tool_result`).
+    /// `output` is cut to [`MAX_TOOL_OUTPUT_BYTES`].
+    pub async fn send_tool_result(
+        &self,
+        run_id: &str,
+        request_id: &str,
+        ok: bool,
+        output: &str,
+    ) -> std::result::Result<(), ControlError> {
+        if !valid_run_id(run_id) {
+            return Err(ControlError::Invalid("That is not a run id.".into()));
+        }
+        let body = hosted::tool_result_body(request_id, ok, output).map_err(ControlError::Invalid)?;
+        self.control(&format!("/v1/runs/{run_id}/tool_result"), body).await
+    }
+
+    /// The plan's allowance, used and left (`GET /v1/me/usage`). Only a
+    /// hosted agent has one.
+    pub async fn usage(&self) -> std::result::Result<Usage, String> {
+        if self.kind != hosted::KIND {
+            return Err(format!("{} has no usage meter.", self.name));
+        }
+        let response = self
+            .http
+            .get(format!("{}/v1/me/usage", self.base))
+            .bearer_auth(&self.api_key)
+            .timeout(CALL_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| format!("{} could not be reached ({}).", self.name, describe(&e)))?;
+        let status = response.status();
+        let body = response.json::<Value>().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            return Err(format!("{}: {}", self.name, error_message(&body, status.as_u16())));
+        }
+        Ok(Usage::from_json(&body))
     }
 
     async fn control(&self, path: &str, body: Value) -> std::result::Result<(), ControlError> {
@@ -1028,15 +1126,32 @@ impl RemoteAgent {
         access: FieldAccess,
         context: Option<FieldContext>,
     ) -> mpsc::Receiver<TurnEvent> {
+        self.start_turn_offering(input, start_new, deliver, access, context, Vec::new())
+    }
+
+    /// [`RemoteAgent::start_turn_with`], offering the server's agent this
+    /// device's `targets` for local actions (a hosted agent only).
+    pub fn start_turn_offering(
+        self: &Arc<Self>,
+        input: String,
+        start_new: bool,
+        deliver: Deliver,
+        access: FieldAccess,
+        context: Option<FieldContext>,
+        targets: Vec<LocalTarget>,
+    ) -> mpsc::Receiver<TurnEvent> {
         let (tx, rx) = mpsc::channel(64);
         let this = self.clone();
+        let targets = hosted::clean_targets(&targets);
         tokio::spawn(async move {
-            let done = this.run_turn(input, start_new, deliver, access, context, &tx).await;
+            let done = this.run_turn(input, start_new, deliver, access, context, &targets, &tx).await;
             let _ = tx.send(done).await;
         });
         rx
     }
 
+    // One turn's every part, passed straight on from the public start_turn_* calls.
+    #[allow(clippy::too_many_arguments)]
     async fn run_turn(
         &self,
         input: String,
@@ -1044,9 +1159,13 @@ impl RemoteAgent {
         deliver: Deliver,
         access: FieldAccess,
         context: Option<FieldContext>,
+        targets: &[LocalTarget],
         tx: &mpsc::Sender<TurnEvent>,
     ) -> TurnEvent {
         let mut body = json!({ "input": input, "new_conversation": start_new, "source": self.source });
+        if !targets.is_empty() {
+            body["local_targets"] = json!(targets);
+        }
         if let (Some(context), false) = (&context, matches!(deliver, Deliver::Rewrite { .. })) {
             body["field"] = json!({ "text": context.text, "cursor": context.cursor });
         }
@@ -1127,6 +1246,40 @@ impl RemoteAgent {
         self.control(&format!("/agent/turns/{run_id}/approval"), body).await
     }
 
+    /// `POST /v1/agent/turns/{id}/tool_result`: what a local action did.
+    pub async fn send_tool_result(
+        &self,
+        run_id: &str,
+        request_id: &str,
+        ok: bool,
+        output: &str,
+    ) -> std::result::Result<(), ControlError> {
+        if !valid_run_id(run_id) {
+            return Err(ControlError::Invalid("That is not a run id.".into()));
+        }
+        let body = hosted::tool_result_body(request_id, ok, output).map_err(ControlError::Invalid)?;
+        self.control(&format!("/agent/turns/{run_id}/tool_result"), body).await
+    }
+
+    /// `GET /v1/agent/usage`: the plan's allowance of the server's hosted agent.
+    pub async fn usage(&self) -> std::result::Result<Usage, String> {
+        let response = self
+            .with_key(self.http.get(format!("{}/agent/usage", self.base)))
+            .timeout(CALL_TIMEOUT * 2)
+            .send()
+            .await
+            .map_err(|e| format!("The VoxCtrl server could not be reached ({}).", describe(&e)))?;
+        let status = response.status();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Err("This VoxCtrl server is too old to show the agent's usage. Update it.".into());
+        }
+        let body = response.json::<Value>().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            return Err(error_message(&body, status.as_u16()));
+        }
+        Ok(Usage::from_json(body.get("usage").unwrap_or(&Value::Null)))
+    }
+
     pub async fn end_conversation(&self) -> std::result::Result<(), ControlError> {
         let response = self
             .with_key(self.http.delete(format!("{}/agent/conversation", self.base)))
@@ -1199,9 +1352,41 @@ impl AgentLink {
         access: FieldAccess,
         context: Option<FieldContext>,
     ) -> mpsc::Receiver<TurnEvent> {
+        self.start_turn_offering(input, start_new, deliver, access, context, Vec::new())
+    }
+
+    pub fn start_turn_offering(
+        &self,
+        input: String,
+        start_new: bool,
+        deliver: Deliver,
+        access: FieldAccess,
+        context: Option<FieldContext>,
+        targets: Vec<LocalTarget>,
+    ) -> mpsc::Receiver<TurnEvent> {
         match self {
-            AgentLink::Direct(a) => a.start_turn_with(input, start_new, deliver, access, context),
-            AgentLink::Server(a) => a.start_turn_with(input, start_new, deliver, access, context),
+            AgentLink::Direct(a) => a.start_turn_offering(input, start_new, deliver, access, context, targets),
+            AgentLink::Server(a) => a.start_turn_offering(input, start_new, deliver, access, context, targets),
+        }
+    }
+
+    pub async fn send_tool_result(
+        &self,
+        run_id: &str,
+        request_id: &str,
+        ok: bool,
+        output: &str,
+    ) -> std::result::Result<(), ControlError> {
+        match self {
+            AgentLink::Direct(a) => a.send_tool_result(run_id, request_id, ok, output).await,
+            AgentLink::Server(a) => a.send_tool_result(run_id, request_id, ok, output).await,
+        }
+    }
+
+    pub async fn usage(&self) -> std::result::Result<Usage, String> {
+        match self {
+            AgentLink::Direct(a) => a.usage().await,
+            AgentLink::Server(a) => a.usage().await,
         }
     }
 
@@ -1272,6 +1457,18 @@ pub fn translate(event: &Value, text: &mut String) -> Option<TurnEvent> {
                 description: field("description"),
             })
         }
+        "local_action.request" => {
+            let request_id = field("request_id");
+            let target = field("target");
+            if request_id.is_empty() || target.is_empty() {
+                return None;
+            }
+            Some(TurnEvent::LocalAction { request_id, target, text: field("text") })
+        }
+        "usage.updated" => {
+            let remaining = event.get("remaining").filter(|r| r.is_object())?;
+            Some(TurnEvent::Usage { remaining: remaining.clone() })
+        }
         "run.completed" => {
             let output = event.get("output").and_then(Value::as_str).filter(|o| !o.is_empty());
             Some(TurnEvent::done("completed", output.map(str::to_string).unwrap_or_else(|| text.clone()), None))
@@ -1288,6 +1485,17 @@ fn error_text(value: &Value, name: &str) -> String {
         Some(e) if e.get("message").is_some() => e["message"].as_str().unwrap_or("").to_string(),
         _ => format!("{name} could not finish the turn."),
     }
+}
+
+/// The reason an agent gave with a refusal, when it gave one.
+fn stated_error(answer: &Value) -> Option<String> {
+    answer
+        .pointer("/error/message")
+        .or_else(|| answer.get("error"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(str::to_string)
 }
 
 fn error_message(answer: &Value, status: u16) -> String {
@@ -1430,6 +1638,33 @@ pub mod testing {
 
     /// Start the stand-in; `script` is the run's event stream body.
     pub async fn fake_hermes(script: &'static str) -> (String, Arc<Seen>) {
+        fake(
+            script,
+            json!({"features": {"run_submission": true, "run_events_sse": true,
+            "run_stop": true, "run_approval": true}}),
+        )
+        .await
+    }
+
+    /// A stand-in hosted VoxCtrl agent (dev mode, local actions on): the same
+    /// Runs API, a usage meter, and a plan-limit refusal for the input
+    /// [`OVER_LIMIT`].
+    pub async fn fake_voxagent(script: &'static str) -> (String, Arc<Seen>) {
+        fake(
+            script,
+            json!({"object": "voxctrl.agent.capabilities", "platform": "voxagent", "privacy_mode": "dev",
+                "features": {"run_submission": true, "run_events_sse": true, "run_status": true,
+                "run_stop": true, "run_approval": true, "local_actions": true, "sealed_transport": false}}),
+        )
+        .await
+    }
+
+    /// Input the stand-ins refuse as over the plan's allowance.
+    pub const OVER_LIMIT: &str = "one more please";
+    /// The words of that refusal.
+    pub const OVER_LIMIT_MESSAGE: &str = "You've used this month's 2,000 turns. Upgrade to Plus for more.";
+
+    async fn fake(script: &'static str, capabilities: Value) -> (String, Arc<Seen>) {
         let seen = Arc::new(Seen::default());
         let app = Router::new()
             .route("/health", get(|| async { Json(json!({"status": "ok"})) }))
@@ -1439,8 +1674,19 @@ pub mod testing {
                     if !authorized(&headers) {
                         return StatusCode::UNAUTHORIZED.into_response();
                     }
-                    Json(json!({"features": {"run_submission": true, "run_events_sse": true,
-                        "run_stop": true, "run_approval": true}}))
+                    Json(capabilities).into_response()
+                }),
+            )
+            .route(
+                "/v1/me/usage",
+                get(|headers: HeaderMap| async move {
+                    if !authorized(&headers) {
+                        return StatusCode::UNAUTHORIZED.into_response();
+                    }
+                    Json(json!({"plan": "basic", "period_start": "2026-12-01", "period_end": "2027-01-01",
+                        "turns": {"used": 1990, "limit": 2000, "remaining": 10},
+                        "searches": {"used": 3, "limit": 300, "remaining": 297},
+                        "fetches": {"used": 0, "limit": 0, "remaining": 0}, "skills_max": 20}))
                     .into_response()
                 }),
             )
@@ -1452,6 +1698,10 @@ pub mod testing {
                     }
                     if let Some(key) = headers.get("idempotency-key").and_then(|v| v.to_str().ok()) {
                         seen.idempotency_keys.lock().unwrap().push(key.to_string());
+                    }
+                    if body["input"] == OVER_LIMIT {
+                        let refusal = json!({"error": {"message": OVER_LIMIT_MESSAGE, "type": "plan_limit"}});
+                        return (StatusCode::TOO_MANY_REQUESTS, Json(refusal)).into_response();
                     }
                     seen.runs.lock().unwrap().push(body);
                     (StatusCode::ACCEPTED, Json(json!({"run_id": "run_abc123", "status": "started"}))).into_response()
@@ -1488,6 +1738,14 @@ id: 1\ndata: {\"event\": \"message.delta\", \"run_id\": \"run_abc123\", \"delta\
 id: 2\ndata: {\"event\": \"message.delta\", \"run_id\": \"run_abc123\", \"delta\": \"ran at 2 a.m.\"}\n\n\
 id: 3\ndata: {\"event\": \"run.completed\", \"run_id\": \"run_abc123\", \"output\": \"The backup ran at 2 a.m.\"}\n\n\
 : stream closed\n\n";
+
+    /// A hosted agent's run that asks to add a line to the journal on this
+    /// device, then answers.
+    pub const LOCAL_ACTION: &str = "id: 1\ndata: {\"event\": \"approval.request\", \"seq\": 1, \"request_id\": \"la_1\", \"execution_generation\": 1, \"command\": \"journal: Called the plumber\", \"description\": \"Add this to your journal on your computer?\"}\n\n\
+id: 2\ndata: {\"event\": \"local_action.request\", \"seq\": 2, \"request_id\": \"la_1\", \"target\": \"journal\", \"text\": \"Called the plumber\"}\n\n\
+id: 3\ndata: {\"event\": \"usage.updated\", \"seq\": 3, \"turns_used\": 1991, \"turns_limit\": 2000, \"remaining\": {\"turns\": 9, \"searches\": 297, \"fetches\": 0}}\n\n\
+id: 4\ndata: {\"event\": \"message.delta\", \"seq\": 4, \"delta\": \"Added.\"}\n\n\
+id: 5\ndata: {\"event\": \"run.completed\", \"seq\": 5, \"output\": \"Added.\"}\n\n";
 }
 
 #[cfg(test)]
@@ -1793,5 +2051,75 @@ mod tests {
         };
         assert_eq!(status, "failed");
         assert!(error.contains("could not be reached"), "{error}");
+    }
+    fn hosted(url: &str) -> AgentConfig {
+        AgentConfig { kind: "voxagent".into(), name: "Vox".into(), ..config(url) }
+    }
+
+    fn journal() -> Vec<LocalTarget> {
+        vec![LocalTarget { name: "journal".into(), description: "Adds a line to my journal".into() }]
+    }
+
+    #[tokio::test]
+    async fn a_hosted_agent_is_offered_the_devices_targets_and_asks_to_use_one() {
+        let (url, seen) = testing::fake_voxagent(testing::LOCAL_ACTION).await;
+        let agent = Arc::new(Agent::prepare(&hosted(&url)).await.unwrap());
+        let check = agent.check().await;
+        assert!(check.problem.is_none() && check.local_actions, "{check:?}");
+        assert_eq!(check.platform.as_deref(), Some("voxagent"));
+        assert!(check.warning.unwrap().contains("developer mode"));
+
+        let rx = agent.start_turn_offering(
+            "Add to my journal that I called the plumber".into(),
+            false,
+            Deliver::Speak,
+            FieldAccess::default(),
+            None,
+            journal(),
+        );
+        let events = collect(rx).await;
+        assert!(events.contains(&TurnEvent::LocalAction {
+            request_id: "la_1".into(),
+            target: "journal".into(),
+            text: "Called the plumber".into()
+        }));
+        assert!(events.contains(&TurnEvent::Usage { remaining: json!({"turns": 9, "searches": 297, "fetches": 0}) }));
+        assert_eq!(events.last(), Some(&TurnEvent::done("completed", "Added.", None)));
+        assert_eq!(
+            seen.runs.lock().unwrap()[0]["local_targets"],
+            json!([{"name": "journal", "description": "Adds a line to my journal"}])
+        );
+
+        agent.send_tool_result("run_abc123", "la_1", true, "appended").await.unwrap();
+        assert_eq!(
+            seen.controls.lock().unwrap().last().unwrap(),
+            &("tool_result".to_string(), json!({"request_id": "la_1", "ok": true, "output": "appended"}))
+        );
+    }
+
+    #[tokio::test]
+    async fn hermes_is_never_told_of_the_devices_targets() {
+        let (url, seen) = testing::fake_hermes(testing::SIMPLE_REPLY).await;
+        let agent = Arc::new(Agent::prepare(&config(&url)).await.unwrap());
+        let rx = agent.start_turn_offering("hi".into(), false, Deliver::Speak, FieldAccess::default(), None, journal());
+        collect(rx).await;
+        assert!(seen.runs.lock().unwrap()[0].get("local_targets").is_none());
+        assert!(agent.usage().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_hosted_agent_shows_its_usage_and_says_why_it_refuses_a_turn() {
+        let (url, _) = testing::fake_voxagent(testing::SIMPLE_REPLY).await;
+        let agent = Arc::new(Agent::prepare(&hosted(&url)).await.unwrap());
+        let usage = agent.usage().await.unwrap();
+        assert_eq!(usage.plan.as_deref(), Some("basic"));
+        assert_eq!(usage.turns.unwrap().remaining, Some(10));
+
+        let events = collect(agent.start_turn(testing::OVER_LIMIT.into(), false)).await;
+        let [TurnEvent::Done { status, error: Some(error), .. }] = events.as_slice() else {
+            panic!("one Done expected, got {events:?}")
+        };
+        assert_eq!(status, "failed");
+        assert_eq!(error, testing::OVER_LIMIT_MESSAGE);
     }
 }

@@ -20,6 +20,13 @@ pub async fn check_agent(config: voxctrl_config::AppConfig) -> Result<crate::age
     Ok(crate::agent::check(&config).await)
 }
 
+/// Settings → AI Agent → Usage, for a hosted agent: the plan's allowance,
+/// used and left.
+#[tauri::command]
+pub async fn agent_usage(config: voxctrl_config::AppConfig) -> Result<voxctrl_agent::Usage, String> {
+    crate::agent::usage(&config).await
+}
+
 /// Stop the reply being spoken; asked twice, stop the agent's run.
 #[tauri::command]
 pub async fn agent_stop(state: State<'_, Arc<AppState>>) -> Result<(), String> {

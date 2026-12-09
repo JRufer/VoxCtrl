@@ -535,7 +535,9 @@ Voice conversations with an AI agent. See [Talking to an AI agent](./agents.md).
   "idle_minutes": 30,
   "reply_window_secs": 15,
   "speak_replies": true,
-  "keep_card_pinned": false
+  "keep_card_pinned": false,
+  "kind": "hermes",
+  "local_targets": []
 }
 ```
 
@@ -552,6 +554,8 @@ Voice conversations with an AI agent. See [Talking to an AI agent](./agents.md).
 | `reply_window_secs` | number | `15` | Seconds after a reply in which the next dictation goes back to the agent with no wake word. `0` = off. |
 | `speak_replies` | bool | `true` | Read replies aloud with the text-to-speech engine (which must be enabled). |
 | `keep_card_pinned` | bool | `false` | Keep the reply on the overlay until the next dictation. |
+| `kind` | string | `"hermes"` | Which agent's API: `hermes`, or `voxagent` for the hosted VoxCtrl agent. Direct connection only; with `on_server` the server's `[agent] kind` decides. |
+| `local_targets` | string[] | `[]` | Ids of output targets a hosted agent may ask to send text to, each only after you say yes. The agent sees their ids and labels, never what they run. See [agents.md](agents.md#the-hosted-voxctrl-agent). |
 
 
 ---
