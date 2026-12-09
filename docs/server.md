@@ -1066,6 +1066,15 @@ public_host = ""
 # false accepts requests with no key. Only on a network you fully trust.
 require_api_key = true
 
+# The token for the admin API that makes and revokes per-user keys. Empty =
+# no admin API. At least 24 characters; see "Per-user keys".
+admin_token = ""
+
+# The https:// address clients reach this server at behind a proxy that does
+# HTTPS (Tailscale serve, Caddy). Handed out with each per-user key. Empty =
+# built from public_host and the port.
+public_url = ""
+
 # Largest upload accepted, in megabytes. Dictation audio is about 2 MB a minute.
 max_upload_mb = 256
 
@@ -1170,6 +1179,8 @@ server. Changes to `server.toml` take effect when the server is restarted.
 | `VOXCTRL_SERVER_BIND` | `bind` | `0.0.0.0:8787` |
 | `VOXCTRL_SERVER_API_KEY` | `api_key` | `vx_my-own-long-secret` |
 | `VOXCTRL_SERVER_REQUIRE_API_KEY` | `require_api_key` | `false` |
+| `VOXCTRL_SERVER_ADMIN_TOKEN` | `admin_token` | output of `openssl rand -hex 32` |
+| `VOXCTRL_SERVER_PUBLIC_URL` | `public_url` | `https://vox.tail1234.ts.net` |
 | `VOXCTRL_SERVER_MAX_UPLOAD_MB` | `max_upload_mb` | `512` |
 | `VOXCTRL_SERVER_TLS` | `tls.enabled` | `true` |
 | `VOXCTRL_SERVER_PUBLIC_HOST` | `public_host` | `192.168.1.50` |
@@ -1249,9 +1260,109 @@ port accordingly.
 - **To change the key**, put a new value in `api_key` (or
   `VOXCTRL_SERVER_API_KEY`) and restart; or delete the `api_key` line and
   restart to have a new one generated and printed. Then update each client.
+- **Sharing the server with other people?** Give each one a
+  [per-user key](#per-user-keys) rather than your own: you can revoke it
+  without touching anyone else's, and it cannot reach your agent.
 - **The server does not keep your audio or your text.** Audio is held in memory
   for the length of one request. The log records how long each clip was and how
   long it took, never what was said.
+
+### Per-user keys
+
+One server can serve many people, each with a key of their own. The server's
+`api_key` stays yours (the owner's) and works exactly as before; a server
+with no per-user keys behaves as it always has.
+
+A per-user key (`vxu_` and 64 hex digits) is an ordinary API key to the
+client: paste it, or the pairing code that carries it, as you would the
+server's own. What differs:
+
+- **Speech only.** It reaches transcription, cleanup, text-to-speech, and its
+  own uploaded voices and voice sample. The agent and AI processing are the
+  owner's: `GET /v1/agent` and `GET /v1/chat/completions` answer that there is
+  none, and the other agent routes and `POST /v1/chat/completions` answer
+  `403`. Speech with `"agent_voice": true` uses the server's default voice.
+- **Its voices are its own.** Uploaded voices and voice samples are filed
+  under the key as well as the client id, so two people whose clients send the
+  same id never see each other's.
+- **Counted and, if you like, limited.** Each key's transcriptions (count and
+  seconds of audio) and speech (requests and characters) are counted per
+  calendar month (UTC) and in total. A key may have a monthly limit on either;
+  a request that would pass it is refused with `429` and
+  `"type": "usage_limit"`, before anything is run. `GET /v1/usage` tells a
+  client what its key has used.
+- **Revocable.** Suspend a key (and resume it), revoke it for good, or delete
+  it together with the voices and samples its clients uploaded.
+
+Keys are kept in `keys.json` beside `server.toml`, readable by the server's
+user only. Only a SHA-256 of each key is stored: the key is shown once, when
+it is made. Usage is written back every 10 seconds and when the server stops.
+
+#### Turn on the admin API
+
+Keys are made through an admin API, protected by a token of its own:
+
+```bash
+openssl rand -hex 32        # the token
+```
+
+Put it in `admin_token` (or `VOXCTRL_SERVER_ADMIN_TOKEN`) and restart. Without
+it the admin routes answer `404`; keys made earlier keep working. The token
+must be at least 24 characters, must differ from `api_key`, and needs
+`require_api_key` on.
+
+If clients reach the server through a proxy that does HTTPS for it (Tailscale
+serve, Caddy), also set `public_url` to the address they use, such as
+`https://vox.tail1234.ts.net`. New keys are then handed out with that address
+and no certificate fingerprint, since clients meet the proxy's certificate. A
+proxy that passes the server's own TLS through unchanged (Tailscale serve's
+TCP mode) is reached directly: leave `public_url` empty and set `public_host`.
+
+#### Manage keys
+
+All requests carry `Authorization: Bearer <admin_token>`.
+
+| Method and path | Does |
+|---|---|
+| `GET /admin/v1/keys` | Every key, without the key itself. `?user=<ref>` lists one person's |
+| `POST /admin/v1/keys` | Make a key: `{"label", "user"?, "limits"?}`. Answers `201` |
+| `GET /admin/v1/keys/{id}` | One key |
+| `PATCH /admin/v1/keys/{id}` | Change any of `label`, `user`, `suspended`, `limits` (replaced whole: `{}` removes them) |
+| `DELETE /admin/v1/keys/{id}` | Revoke: refused from now on, kept in the list with its usage |
+| `DELETE /admin/v1/keys/{id}?purge=true` | Forget the key and remove the voices and voice samples its clients uploaded |
+
+`user` is any reference of yours (an account id, an email), stored and
+handed back. `limits` has `audio_seconds_per_month` and
+`speech_chars_per_month`, each optional.
+
+```bash
+curl -s -X POST https://vox.tail1234.ts.net/admin/v1/keys \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"label": "Sam (tester)", "user": "acct_42", "limits": {"audio_seconds_per_month": 36000}}'
+```
+
+```json
+{
+  "key": {"id": "key_3f9c0a1b2c4d", "label": "Sam (tester)", "user": "acct_42",
+          "hint": "vxu_5e1a2b…", "status": "active", "created_at": "2026-12-09T10:00:00Z",
+          "last_used_at": null, "limits": {"audio_seconds_per_month": 36000},
+          "month": {"period": "2026-12", "transcriptions": 0, "audio_seconds": 0.0,
+                    "speech_requests": 0, "speech_chars": 0},
+          "total": {"transcriptions": 0, "audio_seconds": 0.0, "speech_requests": 0, "speech_chars": 0}},
+  "secret": "vxu_5e1a2b…",
+  "server": {"url": "https://vox.tail1234.ts.net/v1", "key": "vxu_5e1a2b…", "fingerprint": null},
+  "pairing_code": "vxpair_…"
+}
+```
+
+`secret` is the key, shown this once. `server` is what a
+[VoxCtrl Keys](https://github.com/JRufer/voxctrl-keys) setup link carries;
+`url` is `null` when the server knows no address clients can use (set
+`public_url` or `public_host`). `pairing_code` is the usual pairing code with
+the new key in it.
+
+A suspended key is answered `403`, a revoked or unknown one `401`, each with
+a message that says what happened.
 
 ### Encryption
 
@@ -1448,6 +1559,8 @@ keyboard. Before changing an endpoint, see
 | `GET /v1/voice-sample` | Yes, plus client id | Voice isolation: `{"available", "enrolled", "seconds"}` for this client |
 | `PUT /v1/voice-sample` | Yes, plus client id | Enroll this client's voice: multipart `audio`, a 3–30 s WAV |
 | `DELETE /v1/voice-sample` | Yes, plus client id | Forget this client's voice sample |
+| `GET /v1/usage` | Yes | What this key used this month and its limits: `{"limited": false}` for the server's own key |
+| `/admin/v1/keys…` | Admin token | Per-user keys: see [Per-user keys](#manage-keys) |
 
 The voice endpoints, and speech with an uploaded voice, need an
 `X-VoxCtrl-Client` header of 16 to 64 hex digits naming the client.

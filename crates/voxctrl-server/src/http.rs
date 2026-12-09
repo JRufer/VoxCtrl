@@ -20,6 +20,17 @@
 //! | `GET /v1/agent/voice` | key | The voice agent replies are spoken in, if one is shared |
 //! | `PUT /v1/agent/voice` | key (+ client id for an uploaded voice) | Share the voice agent replies are spoken in |
 //! | `DELETE /v1/agent/voice` | key | Stop sharing it: agent replies use the server's default voice |
+//! | `GET /v1/usage` | key | What this key has used this month, and its limits |
+//! | `GET /admin/v1/keys` | admin token | Every per-user key, with its usage |
+//! | `POST /admin/v1/keys` | admin token | Make a per-user key; the answer holds it, once |
+//! | `GET /admin/v1/keys/{id}` | admin token | One key |
+//! | `PATCH /admin/v1/keys/{id}` | admin token | Rename, suspend, resume or change the limits of a key |
+//! | `DELETE /admin/v1/keys/{id}` | admin token | Revoke a key; with `?purge=true`, forget it and its voices |
+//!
+//! "key" is the server's own `api_key`, or a per-user key (`keys.rs`). A
+//! per-user key reaches every route above but the agent's and
+//! `/v1/chat/completions`, which use the owner's agent and language model
+//! service: for those it is told there is none (`GET`) or refused (`403`).
 //!
 //! Matching OpenAI's shapes is what lets the desktop app's existing "Remote
 //! OpenAI" engine use this server unchanged, and lets any other client that
@@ -40,7 +51,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use futures_util::StreamExt;
 use serde_json::json;
 use tracing::{info, warn};
@@ -49,6 +60,7 @@ use crate::audio;
 use crate::cleanup::Cleaner;
 use crate::engine::{Purpose, TranscribeError, MAX_WAITING_DICTATIONS};
 use crate::isolation::{Isolation, Outcome, SampleError};
+use crate::keys::{self, Auth, KeyStore, Used};
 use crate::speech::{SpeakError, Speaker};
 use crate::voices::{self, VoiceStore};
 use voxctrl_inference::remote_openai::PURPOSE_HEADER;
@@ -89,6 +101,41 @@ pub struct AppState {
     pub api_key: Option<String>,
     /// Largest request body accepted, in bytes.
     pub max_upload_bytes: usize,
+    /// Per-user keys and the admin API that manages them.
+    pub users: UserKeys,
+}
+
+/// Per-user keys (`keys.rs`) and the admin API. The default is neither: the
+/// server's own key is the only one, as before per-user keys existed.
+#[derive(Default)]
+pub struct UserKeys {
+    pub store: Option<Arc<KeyStore>>,
+    /// `None` = no admin API: its routes answer 404.
+    pub admin_token: Option<String>,
+    /// How clients reach this server, handed out with each new key.
+    pub connect: Connect,
+}
+
+/// Where a client should connect, for the answer to a new key.
+#[derive(Debug, Clone, Default)]
+pub struct Connect {
+    /// The endpoint, `https://…/v1`; `None` when the server does not know an
+    /// address clients can use (no `public_url` or `public_host`).
+    pub url: Option<String>,
+    /// The certificate fingerprint to pin at `url`: this server's own when it
+    /// encrypts and is reached directly, `None` behind a proxy or without TLS.
+    pub fingerprint: Option<String>,
+    /// The pairing code without a key; the new key is put in.
+    pub pairing: Option<voxctrl_pairing::PairingCode>,
+}
+
+/// Who sent a request, as `require_key` found from its key.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Caller {
+    /// The server's own key, or any request when no key is required.
+    Owner,
+    /// A per-user key: its id.
+    User(String),
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
@@ -112,12 +159,24 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/agent/conversation", axum::routing::delete(agent_end_conversation))
         .route("/v1/agent/history", get(agent_history))
         .route("/v1/agent/voice", get(agent_voice_status).put(share_agent_voice).delete(unshare_agent_voice))
+        .route("/v1/usage", get(key_usage))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_key))
         // axum's default cap is 2 MB — about a minute of speech.
         .layer(DefaultBodyLimit::max(max_upload_bytes));
 
+    let admin = Router::new()
+        .route("/admin/v1/keys", get(admin_list_keys).post(admin_create_key))
+        .route("/admin/v1/keys/{id}", get(admin_get_key).patch(admin_update_key).delete(admin_delete_key))
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_admin))
+        .layer(DefaultBodyLimit::max(64 * 1024));
+
     crate::limits::with_body_timeout(
-        Router::new().route("/", get(root)).route("/health", get(health)).merge(protected).with_state(state),
+        Router::new()
+            .route("/", get(root))
+            .route("/health", get(health))
+            .merge(protected)
+            .merge(admin)
+            .with_state(state),
     )
 }
 
@@ -139,6 +198,19 @@ impl ApiError {
 
     fn unauthorized(message: impl Into<String>) -> Self {
         Self { status: StatusCode::UNAUTHORIZED, kind: "authentication_error", message: message.into() }
+    }
+
+    fn forbidden(message: impl Into<String>) -> Self {
+        Self { status: StatusCode::FORBIDDEN, kind: "permission_error", message: message.into() }
+    }
+
+    fn not_found(message: impl Into<String>) -> Self {
+        Self { status: StatusCode::NOT_FOUND, kind: "not_found", message: message.into() }
+    }
+
+    /// 429: this key has used its allowance for the month.
+    fn over_limit(over: keys::OverLimit) -> Self {
+        Self { status: StatusCode::TOO_MANY_REQUESTS, kind: "usage_limit", message: over.to_string() }
     }
 
     fn not_enabled(message: impl Into<String>) -> Self {
@@ -186,24 +258,51 @@ impl From<MultipartError> for ApiError {
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
 
-async fn require_key(State(state): State<Arc<AppState>>, request: Request, next: Next) -> Response {
+async fn require_key(State(state): State<Arc<AppState>>, mut request: Request, next: Next) -> Response {
     let Some(expected) = state.api_key.as_deref() else {
+        request.extensions_mut().insert(Caller::Owner);
         return next.run(request).await;
     };
-    let presented = request.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(bearer_token);
-    match presented {
-        Some(key) if constant_time_eq(key.as_bytes(), expected.as_bytes()) => return next.run(request).await,
-        _ => {}
-    }
-    let error = if presented.is_some() {
-        ApiError::unauthorized(
-            "The API key was not accepted. Check it against the api_key in the server's server.toml.",
-        )
-    } else {
-        ApiError::unauthorized(
+    let presented = request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(bearer_token)
+        .map(str::to_string);
+    let error = match presented.as_deref() {
+        Some(key) if constant_time_eq(key.as_bytes(), expected.as_bytes()) => {
+            request.extensions_mut().insert(Caller::Owner);
+            return next.run(request).await;
+        }
+        Some(key) => match state.users.store.as_ref().map_or(Auth::Unknown, |store| store.authenticate(key)) {
+            Auth::Valid(id) => match user_route(&request) {
+                UserRoute::Allowed => {
+                    request.extensions_mut().insert(Caller::User(id));
+                    return next.run(request).await;
+                }
+                UserRoute::NotOffered(answer) => {
+                    discard_body(request, state.max_upload_bytes).await;
+                    return Json(answer).into_response();
+                }
+                UserRoute::Refused => ApiError::forbidden(
+                    "This key is for dictation and speech only. The agent and AI processing on this server \
+                     belong to its owner.",
+                ),
+            },
+            Auth::Revoked => {
+                ApiError::unauthorized("This API key has been revoked. Ask whoever gave it to you for a new one.")
+            }
+            Auth::Suspended => {
+                ApiError::forbidden("This API key is suspended. Ask whoever gave it to you to turn it back on.")
+            }
+            Auth::Unknown => ApiError::unauthorized(
+                "The API key was not accepted. Check it against the api_key in the server's server.toml.",
+            ),
+        },
+        None => ApiError::unauthorized(
             "This server requires an API key. Send it as 'Authorization: Bearer <key>'; \
              in VoxCtrl, enter it in the Remote speech engine's API key field.",
-        )
+        ),
     };
     // Read the upload before answering. A client is still sending its audio
     // when the key is checked, and a reply sent then closes the connection
@@ -211,6 +310,30 @@ async fn require_key(State(state): State<Arc<AppState>>, request: Request, next:
     // message above, which is the one that tells them what to fix.
     discard_body(request, state.max_upload_bytes).await;
     error.into_response()
+}
+
+/// What a per-user key may do with a route.
+enum UserRoute {
+    Allowed,
+    /// Answer as a server without the feature would, so a client simply
+    /// does not offer it.
+    NotOffered(serde_json::Value),
+    Refused,
+}
+
+/// The agent and AI processing are the owner's (their agent, their language
+/// model service and its bill); everything else is open to a user key.
+fn user_route(request: &Request) -> UserRoute {
+    let path = request.uri().path().trim_end_matches('/');
+    let get = request.method() == axum::http::Method::GET;
+    match path {
+        "/v1/agent" if get => UserRoute::NotOffered(json!({ "available": false })),
+        "/v1/chat/completions" if get => UserRoute::NotOffered(json!({ "available": false, "model": null })),
+        "/v1/agent/voice" if get => UserRoute::NotOffered(json!({ "shared": false, "engine": null, "voice": null })),
+        "/v1/chat/completions" => UserRoute::Refused,
+        p if p == "/v1/agent" || p.starts_with("/v1/agent/") => UserRoute::Refused,
+        _ => UserRoute::Allowed,
+    }
 }
 
 /// Read and throw away a request body, up to `limit` bytes.
@@ -250,9 +373,13 @@ const ISOLATION_NOT_ENABLED: &str = "Voice isolation is not enabled on this serv
                                      restart it.";
 
 /// Voice isolation and the caller's id, or why the request cannot go ahead.
-fn isolation_access(state: &AppState, headers: &HeaderMap) -> Result<(Arc<Isolation>, String), ApiError> {
+fn isolation_access(
+    state: &AppState,
+    headers: &HeaderMap,
+    caller: &Caller,
+) -> Result<(Arc<Isolation>, String), ApiError> {
     let isolation = state.isolation.clone().ok_or_else(|| ApiError::not_enabled(ISOLATION_NOT_ENABLED))?;
-    let id = client_id(headers).ok_or_else(|| {
+    let id = caller_client(headers, caller).ok_or_else(|| {
         ApiError::bad_request(format!(
             "Send an {CLIENT_HEADER} header of 16 to 64 hex digits: it says whose voice sample this is."
         ))
@@ -262,18 +389,20 @@ fn isolation_access(state: &AppState, headers: &HeaderMap) -> Result<(Arc<Isolat
 
 async fn voice_sample_status(
     State(state): State<Arc<AppState>>,
+    Extension(caller): Extension<Caller>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let Some(isolation) = state.isolation.clone() else {
         return Ok(Json(json!({ "available": false, "enrolled": false, "seconds": 0 })));
     };
-    let (_, client) = isolation_access(&state, &headers)?;
+    let (_, client) = isolation_access(&state, &headers, &caller)?;
     let seconds = tokio::task::spawn_blocking(move || isolation.status(&client)).await.ok().flatten();
     Ok(Json(json!({ "available": true, "enrolled": seconds.is_some(), "seconds": seconds.unwrap_or(0.0) })))
 }
 
 async fn put_voice_sample(
     State(state): State<Arc<AppState>>,
+    Extension(caller): Extension<Caller>,
     headers: HeaderMap,
     mut form: Multipart,
 ) -> Result<Json<serde_json::Value>, ApiError> {
@@ -287,7 +416,7 @@ async fn put_voice_sample(
             }
         }
     }
-    let (isolation, client) = isolation_access(&state, &headers)?;
+    let (isolation, client) = isolation_access(&state, &headers, &caller)?;
     let audio = audio.ok_or_else(|| ApiError::bad_request("The upload has no 'audio' part."))?;
     let secs = tokio::task::spawn_blocking(move || isolation.put(&client, &audio))
         .await
@@ -308,9 +437,10 @@ async fn put_voice_sample(
 
 async fn delete_voice_sample(
     State(state): State<Arc<AppState>>,
+    Extension(caller): Extension<Caller>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (isolation, client) = isolation_access(&state, &headers)?;
+    let (isolation, client) = isolation_access(&state, &headers, &caller)?;
     let deleted = isolation.delete(&client).map_err(|e| {
         warn!("Could not remove a voice sample: {e:#}");
         ApiError::server("The voice sample could not be removed. See the server log.")
@@ -408,6 +538,7 @@ impl Drop for LivePass {
 
 async fn transcriptions(
     State(state): State<Arc<AppState>>,
+    Extension(caller): Extension<Caller>,
     headers: HeaderMap,
     mut multipart: Multipart,
 ) -> Result<Response, ApiError> {
@@ -439,6 +570,10 @@ async fn transcriptions(
         file.ok_or_else(|| ApiError::bad_request("The request has no 'file' field with the audio to transcribe."))?;
     let samples = audio::decode_wav(&file).map_err(|e| ApiError::bad_request(e.to_string()))?;
     let audio_secs = samples.len() as f64 / audio::TARGET_RATE as f64;
+    let user = user_store(&state, &caller);
+    if let Some((store, key)) = &user {
+        store.check(key, Used::Audio(audio_secs)).map_err(ApiError::over_limit)?;
+    }
 
     // A live pass is given a ticket by which it can be stopped. If the client
     // hangs up first (the app gives a live pass six seconds), this handler is
@@ -450,7 +585,7 @@ async fn transcriptions(
     let live_ticket = live_pass.as_ref().map(|pass| pass.ticket);
 
     let engine_state = state.clone();
-    let client = client_id(&headers);
+    let client = caller_client(&headers, &caller);
     let outcome = tokio::task::spawn_blocking(move || {
         // Before the engine's queue, so a dictation waiting for the speech
         // model does not also hold the isolator.
@@ -495,6 +630,9 @@ async fn transcriptions(
             }
         })?;
 
+    if let Some((store, key)) = &user {
+        store.record(key, Used::Audio(audio_secs));
+    }
     // The length of what was said, never the words: this log stays on disk.
     info!(
         "Transcribed {audio_secs:.1}s of audio in {} ms ({} characters; voice isolation: {isolated})",
@@ -784,6 +922,17 @@ fn client_id(headers: &HeaderMap) -> Option<String> {
     voices::valid_client_id(&id).then_some(id)
 }
 
+/// The id a client's voices and voice sample are filed under: the one it
+/// sent, or for a per-user key that id within the key's own scope, so no two
+/// keys can reach each other's.
+fn caller_client(headers: &HeaderMap, caller: &Caller) -> Option<String> {
+    let id = client_id(headers)?;
+    Some(match caller {
+        Caller::Owner => id,
+        Caller::User(key) => keys::scoped_client(key, &id),
+    })
+}
+
 async fn speech_status(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
     let engines = state.speech.as_ref().map(|s| s.engines()).unwrap_or_default();
     // `engine` and `voice` are the default engine's, as 0.9.7 clients read them.
@@ -798,6 +947,7 @@ async fn speech_status(State(state): State<Arc<AppState>>) -> Json<serde_json::V
 
 async fn speech(
     State(state): State<Arc<AppState>>,
+    Extension(caller): Extension<Caller>,
     headers: HeaderMap,
     request: Result<Json<SpeechBody>, JsonRejection>,
 ) -> Result<Response, ApiError> {
@@ -826,10 +976,17 @@ async fn speech(
         )));
     }
 
-    let (engine, voice, client_voices) = if request.agent_voice {
+    let user = user_store(&state, &caller);
+    if let Some((store, key)) = &user {
+        store.check(key, Used::Speech(chars as u64)).map_err(ApiError::over_limit)?;
+    }
+
+    // The shared agent voice is the owner's, for the owner's agent.
+    let (engine, voice, client_voices) = if request.agent_voice && caller == Caller::Owner {
         shared_agent_voice(&state)
     } else {
-        let mine = client_id(&headers).and_then(|id| state.voices.as_ref().and_then(|store| store.client_dir(&id)));
+        let mine = caller_client(&headers, &caller)
+            .and_then(|id| state.voices.as_ref().and_then(|store| store.client_dir(&id)));
         (request.model, request.voice, mine)
     };
     // If this handler is dropped before it finishes, the client closed the
@@ -875,6 +1032,9 @@ async fn speech(
         })?;
 
     abandon.1 = true;
+    if let Some((store, key)) = &user {
+        store.record(key, Used::Speech(chars as u64));
+    }
     // Sizes, never the words: this log stays on disk.
     info!(
         "Spoke {chars} characters in {} ms ({} bytes of audio; asked for {asked})",
@@ -1169,9 +1329,13 @@ async fn agent_end_conversation(State(state): State<Arc<AppState>>) -> Result<Js
 // ── Uploaded voices ───────────────────────────────────────────────────────────
 
 /// The voice store and the caller's id, or why the request cannot go ahead.
-fn voice_access<'a>(state: &'a AppState, headers: &HeaderMap) -> Result<(&'a VoiceStore, String), ApiError> {
+fn voice_access<'a>(
+    state: &'a AppState,
+    headers: &HeaderMap,
+    caller: &Caller,
+) -> Result<(&'a VoiceStore, String), ApiError> {
     let store = state.voices.as_ref().ok_or_else(|| ApiError::not_enabled(TTS_NOT_ENABLED))?;
-    let id = client_id(headers).ok_or_else(|| {
+    let id = caller_client(headers, caller).ok_or_else(|| {
         ApiError::bad_request(format!(
             "Send an {CLIENT_HEADER} header of 16 to 64 hex digits: it says whose voices these are."
         ))
@@ -1181,14 +1345,16 @@ fn voice_access<'a>(state: &'a AppState, headers: &HeaderMap) -> Result<(&'a Voi
 
 async fn list_voices(
     State(state): State<Arc<AppState>>,
+    Extension(caller): Extension<Caller>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (store, client) = voice_access(&state, &headers)?;
+    let (store, client) = voice_access(&state, &headers, &caller)?;
     Ok(Json(json!({ "voices": store.list(&client) })))
 }
 
 async fn put_voice(
     State(state): State<Arc<AppState>>,
+    Extension(caller): Extension<Caller>,
     Path(name): Path<String>,
     headers: HeaderMap,
     mut form: Multipart,
@@ -1206,7 +1372,7 @@ async fn put_voice(
             }
         }
     }
-    let (store, client) = voice_access(&state, &headers)?;
+    let (store, client) = voice_access(&state, &headers, &caller)?;
     if !voices::valid_voice_name(&name) {
         return Err(ApiError::bad_request(
             "A voice name is 1 to 64 letters, digits, spaces, '-' or '_', with no leading or trailing space.",
@@ -1236,15 +1402,200 @@ async fn put_voice(
 
 async fn delete_voice(
     State(state): State<Arc<AppState>>,
+    Extension(caller): Extension<Caller>,
     Path(name): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (store, client) = voice_access(&state, &headers)?;
+    let (store, client) = voice_access(&state, &headers, &caller)?;
     let deleted = store.delete(&client, &name).map_err(|e| {
         warn!("Could not remove an uploaded voice: {e:#}");
         ApiError::server("The voice could not be removed. See the server log.")
     })?;
     Ok(Json(json!({ "deleted": deleted })))
+}
+
+// ── Per-user keys ─────────────────────────────────────────────────────────────
+
+/// The key store and key id of a request made with a per-user key.
+fn user_store(state: &AppState, caller: &Caller) -> Option<(Arc<KeyStore>, String)> {
+    match caller {
+        Caller::Owner => None,
+        Caller::User(id) => Some((state.users.store.clone()?, id.clone())),
+    }
+}
+
+/// `GET /v1/usage`: what this key used this month and what it may use.
+async fn key_usage(
+    State(state): State<Arc<AppState>>,
+    Extension(caller): Extension<Caller>,
+) -> Json<serde_json::Value> {
+    let record = user_store(&state, &caller).and_then(|(store, id)| store.get(&id));
+    match record {
+        Some(record) => {
+            let view = record.view();
+            Json(json!({ "limited": true, "limits": view["limits"], "month": view["month"], "label": view["label"] }))
+        }
+        None => Json(json!({ "limited": false })),
+    }
+}
+
+const NO_ADMIN_API: &str = "This server has no admin API. Set admin_token in server.toml (or \
+                            VOXCTRL_SERVER_ADMIN_TOKEN) and restart it to manage per-user keys.";
+
+async fn require_admin(State(state): State<Arc<AppState>>, request: Request, next: Next) -> Response {
+    let Some(token) = state.users.admin_token.as_deref() else {
+        return ApiError::not_found(NO_ADMIN_API).into_response();
+    };
+    let presented = request.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(bearer_token);
+    match presented {
+        Some(p) if constant_time_eq(p.as_bytes(), token.as_bytes()) => next.run(request).await,
+        _ => {
+            warn!("Refused an admin request without the admin token");
+            ApiError::unauthorized(
+                "The admin token was not accepted. Send admin_token as 'Authorization: Bearer <token>'.",
+            )
+            .into_response()
+        }
+    }
+}
+
+fn admin_store(state: &AppState) -> Result<Arc<KeyStore>, ApiError> {
+    state
+        .users
+        .store
+        .clone()
+        .ok_or_else(|| ApiError::not_enabled("This server does not require an API key, so it has no per-user keys."))
+}
+
+fn no_such_key(id: &str) -> ApiError {
+    ApiError::not_found(format!("There is no key {id} on this server."))
+}
+
+fn stored(e: anyhow::Error) -> ApiError {
+    warn!("Could not save the keys: {e:#}");
+    ApiError::server("The keys could not be saved. See the server log.")
+}
+
+fn json_body<T>(request: Result<Json<T>, JsonRejection>) -> Result<T, ApiError> {
+    request
+        .map(|Json(body)| body)
+        .map_err(|e| ApiError::bad_request(format!("The request is not valid: {}", e.body_text())))
+}
+
+#[derive(serde::Deserialize)]
+struct KeyFilter {
+    #[serde(default)]
+    user: Option<String>,
+}
+
+async fn admin_list_keys(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Query(filter): axum::extract::Query<KeyFilter>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let store = admin_store(&state)?;
+    let keys: Vec<_> = store
+        .list()
+        .iter()
+        .filter(|k| filter.user.is_none() || k.user == filter.user)
+        .map(keys::KeyRecord::view)
+        .collect();
+    Ok(Json(json!({ "keys": keys })))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewKey {
+    label: String,
+    #[serde(default)]
+    user: Option<String>,
+    #[serde(default)]
+    limits: keys::Limits,
+}
+
+/// Make a key. The answer is the only place the key is ever shown: as is,
+/// as `server` (the shape VoxCtrl Keys' setup link carries), and in a
+/// pairing code.
+async fn admin_create_key(
+    State(state): State<Arc<AppState>>,
+    request: Result<Json<NewKey>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let body = json_body(request)?;
+    let store = admin_store(&state)?;
+    let (record, secret) = store.create(&body.label, body.user, body.limits).map_err(|e| {
+        if e.to_string().contains("random") {
+            stored(e)
+        } else {
+            ApiError::bad_request(e.to_string())
+        }
+    })?;
+    info!("Made per-user key {} ({})", record.id, record.label);
+    let connect = &state.users.connect;
+    let fingerprint = connect.fingerprint.clone();
+    let pairing_code = connect.pairing.clone().map(|mut code| {
+        code.api_key = Some(secret.clone());
+        code.encode()
+    });
+    let answer = json!({
+        "key": record.view(),
+        "secret": secret,
+        "server": { "url": connect.url, "key": secret, "fingerprint": fingerprint },
+        "pairing_code": pairing_code,
+    });
+    Ok((StatusCode::CREATED, Json(answer)).into_response())
+}
+
+async fn admin_get_key(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let store = admin_store(&state)?;
+    let record = store.get(&id).ok_or_else(|| no_such_key(&id))?;
+    Ok(Json(record.view()))
+}
+
+async fn admin_update_key(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    request: Result<Json<keys::KeyPatch>, JsonRejection>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let patch = json_body(request)?;
+    let store = admin_store(&state)?;
+    let record =
+        store.update(&id, patch).map_err(|e| ApiError::bad_request(e.to_string()))?.ok_or_else(|| no_such_key(&id))?;
+    info!("Changed per-user key {} (now {})", record.id, record.status());
+    Ok(Json(record.view()))
+}
+
+#[derive(serde::Deserialize)]
+struct DeleteKey {
+    #[serde(default)]
+    purge: bool,
+}
+
+/// Revoke a key, keeping its record and usage; or with `?purge=true` forget
+/// it, and remove the voices and voice samples its clients uploaded.
+async fn admin_delete_key(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    axum::extract::Query(how): axum::extract::Query<DeleteKey>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let store = admin_store(&state)?;
+    if !how.purge {
+        let record = store.revoke(&id).map_err(stored)?.ok_or_else(|| no_such_key(&id))?;
+        info!("Revoked per-user key {}", record.id);
+        return Ok(Json(json!({ "revoked": true, "key": record.view() })));
+    }
+    let scope = store.delete(&id).map_err(stored)?.ok_or_else(|| no_such_key(&id))?;
+    let voices = match &state.voices {
+        Some(v) => v.remove_scope(&scope).map_err(stored)?,
+        None => 0,
+    };
+    let samples = match &state.isolation {
+        Some(i) => i.forget_scope(&scope).map_err(stored)?,
+        None => 0,
+    };
+    info!("Deleted per-user key {id} and its data ({voices} voice folders, {samples} voice samples)");
+    Ok(Json(json!({ "deleted": true, "removed": { "voice_folders": voices, "voice_samples": samples } })))
 }
 
 #[cfg(test)]
@@ -1274,6 +1625,7 @@ mod tests {
             isolation: None,
             api_key: key.map(str::to_string),
             max_upload_bytes: 1024 * 1024,
+            users: Default::default(),
         });
         (router(state), seen)
     }
@@ -1306,6 +1658,7 @@ mod tests {
             isolation: None,
             api_key: Some(KEY.to_string()),
             max_upload_bytes: 1024 * 1024,
+            users: Default::default(),
         });
         (router(state), cleaner)
     }
@@ -1353,6 +1706,7 @@ mod tests {
             isolation: None,
             api_key: Some(KEY.to_string()),
             max_upload_bytes: 1024 * 1024,
+            users: Default::default(),
         });
         (router(state), speaker)
     }
@@ -1443,6 +1797,7 @@ mod tests {
             isolation: None,
             api_key: Some(KEY.to_string()),
             max_upload_bytes: 1024 * 1024,
+            users: Default::default(),
         });
         (router(state), speaker, tmp)
     }
@@ -1904,6 +2259,7 @@ mod tests {
             isolation: None,
             api_key: Some(KEY.to_string()),
             max_upload_bytes: 1024 * 1024,
+            users: Default::default(),
         });
         router(state)
     }
@@ -2176,6 +2532,7 @@ mod tests {
             isolation: None,
             api_key: None,
             max_upload_bytes: 1024 * 1024,
+            users: Default::default(),
         });
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -2383,6 +2740,7 @@ mod tests {
             isolation: None,
             api_key: None,
             max_upload_bytes: 1024,
+            users: Default::default(),
         });
         let app = router(state);
         let res = app.oneshot(post(multipart(&[], Some(&speech_wav())), None)).await.unwrap();
@@ -2433,6 +2791,7 @@ mod tests {
             isolation: Some(Arc::new(isolation)),
             api_key: Some(KEY.into()),
             max_upload_bytes: 4 * 1024 * 1024,
+            users: Default::default(),
         });
         (router(state), seen, model, tmp)
     }
@@ -2595,5 +2954,327 @@ mod tests {
         let res = app.oneshot(transcription_from(ALICE, true)).await.unwrap();
         assert_eq!(res.headers()[ISOLATION_HEADER], "off");
         assert_eq!(body_json(res).await["text"], "plain");
+    }
+
+    // ── Per-user keys ─────────────────────────────────────────────────────────
+
+    const ADMIN: &str = "admin-token-0123456789abcdef";
+
+    /// A server with per-user keys and the admin API, speech, uploaded voices
+    /// and a 2-second monthly transcription limit for keys that ask for one.
+    fn app_with_users(admin: Option<&str>) -> (Router, Arc<KeyStore>, tempfile::TempDir) {
+        let (engine, _) = fake_engine("hello", false);
+        let speaker = Arc::new(FakeSpeaker { said: std::sync::Mutex::new(Vec::new()), fail: false });
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Arc::new(KeyStore::in_memory());
+        let state = Arc::new(AppState {
+            engine,
+            cleanup: None,
+            llm: None,
+            agent: None,
+            agent_log: Default::default(),
+            speech: Some(speaker as Arc<dyn Speaker>),
+            voices: Some(VoiceStore::new(tmp.path().join("client-voices"))),
+            isolation: None,
+            api_key: Some(KEY.to_string()),
+            max_upload_bytes: 1024 * 1024,
+            users: UserKeys {
+                store: Some(store.clone()),
+                admin_token: admin.map(str::to_string),
+                connect: Connect {
+                    url: Some("https://vox.example:8787/v1".into()),
+                    fingerprint: Some("ab".repeat(32)),
+                    pairing: Some(voxctrl_pairing::PairingCode {
+                        host: Some("vox.example".into()),
+                        port: 8787,
+                        api_key: None,
+                        fingerprint: Some("ab".repeat(32)),
+                    }),
+                },
+            },
+        });
+        (router(state), store, tmp)
+    }
+
+    fn admin_req(method: &str, uri: &str, token: Option<&str>, body: Option<&str>) -> axum::http::Request<Body> {
+        let mut req = axum::http::Request::builder().method(method).uri(uri);
+        if let Some(token) = token {
+            req = req.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        match body {
+            Some(body) => req.header(header::CONTENT_TYPE, "application/json").body(Body::from(body.to_string())),
+            None => req.body(Body::empty()),
+        }
+        .unwrap()
+    }
+
+    fn keyed(method: &str, uri: &str, key: &str, client: Option<&str>, body: Body) -> axum::http::Request<Body> {
+        let mut req = axum::http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {key}"));
+        if let Some(client) = client {
+            req = req.header(CLIENT_HEADER, client);
+        }
+        req.body(body).unwrap()
+    }
+
+    fn voice_upload(key: &str, client: &str, name: &str) -> axum::http::Request<Body> {
+        let mut body =
+            format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"audio\"; filename=\"f\"\r\n\r\n")
+                .into_bytes();
+        body.extend_from_slice(&wav_bytes());
+        body.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
+        let mut req = keyed("PUT", &format!("/v1/voices/{name}"), key, Some(client), Body::from(body));
+        req.headers_mut()
+            .insert(header::CONTENT_TYPE, format!("multipart/form-data; boundary={BOUNDARY}").parse().unwrap());
+        req
+    }
+
+    async fn voice_names(app: &Router, key: &str, client: &str) -> Vec<String> {
+        let res = app.clone().oneshot(keyed("GET", "/v1/voices", key, Some(client), Body::empty())).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        body_json(res).await["voices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["name"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    async fn new_key(app: &Router, body: &str) -> serde_json::Value {
+        let res = app.clone().oneshot(admin_req("POST", "/admin/v1/keys", Some(ADMIN), Some(body))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        body_json(res).await
+    }
+
+    #[tokio::test]
+    async fn without_an_admin_token_there_is_no_admin_api() {
+        let (app, _, _tmp) = app_with_users(None);
+        let res = app.oneshot(admin_req("GET", "/admin/v1/keys", Some(KEY), None)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        assert!(body_json(res).await["error"]["message"].as_str().unwrap().contains("admin_token"));
+    }
+
+    #[tokio::test]
+    async fn the_admin_api_needs_the_admin_token_not_the_api_key() {
+        let (app, _, _tmp) = app_with_users(Some(ADMIN));
+        for token in [None, Some(KEY), Some("admin-token-0123456789abcdeX")] {
+            let res = app.clone().oneshot(admin_req("GET", "/admin/v1/keys", token, None)).await.unwrap();
+            assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{token:?}");
+        }
+        let res = app.oneshot(admin_req("GET", "/admin/v1/keys", Some(ADMIN), None)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(body_json(res).await, json!({ "keys": [] }));
+    }
+
+    #[tokio::test]
+    async fn a_new_key_comes_with_everything_a_setup_link_needs() {
+        let (app, _, _tmp) = app_with_users(Some(ADMIN));
+        let made =
+            new_key(&app, r#"{"label": "Tester 1", "user": "acct_7", "limits": {"audio_seconds_per_month": 600}}"#)
+                .await;
+        let secret = made["secret"].as_str().unwrap();
+        assert!(secret.starts_with(keys::KEY_PREFIX));
+        assert_eq!(made["server"]["key"], secret);
+        assert_eq!(made["server"]["url"], "https://vox.example:8787/v1");
+        assert_eq!(made["server"]["fingerprint"], "ab".repeat(32));
+        let code = voxctrl_pairing::PairingCode::decode(made["pairing_code"].as_str().unwrap()).unwrap();
+        assert_eq!(code.api_key.as_deref(), Some(secret));
+        assert_eq!(code.host.as_deref(), Some("vox.example"));
+        assert_eq!(made["key"]["label"], "Tester 1");
+        assert_eq!(made["key"]["user"], "acct_7");
+        assert_eq!(made["key"]["status"], "active");
+        assert_eq!(made["key"]["limits"]["audio_seconds_per_month"], 600);
+
+        // Listed, without the key itself.
+        let res = app.clone().oneshot(admin_req("GET", "/admin/v1/keys?user=acct_7", Some(ADMIN), None)).await.unwrap();
+        let listed = body_json(res).await;
+        assert_eq!(listed["keys"].as_array().unwrap().len(), 1);
+        assert!(!listed.to_string().contains(secret));
+        let res =
+            app.clone().oneshot(admin_req("GET", "/admin/v1/keys?user=someone", Some(ADMIN), None)).await.unwrap();
+        assert_eq!(body_json(res).await["keys"], json!([]));
+
+        // A request that is not valid says why.
+        for bad in [r#"{"label": ""}"#, r#"{"user": "x"}"#, r#"{"label": "x", "secret": "mine"}"#] {
+            let res = app.clone().oneshot(admin_req("POST", "/admin/v1/keys", Some(ADMIN), Some(bad))).await.unwrap();
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_user_key_dictates_and_speaks_and_its_use_is_counted() {
+        let (app, store, _tmp) = app_with_users(Some(ADMIN));
+        let made = new_key(&app, r#"{"label": "t"}"#).await;
+        let (secret, id) = (made["secret"].as_str().unwrap(), made["key"]["id"].as_str().unwrap());
+
+        let res = app.clone().oneshot(post(multipart(&[], Some(&speech_wav())), Some(secret))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(body_json(res).await["text"], "hello");
+        let speak = keyed("POST", "/v1/audio/speech", secret, None, Body::from(r#"{"input": "Hi there"}"#));
+        let mut speak = speak;
+        speak.headers_mut().insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+        assert_eq!(app.clone().oneshot(speak).await.unwrap().status(), StatusCode::OK);
+
+        let k = store.get(id).unwrap();
+        assert_eq!((k.month.transcriptions, k.month.audio_seconds), (1, 1.0));
+        assert_eq!((k.month.speech_requests, k.month.speech_chars), (1, 8));
+        let res = app.clone().oneshot(keyed("GET", "/v1/usage", secret, None, Body::empty())).await.unwrap();
+        let usage = body_json(res).await;
+        assert_eq!(usage["limited"], true);
+        assert_eq!(usage["month"]["transcriptions"], 1);
+
+        // The owner's key works as it always has, and is not counted.
+        let res = app.clone().oneshot(post(multipart(&[], Some(&speech_wav())), Some(KEY))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let res = app.oneshot(keyed("GET", "/v1/usage", KEY, None, Body::empty())).await.unwrap();
+        assert_eq!(body_json(res).await, json!({ "limited": false }));
+        assert_eq!(store.get(id).unwrap().total.transcriptions, 1);
+    }
+
+    #[tokio::test]
+    async fn a_key_over_its_monthly_limit_gets_429_and_nothing_is_run() {
+        let (app, _, _tmp) = app_with_users(Some(ADMIN));
+        let made = new_key(&app, r#"{"label": "t", "limits": {"audio_seconds_per_month": 2}}"#).await;
+        let secret = made["secret"].as_str().unwrap();
+        for _ in 0..2 {
+            let res = app.clone().oneshot(post(multipart(&[], Some(&speech_wav())), Some(secret))).await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+        }
+        let res = app.clone().oneshot(post(multipart(&[], Some(&speech_wav())), Some(secret))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+        let json = body_json(res).await;
+        assert_eq!(json["error"]["type"], "usage_limit");
+        assert!(json["error"]["message"].as_str().unwrap().contains("of its 2 seconds"));
+
+        // Raising the limit lets it go on.
+        let id = made["key"]["id"].as_str().unwrap();
+        let res = app
+            .clone()
+            .oneshot(admin_req("PATCH", &format!("/admin/v1/keys/{id}"), Some(ADMIN), Some(r#"{"limits": {}}"#)))
+            .await
+            .unwrap();
+        assert_eq!(body_json(res).await["limits"], json!({}));
+        let res = app.oneshot(post(multipart(&[], Some(&speech_wav())), Some(secret))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn suspended_revoked_and_deleted_keys_are_refused() {
+        let (app, _, _tmp) = app_with_users(Some(ADMIN));
+        let made = new_key(&app, r#"{"label": "t"}"#).await;
+        let (secret, id) = (made["secret"].as_str().unwrap(), made["key"]["id"].as_str().unwrap());
+        let uri = format!("/admin/v1/keys/{id}");
+        let models = || keyed("GET", "/v1/models", secret, None, Body::empty());
+
+        let res =
+            app.clone().oneshot(admin_req("PATCH", &uri, Some(ADMIN), Some(r#"{"suspended": true}"#))).await.unwrap();
+        assert_eq!(body_json(res).await["status"], "suspended");
+        let res = app.clone().oneshot(models()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        assert!(body_json(res).await["error"]["message"].as_str().unwrap().contains("suspended"));
+        app.clone().oneshot(admin_req("PATCH", &uri, Some(ADMIN), Some(r#"{"suspended": false}"#))).await.unwrap();
+        assert_eq!(app.clone().oneshot(models()).await.unwrap().status(), StatusCode::OK);
+
+        let res = app.clone().oneshot(admin_req("DELETE", &uri, Some(ADMIN), None)).await.unwrap();
+        let revoked = body_json(res).await;
+        assert_eq!((revoked["revoked"].clone(), revoked["key"]["status"].clone()), (json!(true), json!("revoked")));
+        let res = app.clone().oneshot(models()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        assert!(body_json(res).await["error"]["message"].as_str().unwrap().contains("revoked"));
+        // Still listed, with its usage, until it is purged.
+        assert_eq!(
+            app.clone().oneshot(admin_req("GET", &uri, Some(ADMIN), None)).await.unwrap().status(),
+            StatusCode::OK
+        );
+
+        let res =
+            app.clone().oneshot(admin_req("DELETE", &format!("{uri}?purge=true"), Some(ADMIN), None)).await.unwrap();
+        assert_eq!(body_json(res).await["deleted"], true);
+        assert_eq!(
+            app.clone().oneshot(admin_req("GET", &uri, Some(ADMIN), None)).await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+        let res = app.oneshot(models()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn a_user_key_is_told_there_is_no_agent_and_cannot_use_the_owners() {
+        let (app, _, _tmp) = app_with_users(Some(ADMIN));
+        let secret = new_key(&app, r#"{"label": "t"}"#).await["secret"].as_str().unwrap().to_string();
+        let res = app.clone().oneshot(keyed("GET", "/v1/agent", &secret, None, Body::empty())).await.unwrap();
+        assert_eq!((res.status(), body_json(res).await), (StatusCode::OK, json!({ "available": false })));
+        let res =
+            app.clone().oneshot(keyed("GET", "/v1/chat/completions", &secret, None, Body::empty())).await.unwrap();
+        assert_eq!(body_json(res).await["available"], false);
+        for (method, uri) in [
+            ("POST", "/v1/agent/turns"),
+            ("POST", "/v1/agent/check"),
+            ("DELETE", "/v1/agent/conversation"),
+            ("GET", "/v1/agent/history"),
+            ("PUT", "/v1/agent/voice"),
+            ("POST", "/v1/chat/completions"),
+        ] {
+            let res = app.clone().oneshot(keyed(method, uri, &secret, None, Body::from("{}"))).await.unwrap();
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "{method} {uri}");
+        }
+    }
+
+    #[tokio::test]
+    async fn each_keys_voices_are_its_own_whatever_client_id_it_sends() {
+        let (app, _, _tmp) = app_with_users(Some(ADMIN));
+        let a = new_key(&app, r#"{"label": "a"}"#).await;
+        let b = new_key(&app, r#"{"label": "b"}"#).await;
+        let (a, b) = (a["secret"].as_str().unwrap(), b["secret"].as_str().unwrap());
+
+        // Same client id, three callers.
+        for (key, name) in [(a, "Ann"), (b, "Ben"), (KEY, "Owner")] {
+            let res = app.clone().oneshot(voice_upload(key, ALICE, name)).await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "{name}");
+        }
+        assert_eq!(voice_names(&app, a, ALICE).await, vec!["Ann"]);
+        assert_eq!(voice_names(&app, b, ALICE).await, vec!["Ben"]);
+        assert_eq!(voice_names(&app, KEY, ALICE).await, vec!["Owner"]);
+        // Nor can a key reach another's folder by its scoped id.
+        let listed =
+            body_json(app.clone().oneshot(admin_req("GET", "/admin/v1/keys", Some(ADMIN), None)).await.unwrap()).await;
+        let scoped = keys::scoped_client(listed["keys"][0]["id"].as_str().unwrap(), ALICE);
+        assert!(voice_names(&app, b, &scoped).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn purging_a_key_removes_its_voices_and_no_one_elses() {
+        let (app, _, tmp) = app_with_users(Some(ADMIN));
+        let made = new_key(&app, r#"{"label": "a"}"#).await;
+        let (secret, id) = (made["secret"].as_str().unwrap(), made["key"]["id"].as_str().unwrap());
+        app.clone().oneshot(voice_upload(secret, ALICE, "Ann")).await.unwrap();
+        app.clone().oneshot(voice_upload(secret, BOB, "Ann2")).await.unwrap();
+        app.clone().oneshot(voice_upload(KEY, ALICE, "Owner")).await.unwrap();
+        let folders = || std::fs::read_dir(tmp.path().join("client-voices")).unwrap().count();
+        assert_eq!(folders(), 3);
+
+        let res = app
+            .clone()
+            .oneshot(admin_req("DELETE", &format!("/admin/v1/keys/{id}?purge=true"), Some(ADMIN), None))
+            .await
+            .unwrap();
+        assert_eq!(body_json(res).await["removed"]["voice_folders"], 2);
+        assert_eq!(folders(), 1);
+        assert_eq!(voice_names(&app, KEY, ALICE).await, vec!["Owner"]);
+    }
+
+    #[tokio::test]
+    async fn a_server_with_no_user_keys_behaves_as_before() {
+        // `users` left at its default: no store, no admin API.
+        let (app, _) = app("same as ever", false, Some(KEY));
+        let res = app.clone().oneshot(post(multipart(&[], Some(&speech_wav())), Some(KEY))).await.unwrap();
+        assert_eq!(body_json(res).await["text"], "same as ever");
+        let res = app.clone().oneshot(post(multipart(&[], Some(&speech_wav())), Some("vxu_guess"))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        assert!(body_json(res).await["error"]["message"].as_str().unwrap().contains("server.toml"));
+        let res = app.oneshot(admin_req("GET", "/admin/v1/keys", Some(KEY), None)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 }

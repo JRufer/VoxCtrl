@@ -19,6 +19,7 @@ mod config;
 mod engine;
 mod http;
 mod isolation;
+mod keys;
 mod limits;
 mod llm;
 mod plain_http;
@@ -66,6 +67,10 @@ ENVIRONMENT (each overrides the config file):
     VOXCTRL_SERVER_BIND              Address and port to listen on
     VOXCTRL_SERVER_API_KEY           Key clients must present
     VOXCTRL_SERVER_REQUIRE_API_KEY   false = accept requests with no key
+    VOXCTRL_SERVER_ADMIN_TOKEN       Token for the admin API that makes and
+                                     revokes per-user keys (off when empty)
+    VOXCTRL_SERVER_PUBLIC_URL        https:// address clients reach this
+                                     server at behind a proxy, for new keys
     VOXCTRL_SERVER_BACKEND           whisper-cpp | moonshine | parakeet | cohere
     VOXCTRL_SERVER_MODEL             Model for that backend, e.g. large-v3-turbo
     VOXCTRL_SERVER_DEVICE            auto | cpu
@@ -321,6 +326,9 @@ async fn run(cli: Cli) -> Result<()> {
             shown.api_key = "(set)".into();
         }
         // The Hugging Face token is a secret too.
+        if !shown.admin_token.is_empty() {
+            shown.admin_token = "(set)".into();
+        }
         if !shown.llm.api_key.is_empty() {
             shown.llm.api_key = "(set)".into();
         }
@@ -410,6 +418,48 @@ async fn run(cli: Cli) -> Result<()> {
         false => (None, "off (set voice_isolation.enabled or VOXCTRL_SERVER_VOICE_ISOLATION to offer it)".to_string()),
     };
 
+    let identity = match effective.tls.enabled {
+        true => {
+            let (identity, made) = tls::Identity::load_or_create(&identity_dir)?;
+            if made {
+                info!("Made a certificate for this server and saved it in {}", identity_dir.display());
+            }
+            Some(identity)
+        }
+        false => None,
+    };
+
+    // Per-user keys: read whenever the server requires a key, so keys made
+    // earlier keep working even with the admin API turned off.
+    let key_store = match effective.require_api_key {
+        true => Some(Arc::new(keys::KeyStore::open(keys::KeyStore::default_path(&identity_dir))?)),
+        false => None,
+    };
+    let users_line = match (&key_store, effective.admin_token.is_empty()) {
+        (None, _) => "off (no key is required)".to_string(),
+        (Some(store), true) => {
+            format!("{} active; admin API off (set admin_token to manage them)", store.active_count())
+        }
+        (Some(store), false) => format!("{} active; admin API on at /admin/v1/keys", store.active_count()),
+    };
+    let users = http::UserKeys {
+        store: key_store.clone(),
+        admin_token: (!effective.admin_token.is_empty()).then(|| effective.admin_token.trim().to_string()),
+        connect: connect_info(&effective, identity.as_ref().map(tls::Identity::fingerprint)),
+    };
+    if let Some(store) = key_store.clone() {
+        // Usage is counted in memory and written every few seconds.
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(std::time::Duration::from_secs(10));
+            loop {
+                every.tick().await;
+                if let Err(e) = store.flush() {
+                    warn!("Could not save per-user key usage: {e:#}");
+                }
+            }
+        });
+    }
+
     let state = Arc::new(http::AppState {
         engine,
         cleanup: cleaner,
@@ -421,19 +471,9 @@ async fn run(cli: Cli) -> Result<()> {
         speech: speaker,
         api_key: effective.require_api_key.then(|| effective.api_key.clone()),
         max_upload_bytes: usize::try_from(effective.max_upload_mb.saturating_mul(1024 * 1024)).unwrap_or(usize::MAX),
+        users,
     });
     let app = http::router(state);
-
-    let identity = match effective.tls.enabled {
-        true => {
-            let (identity, made) = tls::Identity::load_or_create(&identity_dir)?;
-            if made {
-                info!("Made a certificate for this server and saved it in {}", identity_dir.display());
-            }
-            Some(identity)
-        }
-        false => None,
-    };
 
     let listener = std::net::TcpListener::bind(&effective.bind)
         .with_context(|| format!("Could not listen on {}", effective.bind))?;
@@ -448,6 +488,7 @@ async fn run(cli: Cli) -> Result<()> {
     info!("  AI processing: {llm_line}");
     info!("  Agent:    {agent_line}");
     info!("  Voice isolation: {isolation_line}");
+    info!("  Per-user keys: {users_line}");
     info!("  Endpoint: {scheme}://{addr}/v1  (use this machine's address from a client)");
     match &identity {
         Some(identity) => info!(
@@ -498,6 +539,11 @@ async fn run(cli: Cli) -> Result<()> {
                 .serve(app.into_make_service())
                 .await
                 .context("The HTTP server stopped with an error")?;
+        }
+    }
+    if let Some(store) = &key_store {
+        if let Err(e) = store.flush() {
+            warn!("Could not save per-user key usage: {e:#}");
         }
     }
     info!("voxctrl-server stopped");
@@ -567,6 +613,23 @@ fn pairing_code(config: &ServerConfig, fingerprint: Option<String>) -> voxctrl_p
         api_key: config.require_api_key.then(|| config.api_key.clone()),
         fingerprint,
     }
+}
+
+/// Where clients connect, for the admin API's answer to a new key: the
+/// pairing code without a key, and the endpoint URL. `public_url` wins for
+/// the URL, since behind a proxy that does HTTPS (Tailscale serve, Caddy) the
+/// address and port the server listens on are not the ones clients use.
+fn connect_info(config: &ServerConfig, fingerprint: Option<String>) -> http::Connect {
+    let mut pairing = pairing_code(config, fingerprint);
+    pairing.api_key = None;
+    // Behind such a proxy clients meet the proxy's certificate, which their
+    // own trust store checks, not this server's: no fingerprint to pin.
+    let (url, fingerprint) = match config.public_url.trim().trim_end_matches('/') {
+        "" => (pairing.host.is_some().then(|| pairing.endpoint("").ok()).flatten(), pairing.fingerprint.clone()),
+        url if url.ends_with("/v1") => (Some(url.to_string()), None),
+        url => (Some(format!("{url}/v1")), None),
+    };
+    http::Connect { url, fingerprint, pairing: Some(pairing) }
 }
 
 /// Where to reach a server bound to `bind` from the same machine: a wildcard
@@ -699,6 +762,34 @@ mod tests {
     }
 
     #[test]
+    fn new_keys_are_handed_out_with_the_address_clients_use() {
+        let mut config =
+            ServerConfig { api_key: "vx_key".into(), public_host: "speechbox.lan".into(), ..Default::default() };
+        let fp = "ab".repeat(32);
+        // Reached directly: the server's own address and certificate.
+        let direct = connect_info(&config, Some(fp.clone()));
+        assert_eq!(direct.url.as_deref(), Some("https://speechbox.lan:8787/v1"));
+        assert_eq!(direct.fingerprint.as_deref(), Some(fp.as_str()));
+        assert_eq!(direct.pairing.as_ref().unwrap().api_key, None, "the owner's key is never handed out");
+
+        // Behind a proxy that does HTTPS: its address, and no pin.
+        for url in ["https://vox.tail1234.ts.net", "https://vox.tail1234.ts.net/", "https://vox.tail1234.ts.net/v1"] {
+            config.public_url = url.into();
+            let proxied = connect_info(&config, Some(fp.clone()));
+            assert_eq!(proxied.url.as_deref(), Some("https://vox.tail1234.ts.net/v1"));
+            assert_eq!(proxied.fingerprint, None);
+        }
+
+        // In a container with neither set, there is no address to give.
+        config.public_url.clear();
+        config.public_host.clear();
+        config.bind = "0.0.0.0:8787".into();
+        if tls::guess_public_host().is_none() {
+            assert_eq!(connect_info(&config, None).url, None);
+        }
+    }
+
+    #[test]
     fn help_shows_the_command_as_it_was_started() {
         // Not started through `main_with`: the server's own name.
         assert!(help().contains("    voxctrl-server [OPTIONS]"));
@@ -751,6 +842,7 @@ mod tests {
             isolation: None,
             api_key: Some("vx_key".into()),
             max_upload_bytes: 1024,
+            users: Default::default(),
         });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();

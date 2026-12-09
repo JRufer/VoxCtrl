@@ -163,6 +163,28 @@ impl VoiceStore {
     }
 }
 
+/// Whether a client id is one of `scope`'s (see `keys::scoped_client`).
+pub fn in_scope(client: &str, scope: &str) -> bool {
+    client.len() == 64 && !scope.is_empty() && client.starts_with(scope) && valid_client_id(client)
+}
+
+impl VoiceStore {
+    /// Remove every voice uploaded under a user key, whose client ids all
+    /// begin with `scope`. Returns how many clients' folders were removed.
+    pub fn remove_scope(&self, scope: &str) -> Result<usize> {
+        let Ok(entries) = std::fs::read_dir(&self.root) else { return Ok(0) };
+        let mut removed = 0;
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if name.to_str().is_some_and(|n| in_scope(n, scope)) && entry.path().is_dir() {
+                std::fs::remove_dir_all(entry.path()).with_context(|| format!("remove {}", entry.path().display()))?;
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    }
+}
+
 fn write_or_remove(path: &Path, content: Option<&str>) -> Result<()> {
     match content {
         Some(content) => std::fs::write(path, content).with_context(|| format!("write {}", path.display())),
@@ -184,6 +206,23 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let store = VoiceStore::new(tmp.path().join("client-voices"));
         (tmp, store)
+    }
+
+    #[test]
+    fn a_keys_voices_are_removed_together_and_no_one_elses() {
+        let (_tmp, store) = store();
+        let scope = "aaaaaaaaaaaa";
+        let mine = format!("{scope}{}", "1".repeat(52));
+        let also_mine = format!("{scope}{}", "2".repeat(52));
+        // An owner's client id may begin with the same digits; it is shorter.
+        let owners = format!("{scope}0123");
+        for client in [&mine, &also_mine, &owners, &ALICE.to_string()] {
+            store.put(client, "v", b"RIFF", None, "").unwrap();
+        }
+        assert_eq!(store.remove_scope(scope).unwrap(), 2);
+        assert!(!store.has(&mine, "v") && !store.has(&also_mine, "v"));
+        assert!(store.has(&owners, "v") && store.has(ALICE, "v"));
+        assert_eq!(store.remove_scope("").unwrap(), 0);
     }
 
     #[test]
