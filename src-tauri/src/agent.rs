@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::Emitter;
 use voxctrl_agent::{
-    Agent, AgentLink, Deliver, FieldAccess, Marked, MarkerState, RemoteAgent, SentenceBuffer, TurnEvent,
+    Agent, AgentLink, Deliver, FieldAccess, LocalTarget, Marked, MarkerState, RemoteAgent, SentenceBuffer, TurnEvent,
 };
 use voxctrl_routing::{
     parse_agent_command, parse_field_command, parse_field_command_after_wake_word, parse_yes_no, AgentCommand,
@@ -77,6 +77,16 @@ struct PendingApproval {
     generation: Option<i64>,
 }
 
+/// A hosted agent's request to send text to one of this computer's targets.
+/// It runs only once its approval is answered yes.
+#[derive(Debug, Clone, PartialEq)]
+struct PendingLocalAction {
+    run_id: String,
+    request_id: String,
+    target: String,
+    text: String,
+}
+
 #[derive(Default)]
 struct Inner {
     /// The connection in use and the settings it was built from.
@@ -87,6 +97,7 @@ struct Inner {
     turn: u64,
     run_id: Option<String>,
     approval: Option<PendingApproval>,
+    local_action: Option<PendingLocalAction>,
     reply_open: bool,
     /// The agent's last reply (or the last text typed for it), for "type that".
     last_reply: Option<String>,
@@ -180,7 +191,8 @@ impl AgentService {
             format!("server|{}|{:?}|{:?}", server.endpoint, server.api_key, server.tls_fingerprint)
         } else {
             format!(
-                "direct|{}|{:?}|{}|{}|{}",
+                "direct|{}|{}|{:?}|{}|{}|{}",
+                cfg.agent.kind,
                 cfg.agent.url,
                 cfg.agent.api_key,
                 cfg.agent.instructions,
@@ -201,7 +213,7 @@ impl AgentService {
             AgentLink::Server(Arc::new(remote))
         } else {
             let settings = voxctrl_agent::AgentConfig {
-                kind: "hermes".into(),
+                kind: cfg.agent.kind.clone(),
                 name: cfg.agent.name.clone(),
                 url: cfg.agent.url.clone(),
                 api_key: cfg.agent.api_key.clone().unwrap_or_default(),
@@ -347,6 +359,7 @@ pub async fn end(state: &AppState) {
         inner.turn += 1;
         inner.reply_open = false;
         inner.approval = None;
+        inner.local_action = None;
         inner.run_id = None;
         inner.link.as_ref().map(|(_, l)| l.clone())
     };
@@ -359,9 +372,18 @@ pub async fn end(state: &AppState) {
 }
 
 async fn answer_approval(state: &AppState, approve: bool, why: &str) {
-    let (pending, link, name) = {
+    let (pending, link, name, local) = {
         let mut inner = state.agent.lock();
-        (inner.approval.take(), inner.link.as_ref().map(|(_, l)| l.clone()), inner.name.clone().unwrap_or_default())
+        let pending = inner.approval.take();
+        // The local action this approval is for, if any: it runs only on a yes.
+        let local = match (&pending, inner.local_action.take()) {
+            (Some(p), Some(a)) if p.request_id.as_deref() == Some(a.request_id.as_str()) => Some(a),
+            (_, other) => {
+                inner.local_action = other;
+                None
+            }
+        };
+        (pending, inner.link.as_ref().map(|(_, l)| l.clone()), inner.name.clone().unwrap_or_default(), local)
     };
     let (Some(pending), Some(link)) = (pending, link) else { return };
     tracing::info!("Agent: approval {}{why}", if approve { "given" } else { "denied" });
@@ -373,7 +395,51 @@ async fn answer_approval(state: &AppState, approve: bool, why: &str) {
         (Ok(()), false) => "Denied".into(),
         (Err(e), _) => format!("The answer did not reach {name}: {e}"),
     };
+    if let (Ok(()), true, Some(action)) = (&outcome, approve, local) {
+        working.detail = run_local_action(state, &link, &action).await;
+    }
     state.agent.set_card(Some(working));
+}
+
+/// The targets on this computer a hosted agent may ask to use: the allowed
+/// ones that exist, by id and label. What they run stays here.
+async fn offered_targets(state: &AppState, cfg: &voxctrl_config::AgentConfig) -> Vec<LocalTarget> {
+    if cfg.local_targets.is_empty() {
+        return Vec::new();
+    }
+    state
+        .router
+        .target_labels()
+        .await
+        .into_iter()
+        .filter(|(id, _)| cfg.local_targets.contains(id))
+        .map(|(name, description)| LocalTarget { name, description })
+        .collect()
+}
+
+/// Send the approved text to the target, then tell the agent how it went.
+/// A target that is no longer allowed is refused, whatever the agent asks.
+/// Returns what the card says.
+async fn run_local_action(state: &AppState, link: &AgentLink, action: &PendingLocalAction) -> String {
+    let allowed = state.config.lock().await.data.agent.local_targets.contains(&action.target);
+    let (ok, output) = if !allowed {
+        (false, format!("The target '{}' is not one the agent may use on this computer.", action.target))
+    } else {
+        let result = state.router.deliver_direct(&action.target, &action.text).await;
+        match (result.success, result.error) {
+            (true, _) => (true, format!("Sent to {}.", action.target)),
+            (false, error) => (false, error.unwrap_or_else(|| format!("{} did not take the text.", action.target))),
+        }
+    };
+    // Whether it worked and where, never the words.
+    tracing::info!("Agent: local action on '{}' {}", action.target, if ok { "done" } else { "failed" });
+    match link.send_tool_result(&action.run_id, &action.request_id, ok, &output).await {
+        Ok(()) => output,
+        Err(e) => {
+            tracing::warn!("Agent: the local action's outcome did not reach the agent: {e}");
+            format!("{output} The agent was not told: {e}")
+        }
+    }
 }
 
 async fn fail(state: &AppState, speak_replies: bool, name: &str, message: &str, turn: u64) {
@@ -437,6 +503,7 @@ async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool, de
         inner.turn += 1;
         inner.reply_open = false;
         inner.approval = None;
+        inner.local_action = None;
         inner.run_id = None;
         inner.stops = 0;
         inner.turn
@@ -457,7 +524,8 @@ async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool, de
     // the agent may answer "write Sam a reply" with text to type, never ask
     // for the field to rewrite it.
     let access = FieldAccess { type_text: true, rewrite: false };
-    let mut events = link.start_turn_with(text, new_conversation, deliver, access, None);
+    let targets = offered_targets(&state, &agent_cfg).await;
+    let mut events = link.start_turn_offering(text, new_conversation, deliver, access, None, targets);
     // A spoken turn's reply may turn out to be text for the cursor: nothing is
     // spoken until its first characters say which.
     let mut decided = typing;
@@ -550,11 +618,22 @@ async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool, de
                     }
                 });
             }
+            TurnEvent::LocalAction { request_id, target, text } => {
+                let run_id = state.agent.lock().run_id.clone().unwrap_or_default();
+                let mut inner = state.agent.lock();
+                inner.local_action = Some(PendingLocalAction { run_id, request_id, target, text });
+            }
+            TurnEvent::Usage { remaining } => {
+                if let Some(turns) = remaining.get("turns").and_then(serde_json::Value::as_u64) {
+                    tracing::info!("Agent: {turns} turn(s) left in this plan period");
+                }
+            }
             TurnEvent::Done { status, text, error } => {
                 {
                     let mut inner = state.agent.lock();
                     inner.run_id = None;
                     inner.approval = None;
+                    inner.local_action = None;
                 }
                 // Lengths and outcomes, never the words.
                 tracing::info!(
@@ -725,6 +804,8 @@ pub struct AgentCheck {
     pub message: String,
     /// Set when the agent's address sends the key unencrypted beyond a private network.
     pub warning: Option<String>,
+    /// The agent can ask to use this computer's targets (a hosted agent).
+    pub local_actions: bool,
 }
 
 /// Check the connection described by `cfg` without keeping it.
@@ -733,7 +814,13 @@ pub async fn check(cfg: &voxctrl_config::AppConfig) -> AgentCheck {
     let link = match service.link(cfg).await {
         Ok(link) => link,
         Err(message) => {
-            return AgentCheck { ok: false, name: cfg.agent.name.clone(), message, warning: None };
+            return AgentCheck {
+                ok: false,
+                name: cfg.agent.name.clone(),
+                message,
+                warning: None,
+                local_actions: false,
+            };
         }
     };
     let name = link.name().to_string();
@@ -746,12 +833,21 @@ pub async fn check(cfg: &voxctrl_config::AppConfig) -> AgentCheck {
                     message: format!("{name} is reachable{via} and ready."),
                     name,
                     warning: check.warning,
+                    local_actions: check.local_actions,
                 }
             }
-            Some(problem) => AgentCheck { ok: false, name, message: problem, warning: check.warning },
+            Some(problem) => {
+                AgentCheck { ok: false, name, message: problem, warning: check.warning, local_actions: false }
+            }
         },
-        Err(message) => AgentCheck { ok: false, name, message, warning: None },
+        Err(message) => AgentCheck { ok: false, name, message, warning: None, local_actions: false },
     }
+}
+
+/// Settings → AI Agent → Usage: the hosted agent's plan, used and left.
+pub async fn usage(cfg: &voxctrl_config::AppConfig) -> Result<voxctrl_agent::Usage, String> {
+    let service = AgentService::default();
+    service.link(cfg).await?.usage().await
 }
 
 #[cfg(test)]

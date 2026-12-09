@@ -20,6 +20,8 @@ export interface AgentConfig {
   enabled: boolean;
   /** Run turns through the VoxCtrl server set under Engine. */
   on_server: boolean;
+  /** "hermes", or "voxagent" for the hosted VoxCtrl agent (direct connection only). */
+  kind: string;
   name: string;
   /** The agent's API address (direct connection only). */
   url: string;
@@ -31,6 +33,8 @@ export interface AgentConfig {
   reply_window_secs: number;
   speak_replies: boolean;
   keep_card_pinned: boolean;
+  /** Output target ids a hosted agent may ask to use, each after a yes. */
+  local_targets: string[];
 }
 
 export interface S1MiniConfig {
@@ -462,6 +466,7 @@ const defaultConfig: AppConfig = {
   agent: {
     enabled: false,
     on_server: true,
+    kind: "hermes",
     name: "Hermes",
     url: "http://127.0.0.1:8642",
     api_key: null,
@@ -471,6 +476,7 @@ const defaultConfig: AppConfig = {
     reply_window_secs: 15,
     speak_replies: true,
     keep_card_pinned: false,
+    local_targets: [],
   },
 };
 

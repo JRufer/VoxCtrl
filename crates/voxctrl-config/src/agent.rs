@@ -13,6 +13,10 @@ pub struct AgentConfig {
     /// with your other devices. Off = this app talks to the agent itself,
     /// using `url` and `api_key` below.
     pub on_server: bool,
+    /// Which agent's API (direct connection only): `hermes`, or `voxagent`
+    /// for the hosted VoxCtrl agent. With `on_server` the server's setting
+    /// decides.
+    pub kind: String,
     /// The name you say and see. With `on_server` the server's own name for
     /// its agent replaces it once the server has been asked.
     pub name: String,
@@ -37,6 +41,10 @@ pub struct AgentConfig {
     /// Keep the reply on the overlay until the next dictation instead of
     /// fading it when the reply window closes.
     pub keep_card_pinned: bool,
+    /// Ids of this computer's output targets a hosted agent may ask to send
+    /// text to (local actions), each only after you say yes. The agent is
+    /// told their ids and labels, never what they run. Empty = none.
+    pub local_targets: Vec<String>,
 }
 
 impl Default for AgentConfig {
@@ -44,6 +52,7 @@ impl Default for AgentConfig {
         Self {
             enabled: false,
             on_server: true,
+            kind: "hermes".into(),
             name: "Hermes".into(),
             url: "http://127.0.0.1:8642".into(),
             api_key: None,
@@ -53,6 +62,7 @@ impl Default for AgentConfig {
             reply_window_secs: 15,
             speak_replies: true,
             keep_card_pinned: false,
+            local_targets: Vec::new(),
         }
     }
 }

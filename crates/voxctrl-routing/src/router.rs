@@ -147,6 +147,11 @@ impl OutputTargetRouter {
         info!("Router reloaded ({} targets)", guard.len());
     }
 
+    /// Each target's id and label, in configured order.
+    pub async fn target_labels(&self) -> Vec<(String, String)> {
+        self.configs.read().await.iter().map(|t| (t.id.clone(), t.label.clone())).collect()
+    }
+
     pub async fn target_ids(&self) -> Vec<String> {
         self.targets.read().await.keys().cloned().collect()
     }

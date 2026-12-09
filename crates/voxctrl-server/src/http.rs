@@ -107,6 +107,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/agent/turns", post(agent_turn))
         .route("/v1/agent/turns/{run_id}/stop", post(agent_stop))
         .route("/v1/agent/turns/{run_id}/approval", post(agent_approval))
+        .route("/v1/agent/turns/{run_id}/tool_result", post(agent_tool_result))
+        .route("/v1/agent/usage", get(agent_usage))
         .route("/v1/agent/conversation", axum::routing::delete(agent_end_conversation))
         .route("/v1/agent/history", get(agent_history))
         .route("/v1/agent/voice", get(agent_voice_status).put(share_agent_voice).delete(unshare_agent_voice))
@@ -928,6 +930,11 @@ struct TurnBody {
     /// field (`[[type]]`, `[[rewrite]]`). VoxCtrl 1.0.4.
     #[serde(default)]
     field_access: Vec<String>,
+    /// The device's targets a hosted agent may ask to use (names and
+    /// descriptions only). Passed on to a `voxagent` agent, never to Hermes.
+    /// VoxCtrl 1.0.9.
+    #[serde(default)]
+    local_targets: Vec<voxctrl_agent::LocalTarget>,
 }
 
 /// The person's text field, for a `rewrite` turn.
@@ -1013,7 +1020,14 @@ async fn agent_turn(
             Some(voxctrl_agent::FieldContext { text: field.text.clone(), cursor: field.cursor.unwrap_or(usize::MAX) })
         }
     };
-    let mut from_agent = agent.start_turn_with(input.clone(), request.new_conversation, deliver, access, context);
+    let mut from_agent = agent.start_turn_offering(
+        input.clone(),
+        request.new_conversation,
+        deliver,
+        access,
+        context,
+        request.local_targets,
+    );
     // Pass the events on through a task of its own, so a turn is logged for
     // other clients' History even when this client hangs up before the end.
     let (tx, events) = tokio::sync::mpsc::channel(64);
@@ -1094,6 +1108,41 @@ async fn agent_approval(
     agent.answer_approval(&run_id, request_id, request.generation, request.approve).await.map_err(control_error)?;
     info!("Agent approval answered: {}", if request.approve { "approved once" } else { "denied" });
     Ok(Json(json!({ "approved": request.approve })))
+}
+
+#[derive(serde::Deserialize)]
+struct ToolResultBody {
+    request_id: String,
+    ok: bool,
+    #[serde(default)]
+    output: String,
+}
+
+/// What a local action did on the device that ran it, for the agent
+/// (`POST /v1/runs/{id}/tool_result` on a hosted agent).
+async fn agent_tool_result(
+    State(state): State<Arc<AppState>>,
+    Path(run_id): Path<String>,
+    request: Result<Json<ToolResultBody>, JsonRejection>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let Json(request) = request.map_err(|e| {
+        ApiError::bad_request(format!(
+            "The request must be JSON such as {{\"request_id\": \"…\", \"ok\": true, \"output\": \"…\"}}: {}",
+            e.body_text()
+        ))
+    })?;
+    let agent = agent_of(&state)?;
+    agent.send_tool_result(&run_id, &request.request_id, request.ok, &request.output).await.map_err(control_error)?;
+    // Whether it worked, never what it said.
+    info!("Agent local action reported: {}", if request.ok { "done" } else { "failed" });
+    Ok(Json(json!({ "sent": true })))
+}
+
+/// The plan's allowance of a hosted agent, used and left, for the app's meter.
+async fn agent_usage(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, ApiError> {
+    let agent = agent_of(&state)?;
+    let usage = agent.usage().await.map_err(ApiError::upstream)?;
+    Ok(Json(json!({ "name": agent.name(), "usage": usage })))
 }
 
 /// The agent turns run from other clients since this client last asked, for
@@ -1824,6 +1873,24 @@ mod tests {
         let (url, seen) = voxctrl_agent::testing::fake_hermes(voxctrl_agent::testing::SIMPLE_REPLY).await;
         let config =
             voxctrl_agent::AgentConfig { url, api_key: voxctrl_agent::testing::KEY.into(), ..Default::default() };
+        (app_for(config).await, seen)
+    }
+
+    /// A server whose agent is the hosted VoxCtrl agent, reached with one
+    /// person's key: the server still serves that one person only.
+    async fn app_with_hosted_agent() -> (Router, Arc<voxctrl_agent::testing::Seen>) {
+        let (url, seen) = voxctrl_agent::testing::fake_voxagent(voxctrl_agent::testing::LOCAL_ACTION).await;
+        let config = voxctrl_agent::AgentConfig {
+            kind: "voxagent".into(),
+            name: "Vox".into(),
+            url,
+            api_key: voxctrl_agent::testing::KEY.into(),
+            ..Default::default()
+        };
+        (app_for(config).await, seen)
+    }
+
+    async fn app_for(config: voxctrl_agent::AgentConfig) -> Router {
         let agent = voxctrl_agent::Agent::prepare(&config).await.unwrap();
         let (engine, _) = fake_engine("x", false);
         let state = Arc::new(AppState {
@@ -1838,7 +1905,7 @@ mod tests {
             api_key: Some(KEY.to_string()),
             max_upload_bytes: 1024 * 1024,
         });
-        (router(state), seen)
+        router(state)
     }
 
     fn agent_post(path: &str, body: &str, key: Option<&str>) -> Request<Body> {
@@ -1847,6 +1914,58 @@ mod tests {
             builder = builder.header(header::AUTHORIZATION, format!("Bearer {key}"));
         }
         builder.body(Body::from(body.to_string())).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_hosted_agents_local_actions_and_usage_pass_through() {
+        let (app, seen) = app_with_hosted_agent().await;
+        let turn = r#"{"input": "Add to my journal that I called the plumber",
+            "local_targets": [{"name": "journal", "description": "Adds a line to my journal"}]}"#;
+        let res = app.clone().oneshot(agent_post("/v1/agent/turns", turn, Some(KEY))).await.unwrap();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let body = String::from_utf8(bytes.to_vec()).unwrap();
+        let names: Vec<&str> = body.lines().filter_map(|l| l.strip_prefix("event: ")).collect();
+        assert_eq!(names, ["started", "approval", "local_action", "usage", "delta", "done"]);
+        assert!(body.contains(r#""target":"journal""#), "{body}");
+        assert_eq!(seen.runs.lock().unwrap()[0]["local_targets"][0]["name"], "journal");
+
+        let result = r#"{"request_id": "la_1", "ok": true, "output": "appended"}"#;
+        let res = app.clone().oneshot(agent_post("/v1/agent/turns/run_abc123/tool_result", result, Some(KEY))).await;
+        assert_eq!(res.unwrap().status(), StatusCode::OK);
+        assert_eq!(
+            seen.controls.lock().unwrap().last().unwrap(),
+            &("tool_result".to_string(), json!({"request_id": "la_1", "ok": true, "output": "appended"}))
+        );
+        let res = app.clone().oneshot(agent_post("/v1/agent/turns/run_abc123/tool_result", "{}", Some(KEY))).await;
+        assert_eq!(res.unwrap().status(), StatusCode::BAD_REQUEST);
+
+        let usage = Request::builder()
+            .uri("/v1/agent/usage")
+            .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+            .body(Body::empty())
+            .unwrap();
+        let usage = body_json(app.clone().oneshot(usage).await.unwrap()).await;
+        assert_eq!(usage["usage"]["plan"], "basic");
+        assert_eq!(usage["usage"]["turns"]["remaining"], 10);
+
+        // Without the server's own key, nothing reaches the agent.
+        let res = app.oneshot(agent_post("/v1/agent/turns/run_abc123/tool_result", result, None)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn a_hermes_agent_has_no_usage_meter_and_is_never_told_of_targets() {
+        let (app, seen) = app_with_agent().await;
+        let turn = r#"{"input": "hi", "local_targets": [{"name": "journal"}]}"#;
+        let res = app.clone().oneshot(agent_post("/v1/agent/turns", turn, Some(KEY))).await.unwrap();
+        axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        assert!(seen.runs.lock().unwrap()[0].get("local_targets").is_none());
+        let usage = Request::builder()
+            .uri("/v1/agent/usage")
+            .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(app.oneshot(usage).await.unwrap().status(), StatusCode::BAD_GATEWAY);
     }
 
     #[tokio::test]

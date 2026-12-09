@@ -725,6 +725,7 @@ pub fn run() {
             check_server_llm,
             agent_card,
             check_agent,
+            agent_usage,
             agent_stop,
             agent_end,
             check_server_tts,
