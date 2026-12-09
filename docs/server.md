@@ -1196,6 +1196,7 @@ server. Changes to `server.toml` take effect when the server is restarted.
 | `VOXCTRL_SERVER_AGENT_INSTRUCTIONS` | `agent.instructions` | Extra instructions for every turn |
 | `VOXCTRL_SERVER_AGENT_TIMEOUT_SECS` | `agent.timeout_secs` | `300` |
 | `VOXCTRL_SERVER_AGENT_IDLE_MINUTES` | `agent.idle_minutes` | `30` |
+| `VOXCTRL_SERVER_AGENT_ALLOW_TEST_ATTESTATION` | `agent.allow_test_attestation` | `false` |
 
 A variable that is set but empty is ignored. Environment variables are never
 written into `server.toml`.

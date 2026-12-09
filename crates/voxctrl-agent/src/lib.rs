@@ -20,6 +20,8 @@
 //! on restart; the agent keeps its own transcript, as it does for any chat.
 
 pub mod hosted;
+#[cfg(feature = "sealed")]
+mod sealed;
 pub mod speech;
 pub use hosted::{LocalTarget, Usage, UsageCounter, MAX_TOOL_OUTPUT_BYTES};
 pub use speech::{speakable, SentenceBuffer};
@@ -53,6 +55,11 @@ pub struct AgentConfig {
     pub timeout_secs: u64,
     /// Minutes without a turn after which the next starts a new conversation.
     pub idle_minutes: u64,
+    /// Accept a hosted agent's development test attestation, which proves
+    /// nothing about what the service runs. For development servers only.
+    pub allow_test_attestation: bool,
+    /// Where this device keeps its key for a hosted agent's sealed sessions.
+    pub key_dir: Option<std::path::PathBuf>,
 }
 
 impl Default for AgentConfig {
@@ -65,6 +72,8 @@ impl Default for AgentConfig {
             instructions: String::new(),
             timeout_secs: 300,
             idle_minutes: 30,
+            allow_test_attestation: false,
+            key_dir: None,
         }
     }
 }
@@ -379,6 +388,8 @@ pub struct Check {
     pub platform: Option<String>,
     /// The agent can ask this device to use its targets (local actions).
     pub local_actions: bool,
+    /// Requests travel end-to-end encrypted in a sealed session.
+    pub sealed: bool,
 }
 
 /// Why a stop or an approval could not be passed on.
@@ -412,7 +423,25 @@ pub struct Agent {
     timeout: Duration,
     idle: Duration,
     conversation: Mutex<Option<Conversation>>,
+    allow_test_attestation: bool,
+    key_dir: Option<std::path::PathBuf>,
+    /// How requests reach the agent, decided on first use.
+    transport: tokio::sync::Mutex<Option<Transport>>,
 }
+
+/// How an [`Agent`]'s requests travel.
+#[derive(Clone)]
+enum Transport {
+    /// Plain HTTPS (or HTTP) to the Runs API: Hermes, or a hosted agent in
+    /// developer mode that offers no sealed sessions.
+    Plain,
+    /// End-to-end encrypted inside a hosted agent's sealed session.
+    #[cfg(feature = "sealed")]
+    Sealed(Arc<sealed::SealedLink>),
+}
+
+/// A JSON answer: status and body (`Null` when there is none).
+type Answer = (u16, Value);
 
 impl Agent {
     /// Set up the connection and check it once, so a wrong address or key shows
@@ -460,6 +489,9 @@ impl Agent {
             idle: Duration::from_secs(config.idle_minutes.max(1) * 60),
             kind,
             conversation: Mutex::new(None),
+            allow_test_attestation: config.allow_test_attestation,
+            key_dir: config.key_dir.clone(),
+            transport: tokio::sync::Mutex::new(None),
         };
         if let Some(warning) = plain_http_warning(&agent.base) {
             warn!("{warning}");
@@ -478,6 +510,137 @@ impl Agent {
 
     pub fn base(&self) -> &str {
         &self.base
+    }
+
+    /// How requests reach the agent. A hosted agent that answers the plain
+    /// API without offering sealed sessions (developer mode) is used plainly;
+    /// one that offers them, or keeps its API inside them (production), only
+    /// through a sealed session. The error is in words for the person.
+    async fn transport(&self) -> std::result::Result<Transport, String> {
+        if self.kind != hosted::KIND {
+            return Ok(Transport::Plain);
+        }
+        let mut chosen = self.transport.lock().await;
+        if let Some(transport) = chosen.as_ref() {
+            return Ok(transport.clone());
+        }
+        let probe = self
+            .http
+            .get(format!("{}/v1/capabilities", self.base))
+            .bearer_auth(&self.api_key)
+            .timeout(CALL_TIMEOUT)
+            .send()
+            .await;
+        let sealed_only = match probe {
+            Ok(r) if r.status().is_success() => {
+                let body = r.json::<Value>().await.unwrap_or(Value::Null);
+                body.pointer("/features/sealed_transport").and_then(Value::as_bool) == Some(true)
+            }
+            // Production keeps every /v1 route inside sealed sessions.
+            Ok(r) if r.status() == reqwest::StatusCode::NOT_FOUND => true,
+            // Unreachable, or a refused key: the plain calls say which.
+            _ => return Ok(Transport::Plain),
+        };
+        if !sealed_only {
+            *chosen = Some(Transport::Plain);
+            return Ok(Transport::Plain);
+        }
+        #[cfg(feature = "sealed")]
+        {
+            let link = sealed::SealedLink::open(
+                &self.base,
+                &self.api_key,
+                self.key_dir.as_deref(),
+                self.allow_test_attestation,
+                &self.name,
+            )
+            .await?;
+            info!("{}: end-to-end encrypted session open", self.name);
+            let transport = Transport::Sealed(Arc::new(link));
+            *chosen = Some(transport.clone());
+            Ok(transport)
+        }
+        #[cfg(not(feature = "sealed"))]
+        {
+            let _ = (&self.key_dir, self.allow_test_attestation);
+            Err(format!("{} needs end-to-end encrypted sessions, and this build of VoxCtrl has none.", self.name))
+        }
+    }
+
+    /// Whether requests go through a sealed session.
+    async fn is_sealed(&self) -> bool {
+        #[cfg(feature = "sealed")]
+        if let Some(Transport::Sealed(_)) = self.transport.lock().await.as_ref() {
+            return true;
+        }
+        false
+    }
+
+    /// One JSON request to the agent's `/v1` API, plain or sealed. `Err` when
+    /// it could not be sent or answered, in words for the person.
+    async fn api(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Option<&Value>,
+    ) -> std::result::Result<Answer, String> {
+        match self.transport().await? {
+            Transport::Plain => {
+                let mut request = self
+                    .http
+                    .request(method, format!("{}{path}", self.base))
+                    .bearer_auth(&self.api_key)
+                    .timeout(CALL_TIMEOUT);
+                for (name, value) in headers {
+                    request = request.header(*name, *value);
+                }
+                if let Some(body) = body {
+                    request = request.json(body);
+                }
+                let response = request
+                    .send()
+                    .await
+                    .map_err(|e| format!("{} could not be reached ({}).", self.name, describe(&e)))?;
+                let status = response.status().as_u16();
+                Ok((status, response.json::<Value>().await.unwrap_or(Value::Null)))
+            }
+            #[cfg(feature = "sealed")]
+            Transport::Sealed(link) => link
+                .request(method.as_str(), path, headers, body)
+                .await
+                .map_err(|e| format!("{} could not be reached ({e}).", self.name)),
+        }
+    }
+
+    /// A run's event stream, each item the JSON of one event. `None` when it
+    /// could not be opened.
+    async fn event_stream(&self, run_id: &str) -> Option<futures_util::stream::BoxStream<'static, Value>> {
+        match self.transport().await.ok()? {
+            Transport::Plain => {
+                let response = self
+                    .http
+                    .get(format!("{}/v1/runs/{run_id}/events", self.base))
+                    .bearer_auth(&self.api_key)
+                    .header(reqwest::header::ACCEPT, "text/event-stream")
+                    .send()
+                    .await
+                    .ok()
+                    .filter(|r| r.status().is_success())?;
+                let mut parser = SseParser::default();
+                let events = response.bytes_stream().take_while(|chunk| std::future::ready(chunk.is_ok())).flat_map(
+                    move |chunk| {
+                        let frames = chunk.map(|c| parser.feed(&c)).unwrap_or_default();
+                        futures_util::stream::iter(
+                            frames.into_iter().filter_map(|data| serde_json::from_str::<Value>(&data).ok()),
+                        )
+                    },
+                );
+                Some(events.boxed())
+            }
+            #[cfg(feature = "sealed")]
+            Transport::Sealed(link) => link.events(run_id).await.ok(),
+        }
     }
 
     /// For `GET /v1/agent`.
@@ -532,17 +695,16 @@ impl Agent {
                 return check;
             }
         }
-        let capabilities = self
-            .http
-            .get(format!("{}/v1/capabilities", self.base))
-            .bearer_auth(&self.api_key)
-            .timeout(CALL_TIMEOUT)
-            .send()
-            .await;
+        let capabilities = match self.transport().await {
+            Ok(_) => self.api(reqwest::Method::GET, "/v1/capabilities", &[], None).await,
+            Err(problem) => {
+                check.key_accepted = None;
+                check.problem = Some(problem);
+                return check;
+            }
+        };
         let body = match capabilities {
-            Ok(r)
-                if r.status() == reqwest::StatusCode::UNAUTHORIZED || r.status() == reqwest::StatusCode::FORBIDDEN =>
-            {
+            Ok((401 | 403, _)) => {
                 check.key_accepted = Some(false);
                 check.problem = Some(if self.kind == hosted::KIND {
                     format!("{} did not accept the key. Check the hosted agent key.", self.name)
@@ -551,21 +713,20 @@ impl Agent {
                 });
                 return check;
             }
-            Ok(r) if r.status().is_success() => {
+            Ok((status, body)) if (200..300).contains(&status) => {
                 check.key_accepted = Some(true);
-                r.json::<Value>().await.unwrap_or(Value::Null)
+                body
             }
-            Ok(r) => {
+            Ok((status, _)) => {
                 check.problem = Some(format!(
-                    "{} answered HTTP {} when asked what it supports; it may be too old for voice \
+                    "{} answered HTTP {status} when asked what it supports; it may be too old for voice \
                      conversations. Update it.",
-                    self.name,
-                    r.status().as_u16()
+                    self.name
                 ));
                 return check;
             }
-            Err(e) => {
-                check.problem = Some(format!("{} stopped answering ({}).", self.name, describe(&e)));
+            Err(problem) => {
+                check.problem = Some(problem.replace("could not be reached", "stopped answering"));
                 return check;
             }
         };
@@ -582,7 +743,7 @@ impl Agent {
         } else if !check.stop {
             check.problem = Some(format!("This version of {} cannot stop a run on request. Update it.", self.name));
         }
-        hosted::read_capabilities(&body, &self.name, &mut check);
+        hosted::read_capabilities(&body, &self.name, self.is_sealed().await, &mut check);
         check
     }
 
@@ -743,19 +904,11 @@ impl Agent {
         if !targets.is_empty() {
             body["local_targets"] = json!(targets);
         }
-        let response = self
-            .http
-            .post(format!("{}/v1/runs", self.base))
-            .bearer_auth(&self.api_key)
-            // A retry after a dropped connection must never run a command twice.
-            .header("Idempotency-Key", format!("voxctrl-{}", random_hex(16)))
-            .timeout(CALL_TIMEOUT)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| format!("{} could not be reached ({}).", self.name, describe(&e)))?;
-        let status = response.status();
-        let answer = response.json::<Value>().await.unwrap_or(Value::Null);
+        // A retry after a dropped connection must never run a command twice.
+        let idempotency = format!("voxctrl-{}", random_hex(16));
+        let (status, answer) =
+            self.api(reqwest::Method::POST, "/v1/runs", &[("Idempotency-Key", &idempotency)], Some(&body)).await?;
+        let status = reqwest::StatusCode::from_u16(status).unwrap_or(reqwest::StatusCode::BAD_GATEWAY);
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             return Err(format!("{} did not accept the agent key.", self.name));
         }
@@ -778,29 +931,15 @@ impl Agent {
     /// Follow the run's event stream. `Some(Done)` when it ended; `None` when
     /// the stream closed first.
     async fn follow(&self, run_id: &str, text: &mut String, tx: &mpsc::Sender<TurnEvent>) -> Option<TurnEvent> {
-        let response = self
-            .http
-            .get(format!("{}/v1/runs/{run_id}/events", self.base))
-            .bearer_auth(&self.api_key)
-            .header(reqwest::header::ACCEPT, "text/event-stream")
-            .send()
-            .await
-            .ok()
-            .filter(|r| r.status().is_success())?;
-        let mut parser = SseParser::default();
-        let mut stream = response.bytes_stream();
-        while let Some(chunk) = stream.next().await {
-            let Ok(chunk) = chunk else { return None };
-            for data in parser.feed(&chunk) {
-                let Ok(event) = serde_json::from_str::<Value>(&data) else { continue };
-                match translate(&event, text) {
-                    Some(done @ TurnEvent::Done { .. }) => return Some(done),
-                    Some(step) => {
-                        // A client that hung up stops getting steps; the turn goes on.
-                        let _ = tx.send(step).await;
-                    }
-                    None => {}
+        let mut events = self.event_stream(run_id).await?;
+        while let Some(event) = events.next().await {
+            match translate(&event, text) {
+                Some(done @ TurnEvent::Done { .. }) => return Some(done),
+                Some(step) => {
+                    // A client that hung up stops getting steps; the turn goes on.
+                    let _ = tx.send(step).await;
                 }
+                None => {}
             }
         }
         None
@@ -808,16 +947,8 @@ impl Agent {
 
     /// The stream closed before the run said it was over: ask the run itself.
     async fn settle(&self, run_id: &str, text: String) -> TurnEvent {
-        let polled = self
-            .http
-            .get(format!("{}/v1/runs/{run_id}", self.base))
-            .bearer_auth(&self.api_key)
-            .timeout(CALL_TIMEOUT)
-            .send()
-            .await
-            .ok();
-        let run = match polled {
-            Some(r) if r.status().is_success() => r.json::<Value>().await.unwrap_or(Value::Null),
+        let run = match self.api(reqwest::Method::GET, &format!("/v1/runs/{run_id}"), &[], None).await {
+            Ok((status, run)) if (200..300).contains(&status) => run,
             _ => Value::Null,
         };
         let status = run.get("status").and_then(Value::as_str).unwrap_or("");
@@ -889,39 +1020,21 @@ impl Agent {
         if self.kind != hosted::KIND {
             return Err(format!("{} has no usage meter.", self.name));
         }
-        let response = self
-            .http
-            .get(format!("{}/v1/me/usage", self.base))
-            .bearer_auth(&self.api_key)
-            .timeout(CALL_TIMEOUT)
-            .send()
-            .await
-            .map_err(|e| format!("{} could not be reached ({}).", self.name, describe(&e)))?;
-        let status = response.status();
-        let body = response.json::<Value>().await.unwrap_or(Value::Null);
-        if !status.is_success() {
-            return Err(format!("{}: {}", self.name, error_message(&body, status.as_u16())));
+        let (status, body) = self.api(reqwest::Method::GET, "/v1/me/usage", &[], None).await?;
+        if !(200..300).contains(&status) {
+            return Err(format!("{}: {}", self.name, error_message(&body, status)));
         }
         Ok(Usage::from_json(&body))
     }
 
     async fn control(&self, path: &str, body: Value) -> std::result::Result<(), ControlError> {
-        let response = self
-            .http
-            .post(format!("{}{path}", self.base))
-            .bearer_auth(&self.api_key)
-            .timeout(CALL_TIMEOUT)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| ControlError::Upstream(format!("{} could not be reached ({}).", self.name, describe(&e))))?;
-        let status = response.status();
-        if status.is_success() {
+        let (status, answer) =
+            self.api(reqwest::Method::POST, path, &[], Some(&body)).await.map_err(ControlError::Upstream)?;
+        if (200..300).contains(&status) {
             return Ok(());
         }
-        let answer = response.json::<Value>().await.unwrap_or(Value::Null);
-        let message = error_message(&answer, status.as_u16());
-        if status.is_client_error() {
+        let message = error_message(&answer, status);
+        if (400..500).contains(&status) {
             Err(ControlError::Invalid(format!("{}: {message}", self.name)))
         } else {
             Err(ControlError::Upstream(format!("{}: {message}", self.name)))
@@ -1628,6 +1741,10 @@ pub mod testing {
         pub runs: Mutex<Vec<Value>>,
         pub controls: Mutex<Vec<(String, Value)>>,
         pub idempotency_keys: Mutex<Vec<String>>,
+        /// Wrapped data keys stored through `/v1/keys`: holder, version, value.
+        pub wrapped_keys: Mutex<Vec<(String, u64, String)>>,
+        /// Sealed sessions opened: how many data keys each released.
+        pub sessions: Mutex<Vec<usize>>,
     }
 
     pub const KEY: &str = "hermes-test-key";
@@ -1659,6 +1776,20 @@ pub mod testing {
         .await
     }
 
+    /// A stand-in production hosted agent: its `/v1` API only inside sealed
+    /// sessions with a development test quote, in front of [`fake_voxagent`].
+    #[cfg(feature = "sealed")]
+    pub async fn fake_sealed_voxagent(script: &'static str) -> (String, Arc<Seen>) {
+        let (inner, seen) = fake(
+            script,
+            json!({"object": "voxctrl.agent.capabilities", "platform": "voxagent", "privacy_mode": "prod",
+                "features": {"run_submission": true, "run_events_sse": true, "run_status": true,
+                "run_stop": true, "run_approval": true, "local_actions": true, "sealed_transport": true}}),
+        )
+        .await;
+        (sealed_front::start(inner, seen.clone()).await, seen)
+    }
+
     /// Input the stand-ins refuse as over the plan's allowance.
     pub const OVER_LIMIT: &str = "one more please";
     /// The words of that refusal.
@@ -1676,6 +1807,32 @@ pub mod testing {
                     }
                     Json(capabilities).into_response()
                 }),
+            )
+            .route(
+                "/v1/keys",
+                get(|State(seen): State<Arc<Seen>>| async move {
+                    let keys = seen.wrapped_keys.lock().unwrap().clone();
+                    let data: Vec<Value> = keys
+                        .iter()
+                        .map(|(holder, version, wrapped)| {
+                            json!({"holder": holder, "key_version": version, "alg": "x", "wrapped": wrapped})
+                        })
+                        .collect();
+                    let current = keys.iter().map(|k| k.1).max();
+                    Json(json!({"object": "list", "current_key_version": current, "data": data}))
+                }),
+            )
+            .route(
+                "/v1/keys/{holder}/{version}",
+                axum::routing::put(
+                    |State(seen): State<Arc<Seen>>,
+                     Path((holder, version)): Path<(String, u64)>,
+                     Json(body): Json<Value>| async move {
+                        let wrapped = body["wrapped"].as_str().unwrap_or("").to_string();
+                        seen.wrapped_keys.lock().unwrap().push((holder, version, wrapped));
+                        StatusCode::NO_CONTENT
+                    },
+                ),
             )
             .route(
                 "/v1/me/usage",
@@ -1698,6 +1855,11 @@ pub mod testing {
                     }
                     if let Some(key) = headers.get("idempotency-key").and_then(|v| v.to_str().ok()) {
                         seen.idempotency_keys.lock().unwrap().push(key.to_string());
+                    }
+                    // Behind a sealed session, a run needs the account's data key.
+                    if headers.get("x-test-keys").and_then(|v| v.to_str().ok()) == Some("0") {
+                        let refusal = json!({"error": {"message": "Unlock your data first.", "type": "key_required"}});
+                        return (StatusCode::FORBIDDEN, Json(refusal)).into_response();
                     }
                     if body["input"] == OVER_LIMIT {
                         let refusal = json!({"error": {"message": OVER_LIMIT_MESSAGE, "type": "plan_limit"}});
@@ -1746,6 +1908,169 @@ id: 2\ndata: {\"event\": \"local_action.request\", \"seq\": 2, \"request_id\": \
 id: 3\ndata: {\"event\": \"usage.updated\", \"seq\": 3, \"turns_used\": 1991, \"turns_limit\": 2000, \"remaining\": {\"turns\": 9, \"searches\": 297, \"fetches\": 0}}\n\n\
 id: 4\ndata: {\"event\": \"message.delta\", \"seq\": 4, \"delta\": \"Added.\"}\n\n\
 id: 5\ndata: {\"event\": \"run.completed\", \"seq\": 5, \"output\": \"Added.\"}\n\n";
+
+    /// The sealed front of [`fake_sealed_voxagent`]: the handshake with a test
+    /// quote, then each `/v2/sealed` request opened, passed to the plain
+    /// stand-in, and its answer (or event stream) sealed back.
+    #[cfg(feature = "sealed")]
+    mod sealed_front {
+        use std::collections::HashMap;
+        use std::sync::{Arc, Mutex};
+
+        use axum::extract::{Path, State};
+        use axum::http::StatusCode;
+        use axum::response::sse::{Event, Sse};
+        use axum::response::IntoResponse;
+        use axum::routing::{get, post};
+        use axum::{Json, Router};
+        use base64::engine::general_purpose::STANDARD as B64;
+        use base64::Engine;
+        use futures_util::StreamExt;
+        use serde_json::{json, Value};
+        use voxagent_client::voxagent_crypto::sealed::{
+            Direction, InnerRequest, InnerResponse, Opened, Opener, PlainEvent, SealedEvent, SealedFrame, Sealer,
+        };
+        use voxagent_client::voxagent_crypto::{session, wrap};
+
+        use super::{Seen, KEY};
+
+        /// The account every test key belongs to.
+        pub const USER_ID: &str = "0a0b0c0d-0000-4000-8000-000000000001";
+
+        struct Live {
+            opener: Opener,
+            sealer: Arc<Sealer>,
+            has_keys: bool,
+        }
+
+        struct Front {
+            sk: wrap::PrivateKey,
+            pk: Vec<u8>,
+            inner: String,
+            http: reqwest::Client,
+            seen: Arc<Seen>,
+            pending: Mutex<HashMap<String, Vec<u8>>>,
+            live: Mutex<HashMap<String, Arc<Live>>>,
+        }
+
+        fn refuse(status: StatusCode, kind: &str, message: &str) -> axum::response::Response {
+            (status, Json(json!({"error": {"type": kind, "message": message}}))).into_response()
+        }
+
+        pub async fn start(inner: String, seen: Arc<Seen>) -> String {
+            let (sk, pk) = wrap::derive_keypair(&[7; 32]);
+            let front = Arc::new(Front {
+                sk,
+                pk: wrap::public_key_bytes(&pk),
+                inner,
+                http: reqwest::Client::new(),
+                seen,
+                pending: Mutex::new(HashMap::new()),
+                live: Mutex::new(HashMap::new()),
+            });
+            let app = Router::new()
+                .route("/health", get(|| async { Json(json!({"status": "ok"})) }))
+                .route("/v2/session", post(start_session))
+                .route("/v2/session/{sid}/open", post(open_session))
+                .route("/v2/sealed", post(sealed))
+                .with_state(front);
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            format!("http://{addr}")
+        }
+
+        async fn start_session(State(f): State<Arc<Front>>, Json(body): Json<Value>) -> axum::response::Response {
+            let nonce: [u8; 32] =
+                match B64.decode(body["nonce"].as_str().unwrap_or("")).ok().and_then(|n| n.try_into().ok()) {
+                    Some(n) => n,
+                    None => return refuse(StatusCode::BAD_REQUEST, "invalid_request", "bad nonce"),
+                };
+            let sid = format!("s{}", super::super::random_hex(8));
+            let rd = session::report_data(&nonce, &f.pk, "test-build");
+            let mut quote = b"VOXAGENT-TEST-QUOTE-V1".to_vec();
+            quote.extend_from_slice(&rd);
+            quote.extend_from_slice(&[0; 32]);
+            f.pending.lock().unwrap().insert(sid.clone(), session::session_info(&sid, &nonce, &rd));
+            Json(json!({"sid": sid, "enclave_public_key": B64.encode(&f.pk), "build_id": "test-build",
+                "measurement": "test", "quote": {"type": "test", "quote": B64.encode(quote)}}))
+            .into_response()
+        }
+
+        async fn open_session(
+            State(f): State<Arc<Front>>,
+            Path(sid): Path<String>,
+            Json(body): Json<Value>,
+        ) -> axum::response::Response {
+            let Some(info) = f.pending.lock().unwrap().remove(&sid) else {
+                return refuse(StatusCode::UNAUTHORIZED, "session_unknown", "unknown session");
+            };
+            let msg = B64.decode(body["msg"].as_str().unwrap_or("")).unwrap_or_default();
+            let Ok((open, keys)) = session::enclave_accept(&f.sk, &info, &msg) else {
+                return refuse(StatusCode::BAD_REQUEST, "invalid_request", "bad handshake");
+            };
+            if open.access_token != KEY {
+                return refuse(StatusCode::UNAUTHORIZED, "invalid_token", "That key is not valid.");
+            }
+            f.seen.sessions.lock().unwrap().push(open.keys.len());
+            let sealer = Arc::new(Sealer::new(keys.s2c, Direction::ServerToClient, sid.clone()));
+            let opened =
+                Opened { status: "open".into(), user_id: USER_ID.into(), idle_timeout_s: 1800, max_age_s: 43200 };
+            let frame = sealer.frame(&serde_json::to_vec(&opened).unwrap()).unwrap();
+            let live = Live {
+                opener: Opener::new(keys.c2s, Direction::ClientToServer, sid.clone()),
+                sealer,
+                has_keys: !open.keys.is_empty(),
+            };
+            f.live.lock().unwrap().insert(sid, Arc::new(live));
+            Json(frame).into_response()
+        }
+
+        async fn sealed(State(f): State<Arc<Front>>, Json(frame): Json<SealedFrame>) -> axum::response::Response {
+            let Some(live) = f.live.lock().unwrap().get(&frame.sid).cloned() else {
+                return refuse(StatusCode::UNAUTHORIZED, "session_unknown", "unknown session");
+            };
+            let Ok(plain) = live.opener.open(frame.n, &frame.ct) else {
+                return refuse(StatusCode::BAD_REQUEST, "invalid_request", "replayed or damaged frame");
+            };
+            let request: InnerRequest = serde_json::from_slice(&plain).unwrap();
+            let method = reqwest::Method::from_bytes(request.method.as_bytes()).unwrap();
+            let mut outgoing = f
+                .http
+                .request(method, format!("{}{}", f.inner, request.path))
+                .bearer_auth(KEY)
+                .header("x-test-keys", if live.has_keys { "1" } else { "0" })
+                .body(request.body.clone());
+            for (name, value) in &request.headers {
+                outgoing = outgoing.header(name.as_str(), value.as_str());
+            }
+            let answer = outgoing.send().await.unwrap();
+            let is_stream = answer
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.starts_with("text/event-stream"));
+            if is_stream && answer.status().is_success() {
+                let sealer = live.sealer.clone();
+                let mut parser = super::super::SseParser::default();
+                let events = answer.bytes_stream().flat_map(move |chunk| {
+                    let frames = chunk.map(|c| parser.feed(&c)).unwrap_or_default();
+                    let sealer = sealer.clone();
+                    futures_util::stream::iter(frames.into_iter().map(move |data| {
+                        let plain = PlainEvent { id: None, event: None, data };
+                        let (n, ct) = sealer.seal(&serde_json::to_vec(&plain).unwrap()).unwrap();
+                        let event = SealedEvent { n, ct };
+                        Ok::<_, std::convert::Infallible>(Event::default().data(serde_json::to_string(&event).unwrap()))
+                    }))
+                });
+                return Sse::new(events).into_response();
+            }
+            let status = answer.status().as_u16();
+            let body = answer.text().await.unwrap_or_default();
+            let inner = InnerResponse { status, headers: Vec::new(), body };
+            Json(live.sealer.frame(&serde_json::to_vec(&inner).unwrap()).unwrap()).into_response()
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2121,5 +2446,74 @@ mod tests {
         };
         assert_eq!(status, "failed");
         assert_eq!(error, testing::OVER_LIMIT_MESSAGE);
+    }
+    #[cfg(feature = "sealed")]
+    fn sealed(url: &str, keys: &std::path::Path) -> AgentConfig {
+        AgentConfig { allow_test_attestation: true, key_dir: Some(keys.to_path_buf()), ..hosted(url) }
+    }
+
+    #[cfg(feature = "sealed")]
+    #[tokio::test]
+    async fn a_production_hosted_agent_is_used_only_through_a_sealed_session() {
+        let (url, seen) = testing::fake_sealed_voxagent(testing::LOCAL_ACTION).await;
+        let keys = tempfile::tempdir().unwrap();
+        let agent = Arc::new(Agent::prepare(&sealed(&url, keys.path())).await.unwrap());
+        let check = agent.check().await;
+        assert!(check.problem.is_none() && check.sealed && check.local_actions, "{check:?}");
+        assert!(check.warning.unwrap().contains("test quote"));
+        // The account's first device made the data key and keeps it wrapped to itself.
+        {
+            let stored = seen.wrapped_keys.lock().unwrap();
+            assert_eq!(stored.len(), 1);
+            assert!(stored[0].0.starts_with("device:") && stored[0].1 == 1);
+        }
+        assert_eq!(*seen.sessions.lock().unwrap(), vec![0, 1], "a probe without the key, then one with it");
+
+        let rx = agent.start_turn_offering(
+            "Add to my journal that I called the plumber".into(),
+            false,
+            Deliver::Speak,
+            FieldAccess::default(),
+            None,
+            journal(),
+        );
+        let events = collect(rx).await;
+        assert!(events.iter().any(|e| matches!(e, TurnEvent::LocalAction { target, .. } if target == "journal")));
+        assert_eq!(events.last(), Some(&TurnEvent::done("completed", "Added.", None)));
+        assert_eq!(seen.runs.lock().unwrap()[0]["local_targets"][0]["name"], "journal");
+        agent.send_tool_result("run_abc123", "la_1", true, "appended").await.unwrap();
+        assert_eq!(seen.controls.lock().unwrap().last().unwrap().0, "tool_result");
+        assert_eq!(agent.usage().await.unwrap().plan.as_deref(), Some("basic"));
+
+        // The same computer later unwraps the same key; nothing new is stored.
+        let again = Agent::prepare(&sealed(&url, keys.path())).await.unwrap();
+        assert!(again.check().await.problem.is_none());
+        assert_eq!(seen.wrapped_keys.lock().unwrap().len(), 1);
+
+        // Another computer has no copy of the key, and is told so.
+        let elsewhere = tempfile::tempdir().unwrap();
+        let other = Agent::prepare(&sealed(&url, elsewhere.path())).await.unwrap();
+        assert!(other.check().await.problem.unwrap().contains("held by another device"));
+    }
+
+    #[cfg(feature = "sealed")]
+    #[tokio::test]
+    async fn nothing_is_sent_to_a_sealed_agent_whose_attestation_cannot_be_checked() {
+        let (url, seen) = testing::fake_sealed_voxagent(testing::SIMPLE_REPLY).await;
+        let keys = tempfile::tempdir().unwrap();
+        let strict = AgentConfig { allow_test_attestation: false, ..sealed(&url, keys.path()) };
+        let agent = Arc::new(Agent::prepare(&strict).await.unwrap());
+        assert!(agent.check().await.problem.unwrap().contains("attestation"));
+        let events = collect(agent.start_turn("hello".into(), false)).await;
+        let [TurnEvent::Done { status, error: Some(error), .. }] = events.as_slice() else {
+            panic!("one Done expected, got {events:?}")
+        };
+        assert_eq!(status, "failed");
+        assert!(error.contains("attestation"), "{error}");
+        assert!(seen.sessions.lock().unwrap().is_empty() && seen.runs.lock().unwrap().is_empty());
+
+        let wrong = AgentConfig { api_key: "nope".into(), ..sealed(&url, keys.path()) };
+        let agent = Agent::prepare(&wrong).await.unwrap();
+        assert!(agent.check().await.problem.unwrap().contains("did not accept the key"));
     }
 }

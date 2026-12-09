@@ -377,7 +377,7 @@ async fn run(cli: Cli) -> Result<()> {
     };
 
     let agent = match effective.agent.enabled {
-        true => Some(Arc::new(voxctrl_agent::Agent::prepare(&effective.agent.settings()).await?)),
+        true => Some(Arc::new(voxctrl_agent::Agent::prepare(&effective.agent.settings(&identity_dir)).await?)),
         false => None,
     };
     let agent_line = match &agent {

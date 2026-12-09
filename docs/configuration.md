@@ -537,7 +537,8 @@ Voice conversations with an AI agent. See [Talking to an AI agent](./agents.md).
   "speak_replies": true,
   "keep_card_pinned": false,
   "kind": "hermes",
-  "local_targets": []
+  "local_targets": [],
+  "allow_test_attestation": false
 }
 ```
 
@@ -555,6 +556,7 @@ Voice conversations with an AI agent. See [Talking to an AI agent](./agents.md).
 | `speak_replies` | bool | `true` | Read replies aloud with the text-to-speech engine (which must be enabled). |
 | `keep_card_pinned` | bool | `false` | Keep the reply on the overlay until the next dictation. |
 | `kind` | string | `"hermes"` | Which agent's API: `hermes`, or `voxagent` for the hosted VoxCtrl agent. Direct connection only; with `on_server` the server's `[agent] kind` decides. |
+| `allow_test_attestation` | bool | `false` | Trust a hosted agent's development test attestation, which proves nothing about what it runs. Direct connection only; development servers only. See [agents.md](agents.md#attestation). |
 | `local_targets` | string[] | `[]` | Ids of output targets a hosted agent may ask to send text to, each only after you say yes. The agent sees their ids and labels, never what they run. See [agents.md](agents.md#the-hosted-voxctrl-agent). |
 
 

@@ -118,35 +118,32 @@ impl Usage {
 
 /// Read what a hosted agent's capabilities say into `check`: its platform,
 /// whether it offers local actions, and whether this VoxCtrl can talk to it.
-pub(crate) fn read_capabilities(body: &Value, name: &str, check: &mut Check) {
+pub(crate) fn read_capabilities(body: &Value, name: &str, sealed: bool, check: &mut Check) {
     let feature = |key: &str| body.pointer(&format!("/features/{key}")).and_then(Value::as_bool) == Some(true);
     check.platform = body.get("platform").and_then(Value::as_str).map(str::to_string);
     check.local_actions = feature("local_actions");
     if check.platform.as_deref() != Some(KIND) {
         return;
     }
-    match body.get("privacy_mode").and_then(Value::as_str) {
-        // A production service takes requests only inside an attested,
-        // end-to-end encrypted session, which this VoxCtrl cannot set up yet.
-        Some("prod") if feature("sealed_transport") => {
-            if check.problem.is_none() {
-                check.problem = Some(format!(
-                    "{name} needs an end-to-end encrypted session, which this version of VoxCtrl cannot set up \
-                     yet. Update VoxCtrl."
-                ));
-            }
-        }
-        Some("dev") => {
-            let note = format!(
-                "{name} runs in developer mode: what you say is protected in transit by https only, not end-to-end \
-                 encrypted, and is stored unencrypted. Use it only for testing."
-            );
-            check.warning = Some(match check.warning.take() {
-                Some(w) => format!("{w} {note}"),
-                None => note,
-            });
-        }
-        _ => {}
+    check.sealed = sealed;
+    let note = match (body.get("privacy_mode").and_then(Value::as_str), sealed) {
+        // Reaching here sealed means the test attestation was trusted: it
+        // proves nothing about what the service runs.
+        (_, true) => Some(format!(
+            "{name} is end-to-end encrypted, but its attestation is a development test quote that proves nothing \
+             about what it runs. Use it only for testing."
+        )),
+        (Some("dev"), false) => Some(format!(
+            "{name} runs in developer mode: what you say is protected in transit by https only, not end-to-end \
+             encrypted, and is stored unencrypted. Use it only for testing."
+        )),
+        _ => None,
+    };
+    if let Some(note) = note {
+        check.warning = Some(match check.warning.take() {
+            Some(w) => format!("{w} {note}"),
+            None => note,
+        });
     }
 }
 
@@ -193,26 +190,29 @@ mod tests {
     }
 
     #[test]
-    fn capabilities_say_whether_this_voxctrl_can_use_the_service() {
+    fn capabilities_say_how_far_to_trust_the_service() {
         let mut dev = Check::default();
         read_capabilities(
             &json!({"platform": "voxagent", "privacy_mode": "dev", "features": {"local_actions": true}}),
             "Vox",
+            false,
             &mut dev,
         );
-        assert!(dev.local_actions && dev.problem.is_none());
+        assert!(dev.local_actions && dev.problem.is_none() && !dev.sealed);
         assert!(dev.warning.unwrap().contains("developer mode"));
 
         let mut sealed = Check::default();
         read_capabilities(
             &json!({"platform": "voxagent", "privacy_mode": "prod", "features": {"sealed_transport": true}}),
             "Vox",
+            true,
             &mut sealed,
         );
-        assert!(sealed.problem.unwrap().contains("end-to-end encrypted session"));
+        assert!(sealed.sealed && sealed.problem.is_none());
+        assert!(sealed.warning.unwrap().contains("test quote"));
 
         let mut hermes = Check::default();
-        read_capabilities(&json!({"platform": "hermes-agent", "privacy_mode": "dev"}), "Hermes", &mut hermes);
+        read_capabilities(&json!({"platform": "hermes-agent", "privacy_mode": "dev"}), "Hermes", false, &mut hermes);
         assert_eq!((hermes.problem, hermes.warning), (None, None));
     }
 }
