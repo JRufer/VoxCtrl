@@ -142,6 +142,9 @@ pub const CONFIG_HANDLING: &[(&str, Handling)] = &[
     ("agent.url", Endpoint),
     ("agent.api_key", Secret),
     ("agent.instructions", FreeText),
+    ("agent.kind", Safe),
+    // Target ids the user named: counted, never quoted.
+    ("agent.local_targets", FreeText),
 ];
 
 fn handling_for(path: &str) -> Option<Handling> {
