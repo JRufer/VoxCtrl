@@ -269,6 +269,11 @@ pub struct AgentConfig {
     /// Minutes without a turn after which the next one starts a new
     /// conversation.
     pub idle_minutes: u64,
+    /// `voxagent` only: accept the development test attestation of a hosted
+    /// agent's sealed sessions, which proves nothing about what it runs. Off,
+    /// a hosted agent that keeps its API inside sealed sessions is refused
+    /// until VoxCtrl can check real attestation.
+    pub allow_test_attestation: bool,
 }
 
 impl Default for AgentConfig {
@@ -282,13 +287,15 @@ impl Default for AgentConfig {
             instructions: String::new(),
             timeout_secs: 300,
             idle_minutes: 30,
+            allow_test_attestation: false,
         }
     }
 }
 
 impl AgentConfig {
-    /// What the agent connection needs from these settings.
-    pub fn settings(&self) -> voxctrl_agent::AgentConfig {
+    /// What the agent connection needs from these settings. A hosted agent's
+    /// device key is kept in `key_dir`.
+    pub fn settings(&self, key_dir: &Path) -> voxctrl_agent::AgentConfig {
         voxctrl_agent::AgentConfig {
             kind: self.kind.clone(),
             name: self.name.clone(),
@@ -297,6 +304,8 @@ impl AgentConfig {
             instructions: self.instructions.clone(),
             timeout_secs: self.timeout_secs,
             idle_minutes: self.idle_minutes,
+            allow_test_attestation: self.allow_test_attestation,
+            key_dir: Some(key_dir.to_path_buf()),
         }
     }
 }
@@ -527,6 +536,9 @@ impl ServerConfig {
         if let Some(v) = var("VOXCTRL_SERVER_AGENT_TIMEOUT_SECS") {
             self.agent.timeout_secs =
                 v.parse().with_context(|| format!("VOXCTRL_SERVER_AGENT_TIMEOUT_SECS must be a number, got '{v}'"))?;
+        }
+        if let Some(v) = var("VOXCTRL_SERVER_AGENT_ALLOW_TEST_ATTESTATION") {
+            self.agent.allow_test_attestation = parse_bool("VOXCTRL_SERVER_AGENT_ALLOW_TEST_ATTESTATION", &v)?;
         }
         if let Some(v) = var("VOXCTRL_SERVER_AGENT_IDLE_MINUTES") {
             self.agent.idle_minutes =

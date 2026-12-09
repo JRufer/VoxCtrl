@@ -19,6 +19,8 @@
     warning: string | null;
     /** The agent can ask to use this computer's targets (a hosted agent). */
     local_actions: boolean;
+    /** Requests travel end-to-end encrypted in a sealed session. */
+    sealed: boolean;
   }
 
   interface UsageCounter {
@@ -95,13 +97,15 @@
     try {
       check = await invoke<AgentCheck>("check_agent", { config: cfg });
     } catch (e: any) {
-      check = { ok: false, name, message: e.toString(), warning: null, local_actions: false };
+      check = { ok: false, name, message: e.toString(), warning: null, local_actions: false, sealed: false };
     } finally {
       testing = false;
     }
   }
 
-  function toggle(key: "enabled" | "on_server" | "speak_replies" | "keep_card_pinned") {
+  function toggle(
+    key: "enabled" | "on_server" | "speak_replies" | "keep_card_pinned" | "allow_test_attestation",
+  ) {
     return (e: Event) => {
       cfg.agent[key] = (e.currentTarget as HTMLInputElement).checked;
       check = null;
@@ -127,7 +131,9 @@
       <h3 class="vx-card-title"><VxIcon name="send" size={14} /> Connection</h3>
       {#if check}
         <span class="vx-pill" class:good={check.ok} class:bad={!check.ok}>
-          {#if check.ok}
+          {#if check.ok && check.sealed}
+            <VxIcon name="shield" size={12} /> Connected, end-to-end encrypted
+          {:else if check.ok}
             <VxIcon name="check" size={12} /> Connected
           {:else}
             <VxIcon name="alert" size={12} /> Not connected
@@ -226,7 +232,25 @@
         {#if cfg.agent.kind === "voxagent"}
           <span class="hint">
             Use the address and key from your hosted agent account. Always use an <code>https://</code> address.
+            VoxCtrl talks to it end to end encrypted when it offers that, and keeps this computer's key in its own
+            data folder; your data key never leaves memory.
           </span>
+          <label class="vx-row">
+            <div class="vx-row-copy">
+              <span class="vx-row-label">Trust test attestation</span>
+              <span class="vx-row-hint">
+                For development servers only. A development server proves what it runs with a test quote that
+                proves nothing, so anyone in between could read what you say. Leave this off for the real service:
+                this version of VoxCtrl cannot check its hardware proof yet and will not connect.
+              </span>
+            </div>
+            <input
+              type="checkbox"
+              checked={cfg.agent.allow_test_attestation}
+              onchange={toggle("allow_test_attestation")}
+              data-testid="agent-test-attestation"
+            />
+          </label>
         {:else}
           <span class="hint">
             In Hermes, set <code>API_SERVER_ENABLED=true</code> and an <code>API_SERVER_KEY</code> in

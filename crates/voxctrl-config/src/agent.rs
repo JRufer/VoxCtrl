@@ -45,6 +45,11 @@ pub struct AgentConfig {
     /// text to (local actions), each only after you say yes. The agent is
     /// told their ids and labels, never what they run. Empty = none.
     pub local_targets: Vec<String>,
+    /// Accept a hosted agent's development test attestation, which proves
+    /// nothing about what the service runs (direct connection only). Off, a
+    /// hosted agent that needs sealed sessions is refused until VoxCtrl can
+    /// check real attestation. For development servers only.
+    pub allow_test_attestation: bool,
 }
 
 impl Default for AgentConfig {
@@ -63,6 +68,7 @@ impl Default for AgentConfig {
             speak_replies: true,
             keep_card_pinned: false,
             local_targets: Vec::new(),
+            allow_test_attestation: false,
         }
     }
 }

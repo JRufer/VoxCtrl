@@ -35,6 +35,8 @@ export interface AgentConfig {
   keep_card_pinned: boolean;
   /** Output target ids a hosted agent may ask to use, each after a yes. */
   local_targets: string[];
+  /** Accept a hosted agent's development test attestation (development servers only). */
+  allow_test_attestation: boolean;
 }
 
 export interface S1MiniConfig {
@@ -477,6 +479,7 @@ const defaultConfig: AppConfig = {
     speak_replies: true,
     keep_card_pinned: false,
     local_targets: [],
+    allow_test_attestation: false,
   },
 };
 

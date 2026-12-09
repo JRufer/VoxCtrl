@@ -191,7 +191,8 @@ impl AgentService {
             format!("server|{}|{:?}|{:?}", server.endpoint, server.api_key, server.tls_fingerprint)
         } else {
             format!(
-                "direct|{}|{}|{:?}|{}|{}|{}",
+                "direct|{}|{}|{}|{:?}|{}|{}|{}",
+                cfg.agent.allow_test_attestation,
                 cfg.agent.kind,
                 cfg.agent.url,
                 cfg.agent.api_key,
@@ -220,6 +221,8 @@ impl AgentService {
                 instructions: cfg.agent.instructions.clone(),
                 timeout_secs: cfg.agent.timeout_secs,
                 idle_minutes: cfg.agent.idle_minutes,
+                allow_test_attestation: cfg.agent.allow_test_attestation,
+                key_dir: Some(agent_key_dir()),
             };
             AgentLink::Direct(Arc::new(Agent::prepare(&settings).await.map_err(|e| format!("{e:#}"))?))
         };
@@ -228,6 +231,12 @@ impl AgentService {
         inner.link = Some((key, link.clone()));
         Ok(link)
     }
+}
+
+/// Where this computer keeps its device key for a hosted agent's sealed
+/// sessions (never the account's data key, which is only ever in memory).
+fn agent_key_dir() -> std::path::PathBuf {
+    dirs::data_local_dir().unwrap_or_else(|| std::path::PathBuf::from(".")).join("voxctrl").join("agent")
 }
 
 /// A message for the agent, unless it asks for text at the cursor ("type
@@ -806,6 +815,8 @@ pub struct AgentCheck {
     pub warning: Option<String>,
     /// The agent can ask to use this computer's targets (a hosted agent).
     pub local_actions: bool,
+    /// Requests travel end-to-end encrypted in a sealed session.
+    pub sealed: bool,
 }
 
 /// Check the connection described by `cfg` without keeping it.
@@ -820,6 +831,7 @@ pub async fn check(cfg: &voxctrl_config::AppConfig) -> AgentCheck {
                 message,
                 warning: None,
                 local_actions: false,
+                sealed: false,
             };
         }
     };
@@ -834,13 +846,19 @@ pub async fn check(cfg: &voxctrl_config::AppConfig) -> AgentCheck {
                     name,
                     warning: check.warning,
                     local_actions: check.local_actions,
+                    sealed: check.sealed,
                 }
             }
-            Some(problem) => {
-                AgentCheck { ok: false, name, message: problem, warning: check.warning, local_actions: false }
-            }
+            Some(problem) => AgentCheck {
+                ok: false,
+                name,
+                message: problem,
+                warning: check.warning,
+                local_actions: false,
+                sealed: false,
+            },
         },
-        Err(message) => AgentCheck { ok: false, name, message, warning: None, local_actions: false },
+        Err(message) => AgentCheck { ok: false, name, message, warning: None, local_actions: false, sealed: false },
     }
 }
 

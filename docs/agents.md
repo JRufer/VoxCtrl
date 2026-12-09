@@ -237,13 +237,14 @@ All settings:
 | `server.toml` | Environment | Default | Meaning |
 |---|---|---|---|
 | `agent.enabled` | `VOXCTRL_SERVER_AGENT` | `false` | Offer agent conversations to clients |
-| `agent.kind` | `VOXCTRL_SERVER_AGENT_KIND` | `hermes` | Which agent's API. Only `hermes` |
+| `agent.kind` | `VOXCTRL_SERVER_AGENT_KIND` | `hermes` | Which agent's API: `hermes`, or `voxagent` for the hosted VoxCtrl agent |
 | `agent.name` | `VOXCTRL_SERVER_AGENT_NAME` | `Hermes` | The name shown and said |
 | `agent.url` | `VOXCTRL_SERVER_AGENT_URL` | `http://127.0.0.1:8642` | The agent's API address, without `/v1` |
 | `agent.api_key` | `VOXCTRL_SERVER_AGENT_API_KEY` | (none) | The agent's key. Required. Never sent to clients |
 | `agent.instructions` | `VOXCTRL_SERVER_AGENT_INSTRUCTIONS` | (built in) | Added to the agent's own prompt every turn. The built-in text asks for short, plain, speakable answers |
 | `agent.timeout_secs` | `VOXCTRL_SERVER_AGENT_TIMEOUT_SECS` | `300` | Longest one turn may run before it is stopped |
 | `agent.idle_minutes` | `VOXCTRL_SERVER_AGENT_IDLE_MINUTES` | `30` | Minutes without a turn after which the next one starts a new conversation |
+| `agent.allow_test_attestation` | `VOXCTRL_SERVER_AGENT_ALLOW_TEST_ATTESTATION` | `false` | `voxagent` only: trust a development server's test attestation. See [the hosted VoxCtrl agent](#the-hosted-voxctrl-agent) |
 
 **Plain `http`.** The server warns at startup when the URL would carry the key
 and your words unencrypted beyond this machine, a Docker network or a tailnet
@@ -288,12 +289,37 @@ What the hosted agent adds, and what VoxCtrl does with it:
 - **Developer mode.** A test deployment says so in its capabilities, and
   **Test connection** warns that what you say there is not end-to-end
   encrypted.
-- **Not yet: the encrypted session.** The production service only takes
-  requests inside an attested, end-to-end encrypted session (sealed
-  transport). This version of VoxCtrl cannot set one up yet, and **Test
-  connection** says so rather than sending anything in the clear. It arrives
-  with the service's encrypted API, together with the account sign-in that
-  replaces the static key.
+- **End-to-end encryption.** When the service offers sealed sessions (the
+  production service offers nothing else), VoxCtrl uses them for every
+  request and event, through the
+  [voxagent-client](https://github.com/JRufer/voxagent-client) crate. The
+  service first proves what it runs with an attestation quote; VoxCtrl then
+  releases your account's data key to it over HPKE, and only that session can
+  read your history and memories. **Test connection** shows **Connected,
+  end-to-end encrypted**.
+
+### Keys
+
+- **This computer's key** is a random seed in `voxagent-device-key.json`,
+  readable only by you: in VoxCtrl's data folder (`~/.local/share/voxctrl/agent`
+  on Linux), or beside `server.toml` on a VoxCtrl server. It never leaves the
+  device.
+- **Your account's data key** is made by the first device that connects,
+  stored on the service only wrapped to that device's key (`/v1/keys`), and
+  unwrapped in memory at the start of each session. It is never written to
+  disk here. Delete the device key file and that copy cannot be opened again.
+- **Not yet:** adding a second device to an account (the new device is told
+  its key is held elsewhere), a recovery key, and account sign-in in place of
+  the static key.
+
+### Attestation
+
+Only development test quotes can be checked so far; they prove nothing about
+what the server runs. VoxCtrl therefore refuses a sealed service unless you
+turn on **Trust test attestation** (`agent.allow_test_attestation`), which is
+for development servers only. Checking real hardware quotes (Intel TDX) comes
+with the service's confidential deployment; until then VoxCtrl does not
+connect to the production service rather than trust it blindly.
 
 ## Privacy
 
