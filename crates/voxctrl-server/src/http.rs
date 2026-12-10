@@ -28,6 +28,7 @@
 //! | `POST /admin/v1/keys/{id}/rotate` | admin token | A new secret for the same key: its voices, usage and limits stay |
 //! | `DELETE /admin/v1/keys/{id}` | admin token | Revoke a key; with `?purge=true`, forget it and its voices |
 //! | `GET /admin/v1/system` | admin token | Live CPU, memory, GPU and queue load, with the last five minutes (`system.rs`) |
+//! | `GET /admin/v1/events` | admin token | Logged warnings and errors, panics, and whether the previous run crashed (`events.rs`) |
 //! | `GET /metrics` | admin token | Queues and machine load in Prometheus' text format |
 //! | `GET /status` | none (the page asks for the admin token) | A live page drawing `/admin/v1/system` |
 //!
@@ -185,6 +186,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/admin/v1/keys/{id}", get(admin_get_key).patch(admin_update_key).delete(admin_delete_key))
         .route("/admin/v1/keys/{id}/rotate", post(admin_rotate_key))
         .route("/admin/v1/system", get(admin_system))
+        .route("/admin/v1/events", get(admin_events))
         .route("/metrics", get(metrics))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_admin))
         .layer(DefaultBodyLimit::max(64 * 1024));
@@ -670,6 +672,7 @@ async fn transcriptions(
 
     // Before the engine's queue, so a dictation waiting for the speech
     // model does not also hold the isolator.
+    let isolate_started = std::time::Instant::now();
     let (samples, isolated) = match state.isolation.clone() {
         Some(isolation) => {
             let live = purpose == Purpose::Live;
@@ -684,6 +687,9 @@ async fn transcriptions(
         None => (samples, None),
     };
     let isolated_header = isolated.map_or("off", |o| o.header_value());
+    let isolate_ms = isolate_started.elapsed().as_secs_f64() * 1000.0;
+    // Time spent waiting for a model worker, for `Server-Timing`.
+    let mut queue_ms = 0.0;
 
     let outcome = if isolated == Some(Outcome::Stopped) {
         Err(TranscribeError::Busy { purpose: Purpose::Live, retry_after: 1 })
@@ -695,23 +701,28 @@ async fn transcriptions(
         // with it.
         match state.engine.enter(&queue_key, purpose) {
             Err(e) => Err(e),
-            Ok(entry) => match state.engine.ready(entry, purpose).await {
-                Err(e) => Err(e),
-                Ok(slot) => {
-                    if let Some(pass) = live_pass.as_mut() {
-                        pass.launched = true;
+            Ok(entry) => {
+                let waited = std::time::Instant::now();
+                let ready = state.engine.ready(entry, purpose).await;
+                queue_ms = waited.elapsed().as_secs_f64() * 1000.0;
+                match ready {
+                    Err(e) => Err(e),
+                    Ok(slot) => {
+                        if let Some(pass) = live_pass.as_mut() {
+                            pass.launched = true;
+                        }
+                        let engine_state = state.clone();
+                        tokio::task::spawn_blocking(move || {
+                            engine_state.engine.transcribe_on(slot, samples, language, prompt, purpose, live_ticket)
+                        })
+                        .await
+                        .map_err(|e| {
+                            warn!("Transcription task stopped unexpectedly: {e}");
+                            ApiError::server("The transcription stopped unexpectedly. See the server log.")
+                        })?
                     }
-                    let engine_state = state.clone();
-                    tokio::task::spawn_blocking(move || {
-                        engine_state.engine.transcribe_on(slot, samples, language, prompt, purpose, live_ticket)
-                    })
-                    .await
-                    .map_err(|e| {
-                        warn!("Transcription task stopped unexpectedly: {e}");
-                        ApiError::server("The transcription stopped unexpectedly. See the server log.")
-                    })?
                 }
-            },
+            }
         }
     };
     if let Some(pass) = live_pass {
@@ -775,6 +786,11 @@ async fn transcriptions(
         .into_response(),
     };
     response.headers_mut().insert(ISOLATION_HEADER, axum::http::HeaderValue::from_static(isolated));
+    // Where the time went, for load tests and browser dev tools. Durations
+    // only; nothing about what was said.
+    if let Ok(value) = axum::http::HeaderValue::from_str(&server_timing(isolate_ms, queue_ms, result.inference_ms)) {
+        response.headers_mut().insert("server-timing", value);
+    }
     Ok(response)
 }
 
@@ -1648,6 +1664,18 @@ struct SystemQuery {
 /// second, with up to five minutes of history.
 async fn admin_system(axum::extract::Query(q): axum::extract::Query<SystemQuery>) -> Json<crate::system::Report> {
     Json(crate::system::monitor().report(q.since))
+}
+
+/// `Server-Timing` for a transcription: voice isolation, waiting for a model
+/// worker, and running the model, in milliseconds.
+fn server_timing(isolate_ms: f64, queue_ms: f64, inference_ms: u32) -> String {
+    format!("isolate;dur={isolate_ms:.1}, queue;dur={queue_ms:.1}, infer;dur={inference_ms}")
+}
+
+/// `GET /admin/v1/events`: logged warnings and errors, panics, and whether
+/// the previous run crashed. `?since=<seq>` returns only newer events.
+async fn admin_events(axum::extract::Query(q): axum::extract::Query<SystemQuery>) -> Json<crate::events::Report> {
+    Json(crate::events::events().report(q.since))
 }
 
 /// `GET /status`: a page that draws `/admin/v1/system` live. It holds no
@@ -2964,6 +2992,41 @@ mod tests {
         assert_eq!(json["interval_ms"], 1000);
         assert!(json["cores"].as_u64().unwrap() >= 1);
         assert!(json["history"].is_array());
+        assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
+
+        let events = app
+            .clone()
+            .oneshot(
+                axum::http::Request::get("/admin/v1/events?since=0")
+                    .header(header::AUTHORIZATION, format!("Bearer {ADMIN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(events.status(), StatusCode::OK);
+        let json = body_json(events).await;
+        assert!(json["events"].is_array());
+        assert!(json["started_at"].as_u64().unwrap() > 0);
+        let refused =
+            app.oneshot(axum::http::Request::get("/admin/v1/events").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn a_transcription_says_where_its_time_went() {
+        let (app, _) = app("timed", false, Some(KEY));
+        let body = multipart(&[], Some(&speech_wav()));
+        let req = axum::http::Request::post("/v1/audio/transcriptions")
+            .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+            .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={BOUNDARY}"))
+            .body(Body::from(body))
+            .unwrap();
+        let res = app.oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let timing = res.headers()["server-timing"].to_str().unwrap().to_owned();
+        assert!(timing.starts_with("isolate;dur="), "{timing}");
+        assert!(timing.contains(", queue;dur=") && timing.contains(", infer;dur="), "{timing}");
     }
 
     #[tokio::test]

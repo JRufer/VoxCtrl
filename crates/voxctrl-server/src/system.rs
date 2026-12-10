@@ -85,11 +85,29 @@ pub struct PoolSample {
 pub struct Report {
     pub interval_ms: u64,
     pub cores: usize,
+    /// The server's version, and the CPU it runs on (`/proc/cpuinfo`), so a
+    /// load test's report says what machine it measured.
+    pub version: &'static str,
+    pub cpu_model: Option<String>,
     /// Why there are no GPU figures, when there are none.
     pub gpu_note: Option<String>,
     pub latest: Option<Sample>,
     /// Oldest first, after `since` when it was given.
     pub history: Vec<Sample>,
+}
+
+/// "model name" from `/proc/cpuinfo`; `None` off Linux.
+fn cpu_model() -> Option<String> {
+    static MODEL: OnceLock<Option<String>> = OnceLock::new();
+    MODEL
+        .get_or_init(|| {
+            let text = std::fs::read_to_string("/proc/cpuinfo").ok()?;
+            text.lines()
+                .find(|l| l.starts_with("model name"))
+                .and_then(|l| l.split_once(':'))
+                .map(|(_, v)| v.trim().to_owned())
+        })
+        .clone()
 }
 
 pub struct Monitor {
@@ -140,6 +158,8 @@ impl Monitor {
         Report {
             interval_ms: INTERVAL.as_millis() as u64,
             cores: cores(),
+            version: env!("CARGO_PKG_VERSION"),
+            cpu_model: cpu_model(),
             gpu_note,
             latest: inner.history.back().cloned(),
             history: inner.history.iter().filter(|s| since.is_none_or(|t| s.t > t)).cloned().collect(),
