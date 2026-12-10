@@ -26,7 +26,7 @@ its contract is broken. **This page is that protection.**
 
 | Client | Repository | What it is | Uses |
 |---|---|---|---|
-| **VoxCtrl Keys** | [JRufer/voxctrl-keys](https://github.com/JRufer/voxctrl-keys) | A voice keyboard for Android: a thin client that records on the phone and has the server transcribe. Usually reaches the server over Tailscale | Speech recognition; pairing codes; certificate pinning; voice isolation; from Keys 0.5.0, agent conversations and speech for their replies |
+| **VoxCtrl Keys** | [JRufer/voxctrl-keys](https://github.com/JRufer/voxctrl-keys) | A voice keyboard for Android: a thin client that records on the phone and has the server transcribe. Usually reaches the server over Tailscale | Speech recognition; pairing codes; certificate pinning; voice isolation; from Keys 0.5.0, agent conversations and speech for their replies; from Keys 0.11.0, uploaded voices and picking the reply voice |
 
 Its side of the contract is written down in its own repository:
 [`docs/protocol.md`](https://github.com/JRufer/voxctrl-keys/blob/main/docs/protocol.md)
@@ -60,7 +60,8 @@ trigger for the checklist below.
 | 17 | `POST /v1/agent/turns` also takes `"deliver"` (`speak`, `type` or `rewrite`) and, for `rewrite`, `"field": {"text", "target"?}`; an unknown `deliver` or a `rewrite` without text is `400`. `GET /v1/agent` lists the values in `deliver`. A server before 1.0.3 ignores both and has no `deliver` in `/v1/agent` | `http.rs` (`agent_turn`, `deliver_of`, `agent_status`); `crates/voxctrl-agent/src/lib.rs` (`Deliver`) | VoxCtrl Keys 0.7.0 (sends `type` and `rewrite` only when listed); the VoxCtrl app (`RemoteAgent::start_turn_for`, `type`) |
 | 18 | `POST /v1/agent/turns` also takes `"field_access"` (a list of `type`, `rewrite`): on a spoken turn the agent is told what the device can do with its text field, and may start its reply with `[[type]]` or answer `[[rewrite]]` / `[[rewrite last]]`. `GET /v1/agent` lists the values in `field_access`. A spoken or `type` turn may carry `"field": {"text", "cursor"?}`, shown to the agent as context. A server before 1.0.4 ignores both | `http.rs` (`TurnBody.field_access`); `crates/voxctrl-agent/src/lib.rs` (`FieldAccess`, `marker_state`, `marked`) | VoxCtrl Keys 0.7.1 (`type`, and `rewrite` where the field can be read); the VoxCtrl app (`type`) |
 | 19 | `POST /v1/agent/turns` also takes `"local_targets"` (`[{"name", "description"}]`), passed on only to a `voxagent` agent. Turns may then carry `local_action` (`request_id`, `target`, `text`, after an `approval` with the same `request_id`) and `usage` (`remaining`) events; `POST /v1/agent/turns/{run}/tool_result` (`{"request_id", "ok", "output"}`) and `GET /v1/agent/usage` are new. `GET /v1/agent` has `local_actions` and `usage` booleans. A server before 1.0.9 ignores the field, sends neither event and answers 404 to both routes | `http.rs` (`agent_turn`, `agent_tool_result`, `agent_usage`); `crates/voxctrl-agent/src/hosted.rs` | The VoxCtrl app (`RemoteAgent::start_turn_offering`, `send_tool_result`, `usage`) |
-| 16 | `POST /v1/audio/speech` with `"agent_voice": true` speaks in the voice shared with `PUT /v1/agent/voice`, or the server's default when none is; a server before 1.0.2 ignores the field and uses its default | `http.rs` (`speech`, `shared_agent_voice`, `share_agent_voice`) | VoxCtrl Keys 0.5.4 (every agent reply); the VoxCtrl app shares its server engine and voice |
+| 16 | `POST /v1/audio/speech` with `"agent_voice": true` speaks in the voice shared with `PUT /v1/agent/voice`, or the server's default when none is; a server before 1.0.2 ignores the field and uses its default. With a per-user key, the key's own voice (1.0.16; before, always the default) | `http.rs` (`speech`, `shared_agent_voice`, `agent_voice_of`, `share_agent_voice`); `keys.rs` (`agent_voice`) | VoxCtrl Keys 0.5.4 (every agent reply); the VoxCtrl app shares its server engine and voice |
+| 20 | The reply voice from a client: `GET /v1/audio/speech` lists `engines` (`id`, `name`, `voices`, `custom_voices`) and `custom_voices`; `GET /v1/voices` answers `{"voices": [{name, fingerprint}]}`; `PUT /v1/voices/{name}` takes multipart `audio` (a WAV), `transcript`, `fingerprint` (the name may hold spaces, sent as `%20`); `DELETE /v1/voices/{name}`; `GET`/`PUT`/`DELETE /v1/agent/voice` answer `{"shared", "engine", "voice"}`, and from 1.0.16 work with a per-user key (before: `403` on `PUT`/`DELETE`) | `http.rs` (`speech_status`, `list_voices`, `put_voice`, `delete_voice`, `agent_voice_status`, `share_agent_voice`, `unshare_agent_voice`, `user_route`); `speech.rs` (`EngineOffer`) | VoxCtrl Keys 0.11.0 (Settings → Reply voice); the VoxCtrl app |
 
 The words that make a dictation an agent command, which requests put the
 agent's words in the text field ("type that"), and what is spoken of a reply,
@@ -72,10 +73,10 @@ cases; so are the reply markers (`marker_state` and `marked` in
 `voxctrl-agent`, `FieldMarker.kt` in Keys). A phrase added to one is added to the other. Rewrites of the field are
 recognised only where the field can be read (VoxCtrl Keys).
 
-VoxCtrl Keys does **not** use `/v1/cleanup`, `/v1/chat/completions`,
-`/v1/voices` or `/v1/agent/history`. It sends `X-VoxCtrl-Client` on
-transcriptions only while its voice isolation is on, and on every agent
-request.
+VoxCtrl Keys does **not** use `/v1/cleanup`, `/v1/chat/completions` or
+`/v1/agent/history`. It sends `X-VoxCtrl-Client` on transcriptions only while
+its voice isolation is on, on every agent request, and on the voice calls of
+row 20.
 The VoxCtrl app sends `X-VoxCtrl-Client` on every transcription from 0.9.25.
 It reads `contract` from `/health` (from Keys 0.1.2) but not `min_client`,
 which is about the desktop app.
@@ -89,7 +90,10 @@ goes into the pairing code's `k` unchanged. A client using one should expect:
 monthly limit, whose `message` says when it resets; `{"available": false}`
 from `GET /v1/agent` and `GET /v1/chat/completions`, as from a server without
 them; and `403` on the other agent routes. `GET /v1/usage` is new and
-optional. The admin API that makes the keys (`/admin/v1/keys`, see
+optional. From 1.0.16 a per-user key may also set its own reply voice (row 20),
+and `POST /admin/v1/keys/{id}/rotate` gives a key a new secret while keeping
+everything filed under it, so a client handed the new secret finds its voices
+where they were. The admin API that makes the keys (`/admin/v1/keys`, see
 [Per-user keys](./server.md#per-user-keys)) is for dashboards, not clients.
 
 ## Before you change the server
