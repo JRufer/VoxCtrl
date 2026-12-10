@@ -58,7 +58,7 @@ use tracing::{info, warn};
 
 use crate::audio;
 use crate::cleanup::Cleaner;
-use crate::engine::{Purpose, TranscribeError, MAX_WAITING_DICTATIONS};
+use crate::engine::{Purpose, TranscribeError};
 use crate::isolation::{Isolation, Outcome, SampleError};
 use crate::keys::{self, Auth, KeyStore, Used};
 use crate::speech::{SpeakError, Speaker};
@@ -103,6 +103,18 @@ pub struct AppState {
     pub max_upload_bytes: usize,
     /// Per-user keys and the admin API that manages them.
     pub users: UserKeys,
+    /// The queue in front of the text-to-speech workers.
+    pub speech_pool: SpeechPool,
+}
+
+/// The queue in front of the text-to-speech workers (`queue.rs`). The
+/// default is one worker, as a server had before `[capacity]`.
+pub struct SpeechPool(pub Arc<crate::queue::Pool>);
+
+impl Default for SpeechPool {
+    fn default() -> Self {
+        Self(crate::queue::Pool::new("speech", crate::queue::Limits::default()))
+    }
 }
 
 /// Per-user keys (`keys.rs`) and the admin API. The default is neither: the
@@ -167,6 +179,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     let admin = Router::new()
         .route("/admin/v1/keys", get(admin_list_keys).post(admin_create_key))
         .route("/admin/v1/keys/{id}", get(admin_get_key).patch(admin_update_key).delete(admin_delete_key))
+        .route("/metrics", get(metrics))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_admin))
         .layer(DefaultBodyLimit::max(64 * 1024));
 
@@ -189,45 +202,84 @@ pub struct ApiError {
     status: StatusCode,
     kind: &'static str,
     message: String,
+    /// Seconds for `Retry-After`, on a 503 or a 429 that will pass.
+    retry_after: Option<u64>,
 }
 
 impl ApiError {
     fn bad_request(message: impl Into<String>) -> Self {
-        Self { status: StatusCode::BAD_REQUEST, kind: "invalid_request_error", message: message.into() }
+        Self {
+            status: StatusCode::BAD_REQUEST,
+            kind: "invalid_request_error",
+            message: message.into(),
+            retry_after: None,
+        }
     }
 
     fn unauthorized(message: impl Into<String>) -> Self {
-        Self { status: StatusCode::UNAUTHORIZED, kind: "authentication_error", message: message.into() }
+        Self {
+            status: StatusCode::UNAUTHORIZED,
+            kind: "authentication_error",
+            message: message.into(),
+            retry_after: None,
+        }
     }
 
     fn forbidden(message: impl Into<String>) -> Self {
-        Self { status: StatusCode::FORBIDDEN, kind: "permission_error", message: message.into() }
+        Self { status: StatusCode::FORBIDDEN, kind: "permission_error", message: message.into(), retry_after: None }
     }
 
     fn not_found(message: impl Into<String>) -> Self {
-        Self { status: StatusCode::NOT_FOUND, kind: "not_found", message: message.into() }
+        Self { status: StatusCode::NOT_FOUND, kind: "not_found", message: message.into(), retry_after: None }
     }
 
     /// 429: this key has used its allowance for the month.
     fn over_limit(over: keys::OverLimit) -> Self {
-        Self { status: StatusCode::TOO_MANY_REQUESTS, kind: "usage_limit", message: over.to_string() }
+        Self {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            kind: "usage_limit",
+            message: over.to_string(),
+            retry_after: None,
+        }
     }
 
     fn not_enabled(message: impl Into<String>) -> Self {
-        Self { status: StatusCode::NOT_IMPLEMENTED, kind: "not_enabled", message: message.into() }
+        Self { status: StatusCode::NOT_IMPLEMENTED, kind: "not_enabled", message: message.into(), retry_after: None }
     }
 
     fn upstream(message: impl Into<String>) -> Self {
-        Self { status: StatusCode::BAD_GATEWAY, kind: "upstream_error", message: message.into() }
+        Self { status: StatusCode::BAD_GATEWAY, kind: "upstream_error", message: message.into(), retry_after: None }
     }
 
     fn server(message: impl Into<String>) -> Self {
-        Self { status: StatusCode::INTERNAL_SERVER_ERROR, kind: "server_error", message: message.into() }
+        Self {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            kind: "server_error",
+            message: message.into(),
+            retry_after: None,
+        }
     }
 
-    /// 503 with `Retry-After`: nothing was run, and trying again shortly may work.
-    fn busy(message: impl Into<String>) -> Self {
-        Self { status: StatusCode::SERVICE_UNAVAILABLE, kind: "server_busy", message: message.into() }
+    /// 503 with `Retry-After`: nothing was run, and trying again after
+    /// `retry_after` seconds may work.
+    fn busy(message: impl Into<String>, retry_after: u64) -> Self {
+        Self {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            kind: "server_busy",
+            message: message.into(),
+            retry_after: Some(retry_after.max(1)),
+        }
+    }
+
+    /// 429 with `Retry-After`: this key is asking for more at once than one
+    /// key may. Nothing was run.
+    fn rate_limited(message: impl Into<String>, retry_after: u64) -> Self {
+        Self {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            kind: "rate_limited",
+            message: message.into(),
+            retry_after: Some(retry_after.max(1)),
+        }
     }
 }
 
@@ -235,10 +287,26 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let body = Json(json!({ "error": { "message": self.message, "type": self.kind } }));
         let mut response = (self.status, body).into_response();
-        if self.status == StatusCode::SERVICE_UNAVAILABLE {
-            response.headers_mut().insert(header::RETRY_AFTER, axum::http::HeaderValue::from_static("1"));
+        if let Some(secs) = self.retry_after {
+            response.headers_mut().insert(header::RETRY_AFTER, axum::http::HeaderValue::from(secs));
         }
         response
+    }
+}
+
+/// A text-to-speech request the queue turned away.
+impl From<crate::queue::Refusal> for ApiError {
+    fn from(refusal: crate::queue::Refusal) -> Self {
+        match refusal {
+            crate::queue::Refusal::Busy { retry_after } => ApiError::busy(
+                format!("The server is busy speaking for others. Try again in {retry_after} s."),
+                retry_after,
+            ),
+            crate::queue::Refusal::KeyBusy { retry_after } => ApiError::rate_limited(
+                "This key already has as many sentences waiting to be spoken as one key may.",
+                retry_after,
+            ),
+        }
     }
 }
 
@@ -252,7 +320,7 @@ impl From<MultipartError> for ApiError {
         } else {
             format!("The upload could not be read: {}", err.body_text())
         };
-        Self { status, kind: "invalid_request_error", message }
+        Self { status, kind: "invalid_request_error", message, retry_after: None }
     }
 }
 
@@ -518,6 +586,9 @@ fn purpose(headers: &HeaderMap) -> Purpose {
 /// the client hangs up and this request's handler is dropped mid-pass.
 struct LivePass {
     ticket: u64,
+    /// Whether the pass was handed to the model. Before that there is
+    /// nothing to stop, and nothing would ever clear the record of a stop.
+    launched: bool,
     finished: bool,
 }
 
@@ -530,7 +601,7 @@ impl LivePass {
 
 impl Drop for LivePass {
     fn drop(&mut self) {
-        if !self.finished {
+        if self.launched && !self.finished {
             voxctrl_inference::cancel_interim_pass(self.ticket);
         }
     }
@@ -580,55 +651,93 @@ async fn transcriptions(
     // dropped while the model is still running; `live_pass` is dropped with
     // it, which stops the pass at its next step instead of letting it run on
     // with a dictation waiting behind it.
-    let live_pass =
-        (purpose == Purpose::Live).then(|| LivePass { ticket: state.engine.live_ticket(), finished: false });
+    let mut live_pass = (purpose == Purpose::Live).then(|| LivePass {
+        ticket: state.engine.live_ticket(),
+        launched: false,
+        finished: false,
+    });
     let live_ticket = live_pass.as_ref().map(|pass| pass.ticket);
-
-    let engine_state = state.clone();
     let client = caller_client(&headers, &caller);
-    let outcome = tokio::task::spawn_blocking(move || {
-        // Before the engine's queue, so a dictation waiting for the speech
-        // model does not also hold the isolator.
-        let (samples, isolated) = match &engine_state.isolation {
-            Some(isolation) => isolation.apply(client.as_deref(), samples, purpose == Purpose::Live),
-            None => (samples, Outcome::Skipped),
-        };
-        if isolated == Outcome::Stopped {
-            return (Err(TranscribeError::Busy(Purpose::Live)), isolated);
+    let queue_key = queue_key(&headers, &caller);
+
+    // Before the engine's queue, so a dictation waiting for the speech
+    // model does not also hold the isolator.
+    let (samples, isolated) = match state.isolation.clone() {
+        Some(isolation) => {
+            let live = purpose == Purpose::Live;
+            match tokio::task::spawn_blocking(move || isolation.apply(client.as_deref(), samples, live)).await {
+                Ok((samples, isolated)) => (samples, Some(isolated)),
+                Err(e) => {
+                    warn!("Voice isolation task stopped unexpectedly: {e}");
+                    return Err(ApiError::server("The transcription stopped unexpectedly. See the server log."));
+                }
+            }
         }
-        (engine_state.engine.transcribe_as(samples, language, prompt, purpose, live_ticket), isolated)
-    })
-    .await;
-    let isolated = match (&state.isolation, &outcome) {
-        (None, _) => "off",
-        (Some(_), Ok((_, isolated))) => isolated.header_value(),
-        (Some(_), Err(_)) => "failed",
+        None => (samples, None),
     };
-    let outcome = outcome.map(|(result, _)| result);
+    let isolated_header = isolated.map_or("off", |o| o.header_value());
+
+    let outcome = if isolated == Some(Outcome::Stopped) {
+        Err(TranscribeError::Busy { purpose: Purpose::Live, retry_after: 1 })
+    } else if let Some(silent) = state.engine.silent(&samples, language.as_deref()) {
+        Ok(silent)
+    } else {
+        // Wait for a worker without holding a thread. If the client hangs
+        // up meanwhile, this future is dropped and its place in the queue
+        // with it.
+        match state.engine.enter(&queue_key, purpose) {
+            Err(e) => Err(e),
+            Ok(entry) => match state.engine.ready(entry, purpose).await {
+                Err(e) => Err(e),
+                Ok(slot) => {
+                    if let Some(pass) = live_pass.as_mut() {
+                        pass.launched = true;
+                    }
+                    let engine_state = state.clone();
+                    tokio::task::spawn_blocking(move || {
+                        engine_state.engine.transcribe_on(slot, samples, language, prompt, purpose, live_ticket)
+                    })
+                    .await
+                    .map_err(|e| {
+                        warn!("Transcription task stopped unexpectedly: {e}");
+                        ApiError::server("The transcription stopped unexpectedly. See the server log.")
+                    })?
+                }
+            },
+        }
+    };
     if let Some(pass) = live_pass {
         pass.finished();
     }
-    let result = outcome
-        .map_err(|e| {
-            warn!("Transcription task stopped unexpectedly: {e}");
-            ApiError::server("The transcription stopped unexpectedly. See the server log.")
-        })?
-        .map_err(|e| match e {
-            // Routine: the next pass carries more of the recording anyway.
-            TranscribeError::Busy(Purpose::Live) => {
-                ApiError::busy("The server is busy with a dictation, so this live-text pass was skipped.")
-            }
-            TranscribeError::Busy(Purpose::Dictation) => {
-                warn!("Refused a dictation: {MAX_WAITING_DICTATIONS} are already waiting for the model");
-                ApiError::busy(format!(
-                "The server is busy: {MAX_WAITING_DICTATIONS} dictations are already waiting. Try again in a moment."
-            ))
-            }
-            TranscribeError::Failed(e) => {
-                warn!("Transcription failed: {e:#}");
-                ApiError::server(format!("Transcription failed: {e:#}"))
-            }
-        })?;
+    let result = outcome.map_err(|e| match e {
+        // Routine: the next pass carries more of the recording anyway.
+        TranscribeError::Busy { purpose: Purpose::Live, retry_after } => {
+            ApiError::busy("The server is busy, so this live-text pass was skipped.", retry_after)
+        }
+        TranscribeError::Busy { purpose: Purpose::Dictation, retry_after } => {
+            let load = state.engine.pool().load();
+            warn!(
+                "Refused a dictation: {} of {} model workers busy, {} waiting",
+                load.busy, load.workers, load.waiting
+            );
+            ApiError::busy(
+                format!(
+                    "The server is busy: {} dictations are already waiting. Try again in {retry_after} s.",
+                    load.waiting
+                ),
+                retry_after,
+            )
+        }
+        TranscribeError::KeyBusy { retry_after } => ApiError::rate_limited(
+            "This key already has as many dictations waiting as one key may. Try again when one has finished.",
+            retry_after,
+        ),
+        TranscribeError::Failed(e) => {
+            warn!("Transcription failed: {e:#}");
+            ApiError::server(format!("Transcription failed: {e:#}"))
+        }
+    })?;
+    let isolated = isolated_header;
 
     if let Some((store, key)) = &user {
         store.record(key, Used::Audio(audio_secs));
@@ -922,6 +1031,22 @@ fn client_id(headers: &HeaderMap) -> Option<String> {
     voices::valid_client_id(&id).then_some(id)
 }
 
+/// Whose turn it is in the model queues (`queue.rs`): a per-user key, or
+/// with the server's own key, the client that sent it (each of the owner's
+/// devices takes its own turns). A request on the server's own key with no
+/// client id (a generic OpenAI client) is a party of its own, so such
+/// clients are held only by the queue's overall limit, as before.
+fn queue_key(headers: &HeaderMap, caller: &Caller) -> String {
+    static ANONYMOUS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    match (caller, client_id(headers)) {
+        (Caller::User(key), _) => format!("key:{key}"),
+        (Caller::Owner, Some(client)) => format!("client:{client}"),
+        (Caller::Owner, None) => {
+            format!("anonymous:{}", ANONYMOUS.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+        }
+    }
+}
+
 /// The id a client's voices and voice sample are filed under: the one it
 /// sent, or for a per-user key that id within the key's own scope, so no two
 /// keys can reach each other's.
@@ -1001,12 +1126,17 @@ async fn speech(
         }
     }
     let mut abandon = Abandon(Arc::default(), false);
+    // Wait for a copy of the engine without holding a thread; a client that
+    // hangs up meanwhile leaves the queue with this future.
+    let entry = state.speech_pool.0.enter(&queue_key(&headers, &caller), crate::queue::Wait::Queue)?;
+    let slot = entry.ready().await?;
     let job = crate::speech::SpeechRequest {
         text: request.input,
         engine,
         voice,
         client_voices,
         abandoned: abandon.0.clone(),
+        worker: slot.worker(),
     };
     // What was asked for, for the log: the engine and voice, never the words.
     let asked = format!(
@@ -1015,21 +1145,25 @@ async fn speech(
         job.voice.as_deref().map(str::trim).filter(|v| !v.is_empty()).unwrap_or("default"),
     );
     let started = std::time::Instant::now();
-    let wav = tokio::task::spawn_blocking(move || speaker.speak(&job))
-        .await
-        .map_err(|e| {
-            warn!("Speech task stopped unexpectedly: {e}");
-            ApiError::server("The speech engine stopped unexpectedly. See the server log.")
-        })?
-        .map_err(|e| match e {
-            // Unreachable in practice: nobody is left to read the reply.
-            SpeakError::Abandoned => ApiError::server("The request was abandoned."),
-            SpeakError::Invalid(message) => ApiError::bad_request(message),
-            SpeakError::Engine(e) => {
-                warn!("Speech failed ({asked}): {e:#}");
-                ApiError::server("The speech engine failed. See the server log.")
-            }
-        })?;
+    let wav = tokio::task::spawn_blocking(move || {
+        let spoken = speaker.speak(&job);
+        drop(slot);
+        spoken
+    })
+    .await
+    .map_err(|e| {
+        warn!("Speech task stopped unexpectedly: {e}");
+        ApiError::server("The speech engine stopped unexpectedly. See the server log.")
+    })?
+    .map_err(|e| match e {
+        // Unreachable in practice: nobody is left to read the reply.
+        SpeakError::Abandoned => ApiError::server("The request was abandoned."),
+        SpeakError::Invalid(message) => ApiError::bad_request(message),
+        SpeakError::Engine(e) => {
+            warn!("Speech failed ({asked}): {e:#}");
+            ApiError::server("The speech engine failed. See the server log.")
+        }
+    })?;
 
     abandon.1 = true;
     if let Some((store, key)) = &user {
@@ -1439,6 +1573,17 @@ async fn key_usage(
     }
 }
 
+/// The model queues in Prometheus' text format: how many workers, how busy,
+/// how long requests wait, how many were turned away. Behind the admin token.
+async fn metrics(State(state): State<Arc<AppState>>) -> Response {
+    let mut pools = vec![state.engine.pool()];
+    if state.speech.is_some() {
+        pools.push(&state.speech_pool.0);
+    }
+    let body = crate::queue::render_metrics(&pools);
+    ([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], body).into_response()
+}
+
 const NO_ADMIN_API: &str = "This server has no admin API. Set admin_token in server.toml (or \
                             VOXCTRL_SERVER_ADMIN_TOKEN) and restart it to manage per-user keys.";
 
@@ -1626,6 +1771,7 @@ mod tests {
             api_key: key.map(str::to_string),
             max_upload_bytes: 1024 * 1024,
             users: Default::default(),
+            speech_pool: Default::default(),
         });
         (router(state), seen)
     }
@@ -1659,6 +1805,7 @@ mod tests {
             api_key: Some(KEY.to_string()),
             max_upload_bytes: 1024 * 1024,
             users: Default::default(),
+            speech_pool: Default::default(),
         });
         (router(state), cleaner)
     }
@@ -1707,6 +1854,7 @@ mod tests {
             api_key: Some(KEY.to_string()),
             max_upload_bytes: 1024 * 1024,
             users: Default::default(),
+            speech_pool: Default::default(),
         });
         (router(state), speaker)
     }
@@ -1798,6 +1946,7 @@ mod tests {
             api_key: Some(KEY.to_string()),
             max_upload_bytes: 1024 * 1024,
             users: Default::default(),
+            speech_pool: Default::default(),
         });
         (router(state), speaker, tmp)
     }
@@ -2260,6 +2409,7 @@ mod tests {
             api_key: Some(KEY.to_string()),
             max_upload_bytes: 1024 * 1024,
             users: Default::default(),
+            speech_pool: Default::default(),
         });
         router(state)
     }
@@ -2507,10 +2657,23 @@ mod tests {
 
     #[tokio::test]
     async fn busy_is_a_503_that_says_when_to_try_again() {
-        let res = ApiError::busy("busy").into_response();
+        let res = ApiError::busy("busy", 7).into_response();
         assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(res.headers()[header::RETRY_AFTER], "1");
+        assert_eq!(res.headers()[header::RETRY_AFTER], "7");
         assert_eq!(body_json(res).await["error"]["type"], "server_busy");
+
+        let res = ApiError::rate_limited("slow down", 0).into_response();
+        assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(res.headers()[header::RETRY_AFTER], "1", "never 'try again in 0 s'");
+        assert_eq!(body_json(res).await["error"]["type"], "rate_limited");
+        // A usage limit lasts until next month: no Retry-After.
+        let over = ApiError {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            kind: "usage_limit",
+            message: String::new(),
+            retry_after: None,
+        };
+        assert!(over.into_response().headers().get(header::RETRY_AFTER).is_none());
     }
 
     /// The app gives a live pass six seconds and then hangs up. The server
@@ -2533,6 +2696,7 @@ mod tests {
             api_key: None,
             max_upload_bytes: 1024 * 1024,
             users: Default::default(),
+            speech_pool: Default::default(),
         });
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -2559,6 +2723,100 @@ mod tests {
         drop(client);
         let stopped = tokio::task::spawn_blocking(move || stopped.recv_timeout(wait)).await.unwrap();
         stopped.expect("the live pass ran on after its client hung up");
+    }
+
+    /// One client's pile of dictations may not crowd out the others, and a
+    /// refusal says when to come back. `/metrics` shows what happened.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn one_client_cannot_fill_the_queue_and_metrics_count_it() {
+        let limits = crate::queue::Limits { max_waiting_per_key: 1, ..Default::default() };
+        let (engine, started, release) = crate::engine::test_support::held_engine_with(1, limits);
+        let state = Arc::new(AppState {
+            engine,
+            cleanup: None,
+            llm: None,
+            agent: None,
+            agent_log: Default::default(),
+            speech: None,
+            voices: None,
+            isolation: None,
+            api_key: None,
+            max_upload_bytes: 1024 * 1024,
+            users: UserKeys { admin_token: Some(ADMIN.into()), ..Default::default() },
+            speech_pool: Default::default(),
+        });
+        let app = router(state.clone());
+        let dictate = |client: &str| {
+            let req = axum::http::Request::post("/v1/audio/transcriptions")
+                .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={BOUNDARY}"))
+                .header(CLIENT_HEADER, client)
+                .body(Body::from(multipart(&[], Some(&speech_wav()))))
+                .unwrap();
+            let app = app.clone();
+            tokio::spawn(async move { app.oneshot(req).await.unwrap() })
+        };
+        let waited = |n: usize| {
+            let state = state.clone();
+            async move {
+                let since = std::time::Instant::now();
+                while state.engine.pool().load().waiting < n {
+                    assert!(since.elapsed().as_secs() < 5, "{n} never queued: {:?}", state.engine.pool().load());
+                    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+                }
+            }
+        };
+
+        let first = dictate("aaaaaaaaaaaaaaaa");
+        let started = Arc::new(std::sync::Mutex::new(started));
+        let next_start = || {
+            let started = started.clone();
+            tokio::task::spawn_blocking(move || {
+                started.lock().unwrap().recv_timeout(std::time::Duration::from_secs(5)).unwrap()
+            })
+        };
+        next_start().await.unwrap();
+        let second = dictate("aaaaaaaaaaaaaaaa");
+        waited(1).await;
+
+        // A third from the same client: refused, with a time to come back.
+        let third = dictate("aaaaaaaaaaaaaaaa").await.unwrap();
+        assert_eq!(third.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(third.headers()[header::RETRY_AFTER].to_str().unwrap().parse::<u64>().unwrap() >= 1);
+        assert_eq!(body_json(third).await["error"]["type"], "rate_limited");
+
+        // Somebody else still gets a place.
+        let other = dictate("bbbbbbbbbbbbbbbb");
+        waited(2).await;
+        for _ in 0..3 {
+            release.send(()).unwrap();
+        }
+        for res in [first, second, other] {
+            assert_eq!(res.await.unwrap().status(), StatusCode::OK);
+        }
+
+        let metrics = app
+            .clone()
+            .oneshot(
+                axum::http::Request::get("/metrics")
+                    .header(header::AUTHORIZATION, format!("Bearer {ADMIN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(metrics.status(), StatusCode::OK);
+        let text =
+            String::from_utf8(axum::body::to_bytes(metrics.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
+        assert!(
+            text.contains(r#"voxctrl_pool_requests_total{pool="transcription",outcome="refused_key"} 1"#),
+            "{text}"
+        );
+        assert!(text.contains(r#"voxctrl_pool_requests_total{pool="transcription",outcome="admitted"} 3"#), "{text}");
+        assert!(!text.contains(r#"pool="speech""#), "no speech pool without text-to-speech: {text}");
+
+        // Without the admin token there is nothing to see.
+        let res = app.oneshot(axum::http::Request::get("/metrics").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]
@@ -2741,6 +2999,7 @@ mod tests {
             api_key: None,
             max_upload_bytes: 1024,
             users: Default::default(),
+            speech_pool: Default::default(),
         });
         let app = router(state);
         let res = app.oneshot(post(multipart(&[], Some(&speech_wav())), None)).await.unwrap();
@@ -2792,6 +3051,7 @@ mod tests {
             api_key: Some(KEY.into()),
             max_upload_bytes: 4 * 1024 * 1024,
             users: Default::default(),
+            speech_pool: Default::default(),
         });
         (router(state), seen, model, tmp)
     }
@@ -2992,6 +3252,7 @@ mod tests {
                     }),
                 },
             },
+            speech_pool: Default::default(),
         });
         (router(state), store, tmp)
     }

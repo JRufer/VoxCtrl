@@ -69,6 +69,64 @@ pub struct ServerConfig {
     /// default; left out of a file the server writes while it is untouched.
     #[serde(skip_serializing_if = "isolation_untouched")]
     pub voice_isolation: VoiceIsolationConfig,
+    /// How many requests run at once and how many may wait (docs/server.md
+    /// "Capacity"). Left out of a file the server writes while it is
+    /// untouched.
+    #[serde(skip_serializing_if = "capacity_untouched")]
+    pub capacity: CapacityConfig,
+}
+
+/// How much work the server takes on at once. The defaults are the server
+/// as it was before this section existed: one copy of each model, eight
+/// dictations waiting at most.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CapacityConfig {
+    /// Copies of the speech recognition model to load. Each runs one request
+    /// at a time; each takes the model's memory again (GPU memory on a GPU).
+    pub transcription_workers: usize,
+    /// Copies of the text-to-speech engine to run, likewise.
+    pub speech_workers: usize,
+    /// Most requests that may wait for a worker, per worker. Past it the
+    /// server answers 503 with `Retry-After`.
+    pub max_waiting_per_worker: usize,
+    /// Most requests one key (or, with the server's own key, one client) may
+    /// have waiting at once. Past it: 429 with `Retry-After`.
+    pub max_waiting_per_key: usize,
+    /// Seconds a request may wait for a worker before it is given up (503).
+    pub max_wait_secs: u64,
+}
+
+/// More copies than this is a typo, not a plan: each is a whole model.
+pub const MAX_WORKERS: usize = 64;
+
+impl Default for CapacityConfig {
+    fn default() -> Self {
+        Self {
+            transcription_workers: 1,
+            speech_workers: 1,
+            max_waiting_per_worker: crate::engine::MAX_WAITING_DICTATIONS,
+            max_waiting_per_key: 4,
+            max_wait_secs: 30,
+        }
+    }
+}
+
+impl CapacityConfig {
+    /// The queue limits for a pool of `workers`.
+    pub fn limits(&self, workers: usize) -> crate::queue::Limits {
+        let workers = workers.clamp(1, MAX_WORKERS);
+        crate::queue::Limits {
+            workers,
+            max_waiting: self.max_waiting_per_worker.saturating_mul(workers),
+            max_waiting_per_key: self.max_waiting_per_key.max(1),
+            max_wait: std::time::Duration::from_secs(self.max_wait_secs.max(1)),
+        }
+    }
+}
+
+fn capacity_untouched(cfg: &CapacityConfig) -> bool {
+    *cfg == CapacityConfig::default()
 }
 
 /// Voice isolation: before the speech model runs, remove every voice but the
@@ -396,6 +454,7 @@ impl Default for ServerConfig {
             agent: AgentConfig::default(),
             public_host: String::new(),
             voice_isolation: VoiceIsolationConfig::default(),
+            capacity: CapacityConfig::default(),
         }
     }
 }
@@ -592,6 +651,24 @@ impl ServerConfig {
                 format!("VOXCTRL_SERVER_VOICE_ISOLATION_LIVE must be auto, true or false, got '{v}'")
             })?;
         }
+        let number = |name: &str, v: &str| -> Result<u64> {
+            v.trim().parse().with_context(|| format!("{name} must be a whole number, got '{v}'"))
+        };
+        if let Some(v) = var("VOXCTRL_SERVER_TRANSCRIPTION_WORKERS") {
+            self.capacity.transcription_workers = number("VOXCTRL_SERVER_TRANSCRIPTION_WORKERS", &v)? as usize;
+        }
+        if let Some(v) = var("VOXCTRL_SERVER_SPEECH_WORKERS") {
+            self.capacity.speech_workers = number("VOXCTRL_SERVER_SPEECH_WORKERS", &v)? as usize;
+        }
+        if let Some(v) = var("VOXCTRL_SERVER_MAX_WAITING_PER_WORKER") {
+            self.capacity.max_waiting_per_worker = number("VOXCTRL_SERVER_MAX_WAITING_PER_WORKER", &v)? as usize;
+        }
+        if let Some(v) = var("VOXCTRL_SERVER_MAX_WAITING_PER_KEY") {
+            self.capacity.max_waiting_per_key = number("VOXCTRL_SERVER_MAX_WAITING_PER_KEY", &v)? as usize;
+        }
+        if let Some(v) = var("VOXCTRL_SERVER_MAX_WAIT_SECS") {
+            self.capacity.max_wait_secs = number("VOXCTRL_SERVER_MAX_WAIT_SECS", &v)?;
+        }
         Ok(())
     }
 
@@ -605,6 +682,18 @@ impl ServerConfig {
         }
         if self.max_upload_mb == 0 {
             bail!("max_upload_mb must be at least 1");
+        }
+        let c = &self.capacity;
+        for (name, n) in [("transcription_workers", c.transcription_workers), ("speech_workers", c.speech_workers)] {
+            if !(1..=MAX_WORKERS).contains(&n) {
+                bail!("capacity.{name} must be between 1 and {MAX_WORKERS}, got {n}");
+            }
+        }
+        if c.max_waiting_per_key == 0 {
+            bail!("capacity.max_waiting_per_key must be at least 1");
+        }
+        if c.max_wait_secs == 0 {
+            bail!("capacity.max_wait_secs must be at least 1");
         }
         if !self.admin_token.is_empty() {
             if self.admin_token.trim().len() < MIN_ADMIN_TOKEN_CHARS {
@@ -1104,6 +1193,45 @@ mod tests {
         cfg.engine.backend = BackendChoice::WhisperCpp;
         cfg.bind = "not-an-address".into();
         assert!(cfg.validate().unwrap_err().to_string().contains("bind"));
+    }
+
+    #[test]
+    fn capacity_comes_from_the_file_or_the_environment_and_is_checked() {
+        let cfg = ServerConfig::from_toml_str("[capacity]\ntranscription_workers = 3\n").unwrap();
+        assert_eq!(cfg.capacity.transcription_workers, 3);
+        assert_eq!(cfg.capacity.speech_workers, 1, "an unnamed key keeps its default");
+        let limits = cfg.capacity.limits(cfg.capacity.transcription_workers);
+        assert_eq!((limits.workers, limits.max_waiting), (3, 24));
+
+        let mut cfg = ServerConfig::default();
+        cfg.apply_env(env(&[
+            ("VOXCTRL_SERVER_TRANSCRIPTION_WORKERS", "4"),
+            ("VOXCTRL_SERVER_SPEECH_WORKERS", "2"),
+            ("VOXCTRL_SERVER_MAX_WAITING_PER_WORKER", "16"),
+            ("VOXCTRL_SERVER_MAX_WAITING_PER_KEY", "2"),
+            ("VOXCTRL_SERVER_MAX_WAIT_SECS", "10"),
+        ]))
+        .unwrap();
+        assert_eq!(
+            cfg.capacity,
+            CapacityConfig {
+                transcription_workers: 4,
+                speech_workers: 2,
+                max_waiting_per_worker: 16,
+                max_waiting_per_key: 2,
+                max_wait_secs: 10
+            }
+        );
+        assert!(cfg.validate().is_ok());
+
+        let mut bad = ServerConfig::default();
+        bad.capacity.transcription_workers = 0;
+        assert!(bad.validate().unwrap_err().to_string().contains("transcription_workers"));
+        let err = ServerConfig::default().apply_env(env(&[("VOXCTRL_SERVER_SPEECH_WORKERS", "lots")])).unwrap_err();
+        assert!(format!("{err:#}").contains("VOXCTRL_SERVER_SPEECH_WORKERS"));
+
+        // Untouched, the section is not written back.
+        assert!(!toml::to_string_pretty(&ServerConfig::default()).unwrap().contains("[capacity]"));
     }
 
     #[test]

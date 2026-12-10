@@ -1,8 +1,8 @@
-//! The one speech model this server runs: fetching it, loading it, and
-//! transcribing with it one request at a time.
+//! The speech model this server runs: fetching it, loading it once per
+//! worker, and transcribing with it, one request per worker at a time.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 
 use anyhow::{bail, Context, Result};
 use tracing::info;
@@ -10,6 +10,9 @@ use voxctrl_config::BackendChoice;
 use voxctrl_inference::backend::{TranscribeRequest, TranscriptionBackend, TranscriptionResult};
 
 use crate::config::ServerConfig;
+#[cfg(test)]
+use crate::queue::Limits;
+use crate::queue::{Entry, Pool, Refusal, Slot, Wait};
 
 /// Below this level a clip is digital silence or close to it, and the model is
 /// not run at all. Far under the desktop app's own noise gate (0.003 at its
@@ -48,10 +51,11 @@ impl EngineInfo {
     }
 }
 
-/// Most dictations that may wait for the model at once. Past this the server
-/// answers 503 rather than let the queue, and every client's wait, grow
-/// without end: a dictation that would start minutes from now is better
-/// handed to the client's fallback engine straight away.
+/// Most dictations that may wait for the model by default (per worker).
+/// Past the queue's limit the server answers 503 rather than let the queue,
+/// and every client's wait, grow without end: a dictation that would start
+/// minutes from now is better handed to the client's fallback engine
+/// straight away. `[capacity] max_waiting` changes it.
 pub const MAX_WAITING_DICTATIONS: usize = 8;
 
 /// What a transcription is for, which decides how it waits for the model.
@@ -61,77 +65,40 @@ pub enum Purpose {
     Dictation,
     /// A live-text pass over a recording still in progress. Its result is
     /// replaced by the next pass, so it is never worth a dictation's wait:
-    /// it runs only when the model is free and nothing is queued.
+    /// it runs only when a worker is free and nothing is queued.
     Live,
 }
 
 /// Why a transcription did not run.
 #[derive(Debug)]
 pub enum TranscribeError {
-    /// The model is busy: with anything (a live pass), or with a full queue
-    /// (a dictation). Nothing was run; the client may try again.
-    Busy(Purpose),
+    /// Every worker is busy: with anything (a live pass), or with a full
+    /// queue or too long a wait (a dictation). Nothing was run; the client
+    /// may try again after `retry_after` seconds.
+    Busy { purpose: Purpose, retry_after: u64 },
+    /// This key already has as many dictations waiting as one key may.
+    KeyBusy { retry_after: u64 },
     /// The model ran and failed.
     Failed(anyhow::Error),
+}
+
+impl TranscribeError {
+    fn refused(purpose: Purpose, refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::Busy { retry_after } => Self::Busy { purpose, retry_after },
+            Refusal::KeyBusy { retry_after } => Self::KeyBusy { retry_after },
+        }
+    }
 }
 
 impl std::fmt::Display for TranscribeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Busy(Purpose::Live) => f.write_str("busy: live pass skipped"),
-            Self::Busy(Purpose::Dictation) => f.write_str("busy: dictation queue full"),
+            Self::Busy { purpose: Purpose::Live, .. } => f.write_str("busy: live pass skipped"),
+            Self::Busy { purpose: Purpose::Dictation, .. } => f.write_str("busy: dictation queue full"),
+            Self::KeyBusy { .. } => f.write_str("busy: too many dictations waiting for this key"),
             Self::Failed(e) => write!(f, "{e:#}"),
         }
-    }
-}
-
-/// Who has the model, and how many dictations are waiting for it.
-#[derive(Default)]
-struct Gate {
-    state: Mutex<GateState>,
-    freed: Condvar,
-}
-
-#[derive(Default)]
-struct GateState {
-    busy: bool,
-    waiting: usize,
-}
-
-/// The model, held: dropping it hands the model to the next dictation.
-struct Turn<'a>(&'a Gate);
-
-impl Drop for Turn<'_> {
-    fn drop(&mut self) {
-        self.0.state.lock().unwrap_or_else(|e| e.into_inner()).busy = false;
-        self.0.freed.notify_one();
-    }
-}
-
-impl Gate {
-    fn enter(&self, purpose: Purpose, max_waiting: usize) -> Result<Turn<'_>, TranscribeError> {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        match purpose {
-            Purpose::Live => {
-                if state.busy || state.waiting > 0 {
-                    return Err(TranscribeError::Busy(Purpose::Live));
-                }
-            }
-            Purpose::Dictation => {
-                if state.busy || state.waiting > 0 {
-                    if state.waiting >= max_waiting {
-                        return Err(TranscribeError::Busy(Purpose::Dictation));
-                    }
-                    state.waiting += 1;
-                    while state.busy {
-                        state = self.freed.wait(state).unwrap_or_else(|e| e.into_inner());
-                    }
-                    state.waiting -= 1;
-                }
-            }
-        }
-        state.busy = true;
-        Ok(Turn(self))
     }
 }
 
@@ -140,18 +107,23 @@ impl Gate {
 /// of cancelled passes the backends poll is.
 static LIVE_TICKETS: AtomicU64 = AtomicU64::new(voxctrl_inference::FIRST_SINGLE_PASS);
 
-pub struct Engine {
-    /// One transcription at a time, dictations first: see [`Gate::enter`].
-    /// The backends hold a single inference state, and two transcriptions
-    /// sharing one GPU would only take turns anyway.
-    gate: Gate,
-    max_waiting: usize,
-    /// The ticket of the live pass that has the model now, or 0.
+/// One loaded copy of the model.
+struct Worker {
+    backend: Mutex<Box<dyn TranscriptionBackend>>,
+    /// The ticket of the live pass running on this worker now, or 0.
     running_live: AtomicU64,
+}
+
+pub struct Engine {
+    /// Who gets a worker next: see `queue.rs`. Dictations queue; live passes
+    /// run only on an idle worker.
+    pool: Arc<Pool>,
+    /// `[capacity] transcription_workers` copies of the model. Each backend
+    /// holds a single inference state, so one copy runs one request at a time.
+    workers: Vec<Worker>,
     /// The newest live pass a dictation told to stop, so that pass's error
     /// is reported as "busy" and not as a failure of the model.
     preempted_live: AtomicU64,
-    backend: Mutex<Box<dyn TranscriptionBackend>>,
     info: EngineInfo,
     /// whisper.cpp takes its language per request; the ONNX backends read
     /// theirs from their own config when they are built.
@@ -159,54 +131,95 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// Download the configured model if it is missing, then load it.
+    /// Download the configured model if it is missing, then load it once
+    /// per worker.
     pub async fn prepare(cfg: &ServerConfig) -> Result<Self> {
         let info = EngineInfo::from_config(cfg);
         require_compiled(&cfg.engine.backend)?;
         ensure_model_downloaded(cfg).await?;
 
-        let app_config = cfg.to_app_config();
-        info!("Loading {} — this can take a while for a large model", info.model_id());
-        let backend = tokio::task::spawn_blocking(move || -> Result<Box<dyn TranscriptionBackend>> {
-            let mut backend = voxctrl_inference::build_backend(&app_config);
-            backend.load()?;
-            Ok(backend)
-        })
-        .await
-        .context("The model loading task stopped unexpectedly")?
-        .with_context(|| format!("Could not load {}", info.model_id()))?;
+        let limits = cfg.capacity.limits(cfg.capacity.transcription_workers);
+        // On a CPU the copies share its cores rather than each taking all of
+        // them; on a GPU this only sizes the little host-side work.
+        voxctrl_inference::set_inference_thread_share(limits.workers);
+        let mut workers = Vec::with_capacity(limits.workers);
+        for n in 0..limits.workers {
+            let app_config = cfg.to_app_config();
+            if limits.workers == 1 {
+                info!("Loading {} — this can take a while for a large model", info.model_id());
+            } else {
+                info!(
+                    "Loading {} ({} of {}) — this can take a while for a large model",
+                    info.model_id(),
+                    n + 1,
+                    limits.workers
+                );
+            }
+            let backend = tokio::task::spawn_blocking(move || -> Result<Box<dyn TranscriptionBackend>> {
+                let mut backend = voxctrl_inference::build_backend(&app_config);
+                backend.load()?;
+                Ok(backend)
+            })
+            .await
+            .context("The model loading task stopped unexpectedly")?
+            .with_context(|| {
+                if n == 0 {
+                    format!("Could not load {}", info.model_id())
+                } else {
+                    format!(
+                        "Could not load copy {} of {}; the machine may not have the memory for {} copies. \
+                         Lower transcription_workers under [capacity].",
+                        n + 1,
+                        info.model_id(),
+                        limits.workers
+                    )
+                }
+            })?;
+            workers.push(Worker { backend: Mutex::new(backend), running_live: AtomicU64::new(0) });
+        }
 
         let whisper_language = (cfg.engine.backend == BackendChoice::WhisperCpp)
             .then(|| normalize_language(&cfg.engine.whisper_cpp.language))
             .flatten();
 
         Ok(Self {
-            gate: Gate::default(),
-            max_waiting: MAX_WAITING_DICTATIONS,
-            running_live: AtomicU64::new(0),
+            pool: Pool::new("transcription", limits),
+            workers,
             preempted_live: AtomicU64::new(0),
-            backend: Mutex::new(backend),
             info,
             whisper_language,
         })
     }
 
-    /// Wrap a backend that is already loaded. For tests.
+    /// Wrap backends that are already loaded, one per worker. For tests.
     #[cfg(test)]
-    pub fn from_backend(backend: Box<dyn TranscriptionBackend>, info: EngineInfo) -> Self {
+    pub fn from_backends(backends: Vec<Box<dyn TranscriptionBackend>>, info: EngineInfo, limits: Limits) -> Self {
+        let limits = Limits { workers: backends.len(), ..limits };
         Self {
-            gate: Gate::default(),
-            max_waiting: MAX_WAITING_DICTATIONS,
-            running_live: AtomicU64::new(0),
+            pool: Pool::new("transcription", limits),
+            workers: backends
+                .into_iter()
+                .map(|backend| Worker { backend: Mutex::new(backend), running_live: AtomicU64::new(0) })
+                .collect(),
             preempted_live: AtomicU64::new(0),
-            backend: Mutex::new(backend),
             info,
             whisper_language: None,
         }
     }
 
+    /// Wrap one backend that is already loaded. For tests.
+    #[cfg(test)]
+    pub fn from_backend(backend: Box<dyn TranscriptionBackend>, info: EngineInfo) -> Self {
+        Self::from_backends(vec![backend], info, Limits::default())
+    }
+
     pub fn info(&self) -> &EngineInfo {
         &self.info
+    }
+
+    /// The queue in front of the workers, for `/metrics`.
+    pub fn pool(&self) -> &Pool {
+        &self.pool
     }
 
     /// A number for a live pass about to be made, by which it can be stopped:
@@ -216,6 +229,50 @@ impl Engine {
     /// waiting for while a dictation queues behind it.
     pub fn live_ticket(&self) -> u64 {
         LIVE_TICKETS.fetch_add(1, Ordering::SeqCst)
+    }
+
+    /// What to answer without running the model at all: digital silence.
+    /// Checked before queueing, so the app's "Test connection" (0.2 s of
+    /// zeros) answers at once even on a busy server.
+    pub fn silent(&self, audio: &[f32], language: Option<&str>) -> Option<TranscriptionResult> {
+        if crate::audio::rms(audio) >= SILENCE_RMS {
+            return None;
+        }
+        let language = language.and_then(normalize_language).or_else(|| self.whisper_language.clone());
+        Some(TranscriptionResult {
+            text: String::new(),
+            language: language.unwrap_or_else(|| "en".into()),
+            language_probability: 0.0,
+            duration_ms: (audio.len() / 16) as u32,
+            inference_ms: 0,
+            word_timestamps: None,
+        })
+    }
+
+    /// Ask for a worker for `key` (a per-user key's id, or the client). A
+    /// dictation that has to wait stops a live pass that has a worker, if
+    /// any does: that pass only feeds an overlay, and its result is about to
+    /// be replaced (often by this very dictation).
+    pub fn enter(&self, key: &str, purpose: Purpose) -> Result<Entry, TranscribeError> {
+        let wait = match purpose {
+            Purpose::Dictation => Wait::Queue,
+            Purpose::Live => Wait::IfIdle,
+        };
+        let entry = self.pool.enter(key, wait).map_err(|r| TranscribeError::refused(purpose, r))?;
+        if matches!(entry, Entry::Queued(_)) {
+            if let Some(running) =
+                self.workers.iter().map(|w| w.running_live.load(Ordering::SeqCst)).filter(|t| *t != 0).max()
+            {
+                self.preempted_live.fetch_max(running, Ordering::SeqCst);
+                voxctrl_inference::cancel_interim_pass(running);
+            }
+        }
+        Ok(entry)
+    }
+
+    /// Wait for the worker `entry` stands in line for.
+    pub async fn ready(&self, entry: Entry, purpose: Purpose) -> Result<Slot, TranscribeError> {
+        entry.ready().await.map_err(|r| TranscribeError::refused(purpose, r))
     }
 
     /// [`transcribe_as`](Self::transcribe_as) with a ticket of its own for a
@@ -232,12 +289,9 @@ impl Engine {
         self.transcribe_as(audio, language, prompt, purpose, ticket)
     }
 
-    /// Transcribe 16 kHz mono audio. Blocking: call it off the async runtime.
-    ///
-    /// `language` is the request's own choice and wins over the configured one;
-    /// `prompt` is the client's vocabulary hint. `live_ticket` is the number
-    /// the caller took from [`live_ticket`](Self::live_ticket) to be able to
-    /// stop a live pass; it is ignored for a dictation, which nothing may stop.
+    /// Queue (on this thread) and transcribe, all in one. For tests; the
+    /// HTTP layer waits for its worker without holding a thread.
+    #[cfg(test)]
     pub fn transcribe_as(
         &self,
         audio: Vec<f32>,
@@ -246,8 +300,32 @@ impl Engine {
         purpose: Purpose,
         live_ticket: Option<u64>,
     ) -> Result<TranscriptionResult, TranscribeError> {
+        if let Some(silent) = self.silent(&audio, language.as_deref()) {
+            return Ok(silent);
+        }
+        let slot = self.enter("test", purpose)?.ready_blocking().map_err(|r| TranscribeError::refused(purpose, r))?;
+        self.transcribe_on(slot, audio, language, prompt, purpose, live_ticket)
+    }
+
+    /// Transcribe 16 kHz mono audio on the worker `slot` holds, then give
+    /// the worker up. Blocking: call it off the async runtime.
+    ///
+    /// `language` is the request's own choice and wins over the configured one;
+    /// `prompt` is the client's vocabulary hint. `live_ticket` is the number
+    /// the caller took from [`live_ticket`](Self::live_ticket) to be able to
+    /// stop a live pass; it is ignored for a dictation, which nothing may stop.
+    pub fn transcribe_on(
+        &self,
+        mut slot: Slot,
+        audio: Vec<f32>,
+        language: Option<String>,
+        prompt: Option<String>,
+        purpose: Purpose,
+        live_ticket: Option<u64>,
+    ) -> Result<TranscriptionResult, TranscribeError> {
         let live_ticket = live_ticket.filter(|_| purpose == Purpose::Live);
-        let result = self.run(audio, language, prompt, purpose, live_ticket);
+        let result = self.run(&mut slot, audio, language, prompt, live_ticket);
+        drop(slot);
         // The pass is over, so nothing will ask again whether it was stopped.
         if let Some(ticket) = live_ticket {
             voxctrl_inference::forget_interim_pass(ticket);
@@ -257,26 +335,17 @@ impl Engine {
 
     fn run(
         &self,
+        slot: &mut Slot,
         audio: Vec<f32>,
         language: Option<String>,
         prompt: Option<String>,
-        purpose: Purpose,
         live_ticket: Option<u64>,
     ) -> Result<TranscriptionResult, TranscribeError> {
-        let duration_ms = (audio.len() / 16) as u32;
-        let language = language.as_deref().and_then(normalize_language).or_else(|| self.whisper_language.clone());
-
-        if crate::audio::rms(&audio) < SILENCE_RMS {
-            return Ok(TranscriptionResult {
-                text: String::new(),
-                language: language.unwrap_or_else(|| "en".into()),
-                language_probability: 0.0,
-                duration_ms,
-                inference_ms: 0,
-                word_timestamps: None,
-            });
+        if let Some(silent) = self.silent(&audio, language.as_deref()) {
+            slot.untimed();
+            return Ok(silent);
         }
-
+        let language = language.as_deref().and_then(normalize_language).or_else(|| self.whisper_language.clone());
         let request = TranscribeRequest {
             audio,
             language,
@@ -285,29 +354,20 @@ impl Engine {
             // What lets a live pass be stopped part-way. `None` for a dictation.
             interim_session: live_ticket,
         };
-        if purpose == Purpose::Dictation {
-            // Someone has finished speaking. A live pass that has the model
-            // only feeds an overlay, and its result is about to be replaced
-            // (often by this very dictation): stop it now, so this request
-            // waits for one step of the model and not for the whole pass.
-            let running = self.running_live.load(Ordering::SeqCst);
-            if running != 0 {
-                self.preempted_live.fetch_max(running, Ordering::SeqCst);
-                voxctrl_inference::cancel_interim_pass(running);
-            }
-        }
-        let _turn = self.gate.enter(purpose, self.max_waiting)?;
+        let worker = &self.workers[slot.worker()];
         // A panic in an earlier request must not take the server down for
         // every later one, so a poisoned lock is recovered rather than unwrapped.
-        let backend = self.backend.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.running_live.store(live_ticket.unwrap_or(0), Ordering::SeqCst);
+        let backend = worker.backend.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        worker.running_live.store(live_ticket.unwrap_or(0), Ordering::SeqCst);
         let outcome = backend.transcribe(&request);
-        self.running_live.store(0, Ordering::SeqCst);
+        worker.running_live.store(0, Ordering::SeqCst);
+        drop(backend);
         let mut result = outcome.map_err(|e| match live_ticket {
             // Stopped to let a dictation through: routine, and to the client
             // the same as having found the model busy.
             Some(ticket) if ticket <= self.preempted_live.load(Ordering::SeqCst) => {
-                TranscribeError::Busy(Purpose::Live)
+                slot.untimed();
+                TranscribeError::Busy { purpose: Purpose::Live, retry_after: 1 }
             }
             _ => TranscribeError::Failed(e),
         })?;
@@ -321,13 +381,6 @@ impl Engine {
             result.text = fixed;
         }
         Ok(result)
-    }
-
-    /// A smaller queue, for tests that fill it.
-    #[cfg(test)]
-    pub fn with_max_waiting(mut self, max_waiting: usize) -> Self {
-        self.max_waiting = max_waiting;
-        self
     }
 }
 
@@ -536,6 +589,57 @@ pub(crate) mod test_support {
         let info = EngineInfo { backend: "stoppable".into(), model: "test".into(), language: "auto".into() };
         (Engine::from_backend(Box::new(backend), info), started, stopped)
     }
+    /// A backend that holds the model until told to let go, so a test can
+    /// see what other requests do meanwhile.
+    pub struct HeldBackend {
+        pub started: std::sync::mpsc::Sender<()>,
+        pub release: Arc<StdMutex<std::sync::mpsc::Receiver<()>>>,
+    }
+
+    impl TranscriptionBackend for HeldBackend {
+        fn name(&self) -> &str {
+            "held"
+        }
+        fn load(&mut self) -> Result<()> {
+            Ok(())
+        }
+        fn transcribe(&self, req: &TranscribeRequest) -> Result<TranscriptionResult> {
+            self.started.send(()).unwrap();
+            self.release.lock().unwrap().recv().unwrap();
+            Ok(TranscriptionResult {
+                text: format!("{} samples", req.audio.len()),
+                language: "en".into(),
+                language_probability: 1.0,
+                duration_ms: 0,
+                inference_ms: 0,
+                word_timestamps: None,
+            })
+        }
+        fn unload(&mut self) {}
+        fn is_loaded(&self) -> bool {
+            true
+        }
+    }
+
+    /// `workers` held backends sharing one "started" and one "release"
+    /// channel: each request says when it has a worker, and waits for one
+    /// release message before it finishes.
+    pub fn held_engine_with(
+        workers: usize,
+        limits: crate::queue::Limits,
+    ) -> (Engine, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (started_tx, started) = std::sync::mpsc::channel();
+        let (release, release_rx) = std::sync::mpsc::channel();
+        let release_rx = Arc::new(StdMutex::new(release_rx));
+        let backends: Vec<Box<dyn TranscriptionBackend>> = (0..workers)
+            .map(|_| {
+                Box::new(HeldBackend { started: started_tx.clone(), release: release_rx.clone() })
+                    as Box<dyn TranscriptionBackend>
+            })
+            .collect();
+        let info = EngineInfo { backend: "held".into(), model: "test".into(), language: "auto".into() };
+        (Engine::from_backends(backends, info, limits), started, release)
+    }
 }
 
 #[cfg(test)]
@@ -617,46 +721,36 @@ mod tests {
         assert_eq!(EngineInfo::from_config(&cfg).model_id(), "whisper-cpp/ggml-custom-q5");
     }
 
-    /// A backend that holds the model until told to let go, so a test can
-    /// see what other requests do meanwhile.
-    struct HeldBackend {
-        started: std::sync::mpsc::Sender<()>,
-        release: StdMutex<std::sync::mpsc::Receiver<()>>,
-    }
-
-    impl TranscriptionBackend for HeldBackend {
-        fn name(&self) -> &str {
-            "held"
-        }
-        fn load(&mut self) -> Result<()> {
-            Ok(())
-        }
-        fn transcribe(&self, req: &TranscribeRequest) -> Result<TranscriptionResult> {
-            self.started.send(()).unwrap();
-            self.release.lock().unwrap().recv().unwrap();
-            Ok(TranscriptionResult {
-                text: format!("{} samples", req.audio.len()),
-                language: "en".into(),
-                language_probability: 1.0,
-                duration_ms: 0,
-                inference_ms: 0,
-                word_timestamps: None,
-            })
-        }
-        fn unload(&mut self) {}
-        fn is_loaded(&self) -> bool {
-            true
-        }
-    }
-
-    use std::sync::Mutex as StdMutex;
-
     fn held_engine(max_waiting: usize) -> (Arc<Engine>, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
-        let (started_tx, started) = std::sync::mpsc::channel();
-        let (release, release_rx) = std::sync::mpsc::channel();
-        let backend = HeldBackend { started: started_tx, release: StdMutex::new(release_rx) };
-        let info = EngineInfo { backend: "held".into(), model: "test".into(), language: "auto".into() };
-        (Arc::new(Engine::from_backend(Box::new(backend), info).with_max_waiting(max_waiting)), started, release)
+        let limits = Limits { max_waiting, ..Limits::default() };
+        let (engine, started, release) = super::test_support::held_engine_with(1, limits);
+        (Arc::new(engine), started, release)
+    }
+
+    #[test]
+    fn each_worker_runs_a_dictation_at_the_same_time() {
+        let (engine, started, release) = super::test_support::held_engine_with(3, Limits::default());
+        let engine = Arc::new(engine);
+        let running: Vec<_> = (1..=3)
+            .map(|n| {
+                let engine = engine.clone();
+                std::thread::spawn(move || engine.transcribe(speech(n), None, None, Purpose::Dictation))
+            })
+            .collect();
+        // All three reach a model before any is let go: none waited for another.
+        for _ in 0..3 {
+            started.recv_timeout(std::time::Duration::from_secs(5)).expect("a dictation waited for another");
+        }
+        assert_eq!(engine.pool.load(), crate::queue::Load { workers: 3, busy: 3, waiting: 0 });
+        // A live pass finds no idle worker.
+        let live = engine.transcribe(speech(9), None, None, Purpose::Live);
+        assert!(matches!(live, Err(TranscribeError::Busy { purpose: Purpose::Live, .. })), "{live:?}");
+        for _ in 0..3 {
+            release.send(()).unwrap();
+        }
+        let mut done: Vec<String> = running.into_iter().map(|r| r.join().unwrap().unwrap().text).collect();
+        done.sort();
+        assert_eq!(done, ["1 samples", "2 samples", "3 samples"]);
     }
 
     use std::sync::Arc;
@@ -676,7 +770,7 @@ mod tests {
 
         // The model is busy with a dictation: a live pass is turned away at once.
         let live = engine.transcribe(speech(200), None, None, Purpose::Live);
-        assert!(matches!(live, Err(TranscribeError::Busy(Purpose::Live))), "{live:?}");
+        assert!(matches!(live, Err(TranscribeError::Busy { purpose: Purpose::Live, .. })), "{live:?}");
 
         release.send(()).unwrap();
         assert_eq!(first.join().unwrap().unwrap().text, "100 samples");
@@ -702,16 +796,16 @@ mod tests {
         started.recv().unwrap();
         let waiting: Vec<_> = (2..=3).map(spawn).collect();
         // Let both reach the queue.
-        while engine.gate.state.lock().unwrap().waiting < 2 {
+        while engine.pool.load().waiting < 2 {
             std::thread::yield_now();
         }
 
         // The queue is full: one more dictation is refused, not queued.
         let refused = engine.transcribe(speech(4), None, None, Purpose::Dictation);
-        assert!(matches!(refused, Err(TranscribeError::Busy(Purpose::Dictation))), "{refused:?}");
+        assert!(matches!(refused, Err(TranscribeError::Busy { purpose: Purpose::Dictation, .. })), "{refused:?}");
         // A live pass may not jump the queue.
         let live = engine.transcribe(speech(5), None, None, Purpose::Live);
-        assert!(matches!(live, Err(TranscribeError::Busy(Purpose::Live))), "{live:?}");
+        assert!(matches!(live, Err(TranscribeError::Busy { purpose: Purpose::Live, .. })), "{live:?}");
 
         // Each queued dictation runs in turn.
         release.send(()).unwrap();
@@ -723,8 +817,7 @@ mod tests {
         let mut done: Vec<String> = waiting.into_iter().map(|w| w.join().unwrap().unwrap().text).collect();
         done.sort();
         assert_eq!(done, ["2 samples", "3 samples"]);
-        let state = engine.gate.state.lock().unwrap();
-        assert!(!state.busy && state.waiting == 0);
+        assert_eq!(engine.pool.load(), crate::queue::Load { workers: 1, busy: 0, waiting: 0 });
     }
 
     #[test]
@@ -743,9 +836,8 @@ mod tests {
 
         // To its client the stopped pass looks like any skipped one.
         let live = live.join().unwrap();
-        assert!(matches!(live, Err(TranscribeError::Busy(Purpose::Live))), "{live:?}");
-        let state = engine.gate.state.lock().unwrap();
-        assert!(!state.busy && state.waiting == 0);
+        assert!(matches!(live, Err(TranscribeError::Busy { purpose: Purpose::Live, .. })), "{live:?}");
+        assert_eq!(engine.pool.load(), crate::queue::Load { workers: 1, busy: 0, waiting: 0 });
     }
 
     #[test]

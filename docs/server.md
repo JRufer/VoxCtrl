@@ -1132,6 +1132,15 @@ voice = "en-us-lessac-medium"
 # is the default. Each is downloaded at startup.
 engines = []
 
+[capacity]
+# How much work the server takes on at once. See "Capacity: serving many
+# people". The defaults are one copy of each model, as before 1.0.12.
+transcription_workers = 1   # copies of the speech model; one request each at a time
+speech_workers = 1          # copies of the text-to-speech engine
+max_waiting_per_worker = 8  # requests that may wait, per copy; then 503
+max_waiting_per_key = 4     # requests one key (or one client) may have waiting; then 429
+max_wait_secs = 30          # longest a request waits for a copy; then 503
+
 [llm]
 # AI processing for clients: an OpenAI-compatible language model service this
 # server passes their requests on to. See "AI processing through the server".
@@ -1208,6 +1217,11 @@ server. Changes to `server.toml` take effect when the server is restarted.
 | `VOXCTRL_SERVER_AGENT_TIMEOUT_SECS` | `agent.timeout_secs` | `300` |
 | `VOXCTRL_SERVER_AGENT_IDLE_MINUTES` | `agent.idle_minutes` | `30` |
 | `VOXCTRL_SERVER_AGENT_ALLOW_TEST_ATTESTATION` | `agent.allow_test_attestation` | `false` |
+| `VOXCTRL_SERVER_TRANSCRIPTION_WORKERS` | `capacity.transcription_workers` | `4` |
+| `VOXCTRL_SERVER_SPEECH_WORKERS` | `capacity.speech_workers` | `2` |
+| `VOXCTRL_SERVER_MAX_WAITING_PER_WORKER` | `capacity.max_waiting_per_worker` | `8` |
+| `VOXCTRL_SERVER_MAX_WAITING_PER_KEY` | `capacity.max_waiting_per_key` | `4` |
+| `VOXCTRL_SERVER_MAX_WAIT_SECS` | `capacity.max_wait_secs` | `30` |
 
 A variable that is set but empty is ignored. Environment variables are never
 written into `server.toml`.
@@ -1495,18 +1509,21 @@ small and the client waits for one to finish before sending the next, so the
 load follows how fast the server answers. With a fast model it is unnoticeable.
 With a slow one (a large Whisper model on a CPU) live text lags.
 
-**Dictations come first.** The model transcribes one request at a time, and
-from 0.9.20 the server orders them:
+**Dictations come first.** Each copy of the model (one, unless
+`transcription_workers` says more; see
+[Capacity](#capacity-serving-many-people)) transcribes one request at a time,
+and from 0.9.20 the server orders them:
 
 - A **dictation** (someone has stopped speaking and is waiting for the text)
-  waits its turn. Up to 8 may wait; a ninth is answered `503` with
-  `Retry-After: 1` (*The server is busy*), and the app hands that dictation to
-  its fallback engine instead of making its user wait minutes.
-- A **live-text clip** runs only when the model is free and no dictation is
+  waits its turn. Up to 8 per copy may wait; past that it is answered `503`
+  with `Retry-After` (*The server is busy*), and the app hands that dictation
+  to its fallback engine instead of making its user wait minutes.
+- A **live-text clip** runs only when a copy is free and no dictation is
   waiting. Otherwise it is answered `503` at once and not run: the client's
   next clip carries more of the recording anyway. So one person's live text
   never delays another person's dictation.
-- From 0.9.22 a dictation **stops a live-text clip that is running**. The
+- From 0.9.22 a dictation that has to wait **stops a live-text clip that is
+  running**. The
   model checks between steps whether it has been told to stop, so the dictation
   waits for one step, not for the rest of the clip; the clip's client is
   answered `503`, as if the clip had been skipped. A clip is also stopped when
@@ -1520,6 +1537,87 @@ treated as dictations, as every request was before.
 To stop live text, turn off **Settings → Visual & Feedback → Show live
 transcript in overlay** on the client. The server log shows live clips as
 ordinary `Transcribed 1.4s of audio in … ms` lines.
+
+### Capacity: serving many people
+
+From 1.0.12 one server can run several copies of each model and share them
+fairly among many people. Everything here is in the `[capacity]` section of
+`server.toml` (or the `VOXCTRL_SERVER_*` variables beside it); left out, the
+server behaves as it did before.
+
+**Workers.** `transcription_workers = 4` loads the speech model four times;
+four dictations then run at once, each on its own copy. Each copy takes the
+model's memory again (on a GPU, GPU memory: Parakeet TDT 0.6B takes roughly
+2-3 GB a copy, Whisper large-v3-turbo about 1.6 GB). `speech_workers` does the
+same for text-to-speech. On a CPU the copies split the cores between them
+rather than each starting a thread per core, so more copies than about half
+the cores rarely helps there; on a GPU, start with 2-4 and measure (below).
+The server refuses to start, naming the setting, if a copy cannot be loaded.
+
+**The queue.** When every copy is busy, a request waits:
+
+- At most `max_waiting_per_worker` × workers wait. Past that: `503` with
+  `Retry-After`.
+- One key may have at most `max_waiting_per_key` requests waiting (with the
+  server's own key, one client: each device takes its own turns). Past that:
+  `429` with `"type": "rate_limited"` and `Retry-After`. Somebody holding a
+  key down cannot crowd everybody else out.
+- A request that has waited `max_wait_secs` is given up with `503`: its
+  client has likely fallen back to another engine by then.
+- When a copy frees up it goes to the key with the fewest requests running,
+  then to the key served longest ago, so two people share the model evenly
+  even if one of them queued ten requests first.
+- A request whose client hangs up while it waits leaves the queue at once.
+
+`Retry-After` is an estimate, in whole seconds: the queue ahead, shared among
+the copies, at the pace requests have recently taken.
+
+**Metrics.** With an `admin_token` set, `GET /metrics` (with
+`Authorization: Bearer <admin_token>`) answers in Prometheus' text format:
+`voxctrl_pool_workers`, `voxctrl_pool_busy`, `voxctrl_pool_waiting`,
+`voxctrl_pool_requests_total{outcome=…}` (admitted, queued, refused_busy,
+refused_key, timed_out, abandoned) and the histograms
+`voxctrl_pool_wait_seconds` and `voxctrl_pool_service_seconds`, each labelled
+`pool="transcription"` or `pool="speech"`. Without an admin token it answers
+`404`, like the admin API. Alert on `refused_busy` rising, or on the p95 of
+`voxctrl_pool_wait_seconds` passing a second.
+
+**How many people one machine serves.** Measure it on the machine itself:
+the source tree has a load test that plays many people dictating at once.
+
+```bash
+cargo run --release -p voxctrl-server --no-default-features --example loadtest -- \
+    --url http://127.0.0.1:8787 --key "$VOXCTRL_API_KEY" \
+    --users 10,25,50,100,200 --step-secs 60 --think 20 --target-p95 1.5
+```
+
+Each simulated person sends a 5.6 s dictation, then waits a random time
+(mean `--think` seconds) before the next; `--speech-every 3` adds a spoken
+reply every third turn. For each step it prints answers, refusals, latency
+percentiles and how many seconds of audio a second the server got through,
+and at the end the largest step that kept p95 latency under the target with
+under 1% refused. Run it once with `transcription_workers = 1` and once with
+more to see what the copies buy on that machine. A dictation every 20 s is a
+person dictating steadily; most people dictate far less, so the step it names
+is a floor for how many people can use the server through a day.
+
+**Measured on an RTX 4090** (1.0.12, Parakeet TDT 0.6B v3 with
+`parakeet-cuda`, the card shared with another process holding about 14 GB; a
+5.6 s dictation every ~20 s per person, target p95 ≤ 1.5 s with no refusals):
+
+| `transcription_workers` | Extra GPU memory under load | People within target | Peak throughput |
+|---|---|---|---|
+| 1 | ~0.7 GB | 50 | 4.8 dictations/s (27× real time) |
+| 2 | ~1.2 GB | 50 | 7.3 dictations/s (41× real time) |
+| 4 | ~2.1 GB | 100 | 10.6 dictations/s (59× real time) |
+
+At 4 workers and 200 people p95 was 3.3 s with 3-6% refused; the queue limit
+keeps latency level rather than letting it climb.
+
+A `parakeet-cuda` (or `moonshine-cuda`) build still runs the model on the CPU
+unless `device = "auto"` is set under `[engine.parakeet]` (or
+`VOXCTRL_SERVER_DEVICE=auto`): set it on a GPU box, and check that the log
+says `Parakeet acceleration: cuda`.
 
 ### Stalled connections
 
@@ -1601,8 +1699,10 @@ A `multipart/form-data` request:
 
 The optional header `X-VoxCtrl-Purpose: live` marks a live-text clip, which is
 run only when the model is idle and otherwise answered `503`. Without it the
-request is a dictation and waits its turn (up to 8 waiting; then `503`). See
-[Live text and server load](#live-text-and-server-load).
+request is a dictation and waits its turn (up to 8 waiting per copy of the
+model; then `503`, or `429` when the key itself has too many waiting). Both
+carry `Retry-After`. See [Live text and server load](#live-text-and-server-load)
+and [Capacity](#capacity-serving-many-people).
 
 **Audio format.** WAV only: PCM (8, 16, 24 or 32-bit) or IEEE float, any sample
 rate, any number of channels. It is converted to 16 kHz mono. 16 kHz mono
