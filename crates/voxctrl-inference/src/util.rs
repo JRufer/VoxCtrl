@@ -16,6 +16,22 @@ use anyhow::{bail, Context, Result};
 /// Computed once: `get_physical` reads sysfs (or the platform equivalent) and
 /// the answer does not change while the app runs.
 pub(crate) fn inference_threads() -> usize {
+    let share = THREAD_SHARE.load(std::sync::atomic::Ordering::Relaxed).max(1);
+    (all_inference_threads() / share).max(1)
+}
+
+/// How many model copies share the cores: see [`set_inference_thread_share`].
+static THREAD_SHARE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+
+/// Split the cores between `copies` loaded copies of a model, so that
+/// several running at once (a speech server's workers) do not each start a
+/// thread per core and fight over them. Call before loading them. The
+/// desktop app runs one copy and never calls this.
+pub fn set_inference_thread_share(copies: usize) {
+    THREAD_SHARE.store(copies.max(1), std::sync::atomic::Ordering::Relaxed);
+}
+
+fn all_inference_threads() -> usize {
     static THREADS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *THREADS.get_or_init(|| {
         let physical = num_cpus::get_physical();

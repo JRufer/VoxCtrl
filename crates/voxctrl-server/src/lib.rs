@@ -23,6 +23,7 @@ mod keys;
 mod limits;
 mod llm;
 mod plain_http;
+mod queue;
 mod speech;
 mod tls;
 mod voices;
@@ -110,6 +111,12 @@ ENVIRONMENT (each overrides the config file):
     VOXCTRL_SERVER_AUDIOCPP_SERVER   audiocpp_server binary to use instead of
                                      the managed one (Reverb needs a build
                                      with the reverb family)
+    VOXCTRL_SERVER_TRANSCRIPTION_WORKERS  Copies of the speech model to load
+                                     (each runs one request at once), default 1
+    VOXCTRL_SERVER_SPEECH_WORKERS    Copies of the text-to-speech engine, default 1
+    VOXCTRL_SERVER_MAX_WAITING_PER_WORKER  Requests that may wait per copy, default 8
+    VOXCTRL_SERVER_MAX_WAITING_PER_KEY     Requests one key may have waiting, default 4
+    VOXCTRL_SERVER_MAX_WAIT_SECS     Longest a request waits for a copy, default 30
 
 Full guide: docs/server.md
 ";
@@ -394,7 +401,14 @@ async fn run(cli: Cli) -> Result<()> {
     };
 
     let speaker: Option<Arc<dyn speech::Speaker>> = if effective.tts.enabled {
-        Some(Arc::new(speech::EngineSpeaker::prepare(effective.tts.clone(), &effective.speech.engines).await?))
+        Some(Arc::new(
+            speech::EngineSpeaker::prepare(
+                effective.tts.clone(),
+                &effective.speech.engines,
+                effective.capacity.speech_workers,
+            )
+            .await?,
+        ))
     } else {
         None
     };
@@ -460,6 +474,7 @@ async fn run(cli: Cli) -> Result<()> {
         });
     }
 
+    let speech_limits = effective.capacity.limits(speaker.as_ref().map_or(1, |s| s.workers()));
     let state = Arc::new(http::AppState {
         engine,
         cleanup: cleaner,
@@ -472,6 +487,7 @@ async fn run(cli: Cli) -> Result<()> {
         api_key: effective.require_api_key.then(|| effective.api_key.clone()),
         max_upload_bytes: usize::try_from(effective.max_upload_mb.saturating_mul(1024 * 1024)).unwrap_or(usize::MAX),
         users,
+        speech_pool: http::SpeechPool(queue::Pool::new("speech", speech_limits)),
     });
     let app = http::router(state);
 
@@ -489,6 +505,13 @@ async fn run(cli: Cli) -> Result<()> {
     info!("  Agent:    {agent_line}");
     info!("  Voice isolation: {isolation_line}");
     info!("  Per-user keys: {users_line}");
+    info!(
+        "  Capacity: {} transcription worker(s), {} speech worker(s); up to {} per worker waiting, {} per key",
+        effective.capacity.transcription_workers,
+        speech_limits.workers,
+        effective.capacity.max_waiting_per_worker,
+        effective.capacity.max_waiting_per_key
+    );
     info!("  Endpoint: {scheme}://{addr}/v1  (use this machine's address from a client)");
     match &identity {
         Some(identity) => info!(
@@ -843,6 +866,7 @@ mod tests {
             api_key: Some("vx_key".into()),
             max_upload_bytes: 1024,
             users: Default::default(),
+            speech_pool: Default::default(),
         });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();

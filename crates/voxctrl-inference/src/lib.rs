@@ -14,6 +14,7 @@ pub mod remote_realtime;
 pub mod remote_status;
 pub mod s1_mini;
 mod util;
+pub use util::set_inference_thread_share;
 pub mod whisper_cpp;
 
 pub use remote_openai::{

@@ -64,6 +64,7 @@ async fn serve_all(
         api_key: Some(KEY.into()),
         max_upload_bytes: 64 * 1024 * 1024,
         users: Default::default(),
+        speech_pool: Default::default(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -605,6 +606,7 @@ async fn serve_encrypted() -> (String, String) {
         api_key: Some(KEY.into()),
         max_upload_bytes: 64 * 1024 * 1024,
         users: Default::default(),
+        speech_pool: Default::default(),
     });
     let dir = tempfile::tempdir().unwrap();
     let (identity, _) = crate::tls::Identity::load_or_create(dir.path()).unwrap();
@@ -763,6 +765,7 @@ async fn serve_with_llm(model: &str) -> (String, Arc<crate::llm::testing::Seen>)
         api_key: Some(KEY.into()),
         max_upload_bytes: 64 * 1024 * 1024,
         users: Default::default(),
+        speech_pool: Default::default(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());

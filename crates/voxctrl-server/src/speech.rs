@@ -36,6 +36,9 @@ pub struct SpeechRequest {
     /// and closed the connection). A request still waiting its turn is then
     /// skipped; one already being synthesized runs to its end.
     pub abandoned: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Which copy of the engine runs it, from 0: the HTTP layer's queue
+    /// hands each request a worker of its own (`queue.rs`).
+    pub worker: usize,
 }
 
 #[derive(Debug)]
@@ -70,20 +73,27 @@ pub trait Speaker: Send + Sync {
     fn speak(&self, request: &SpeechRequest) -> Result<Vec<u8>, SpeakError>;
     /// The engines on offer, the default first.
     fn engines(&self) -> Vec<EngineOffer>;
+    /// How many requests it can run at once: [`SpeechRequest::worker`] is
+    /// below this.
+    fn workers(&self) -> usize {
+        1
+    }
 }
 
-/// The app's own TTS engines, one model loaded at a time.
+/// The app's own TTS engines: `[capacity] speech_workers` copies, each
+/// with one model loaded at a time.
 pub struct EngineSpeaker {
     config: TtsConfig,
     offered: Vec<TtsEngine>,
-    worker: SpeechWorker,
+    workers: Vec<SpeechWorker>,
 }
 
 impl EngineSpeaker {
     /// Download what each offered engine needs, and load the default one, so
     /// the first request pays for neither. `engines` is what to offer besides
     /// `config.engine`, which is always offered and is the default.
-    pub async fn prepare(config: TtsConfig, engines: &[TtsEngine]) -> Result<Self> {
+    /// `workers` copies are started, each on a thread of its own.
+    pub async fn prepare(config: TtsConfig, engines: &[TtsEngine], workers: usize) -> Result<Self> {
         // Speech waits behind transcription for the processor: a client is
         // looking at a frozen overlay while a dictation is transcribed, and
         // only listening to a pause while a sentence is synthesized.
@@ -117,18 +127,32 @@ impl EngineSpeaker {
                 fetch_pocket_voices(&for_engine).await;
             }
         }
-        let worker_config = config.clone();
-        let worker = tokio::task::spawn_blocking(move || {
-            SpeechWorker::start(move || {
-                let mut synthesizer = Synthesizer::new();
-                synthesizer.load(&worker_config)?;
-                Ok(move |job: &PlannedSpeech| synthesizer.synthesize(&job.config, &job.text, None))
+        let mut started = Vec::with_capacity(workers.max(1));
+        for n in 0..workers.max(1) {
+            let worker_config = config.clone();
+            let worker = tokio::task::spawn_blocking(move || {
+                SpeechWorker::start(n, move || {
+                    let mut synthesizer = Synthesizer::new();
+                    synthesizer.load(&worker_config)?;
+                    Ok(move |job: &PlannedSpeech| synthesizer.synthesize(&job.config, &job.text, None))
+                })
             })
-        })
-        .await
-        .context("Loading the text-to-speech model stopped unexpectedly")?
-        .context("Could not load the text-to-speech model")?;
-        Ok(Self { config, offered, worker })
+            .await
+            .context("Loading the text-to-speech model stopped unexpectedly")?
+            .with_context(|| {
+                if n == 0 {
+                    "Could not load the text-to-speech model".to_string()
+                } else {
+                    format!(
+                        "Could not load copy {} of the text-to-speech model; the machine may not have the memory \
+                         for {workers}. Lower speech_workers under [capacity].",
+                        n + 1
+                    )
+                }
+            })?;
+            started.push(worker);
+        }
+        Ok(Self { config, offered, workers: started })
     }
 }
 
@@ -321,7 +345,7 @@ struct SpeechWorker {
 impl SpeechWorker {
     /// Start the thread, run `load` on it, and return once `load` has. `load`
     /// returns the function that speaks, which stays on that thread.
-    fn start<L, S>(load: L) -> Result<Self>
+    fn start<L, S>(n: usize, load: L) -> Result<Self>
     where
         L: FnOnce() -> Result<S> + Send + 'static,
         S: FnMut(&PlannedSpeech) -> Result<Vec<u8>>,
@@ -329,7 +353,7 @@ impl SpeechWorker {
         let (jobs, inbox) = mpsc::channel::<Job>();
         let (loaded_tx, loaded) = mpsc::channel::<Result<()>>();
         std::thread::Builder::new()
-            .name("voxctrl-speech".into())
+            .name(format!("voxctrl-speech-{n}"))
             .spawn(move || {
                 let mut speak = match load() {
                     Ok(speak) => {
@@ -385,7 +409,8 @@ impl Speaker for EngineSpeaker {
     fn speak(&self, request: &SpeechRequest) -> Result<Vec<u8>, SpeakError> {
         let config = plan(&self.config, &self.offered, request).map_err(SpeakError::Invalid)?;
         let abandoned = request.abandoned.clone();
-        self.worker.speak(PlannedSpeech { config, text: request.text.clone(), abandoned }).map_err(|e| {
+        let worker = &self.workers[request.worker.min(self.workers.len() - 1)];
+        worker.speak(PlannedSpeech { config, text: request.text.clone(), abandoned }).map_err(|e| {
             if e.to_string() == ABANDONED {
                 SpeakError::Abandoned
             } else {
@@ -396,6 +421,10 @@ impl Speaker for EngineSpeaker {
 
     fn engines(&self) -> Vec<EngineOffer> {
         self.offered.iter().map(|engine| offer(&self.config, engine)).collect()
+    }
+
+    fn workers(&self) -> usize {
+        self.workers.len()
     }
 }
 
@@ -436,7 +465,7 @@ mod tests {
         let hold = Mutex::new(hold);
         let seen = spoken.clone();
         let worker = std::sync::Arc::new(
-            SpeechWorker::start(move || {
+            SpeechWorker::start(0, move || {
                 Ok(move |speech: &PlannedSpeech| {
                     if speech.text == "first" {
                         // Stay busy until the test lets go.
@@ -479,7 +508,7 @@ mod tests {
             engine: engine.map(str::to_string),
             voice: voice.map(str::to_string),
             client_voices: client_voices.map(|p| p.to_path_buf()),
-            abandoned: Default::default(),
+            ..Default::default()
         }
     }
 
@@ -600,7 +629,7 @@ mod tests {
     #[tokio::test]
     async fn an_engine_the_server_cannot_run_is_refused_at_startup() {
         for engine in [TtsEngine::InflectMicro, TtsEngine::Server] {
-            let err = match EngineSpeaker::prepare(TtsConfig { engine, ..Default::default() }, &[]).await {
+            let err = match EngineSpeaker::prepare(TtsConfig { engine, ..Default::default() }, &[], 1).await {
                 Ok(_) => panic!("accepted"),
                 Err(e) => e,
             };
@@ -615,7 +644,7 @@ mod tests {
         // the same, lasting thread, not on whichever thread the caller is.
         let threads = std::sync::Arc::new(Mutex::new(Vec::new()));
         let seen = threads.clone();
-        let worker = SpeechWorker::start(move || {
+        let worker = SpeechWorker::start(0, move || {
             seen.lock().unwrap().push(std::thread::current().id());
             Ok(move |speech: &PlannedSpeech| {
                 seen.lock().unwrap().push(std::thread::current().id());
@@ -645,7 +674,7 @@ mod tests {
     #[test]
     #[allow(clippy::type_complexity)] // the worker's own signature, spelled out for a failing start
     fn a_model_that_will_not_load_fails_startup_with_its_reason() {
-        let result = SpeechWorker::start(|| -> Result<fn(&PlannedSpeech) -> Result<Vec<u8>>> {
+        let result = SpeechWorker::start(0, || -> Result<fn(&PlannedSpeech) -> Result<Vec<u8>>> {
             Err(anyhow!("the voice file is missing"))
         });
         assert!(result.err().unwrap().to_string().contains("the voice file is missing"));
@@ -653,7 +682,7 @@ mod tests {
 
     #[test]
     fn a_failed_request_does_not_stop_the_next_one() {
-        let worker = SpeechWorker::start(|| {
+        let worker = SpeechWorker::start(0, || {
             Ok(
                 |speech: &PlannedSpeech| {
                     if speech.text == "bad" {
@@ -676,8 +705,9 @@ mod tests {
             eprintln!("skipped: espeak-ng is not installed");
             return;
         }
-        let speaker =
-            EngineSpeaker::prepare(TtsConfig { engine: TtsEngine::Espeak, ..Default::default() }, &[]).await.unwrap();
+        let speaker = EngineSpeaker::prepare(TtsConfig { engine: TtsEngine::Espeak, ..Default::default() }, &[], 1)
+            .await
+            .unwrap();
         let request = SpeechRequest { text: "Hello from the server.".into(), ..Default::default() };
         let wav = tokio::task::spawn_blocking(move || speaker.speak(&request)).await.unwrap().unwrap();
         assert_eq!(&wav[0..4], b"RIFF");
