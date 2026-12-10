@@ -13,6 +13,20 @@ export interface AppConfig {
   history: HistoryConfig;
   updates: UpdateConfig;
   agent: AgentConfig;
+  /** Absent in configs written before 1.0.15; the backend fills in defaults. */
+  account?: AccountConfig;
+}
+
+/** Signing in to a VoxCtrl account, and hosted mode (Settings → Account). */
+export interface AccountConfig {
+  /** The account server's address; empty = the hosted agent's address. */
+  server: string;
+  /** Who is signed in; empty when signed out. */
+  username: string;
+  /** Dictation, speech and the agent run on the VoxCtrl service. */
+  hosted_mode: boolean;
+  /** In hosted mode, transcribe on this computer while the service is unreachable. */
+  offline_fallback: boolean;
 }
 
 /** Voice conversations with an AI agent ("Hey Vox, send this to Hermes"). */
@@ -480,6 +494,12 @@ const defaultConfig: AppConfig = {
     keep_card_pinned: false,
     local_targets: [],
     allow_test_attestation: false,
+  },
+  account: {
+    server: "",
+    username: "",
+    hosted_mode: false,
+    offline_fallback: false,
   },
 };
 

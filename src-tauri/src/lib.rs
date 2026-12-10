@@ -12,6 +12,7 @@ use voxctrl_routing::{config_dir, load_bindings, load_targets, OutputTargetRoute
 use crate::commands::*;
 use crate::state::AppState;
 
+mod account;
 mod agent;
 mod bug_report;
 mod commands;
@@ -692,6 +693,7 @@ pub fn run() {
 
             remote_monitor::spawn(app.handle().clone(), app_state.clone());
             agent::spawn_other_turns_sync(app_state.clone());
+            account::spawn_renewal(app.handle().clone());
 
             // A VoxCtrl server isolates this client's voice by the id its
             // sample was uploaded under, so every transcription names it.
@@ -827,6 +829,14 @@ pub fn run() {
             reset_chat_conversation,
             test_chat_target,
             set_hotkeys_inhibited,
+            add_custom_voice,
+            account::account_status,
+            account::account_sign_in,
+            account::account_sign_out,
+            account::account_set_hosted,
+            account::account_set_offline_fallback,
+            account::account_set_agent_name,
+            account::account_change_password,
             updater::check_for_update,
             updater::get_pending_update,
             updater::install_update,

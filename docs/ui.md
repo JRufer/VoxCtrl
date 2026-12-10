@@ -40,6 +40,18 @@ The main configuration interface. Organized into a sidebar with eleven tabs:
 
 ![Settings, Engine tab](screenshots/settings-engine.png)
 
+### Account Tab
+Sign in to a VoxCtrl account, see whether it is a subscriber, and turn hosted
+mode on or off. Full detail in [Your account and hosted mode](./account.md).
+- Sign-in form (username, password, account server; the server is filled in
+  from a hosted agent's address when there is one), marked **Invite only**
+- Signed in: name, username, email, server, a **Subscriber** / **Access
+  paused** / **Not a subscriber** badge, Sign out, Change password, Refresh
+- Hosted mode (subscribers): **Use the VoxCtrl service** and **Dictate on
+  this computer when offline**
+- In hosted mode the Engine and OpenAI API tabs are not listed, and the TTS,
+  AI Agent and General tabs show only what is decided on this computer
+
 ### General Tab
 
 ![Settings, General tab: the Updates card after a check, showing Up to date](screenshots/settings-general-up-to-date.png)

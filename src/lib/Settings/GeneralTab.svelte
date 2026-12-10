@@ -87,6 +87,7 @@
         <input type="checkbox" bind:checked={cfg.ui.auto_show_settings} onchange={markDirty} />
       </label>
 
+      {#if !cfg.account?.hosted_mode}
       <div class="vx-row">
         <div class="vx-row-copy">
           <span class="vx-row-label">Run the first-launch setup wizard again</span>
@@ -105,6 +106,7 @@
           <VxIcon name="alert" size={15} />
           <span>Could not open the wizard: {wizardError}</span>
         </div>
+      {/if}
       {/if}
     </div>
   </div>
@@ -166,6 +168,7 @@
     </div>
   </div>
 
+  {#if !cfg.account?.hosted_mode}
   <div class="vx-card">
     <div class="vx-card-head">
       <h3 class="vx-card-title"><VxIcon name="route" size={14} /> MCP Server</h3>
@@ -220,6 +223,7 @@
       </div>
     </div>
   </div>
+  {/if}
 </section>
 
 <style>

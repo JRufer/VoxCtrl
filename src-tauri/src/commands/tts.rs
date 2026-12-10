@@ -251,3 +251,34 @@ pub async fn sync_server_voices(
     .await
     .map_err(|e| e.to_string())?
 }
+
+/// Add a voice clip (a `.wav` file) to this computer's cloned voices folder,
+/// under `name`, with what is said in it when known. Returns the name. Used by
+/// hosted mode's "Add a voice", where the folder is otherwise out of sight;
+/// the clip then reaches the server with the next voice sync.
+#[tauri::command]
+pub async fn add_custom_voice(path: String, name: String, transcript: Option<String>) -> Result<String, String> {
+    let name = name.trim().to_string();
+    if !voxctrl_tts::remote::uploadable_voice_name(&name) {
+        return Err("Name the voice with letters, digits, spaces, - or _ (up to 64).".into());
+    }
+    let src = std::path::PathBuf::from(&path);
+    if !src.extension().and_then(|x| x.to_str()).is_some_and(|x| x.eq_ignore_ascii_case("wav")) {
+        return Err("Pick a .wav file.".into());
+    }
+    let meta = std::fs::metadata(&src).map_err(|e| format!("Couldn't read the file: {e}"))?;
+    if meta.len() > 20 * 1024 * 1024 {
+        return Err("That clip is over 20 MB. A clean 5-20 second clip works best.".into());
+    }
+    let dir = voxctrl_tts::cloned_tts_voices_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dest = dir.join(format!("{name}.wav"));
+    if dest.exists() {
+        return Err(format!("You already have a voice called {name}."));
+    }
+    std::fs::copy(&src, &dest).map_err(|e| format!("Couldn't copy the clip: {e}"))?;
+    if let Some(t) = transcript.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
+        std::fs::write(dest.with_extension("txt"), t).map_err(|e| e.to_string())?;
+    }
+    Ok(name)
+}

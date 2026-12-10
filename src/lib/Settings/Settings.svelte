@@ -19,6 +19,7 @@
   import FeaturesTab from "./FeaturesTab.svelte";
   import BugReportTab from "./BugReportTab.svelte";
   import AboutTab from "./AboutTab.svelte";
+  import AccountTab from "./AccountTab.svelte";
 
   type Tab =
     | "general"
@@ -32,12 +33,13 @@
     | "openai"
     | "agent"
     | "bugreport"
-    | "about";
+    | "about"
+    | "account";
 
   let activeTab = $state<Tab>("general");
 
   type TabDef = { id: Tab; label: string; icon: IconName };
-  const navGroups: { label: string; items: TabDef[] }[] = [
+  const allNavGroups: { label: string; items: TabDef[] }[] = [
     {
       label: "Speech",
       items: [
@@ -65,6 +67,7 @@
     {
       label: "System",
       items: [
+        { id: "account", label: "Account", icon: "lock" },
         { id: "general", label: "General", icon: "sliders" },
         { id: "bugreport", label: "Bug Report", icon: "bug" },
         { id: "about", label: "About", icon: "info" },
@@ -72,7 +75,20 @@
     },
   ];
 
-  const allTabIds = new Set<Tab>(navGroups.flatMap((g) => g.items.map((t) => t.id)));
+  /** Hosted mode: what the VoxCtrl service handles isn't shown. */
+  const hostedHidden = new Set<Tab>(["engine", "openai"]);
+  const hostedMode = $derived(!!$config.account?.hosted_mode);
+  const navGroups = $derived(
+    allNavGroups.map((g) => ({
+      ...g,
+      items: g.items.filter((t) => !(hostedMode && hostedHidden.has(t.id))),
+    })),
+  );
+  $effect(() => {
+    if (hostedMode && hostedHidden.has(activeTab)) activeTab = "account";
+  });
+
+  const allTabIds = new Set<Tab>(allNavGroups.flatMap((g) => g.items.map((t) => t.id)));
 
   async function toggleRecording() {
     await invoke("toggle_recording");
@@ -251,6 +267,8 @@
         <BugReportTab />
       {:else if activeTab === "about"}
         <AboutTab />
+      {:else if activeTab === "account"}
+        <AccountTab cfg={$config} />
       {/if}
     </div>
   </main>
