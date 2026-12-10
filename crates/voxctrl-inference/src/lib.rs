@@ -33,6 +33,16 @@ pub const MOONSHINE_COMPILED: bool = cfg!(feature = "moonshine");
 /// selecting Parakeet transparently falls back to whisper-cpp.
 pub const PARAKEET_COMPILED: bool = cfg!(feature = "parakeet");
 
+/// Whether Moonshine and Parakeet can run on a GPU in this build (an ONNX
+/// Runtime CUDA or WebGPU provider was compiled in). They still run on the
+/// CPU unless their `device` is set to `auto`.
+pub const ONNX_GPU_COMPILED: bool = cfg!(any(
+    feature = "moonshine-cuda",
+    feature = "parakeet-cuda",
+    feature = "moonshine-webgpu",
+    feature = "parakeet-webgpu"
+));
+
 /// Whether this install can run Cohere Transcribe: unlike the other engines it
 /// is not compiled in but runs in `voxctrl-cohere-sidecar`, so this is "is the
 /// sidecar next to the app". When false, selecting Cohere transparently falls

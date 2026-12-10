@@ -138,6 +138,9 @@ impl Engine {
         require_compiled(&cfg.engine.backend)?;
         ensure_model_downloaded(cfg).await?;
 
+        if let Some(warning) = gpu_left_unused(cfg, voxctrl_inference::ONNX_GPU_COMPILED) {
+            tracing::warn!("{warning}");
+        }
         let limits = cfg.capacity.limits(cfg.capacity.transcription_workers);
         // On a CPU the copies share its cores rather than each taking all of
         // them; on a GPU this only sizes the little host-side work.
@@ -382,6 +385,23 @@ impl Engine {
         }
         Ok(result)
     }
+}
+
+/// A warning for a server built to run Moonshine or Parakeet on a GPU but
+/// told to keep them on the CPU, which is their default: on a GPU box that
+/// is easy to miss, and the model then runs on the CPU with the GPU idle.
+fn gpu_left_unused(cfg: &ServerConfig, onnx_gpu_compiled: bool) -> Option<String> {
+    let (name, section, device) = match cfg.engine.backend {
+        BackendChoice::Parakeet => ("Parakeet", "engine.parakeet", &cfg.engine.parakeet.device),
+        BackendChoice::Moonshine => ("Moonshine", "engine.moonshine", &cfg.engine.moonshine.device),
+        _ => return None,
+    };
+    (onnx_gpu_compiled && device.trim().eq_ignore_ascii_case("cpu")).then(|| {
+        format!(
+            "This server was built with GPU support, but {name} is set to run on the CPU (the default). \
+             To use the GPU, set device = \"auto\" under [{section}] (or VOXCTRL_SERVER_DEVICE=auto)."
+        )
+    })
 }
 
 /// A model given as a path to a file is named by the file, without its
@@ -699,6 +719,24 @@ mod tests {
         let (engine, _) = fake_engine("x", true);
         let err = engine.transcribe(vec![0.2; 1600], None, None, Purpose::Dictation).unwrap_err();
         assert!(err.to_string().contains("fell over"));
+    }
+
+    #[test]
+    fn a_gpu_build_running_an_onnx_engine_on_the_cpu_is_warned_about() {
+        let mut cfg = ServerConfig::default();
+        cfg.engine.backend = BackendChoice::Parakeet;
+        assert_eq!(cfg.engine.parakeet.device, "cpu", "the default this warns about");
+        let warning = gpu_left_unused(&cfg, true).unwrap();
+        assert!(warning.contains("[engine.parakeet]") && warning.contains("auto"), "{warning}");
+        // Not on a CPU-only build, not once the GPU is allowed.
+        assert_eq!(gpu_left_unused(&cfg, false), None);
+        cfg.engine.parakeet.device = "auto".into();
+        assert_eq!(gpu_left_unused(&cfg, true), None);
+        // Moonshine likewise; whisper.cpp and Cohere default to the GPU already.
+        cfg.engine.backend = BackendChoice::Moonshine;
+        assert!(gpu_left_unused(&cfg, true).unwrap().contains("[engine.moonshine]"));
+        cfg.engine.backend = BackendChoice::WhisperCpp;
+        assert_eq!(gpu_left_unused(&cfg, true), None);
     }
 
     #[test]

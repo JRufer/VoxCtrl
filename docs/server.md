@@ -1614,10 +1614,14 @@ is a floor for how many people can use the server through a day.
 At 4 workers and 200 people p95 was 3.3 s with 3-6% refused; the queue limit
 keeps latency level rather than letting it climb.
 
-A `parakeet-cuda` (or `moonshine-cuda`) build still runs the model on the CPU
-unless `device = "auto"` is set under `[engine.parakeet]` (or
-`VOXCTRL_SERVER_DEVICE=auto`): set it on a GPU box, and check that the log
-says `Parakeet acceleration: cuda`.
+Every engine is loaded `transcription_workers` times, whichever it is.
+whisper.cpp (in a `cuda` or `vulkan` build) and Cohere use the GPU by
+default. A `parakeet-cuda` (or `moonshine-cuda`) build still runs Parakeet or
+Moonshine on the CPU unless `device = "auto"` is set under `[engine.parakeet]`
+(or `[engine.moonshine]`, or `VOXCTRL_SERVER_DEVICE=auto`): one dictation at a
+time they measured slower on a GPU than on a CPU. From 1.0.13 the server warns
+at startup when a GPU build leaves them on the CPU. Check that the log says
+`Parakeet acceleration: cuda`.
 
 ### Stalled connections
 
