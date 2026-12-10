@@ -225,6 +225,11 @@ impl Engine {
         &self.pool
     }
 
+    /// The same queue, to be watched by `system.rs`.
+    pub fn pool_arc(&self) -> Arc<Pool> {
+        self.pool.clone()
+    }
+
     /// A number for a live pass about to be made, by which it can be stopped:
     /// `voxctrl_inference::cancel_interim_pass(ticket)` ends it between two
     /// steps of the model. The HTTP layer does that when the client that asked
