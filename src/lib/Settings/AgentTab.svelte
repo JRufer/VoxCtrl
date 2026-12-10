@@ -88,6 +88,28 @@
   }
 
   const name = $derived(cfg.agent.name?.trim() || "Hermes");
+  /** Hosted mode: the account sets the agent's address and key. */
+  const managed = $derived(!!cfg.account?.hosted_mode);
+  let nameDraft = $state("");
+  let savingName = $state(false);
+  let nameNote = $state<{ ok: boolean; text: string } | null>(null);
+  $effect(() => {
+    if (managed && !savingName) nameDraft = cfg.agent.name ?? "";
+  });
+
+  /** In hosted mode the name lives on the account, shared with your phone. */
+  async function saveName() {
+    savingName = true;
+    nameNote = null;
+    try {
+      await invoke("account_set_agent_name", { name: nameDraft });
+      nameNote = { ok: true, text: "Saved. Your other signed-in apps use this name too." };
+    } catch (e: any) {
+      nameNote = { ok: false, text: e.toString() };
+    } finally {
+      savingName = false;
+    }
+  }
   const ttsOff = $derived(cfg.agent.speak_replies && !cfg.tts.enabled);
   const noServer = $derived(cfg.agent.on_server && !cfg.engine?.remote_openai?.endpoint?.trim());
 
@@ -152,6 +174,7 @@
         <input type="checkbox" checked={cfg.agent.enabled} onchange={toggle("enabled")} data-testid="agent-enabled" />
       </label>
 
+      {#if !managed}
       <label class="vx-row">
         <div class="vx-row-copy">
           <span class="vx-row-label">Use the VoxCtrl server</span>
@@ -174,8 +197,40 @@
           <span>No VoxCtrl server is set under <strong>Engine</strong>. Set one there, or turn this off to connect directly.</span>
         </div>
       {/if}
+      {/if}
 
-      {#if !cfg.agent.on_server}
+      {#if managed}
+        <div class="vx-row">
+          <div class="vx-row-copy">
+            <span class="vx-row-label">Name you say</span>
+            <span class="vx-row-hint">
+              Your hosted agent answers to this name. It is saved to your account, so VoxCtrl Keys on your phone uses
+              it too. The address and key come from your account (<strong>Account</strong>).
+            </span>
+          </div>
+        </div>
+        <div class="name-row">
+          <input
+            type="text"
+            class="full"
+            maxlength="40"
+            bind:value={nameDraft}
+            placeholder="Vox"
+            data-testid="agent-hosted-name"
+          />
+          <button
+            type="button"
+            class="vx-btn"
+            onclick={saveName}
+            disabled={savingName || !nameDraft.trim() || nameDraft.trim() === (cfg.agent.name ?? "")}
+          >
+            {#if savingName}<span class="vx-spinner"></span>{/if} Save name
+          </button>
+        </div>
+        {#if nameNote}
+          <span class="hint" class:bad-text={!nameNote.ok} role="status">{nameNote.text}</span>
+        {/if}
+      {:else if !cfg.agent.on_server}
         <div class="vx-row">
           <div class="vx-row-copy">
             <span class="vx-row-label">Agent type</span>
@@ -412,6 +467,14 @@
 </section>
 
 <style>
+  .name-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .bad-text {
+    color: var(--vx-bad, #e5484d);
+  }
   .vx-row {
     display: flex;
     align-items: center;

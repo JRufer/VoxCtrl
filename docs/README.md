@@ -29,6 +29,7 @@ Global shortcuts are registered with your desktop through the XDG `GlobalShortcu
 | [Installation & Setup](./installation.md) | Dependencies, building, running |
 | [VoxCtrl Server](./server.md) | Run the speech models on another machine: Docker and systemd setup, connecting the app, configuration, security, troubleshooting |
 | [Talking to an AI agent](./agents.md) | "Hey Vox, send this to Hermes": connecting the server to a Hermes agent, Docker and Tailscale layouts, approvals, privacy, and the `/v1/agent` API |
+| [Your account and hosted mode](./account.md) | Signing in to a VoxCtrl account (invite only during the beta), subscriber status, and hosted mode: what it changes, what Settings hides, and how turning it off restores your settings |
 | [Clients Outside This Repository](./clients.md) | Clients of the server that live in other repositories (VoxCtrl Keys, the Android voice keyboard), what each relies on, and what to check before changing the server |
 | [AUR packages](./aur.md) | How the Arch packages are built, checked and published, and the one-time AUR setup |
 | [Development Guide](./development.md) | Dev environment, build system, crate structure |

@@ -11,6 +11,7 @@ pub enum ConfigError {
     Validation(String),
 }
 
+mod account;
 mod agent;
 mod audio;
 mod engine;
@@ -26,6 +27,7 @@ mod ui;
 mod updates;
 mod validate;
 
+pub use account::*;
 pub use agent::*;
 pub use audio::*;
 pub use engine::*;
@@ -64,6 +66,9 @@ pub struct AppConfig {
     /// Absent from configs written before agent conversations existed.
     #[serde(default)]
     pub agent: AgentConfig,
+    /// Absent from configs written before account sign-in existed.
+    #[serde(default)]
+    pub account: AccountConfig,
 }
 
 #[cfg(test)]

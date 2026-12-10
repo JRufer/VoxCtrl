@@ -677,6 +677,42 @@ conversation and close the reply window.
 
 ---
 
+### Account
+
+See [Your account and hosted mode](./account.md). Each command that changes
+something answers the new `AccountStatus`: `{ server, signed_in, account,
+hosted_mode, offline_fallback, problem, speech_problem }`, where `account` is
+`{ username, name, email, plan, status, subscriber, agent_name }` or `null`.
+
+#### `account_status(refresh?: boolean) → AccountStatus`
+With `refresh`, asks the account server first (and applies fresh credentials).
+
+#### `account_sign_in(server: string, username: string, password: string) → AccountStatus`
+Refuses a server that is not `https://` (or plain `http://` to this computer).
+
+#### `account_sign_out() → AccountStatus`
+Ends the session on the server, deletes it here, and leaves hosted mode.
+
+#### `account_set_hosted(on: boolean) → AccountStatus`
+On: needs a subscriber; keeps a copy of the settings it replaces. Off: puts them back.
+
+#### `account_set_offline_fallback(on: boolean) → AccountStatus`
+
+#### `account_set_agent_name(name: string) → AccountStatus`
+Saves the name to the account (shared with the user's other apps) and to `agent.name`.
+
+#### `account_change_password(current: string, new: string)`
+
+#### `add_custom_voice(path: string, name: string, transcript: string | null) → string`
+Copies a `.wav` clip into the cloned voices folder as `<name>.wav` (and
+`<name>.txt`), for hosted mode's **Add a voice**.
+
+Events: `account-changed` after a background check, and
+`account-hosted-ended` (payload: the account's status) when hosted mode was
+turned off because the account is no longer a subscriber.
+
+---
+
 ### OpenAI API (LLM post-processing)
 
 #### `test_openai(endpoint: string, apiKey: string | null, timeoutSecs: number) → OpenAiTestResult`

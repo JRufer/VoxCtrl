@@ -1,0 +1,291 @@
+//! Signing in to a VoxCtrl account, and hosted mode. See docs/account.md.
+//!
+//! Signed in as a subscriber, the user may turn on **hosted mode**: dictation,
+//! text-to-speech and the agent then run on the VoxCtrl service with the
+//! credentials the account hands out, and Settings hides what the service
+//! handles. Turning it off (or signing out) puts back exactly the settings
+//! hosted mode replaced, kept in [`HostedBackup`].
+//!
+//! The account's session token is not part of this file: it is kept in its
+//! own file, readable only by the user (see the app's `account` module).
+
+use serde::{Deserialize, Serialize};
+
+use crate::{AgentConfig, AppConfig, BackendChoice, FallbackChoice, RemoteOpenAiConfig, RemoteProtocol, TtsEngine};
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AccountConfig {
+    /// The account server's address (`https://…`, without `/account`).
+    /// Empty: the hosted agent's address under Settings → AI Agent, when the
+    /// agent type there is the VoxCtrl hosted agent.
+    pub server: String,
+    /// Who is signed in (shown in Settings). Empty when signed out.
+    pub username: String,
+    /// Run dictation, speech and the agent on the VoxCtrl service.
+    pub hosted_mode: bool,
+    /// In hosted mode, transcribe on this computer (Parakeet) while the
+    /// service can't be reached. Off by default: it downloads a model.
+    pub offline_fallback: bool,
+}
+
+impl AccountConfig {
+    /// The account server to use: `server`, or the origin of a hosted agent's
+    /// address. Empty when neither is known.
+    pub fn effective_server(&self, agent: &AgentConfig) -> String {
+        let explicit = self.server.trim();
+        if !explicit.is_empty() {
+            return origin(explicit);
+        }
+        if agent.kind == "voxagent" && !agent.url.trim().is_empty() {
+            return origin(agent.url.trim());
+        }
+        String::new()
+    }
+}
+
+/// `scheme://host[:port]` of a URL, or "" when it has none.
+pub fn origin(url: &str) -> String {
+    let Some((scheme, rest)) = url.trim().split_once("://") else {
+        return String::new();
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if host.is_empty() || !matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https") {
+        return String::new();
+    }
+    format!("{}://{host}", scheme.to_ascii_lowercase())
+}
+
+/// What the account hands a subscriber's app.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostedCredentials {
+    pub agent: Option<HostedAgent>,
+    pub speech: Option<HostedSpeech>,
+    /// The account's name for the agent; empty = keep the one set here.
+    #[serde(default)]
+    pub agent_name: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostedAgent {
+    pub url: String,
+    pub token: String,
+    #[serde(default)]
+    pub trust_test_attestation: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostedSpeech {
+    pub url: String,
+    pub key: Option<String>,
+    #[serde(default)]
+    pub fingerprint: Option<String>,
+}
+
+/// The settings hosted mode replaces, as they were before it was turned on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HostedBackup {
+    pub backend: BackendChoice,
+    pub remote_openai: RemoteOpenAiConfig,
+    pub tts_engine: TtsEngine,
+    pub tts_server_engine: String,
+    pub tts_server_voice: String,
+    pub agent: AgentConfig,
+    pub openai_enabled: bool,
+    pub openai_on_server: bool,
+}
+
+impl HostedBackup {
+    pub fn of(cfg: &AppConfig) -> Self {
+        Self {
+            backend: cfg.engine.backend.clone(),
+            remote_openai: cfg.engine.remote_openai.clone(),
+            tts_engine: cfg.tts.engine.clone(),
+            tts_server_engine: cfg.tts.server_engine.clone(),
+            tts_server_voice: cfg.tts.server_voice.clone(),
+            agent: cfg.agent.clone(),
+            openai_enabled: cfg.openai.enabled,
+            openai_on_server: cfg.openai.on_server,
+        }
+    }
+
+    /// Put these settings back. What the user changed in hosted mode that it
+    /// doesn't manage (agent replies, targets, the TTS voice choice on the
+    /// service) is kept only where it has a home outside hosted mode: the
+    /// agent's reply settings and allowed targets carry over.
+    pub fn restore(&self, cfg: &mut AppConfig) {
+        let in_hosted = cfg.agent.clone();
+        cfg.engine.backend = self.backend.clone();
+        cfg.engine.remote_openai = self.remote_openai.clone();
+        cfg.tts.engine = self.tts_engine.clone();
+        cfg.tts.server_engine = self.tts_server_engine.clone();
+        cfg.tts.server_voice = self.tts_server_voice.clone();
+        cfg.agent = self.agent.clone();
+        cfg.agent.reply_window_secs = in_hosted.reply_window_secs;
+        cfg.agent.speak_replies = in_hosted.speak_replies;
+        cfg.agent.keep_card_pinned = in_hosted.keep_card_pinned;
+        cfg.agent.local_targets = in_hosted.local_targets;
+        cfg.openai.enabled = self.openai_enabled;
+        cfg.openai.on_server = self.openai_on_server;
+    }
+}
+
+/// A VoxCtrl server address as the Remote Speech Engine wants it (`…/v1`).
+fn speech_endpoint(url: &str) -> String {
+    let u = url.trim().trim_end_matches('/');
+    if u.ends_with("/v1") {
+        u.to_string()
+    } else {
+        format!("{u}/v1")
+    }
+}
+
+/// Point dictation, speech and the agent at the service. Keeps what hosted
+/// mode doesn't manage (language, timeouts, reply settings, targets) and the
+/// voice chosen on the service. `offline_fallback` picks Parakeet on this
+/// computer while the service is unreachable.
+pub fn apply_hosted(cfg: &mut AppConfig, creds: &HostedCredentials, offline_fallback: bool) {
+    if let Some(s) = &creds.speech {
+        let r = &mut cfg.engine.remote_openai;
+        r.endpoint = speech_endpoint(&s.url);
+        r.api_key = s.key.clone();
+        r.tls_fingerprint = s.fingerprint.clone().filter(|f| !f.trim().is_empty());
+        r.protocol = RemoteProtocol::Http;
+        r.model = "whisper-1".into();
+        r.cleanup_on_server = false;
+        r.fallback = if offline_fallback { FallbackChoice::Parakeet } else { FallbackChoice::None };
+        cfg.engine.backend = BackendChoice::RemoteOpenAi;
+        cfg.tts.engine = TtsEngine::Server;
+    }
+    if let Some(a) = &creds.agent {
+        cfg.agent.on_server = false;
+        cfg.agent.kind = "voxagent".into();
+        cfg.agent.url = a.url.trim().trim_end_matches('/').to_string();
+        cfg.agent.api_key = Some(a.token.clone());
+        cfg.agent.allow_test_attestation = a.trust_test_attestation;
+        cfg.agent.instructions = String::new();
+    }
+    let name = creds.agent_name.trim();
+    if !name.is_empty() {
+        cfg.agent.name = name.to_string();
+    }
+    // AI post-processing needs a language model this account doesn't offer.
+    cfg.openai.enabled = false;
+    cfg.openai.on_server = false;
+}
+
+/// Whether `cfg` is still set the way hosted mode left it (the agent token
+/// may have been renewed since; only addresses are compared).
+pub fn hosted_applied(cfg: &AppConfig, creds: &HostedCredentials) -> bool {
+    let speech_ok = creds.speech.as_ref().is_none_or(|s| {
+        cfg.engine.backend == BackendChoice::RemoteOpenAi
+            && cfg.engine.remote_openai.endpoint == speech_endpoint(&s.url)
+            && cfg.engine.remote_openai.api_key == s.key
+    });
+    let agent_ok = creds.agent.as_ref().is_none_or(|a| {
+        cfg.agent.kind == "voxagent" && !cfg.agent.on_server && cfg.agent.url == a.url.trim().trim_end_matches('/')
+    });
+    speech_ok && agent_ok
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn creds() -> HostedCredentials {
+        HostedCredentials {
+            agent: Some(HostedAgent {
+                url: "https://agent.example.net/".into(),
+                token: "eyJ.a.b".into(),
+                trust_test_attestation: true,
+            }),
+            speech: Some(HostedSpeech {
+                url: "https://speech.example.net".into(),
+                key: Some("vxu_1".into()),
+                fingerprint: None,
+            }),
+            agent_name: "Jarvis".into(),
+        }
+    }
+
+    #[test]
+    fn origin_and_effective_server() {
+        assert_eq!(origin("https://Agent.example.net/v1"), "https://Agent.example.net");
+        assert_eq!(origin("HTTPS://a.b:8443"), "https://a.b:8443");
+        assert_eq!(origin("ftp://x"), "");
+        assert_eq!(origin("nonsense"), "");
+        let mut agent = AgentConfig::default();
+        let acct = AccountConfig::default();
+        assert_eq!(acct.effective_server(&agent), "", "a Hermes agent is not an account server");
+        agent.kind = "voxagent".into();
+        agent.url = "https://agent.example.net/v1".into();
+        assert_eq!(acct.effective_server(&agent), "https://agent.example.net");
+        let acct = AccountConfig { server: "https://acct.example.net/account".into(), ..Default::default() };
+        assert_eq!(acct.effective_server(&agent), "https://acct.example.net");
+    }
+
+    #[test]
+    fn apply_then_restore_round_trips() {
+        let mut cfg = AppConfig::default();
+        cfg.engine.backend = BackendChoice::Parakeet;
+        cfg.engine.remote_openai.endpoint = "http://home:8000/v1".into();
+        cfg.engine.remote_openai.api_key = Some("mine".into());
+        cfg.tts.engine = TtsEngine::KittenTts2;
+        cfg.agent.name = "Hermes".into();
+        cfg.agent.url = "http://hermes:8642".into();
+        cfg.openai.enabled = true;
+        let before = cfg.clone();
+        let backup = HostedBackup::of(&cfg);
+
+        apply_hosted(&mut cfg, &creds(), false);
+        assert_eq!(cfg.engine.backend, BackendChoice::RemoteOpenAi);
+        assert_eq!(cfg.engine.remote_openai.endpoint, "https://speech.example.net/v1");
+        assert_eq!(cfg.engine.remote_openai.api_key.as_deref(), Some("vxu_1"));
+        assert_eq!(cfg.engine.remote_openai.fallback, FallbackChoice::None);
+        assert_eq!(cfg.tts.engine, TtsEngine::Server);
+        assert_eq!(cfg.agent.kind, "voxagent");
+        assert!(!cfg.agent.on_server);
+        assert_eq!(cfg.agent.url, "https://agent.example.net");
+        assert_eq!(cfg.agent.api_key.as_deref(), Some("eyJ.a.b"));
+        assert!(cfg.agent.allow_test_attestation);
+        assert_eq!(cfg.agent.name, "Jarvis");
+        assert!(!cfg.openai.enabled);
+        assert!(hosted_applied(&cfg, &creds()));
+
+        // Changes made in hosted mode to what it doesn't manage survive.
+        cfg.agent.speak_replies = !before.agent.speak_replies;
+        cfg.audio.gain = 1.7;
+        backup.restore(&mut cfg);
+        assert_eq!(cfg.engine, before.engine);
+        assert_eq!(cfg.tts.engine, before.tts.engine);
+        assert_eq!(cfg.agent.url, before.agent.url);
+        assert_eq!(cfg.agent.name, "Hermes");
+        assert_eq!(cfg.agent.speak_replies, !before.agent.speak_replies);
+        assert!(cfg.openai.enabled);
+        assert!((cfg.audio.gain - 1.7).abs() < f32::EPSILON);
+        assert!(!hosted_applied(&cfg, &creds()));
+    }
+
+    #[test]
+    fn offline_fallback_and_partial_credentials() {
+        let mut cfg = AppConfig::default();
+        apply_hosted(&mut cfg, &creds(), true);
+        assert_eq!(cfg.engine.remote_openai.fallback, FallbackChoice::Parakeet);
+
+        // No speech offered: dictation stays as it was.
+        let mut cfg = AppConfig::default();
+        let only_agent = HostedCredentials { speech: None, ..creds() };
+        apply_hosted(&mut cfg, &only_agent, false);
+        assert_eq!(cfg.engine.backend, AppConfig::default().engine.backend);
+        assert_eq!(cfg.agent.kind, "voxagent");
+        assert!(hosted_applied(&cfg, &only_agent));
+    }
+
+    #[test]
+    fn backup_survives_json() {
+        let b = HostedBackup::of(&AppConfig::default());
+        let text = serde_json::to_string(&b).unwrap();
+        let back: HostedBackup = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, b);
+    }
+}

@@ -158,6 +158,7 @@ on:
 | Remote Speech Engine transcription (`backend = "remote-openai"`) | The speech-to-text endpoint you configured (LAN server or API) | 16 kHz mono WAV audio recorded during the gesture |
 | LLM post-processing | The OpenAI-compatible endpoint you configured | The transcribed text |
 | Talking to an AI agent — **off by default**; only what follows "Hey Vox" and the agent's name, a reply inside the on-screen reply window, or a yes/no to an approval ([Talking to an AI agent](./agents.md)) | Your VoxCtrl server, or the agent address you configured | The transcribed message. With a server, also a request every 20 seconds for turns said from your other devices (it carries this app's client id and nothing else) |
+| Signing in to a VoxCtrl account (Settings → Account), and while signed in a check about every 6 hours ([account.md](./account.md)) | The account server you entered (`https://`) | Your username and password once at sign-in, with a device name (`VoxCtrl on <hostname>`); afterwards only the session token. In hosted mode, dictation, speech and agent turns go to the service the account names, as in the rows above |
 | `http` / `webhook` / `chat` / `mcp` targets | The destination you configured | The transcribed text |
 | Pressing **Send report** in Settings → Bug Report | The bug-report relay, or GitHub if you choose that route | The report you were shown first — see [Bug reports](#bug-reports) |
 

@@ -138,6 +138,8 @@ pub const CONFIG_HANDLING: &[(&str, Handling)] = &[
     ("tts.audiocpp_server", Path),
     ("updates.skipped_version", Safe),
     // The agent's name is one someone chose ("Hermes", or their own).
+    ("account.server", Endpoint),
+    ("account.username", FreeText),
     ("agent.name", FreeText),
     ("agent.url", Endpoint),
     ("agent.api_key", Secret),

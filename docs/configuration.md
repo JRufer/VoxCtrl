@@ -559,6 +559,19 @@ Voice conversations with an AI agent. See [Talking to an AI agent](./agents.md).
 | `allow_test_attestation` | bool | `false` | Trust a hosted agent's development test attestation, which proves nothing about what it runs. Direct connection only; development servers only. See [agents.md](agents.md#attestation). |
 | `local_targets` | string[] | `[]` | Ids of output targets a hosted agent may ask to send text to, each only after you say yes. The agent sees their ids and labels, never what they run. See [agents.md](agents.md#the-hosted-voxctrl-agent). |
 
+### `account` section
+
+Signing in to a VoxCtrl account and hosted mode (1.0.15). Set from Settings →
+Account; see [account.md](account.md). The session token is not here: it is in
+`~/.local/share/voxctrl/account/session.json`, readable only by you.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `server` | string | `""` | The account server's address (`https://…`). Empty: the hosted agent's address, when `agent.kind` is `voxagent`. |
+| `username` | string | `""` | Who is signed in; empty when signed out. Shown only. |
+| `hosted_mode` | bool | `false` | Dictation, speech and the agent run on the VoxCtrl service. Changed through Settings → Account, which also writes the `engine`, `tts`, `agent` and `openai` keys it manages and puts them back when it is turned off. Editing this key by hand changes nothing else. |
+| `offline_fallback` | bool | `false` | In hosted mode, transcribe with Parakeet on this computer while the service can't be reached (sets `engine.remote_openai.fallback`). |
+
 
 ---
 

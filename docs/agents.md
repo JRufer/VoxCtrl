@@ -309,8 +309,11 @@ What the hosted agent adds, and what VoxCtrl does with it:
   unwrapped in memory at the start of each session. It is never written to
   disk here. Delete the device key file and that copy cannot be opened again.
 - **Not yet:** adding a second device to an account (the new device is told
-  its key is held elsewhere), a recovery key, and account sign-in in place of
-  the static key.
+  its key is held elsewhere) and a recovery key.
+- **Account sign-in** (1.0.15): instead of pasting an address and key, sign
+  in under Settings → Account and turn on hosted mode. The account then
+  provides the address and a short-lived token, renewed in the background. See
+  [account.md](account.md).
 
 ### Attestation
 

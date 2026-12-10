@@ -1,0 +1,542 @@
+//! Signing in to a VoxCtrl account (Settings → Account) and hosted mode.
+//! See docs/account.md; the server side is the account service's
+//! `/account/v1/*` API, documented in docs/clients.md.
+//!
+//! - The password is sent once, over HTTPS, and never stored. The account
+//!   answers with a session token, kept in `account/session.json` in
+//!   VoxCtrl's data folder, readable only by the user. Signing out deletes it
+//!   and ends the session on the server.
+//! - A subscriber's account also hands out the hosted agent's address and a
+//!   short-lived token, and the VoxCtrl speech server's address and key.
+//!   Hosted mode writes them into the settings it replaces, after keeping a
+//!   copy of those settings in the same file so turning hosted mode off (or
+//!   signing out) puts them back.
+//! - The agent token is renewed in the background every few hours.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tauri::{Emitter, Manager};
+use voxctrl_config::{origin, AppConfig, HostedAgent, HostedBackup, HostedCredentials, HostedSpeech};
+
+use crate::state::AppState;
+
+const RENEW_EVERY: Duration = Duration::from_secs(6 * 3600);
+const FIRST_RENEW_AFTER: Duration = Duration::from_secs(20);
+
+/// The account as the service describes it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountInfo {
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub email: String,
+    #[serde(default)]
+    pub plan: String,
+    /// `active` or `paused`.
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub subscriber: bool,
+    #[serde(default)]
+    pub agent_name: String,
+}
+
+/// What `/account/v1/login` and `/account/v1/me` answer.
+#[derive(Debug, Clone, Default, Deserialize)]
+struct MeReply {
+    #[serde(default)]
+    session_token: Option<String>,
+    account: AccountInfo,
+    #[serde(default)]
+    hosted: Option<HostedReply>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct HostedReply {
+    #[serde(default)]
+    agent: Option<HostedAgent>,
+    #[serde(default)]
+    speech: Option<HostedSpeech>,
+    #[serde(default)]
+    speech_error: Option<String>,
+}
+
+/// Kept on disk, readable only by the user.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Session {
+    server: String,
+    token: String,
+    #[serde(default)]
+    account: AccountInfo,
+    /// The user's own settings, while hosted mode has replaced them.
+    #[serde(default)]
+    backup: Option<HostedBackup>,
+}
+
+/// What Settings → Account shows.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct AccountStatus {
+    /// The account server that will be used (may be derived from the agent).
+    pub server: String,
+    pub signed_in: bool,
+    pub account: Option<AccountInfo>,
+    pub hosted_mode: bool,
+    pub offline_fallback: bool,
+    /// The last problem talking to the account, if the last attempt failed.
+    pub problem: Option<String>,
+    /// Speech isn't available from the account right now.
+    pub speech_problem: Option<String>,
+}
+
+fn session_path() -> PathBuf {
+    dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join("voxctrl").join("account").join("session.json")
+}
+
+fn load_session() -> Option<Session> {
+    let text = std::fs::read_to_string(session_path()).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn save_session(s: &Session) -> Result<(), String> {
+    let path = session_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+    let text = serde_json::to_vec_pretty(s).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&tmp).map_err(|e| e.to_string())?;
+        std::io::Write::write_all(&mut f, &text).map_err(|e| e.to_string())?;
+    }
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+}
+
+fn delete_session() {
+    let _ = std::fs::remove_file(session_path());
+}
+
+/// Last problem and speech problem, for the status card. In memory only.
+static PROBLEM: std::sync::Mutex<(Option<String>, Option<String>)> = std::sync::Mutex::new((None, None));
+
+fn set_problem(p: Option<String>, speech: Option<String>) {
+    *PROBLEM.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = (p, speech);
+}
+
+/// A password only crosses the network encrypted: `https://`, or plain
+/// `http://` to this computer for development.
+fn check_server(server: &str) -> Result<String, String> {
+    let o = origin(server);
+    if o.is_empty() {
+        return Err("Enter the account server's address, like https://vox.example.com.".into());
+    }
+    let local = o.starts_with("http://127.0.0.1") || o.starts_with("http://localhost") || o.starts_with("http://[::1]");
+    if !o.starts_with("https://") && !local {
+        return Err("The account server's address must start with https://.".into());
+    }
+    Ok(o)
+}
+
+fn client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(concat!("VoxCtrl/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Debug)]
+enum CallError {
+    /// 401: the session is gone (signed out elsewhere, password changed).
+    SignedOut(String),
+    Other(String),
+}
+
+impl CallError {
+    fn message(self) -> String {
+        match self {
+            Self::SignedOut(m) | Self::Other(m) => m,
+        }
+    }
+}
+
+async fn call(
+    method: reqwest::Method,
+    server: &str,
+    path: &str,
+    token: Option<&str>,
+    body: Option<serde_json::Value>,
+) -> Result<serde_json::Value, CallError> {
+    let mut rb = client().map_err(CallError::Other)?.request(method, format!("{server}/account{path}"));
+    if let Some(t) = token {
+        rb = rb.bearer_auth(t);
+    }
+    if let Some(b) = body {
+        rb = rb.json(&b);
+    }
+    let resp = rb.send().await.map_err(|e| {
+        CallError::Other(if e.is_timeout() {
+            "The account server didn't answer in time.".into()
+        } else if e.is_connect() {
+            "Couldn't reach the account server. Check the address and your connection.".into()
+        } else {
+            format!("Couldn't reach the account server: {e}")
+        })
+    })?;
+    let status = resp.status();
+    let v: serde_json::Value = resp.json().await.unwrap_or(serde_json::Value::Null);
+    if status.is_success() {
+        return Ok(v);
+    }
+    let msg = v.pointer("/error/message").and_then(|m| m.as_str()).map(str::to_owned).unwrap_or_else(|| {
+        match status.as_u16() {
+            404 => "This server doesn't offer VoxCtrl accounts. Check the address.".into(),
+            _ => format!("The account server answered HTTP {}.", status.as_u16()),
+        }
+    });
+    if status == reqwest::StatusCode::UNAUTHORIZED && token.is_some() {
+        Err(CallError::SignedOut(msg))
+    } else {
+        Err(CallError::Other(msg))
+    }
+}
+
+fn credentials(reply: &MeReply) -> Option<HostedCredentials> {
+    let h = reply.hosted.as_ref()?;
+    if !reply.account.subscriber || (h.agent.is_none() && h.speech.is_none()) {
+        return None;
+    }
+    Some(HostedCredentials {
+        agent: h.agent.clone(),
+        speech: h.speech.clone(),
+        agent_name: reply.account.agent_name.clone(),
+    })
+}
+
+fn differs(a: &AppConfig, b: &AppConfig) -> bool {
+    serde_json::to_value(a).ok() != serde_json::to_value(b).ok()
+}
+
+async fn current_config(app: &tauri::AppHandle) -> AppConfig {
+    let state = app.state::<Arc<AppState>>();
+    let guard = state.config.lock().await;
+    guard.data.clone()
+}
+
+/// Save settings the same way Settings does, so everything that watches them
+/// (engine, TTS, agent, other windows) picks the change up.
+async fn save(app: &tauri::AppHandle, cfg: AppConfig) -> Result<(), String> {
+    crate::commands::save_config(app.state::<Arc<AppState>>(), app.clone(), cfg).await
+}
+
+/// Bring the settings in line with the account: apply fresh credentials in
+/// hosted mode, or leave hosted mode when the account no longer allows it.
+async fn reconcile(app: &tauri::AppHandle, session: &mut Session, reply: &MeReply) -> Result<(), String> {
+    session.account = reply.account.clone();
+    let mut cfg = current_config(app).await;
+    let before = cfg.clone();
+    cfg.account.username = reply.account.username.clone().unwrap_or_default();
+    if cfg.account.hosted_mode {
+        match credentials(reply) {
+            Some(creds) => {
+                if session.backup.is_none() {
+                    session.backup = Some(HostedBackup::of(&cfg));
+                }
+                let offline = cfg.account.offline_fallback;
+                voxctrl_config::apply_hosted(&mut cfg, &creds, offline);
+            }
+            None => {
+                // No longer a subscriber: give the user their own settings back.
+                if let Some(b) = session.backup.take() {
+                    b.restore(&mut cfg);
+                }
+                cfg.account.hosted_mode = false;
+                let _ = app.emit("account-hosted-ended", reply.account.status.clone());
+            }
+        }
+    }
+    save_session(session)?;
+    if differs(&cfg, &before) {
+        save(app, cfg).await?;
+    }
+    Ok(())
+}
+
+async fn status(app: &tauri::AppHandle) -> AccountStatus {
+    let cfg = current_config(app).await;
+    let session = load_session();
+    let (problem, speech_problem) = PROBLEM.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    AccountStatus {
+        server: session.as_ref().map(|s| s.server.clone()).unwrap_or_else(|| cfg.account.effective_server(&cfg.agent)),
+        signed_in: session.is_some(),
+        account: session.map(|s| s.account),
+        hosted_mode: cfg.account.hosted_mode,
+        offline_fallback: cfg.account.offline_fallback,
+        problem,
+        speech_problem,
+    }
+}
+
+/// Ask the account for fresh details and credentials, and apply them.
+async fn renew(app: &tauri::AppHandle) -> Result<(), String> {
+    let Some(mut session) = load_session() else {
+        return Ok(());
+    };
+    match call(reqwest::Method::GET, &session.server, "/v1/me", Some(&session.token), None).await {
+        Ok(v) => {
+            let reply: MeReply = serde_json::from_value(v).map_err(|e| format!("Unexpected answer: {e}"))?;
+            set_problem(None, reply.hosted.as_ref().and_then(|h| h.speech_error.clone()));
+            reconcile(app, &mut session, &reply).await?;
+            let _ = app.emit("account-changed", ());
+            Ok(())
+        }
+        Err(CallError::SignedOut(m)) => {
+            // Signed out on the server (new password, removed account). Hosted
+            // mode can't continue without credentials: give the settings back.
+            end_session(app, false).await?;
+            set_problem(Some(format!("You were signed out: {m}")), None);
+            let _ = app.emit("account-changed", ());
+            Err(m)
+        }
+        Err(CallError::Other(m)) => {
+            set_problem(Some(m.clone()), None);
+            Err(m)
+        }
+    }
+}
+
+/// Forget the session here (and on the server when `tell_server`), putting
+/// back the settings hosted mode replaced.
+async fn end_session(app: &tauri::AppHandle, tell_server: bool) -> Result<(), String> {
+    let session = load_session();
+    let mut cfg = current_config(app).await;
+    let before = cfg.clone();
+    if let Some(b) = session.as_ref().and_then(|s| s.backup.clone()) {
+        b.restore(&mut cfg);
+    }
+    cfg.account.hosted_mode = false;
+    cfg.account.username = String::new();
+    if let Some(s) = &session {
+        // Keep the address for next time.
+        cfg.account.server = s.server.clone();
+        if tell_server {
+            let _ = call(reqwest::Method::POST, &s.server, "/v1/logout", Some(&s.token), None).await;
+        }
+    }
+    delete_session();
+    if differs(&cfg, &before) {
+        save(app, cfg).await?;
+    }
+    Ok(())
+}
+
+/// Renew the agent token at start and every few hours while signed in.
+pub fn spawn_renewal(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(FIRST_RENEW_AFTER).await;
+        loop {
+            if load_session().is_some() {
+                if let Err(e) = renew(&app).await {
+                    tracing::warn!("Account: could not renew: {e}");
+                }
+            }
+            tokio::time::sleep(RENEW_EVERY).await;
+        }
+    });
+}
+
+// --- commands --------------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn account_status(app: tauri::AppHandle, refresh: Option<bool>) -> Result<AccountStatus, String> {
+    if refresh.unwrap_or(false) {
+        let _ = renew(&app).await;
+    }
+    Ok(status(&app).await)
+}
+
+#[tauri::command]
+pub async fn account_sign_in(
+    app: tauri::AppHandle,
+    server: String,
+    username: String,
+    password: String,
+) -> Result<AccountStatus, String> {
+    let server = check_server(&server)?;
+    if username.trim().is_empty() || password.is_empty() {
+        return Err("Enter your username and password.".into());
+    }
+    let device = format!(
+        "VoxCtrl on {}",
+        std::env::var("HOSTNAME").ok().filter(|h| !h.is_empty()).unwrap_or_else(|| std::env::consts::OS.to_string())
+    );
+    let v = call(
+        reqwest::Method::POST,
+        &server,
+        "/v1/login",
+        None,
+        Some(serde_json::json!({"username": username.trim(), "password": password, "device": device})),
+    )
+    .await
+    .map_err(CallError::message)?;
+    let reply: MeReply = serde_json::from_value(v).map_err(|e| format!("Unexpected answer: {e}"))?;
+    let token = reply.session_token.clone().ok_or("The account server sent no session.")?;
+    // A different account than before: start clean.
+    if load_session().is_some() {
+        end_session(&app, true).await?;
+    }
+    let mut session = Session { server: server.clone(), token, account: reply.account.clone(), backup: None };
+    let mut cfg = current_config(&app).await;
+    cfg.account.server = server;
+    save(&app, cfg).await?;
+    set_problem(None, reply.hosted.as_ref().and_then(|h| h.speech_error.clone()));
+    reconcile(&app, &mut session, &reply).await?;
+    tracing::info!("Account: signed in");
+    Ok(status(&app).await)
+}
+
+#[tauri::command]
+pub async fn account_sign_out(app: tauri::AppHandle) -> Result<AccountStatus, String> {
+    end_session(&app, true).await?;
+    set_problem(None, None);
+    tracing::info!("Account: signed out");
+    Ok(status(&app).await)
+}
+
+/// Turn hosted mode on (fetching fresh credentials) or off (restoring).
+#[tauri::command]
+pub async fn account_set_hosted(app: tauri::AppHandle, on: bool) -> Result<AccountStatus, String> {
+    let mut session = load_session().ok_or("Sign in first.")?;
+    if on {
+        let v = call(reqwest::Method::GET, &session.server, "/v1/me", Some(&session.token), None)
+            .await
+            .map_err(CallError::message)?;
+        let reply: MeReply = serde_json::from_value(v).map_err(|e| format!("Unexpected answer: {e}"))?;
+        if credentials(&reply).is_none() {
+            return Err(if reply.account.subscriber {
+                "The service isn't offering hosted settings right now. Try again later.".into()
+            } else {
+                "Hosted mode is for subscribers.".into()
+            });
+        }
+        let mut cfg = current_config(&app).await;
+        if !cfg.account.hosted_mode {
+            session.backup = Some(HostedBackup::of(&cfg));
+            save_session(&session)?;
+            cfg.account.hosted_mode = true;
+            save(&app, cfg).await?;
+        }
+        set_problem(None, reply.hosted.as_ref().and_then(|h| h.speech_error.clone()));
+        reconcile(&app, &mut session, &reply).await?;
+    } else {
+        let mut cfg = current_config(&app).await;
+        if let Some(b) = session.backup.take() {
+            b.restore(&mut cfg);
+        }
+        cfg.account.hosted_mode = false;
+        save_session(&session)?;
+        save(&app, cfg).await?;
+    }
+    Ok(status(&app).await)
+}
+
+#[tauri::command]
+pub async fn account_set_offline_fallback(app: tauri::AppHandle, on: bool) -> Result<AccountStatus, String> {
+    let mut cfg = current_config(&app).await;
+    cfg.account.offline_fallback = on;
+    if cfg.account.hosted_mode {
+        cfg.engine.remote_openai.fallback =
+            if on { voxctrl_config::FallbackChoice::Parakeet } else { voxctrl_config::FallbackChoice::None };
+    }
+    save(&app, cfg).await?;
+    Ok(status(&app).await)
+}
+
+/// Rename the agent on the account (shared with the user's other apps) and here.
+#[tauri::command]
+pub async fn account_set_agent_name(app: tauri::AppHandle, name: String) -> Result<AccountStatus, String> {
+    let name = name.trim().to_string();
+    if name.is_empty() || name.chars().count() > 40 {
+        return Err("The agent's name must be 1-40 characters.".into());
+    }
+    let mut session = load_session().ok_or("Sign in first.")?;
+    call(
+        reqwest::Method::PUT,
+        &session.server,
+        "/v1/me/agent-name",
+        Some(&session.token),
+        Some(serde_json::json!({ "name": name })),
+    )
+    .await
+    .map_err(CallError::message)?;
+    session.account.agent_name = name.clone();
+    save_session(&session)?;
+    let mut cfg = current_config(&app).await;
+    cfg.agent.name = name;
+    save(&app, cfg).await?;
+    Ok(status(&app).await)
+}
+
+/// Change the account's password. Other apps signed in to it are signed out.
+#[tauri::command]
+pub async fn account_change_password(current: String, new: String) -> Result<(), String> {
+    let session = load_session().ok_or("Sign in first.")?;
+    call(
+        reqwest::Method::POST,
+        &session.server,
+        "/v1/me/password",
+        Some(&session.token),
+        Some(serde_json::json!({ "current": current, "new": new })),
+    )
+    .await
+    .map(|_| ())
+    .map_err(CallError::message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_encrypted_servers_take_a_password() {
+        assert_eq!(check_server("https://vox.example.com/v1").as_deref(), Ok("https://vox.example.com"));
+        assert!(check_server("http://vox.example.com").is_err());
+        assert!(check_server("http://127.0.0.1:8091").is_ok());
+        assert!(check_server("").is_err());
+    }
+
+    #[test]
+    fn credentials_only_for_subscribers() {
+        let mut r: MeReply = serde_json::from_value(serde_json::json!({
+            "account": {"username": "ada", "subscriber": true, "agent_name": "Jarvis", "status": "active"},
+            "hosted": {"agent": {"url": "https://a", "token": "t", "expires_at": "x", "trust_test_attestation": true},
+                       "speech": {"url": "https://s/v1", "key": "vxu_1", "fingerprint": null}}
+        }))
+        .unwrap();
+        let c = credentials(&r).unwrap();
+        assert_eq!(c.agent_name, "Jarvis");
+        assert_eq!(c.speech.unwrap().key.as_deref(), Some("vxu_1"));
+        r.account.subscriber = false;
+        assert!(credentials(&r).is_none());
+        let paused: MeReply =
+            serde_json::from_value(serde_json::json!({"account": {"subscriber": false}, "hosted": null})).unwrap();
+        assert!(credentials(&paused).is_none());
+    }
+}

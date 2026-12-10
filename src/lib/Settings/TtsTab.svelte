@@ -585,6 +585,50 @@
     }
   }
 
+  // ── Hosted mode: the account's server speaks; voices can still be added ──
+  const managed = $derived(!!cfg.account?.hosted_mode);
+  let addingVoice = $state(false);
+  let newVoicePath = $state("");
+  let newVoiceName = $state("");
+  let newVoiceText = $state("");
+  let addVoiceNote = $state<{ ok: boolean; text: string } | null>(null);
+
+  async function pickVoiceClip() {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const picked = await open({ multiple: false, filters: [{ name: "Voice clip", extensions: ["wav"] }] });
+    if (typeof picked === "string") {
+      newVoicePath = picked;
+      if (!newVoiceName) {
+        const base = picked.split(/[\\/]/).pop()?.replace(/\.wav$/i, "") ?? "";
+        newVoiceName = base.replace(/[^A-Za-z0-9 _-]/g, " ").trim().slice(0, 64);
+      }
+    }
+  }
+
+  async function addVoice() {
+    addingVoice = true;
+    addVoiceNote = null;
+    try {
+      const name = await invoke<string>("add_custom_voice", {
+        path: newVoicePath,
+        name: newVoiceName,
+        transcript: newVoiceText || null,
+      });
+      await syncOwnVoices();
+      serverVoiceChoice = CUSTOM + name;
+      cfg.tts.server_voice = serverVoiceChoice;
+      markDirty();
+      addVoiceNote = { ok: true, text: `${name} is added and selected.` };
+      newVoicePath = "";
+      newVoiceName = "";
+      newVoiceText = "";
+    } catch (e) {
+      addVoiceNote = { ok: false, text: String(e) };
+    } finally {
+      addingVoice = false;
+    }
+  }
+
   async function checkServerTts() {
     const remote = cfg.engine.remote_openai;
     serverTtsChecking = true;
@@ -1159,11 +1203,13 @@
       <span>Enable TTS</span>
       <input type="checkbox" bind:checked={cfg.tts.enabled} onchange={markDirty} />
     </label>
+    {#if !managed}
     <label class="field">
       <span>Engine</span>
       <CustomSelect bind:value={cfg.tts.engine} options={engineOptions} onchange={onEngineChanged} />
     </label>
-    {#if ttsGpu}
+    {/if}
+    {#if ttsGpu && !managed}
       <GpuToggle
         backend={ttsGpu.backend}
         on={ttsGpu.on}
@@ -1229,13 +1275,20 @@
   <!-- ── VoxCtrl server section ─────────────────────────────────────────── -->
   {#if cfg.tts.engine === "server"}
   <div class="field-group" data-testid="server-tts-panel">
-    <h3>VoxCtrl Server</h3>
+    <h3>{managed ? "Voice" : "VoxCtrl Server"}</h3>
+    {#if managed}
+    <p class="hint">
+      Speech is made by the VoxCtrl service and played here. Pick one of its voices, or add a voice of your own
+      from a short clip.
+    </p>
+    {:else}
     <p class="hint">
       Speech is made on the server set under <strong>Engine → Remote Speech Engine Settings</strong> and
       played here. Choose among the engines and voices that server has set up; nothing is downloaded or
       loaded on this computer. Speed and the stop key above still apply. If the server can't be reached,
       nothing is spoken and an error is shown.
     </p>
+    {/if}
     {#if serverTtsChecking}
       <div class="vx-banner cyan" data-testid="server-tts-status">
         <span class="vx-spinner" aria-hidden="true"></span>
@@ -1303,6 +1356,47 @@
         </button>
       {/if}
     </div>
+    {#if canUseOwnVoices}
+      <div class="add-voice" data-testid="add-voice">
+        <span class="field-title">Add a voice</span>
+        <p class="hint">
+          A clean 5-20 second <code>.wav</code> of one person speaking, without music or long pauses. Typing what is
+          said in it helps the voice sound right. Only add voices you have the right to use.
+        </p>
+        <div class="row">
+          <button type="button" class="vx-btn vx-sm" onclick={pickVoiceClip}>
+            <VxIcon name="upload" size={13} /> {newVoicePath ? "Choose another clip" : "Choose a clip"}
+          </button>
+          {#if newVoicePath}<code class="clip-path">{newVoicePath.split(/[\\/]/).pop()}</code>{/if}
+        </div>
+        {#if newVoicePath}
+          <label class="field col">
+            <span class="field-title">Name</span>
+            <input type="text" maxlength="64" bind:value={newVoiceName} placeholder="My voice" />
+          </label>
+          <label class="field col">
+            <span class="field-title">What is said in the clip (optional)</span>
+            <input type="text" bind:value={newVoiceText} />
+          </label>
+          <div class="row">
+            <button
+              type="button"
+              class="vx-btn vx-primary vx-sm"
+              onclick={addVoice}
+              disabled={addingVoice || !newVoiceName.trim()}
+            >
+              {#if addingVoice}<span class="vx-spinner" aria-hidden="true"></span>{/if} Add voice
+            </button>
+          </div>
+        {/if}
+        {#if addVoiceNote}
+          <div class="vx-banner" class:good={addVoiceNote.ok} class:bad={!addVoiceNote.ok} role="status">
+            <VxIcon name={addVoiceNote.ok ? "check" : "alert"} size={15} />
+            <span>{addVoiceNote.text}</span>
+          </div>
+        {/if}
+      </div>
+    {/if}
   </div>
   {/if}
 
@@ -2064,6 +2158,7 @@
   {/if}
 
   <!-- ── Model memory section ───────────────────────────────────────────── -->
+  {#if !managed}
   <div class="field-group">
     <h3>Model Memory</h3>
     <label class="field col">
@@ -2127,6 +2222,7 @@
       {/if}
     </p>
   </div>
+  {/if}
 
   <div class="field-group">
     <h3>Playback</h3>
@@ -2156,6 +2252,18 @@
 </section>
 
 <style>
+  .add-voice {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--vx-line, rgba(255, 255, 255, 0.08));
+  }
+  .clip-path {
+    font-size: 12px;
+    opacity: 0.8;
+  }
   .row {
     display: flex;
     gap: 8px;
