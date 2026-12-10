@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>voxctrl-server · live load</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --surface-0: #f6f6f4;
+  --surface-1: #ffffff;
+  --border: #e2e2de;
+  --grid: #ececea;
+  --text-primary: #191919;
+  --text-secondary: #666666;
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --critical: #d03b3b;
+}
+@media (prefers-color-scheme: dark) {
+  .viz-root {
+    color-scheme: dark;
+    --surface-0: #111111;
+    --surface-1: #191919;
+    --border: #2c2c2c;
+    --grid: #262626;
+    --text-primary: #efefef;
+    --text-secondary: #9c9c9c;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --critical: #eb6263;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: var(--surface-0); color: var(--text-primary);
+}
+main { max-width: 1100px; margin: 0 auto; padding: 20px 16px 40px; }
+header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+h1 { font-size: 18px; margin: 0; font-weight: 600; }
+.muted { color: var(--text-secondary); }
+.state { margin-left: auto; font-size: 13px; color: var(--text-secondary); }
+.state .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--text-secondary); margin-right: 6px; vertical-align: 1px; }
+.state.live .dot { background: var(--series-1); }
+.state.error { color: var(--critical); }
+.state.error .dot { background: var(--critical); }
+button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-1); color: inherit; cursor: pointer; }
+form.signin { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 20px; max-width: 520px; }
+form.signin input { width: 100%; font: inherit; padding: 8px 10px; margin: 10px 0; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-0); color: inherit; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.tile { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+.tile .label { font-size: 12px; color: var(--text-secondary); }
+.tile .value { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.tile .sub { font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 10px; }
+.chart { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px 8px; position: relative; }
+.chart h2 { font-size: 13px; font-weight: 600; margin: 0 0 2px; }
+.legend { font-size: 12px; color: var(--text-secondary); display: flex; gap: 12px; min-height: 17px; }
+.legend i { display: inline-block; width: 12px; height: 2px; vertical-align: 4px; margin-right: 5px; }
+canvas { display: block; width: 100%; height: 150px; margin-top: 6px; }
+.tip { position: absolute; pointer-events: none; background: var(--surface-0); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; display: none; z-index: 2; }
+.note { margin-top: 14px; font-size: 13px; color: var(--text-secondary); }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body class="viz-root">
+<main>
+  <header>
+    <h1>voxctrl-server · live load</h1>
+    <span class="muted" id="host"></span>
+    <span class="state" id="state"><span class="dot"></span><span id="state-text">Not signed in</span></span>
+    <button id="signout" hidden>Sign out</button>
+  </header>
+
+  <form class="signin" id="signin" hidden>
+    <strong>Admin token</strong>
+    <div class="muted">This page reads <code>/admin/v1/system</code>, which needs the server's <code>admin_token</code>. It is kept in this browser only.</div>
+    <input id="token" type="password" autocomplete="current-password" placeholder="admin_token" required>
+    <button type="submit">Watch</button>
+    <div class="note" id="signin-error" hidden></div>
+  </form>
+
+  <section id="live" hidden>
+    <div class="tiles" id="tiles"></div>
+    <div class="charts" id="charts"></div>
+    <div class="note" id="gpu-note" hidden></div>
+    <div class="note">Sampled once a second; the last five minutes are kept. CPU and memory are the whole machine's (the host's, in Docker), GPU figures the whole card's. Server CPU is shown as a share of all cores.</div>
+  </section>
+</main>
+<script>
+"use strict";
+const TOKEN_KEY = "voxctrl-server-admin-token";
+const $ = (id) => document.getElementById(id);
+const css = (name) => getComputedStyle(document.body).getPropertyValue(name).trim();
+const GiB = 1024 ** 3;
+
+let samples = [];
+let meta = { cores: 1, gpu_note: null, interval_ms: 1000 };
+let timer = null;
+const charts = new Map();
+
+$("host").textContent = location.host;
+
+function setState(kind, text) {
+  $("state").className = "state " + kind;
+  $("state-text").textContent = text;
+}
+
+function showSignin(message) {
+  clearTimeout(timer);
+  $("live").hidden = true;
+  $("signout").hidden = true;
+  $("signin").hidden = false;
+  $("signin-error").hidden = !message;
+  $("signin-error").textContent = message || "";
+  setState("", "Not signed in");
+}
+
+$("signin").addEventListener("submit", (e) => {
+  e.preventDefault();
+  localStorage.setItem(TOKEN_KEY, $("token").value.trim());
+  $("token").value = "";
+  start();
+});
+$("signout").addEventListener("click", () => { localStorage.removeItem(TOKEN_KEY); samples = []; showSignin(); });
+
+function start() {
+  if (!localStorage.getItem(TOKEN_KEY)) return showSignin();
+  $("signin").hidden = true;
+  $("signout").hidden = false;
+  $("live").hidden = false;
+  poll();
+}
+
+async function poll() {
+  clearTimeout(timer);
+  const since = samples.length ? samples[samples.length - 1].t : null;
+  try {
+    const res = await fetch("/admin/v1/system" + (since ? "?since=" + since : ""), {
+      headers: { Authorization: "Bearer " + localStorage.getItem(TOKEN_KEY) },
+      cache: "no-store",
+    });
+    if (res.status === 401) { localStorage.removeItem(TOKEN_KEY); return showSignin("That token was not accepted."); }
+    if (res.status === 404) return showSignin("This server has no admin API. Set admin_token in server.toml (or VOXCTRL_SERVER_ADMIN_TOKEN) and restart it.");
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const report = await res.json();
+    meta = report;
+    samples = samples.concat(report.history);
+    const keep = Date.now() - 5 * 60 * 1000;
+    samples = samples.filter((s) => s.t >= keep);
+    setState("live", "Live");
+    render();
+  } catch (err) {
+    setState("error", "Server not answering, retrying…");
+  }
+  timer = setTimeout(poll, meta.interval_ms || 1000);
+}
+
+// ── Formatting ───────────────────────────────────────────────────────────────
+const pct = (v) => v == null ? "–" : Math.round(v) + "%";
+const gib = (v) => v == null ? "–" : (v / GiB).toFixed(1) + " GiB";
+const num = (v) => v == null ? "–" : String(v);
+
+function tile(label, value, sub) {
+  return `<div class="tile"><div class="label">${esc(label)}</div><div class="value">${esc(value)}</div><div class="sub">${esc(sub || "")}</div></div>`;
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+function render() {
+  const s = samples[samples.length - 1];
+  if (!s) return;
+  const cores = meta.cores || 1;
+  const serverCpu = s.process_cpu_percent == null ? null : s.process_cpu_percent / cores;
+  let html = "";
+  html += tile("CPU (machine)", pct(s.cpu_percent), cores + " cores");
+  html += tile("CPU (voxctrl-server)", pct(serverCpu), s.process_cpu_percent == null ? "" : (s.process_cpu_percent / 100).toFixed(1) + " cores busy");
+  html += tile("Memory", gib(s.mem_used_bytes), "of " + gib(s.mem_total_bytes) + " · server " + gib(s.process_rss_bytes));
+  for (const g of s.gpus) {
+    const label = s.gpus.length > 1 ? `GPU ${g.index}` : "GPU";
+    html += tile(label, pct(g.util_percent), [g.temperature_c == null ? null : Math.round(g.temperature_c) + " °C", g.power_watts == null ? null : Math.round(g.power_watts) + " W"].filter(Boolean).join(" · ") || g.name);
+    html += tile(label + " memory", gib(g.mem_used_bytes), "of " + gib(g.mem_total_bytes) + " · " + g.name);
+  }
+  for (const p of s.pools) {
+    html += tile(cap(p.name) + " queue", `${p.busy}/${p.workers}`, `busy · ${p.waiting} waiting · ${pct(p.util_percent)} used`);
+  }
+  $("tiles").innerHTML = html;
+  $("gpu-note").hidden = !(meta.gpu_note && !s.gpus.length);
+  $("gpu-note").textContent = meta.gpu_note || "";
+
+  const specs = [
+    { id: "cpu", title: "CPU use, % of all cores", max: () => 100, fmt: pct,
+      series: [
+        { name: "Machine", color: "--series-1", get: (x) => x.cpu_percent },
+        { name: "voxctrl-server", color: "--series-2", get: (x) => x.process_cpu_percent == null ? null : x.process_cpu_percent / cores },
+      ] },
+    { id: "mem", title: "Memory in use, GiB", max: () => (s.mem_total_bytes || 0) / GiB, fmt: (v) => v == null ? "–" : v.toFixed(1) + " GiB",
+      series: [
+        { name: "Machine", color: "--series-1", get: (x) => x.mem_used_bytes == null ? null : x.mem_used_bytes / GiB },
+        { name: "voxctrl-server", color: "--series-2", get: (x) => x.process_rss_bytes == null ? null : x.process_rss_bytes / GiB },
+      ] },
+  ];
+  for (const g of s.gpus) {
+    const label = s.gpus.length > 1 ? `GPU ${g.index}` : "GPU";
+    const of = (x) => x.gpus.find((y) => y.index === g.index);
+    specs.push({ id: "gpu" + g.index, title: `${label} busy, %`, max: () => 100, fmt: pct,
+      series: [{ name: g.name, color: "--series-1", get: (x) => of(x)?.util_percent ?? null }] });
+    specs.push({ id: "vram" + g.index, title: `${label} memory in use, GiB`, max: () => (g.mem_total_bytes || 0) / GiB, fmt: (v) => v == null ? "–" : v.toFixed(1) + " GiB",
+      series: [{ name: g.name, color: "--series-1", get: (x) => { const y = of(x); return y?.mem_used_bytes == null ? null : y.mem_used_bytes / GiB; } }] });
+  }
+  for (const p of s.pools) {
+    const of = (x) => x.pools.find((y) => y.name === p.name);
+    specs.push({ id: "pool-" + p.name, title: `${cap(p.name)} workers in use, %`, max: () => 100, fmt: pct,
+      series: [{ name: p.name, color: "--series-1", get: (x) => of(x)?.util_percent ?? null }] });
+    specs.push({ id: "wait-" + p.name, title: `${cap(p.name)} requests waiting`, max: () => Math.max(2, ...samples.map((x) => of(x)?.waiting ?? 0)), fmt: num, integer: true,
+      series: [{ name: p.name, color: "--series-1", get: (x) => of(x)?.waiting ?? null }] });
+  }
+  const wanted = new Set(specs.map((c) => c.id));
+  for (const [id, c] of charts) if (!wanted.has(id)) { c.el.remove(); charts.delete(id); }
+  for (const spec of specs) chart(spec).draw(spec);
+}
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+// ── Charts: one axis each, a line per series, crosshair + tooltip ───────────
+function chart(spec) {
+  if (charts.has(spec.id)) return charts.get(spec.id);
+  const el = document.createElement("div");
+  el.className = "chart";
+  el.innerHTML = `<h2></h2><div class="legend"></div><canvas></canvas><div class="tip"></div>`;
+  $("charts").appendChild(el);
+  const canvas = el.querySelector("canvas");
+  const c = { el, canvas, hover: null, spec };
+  canvas.addEventListener("mousemove", (e) => { c.hover = e.offsetX; c.draw(c.spec); });
+  canvas.addEventListener("mouseleave", () => { c.hover = null; c.draw(c.spec); });
+  c.draw = (spec) => drawChart(c, spec);
+  charts.set(spec.id, c);
+  return c;
+}
+
+function drawChart(c, spec) {
+  c.spec = spec;
+  c.el.querySelector("h2").textContent = spec.title;
+  const legend = c.el.querySelector(".legend");
+  legend.innerHTML = spec.series.length > 1
+    ? spec.series.map((s) => `<span><i style="background:var(${s.color})"></i>${esc(s.name)}</span>`).join("")
+    : "";
+  const dpr = window.devicePixelRatio || 1;
+  const w = c.canvas.clientWidth, h = c.canvas.clientHeight;
+  if (c.canvas.width !== w * dpr || c.canvas.height !== h * dpr) { c.canvas.width = w * dpr; c.canvas.height = h * dpr; }
+  const ctx = c.canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const left = 38, right = 6, top = 6, bottom = 18;
+  const pw = w - left - right, ph = h - top - bottom;
+  const now = samples.length ? samples[samples.length - 1].t : Date.now();
+  const span = 5 * 60 * 1000;
+  const x = (t) => left + pw * (1 - (now - t) / span);
+  let max = spec.max() || 1;
+  for (const s of spec.series) for (const p of samples) { const v = s.get(p); if (v != null && v > max) max = v; }
+  const y = (v) => top + ph * (1 - v / max);
+
+  ctx.font = "11px system-ui, sans-serif";
+  ctx.fillStyle = css("--text-secondary");
+  ctx.strokeStyle = css("--grid");
+  ctx.lineWidth = 1;
+  ctx.textAlign = "right"; ctx.textBaseline = "middle";
+  for (const f of [0, 0.5, 1]) {
+    const v = max * f, yy = Math.round(y(v)) + 0.5;
+    ctx.beginPath(); ctx.moveTo(left, yy); ctx.lineTo(left + pw, yy); ctx.stroke();
+    ctx.fillText(spec.integer ? Math.round(v) : (max >= 10 ? Math.round(v) : v.toFixed(1)), left - 6, yy);
+  }
+  ctx.textAlign = "center"; ctx.textBaseline = "top";
+  for (const [label, ago] of [["−5 min", span], ["−2.5", span / 2], ["now", 0]]) {
+    ctx.textAlign = ago === span ? "left" : ago === 0 ? "right" : "center";
+    ctx.fillText(label, x(now - ago), top + ph + 4);
+  }
+
+  ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.lineCap = "round";
+  for (const s of spec.series) {
+    ctx.strokeStyle = css(s.color);
+    ctx.beginPath();
+    let pen = false, prev = null;
+    for (const p of samples) {
+      const v = s.get(p);
+      // A gap of more than a few seconds (server down, tab asleep) breaks the line.
+      if (v == null || (prev && p.t - prev > 5000)) { pen = false; }
+      if (v != null) { pen ? ctx.lineTo(x(p.t), y(v)) : ctx.moveTo(x(p.t), y(v)); pen = true; }
+      prev = p.t;
+    }
+    ctx.stroke();
+  }
+
+  const tip = c.el.querySelector(".tip");
+  if (c.hover == null || !samples.length || c.hover < left) { tip.style.display = "none"; return; }
+  const t = now - (1 - (c.hover - left) / pw) * span;
+  let best = samples[0];
+  for (const p of samples) if (Math.abs(p.t - t) < Math.abs(best.t - t)) best = p;
+  const hx = Math.round(x(best.t)) + 0.5;
+  ctx.strokeStyle = css("--text-secondary"); ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(hx, top); ctx.lineTo(hx, top + ph); ctx.stroke();
+  for (const s of spec.series) {
+    const v = s.get(best); if (v == null) continue;
+    ctx.fillStyle = css("--surface-1"); ctx.beginPath(); ctx.arc(hx, y(v), 6, 0, 2 * Math.PI); ctx.fill();
+    ctx.fillStyle = css(s.color); ctx.beginPath(); ctx.arc(hx, y(v), 4, 0, 2 * Math.PI); ctx.fill();
+  }
+  const ago = Math.round((now - best.t) / 1000);
+  tip.innerHTML = `<div class="muted">${ago ? ago + " s ago" : "now"}</div>` +
+    spec.series.map((s) => `<div>${spec.series.length > 1 ? `<i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(${s.color});margin-right:5px"></i>${esc(s.name)}: ` : ""}<strong>${esc(spec.fmt(s.get(best)))}</strong></div>`).join("");
+  tip.style.display = "block";
+  const tx = hx + 12 + tip.offsetWidth > c.el.clientWidth ? hx - 12 - tip.offsetWidth : hx + 12;
+  tip.style.left = tx + "px";
+  tip.style.top = (c.canvas.offsetTop + 8) + "px";
+}
+
+window.addEventListener("resize", () => render());
+start();
+</script>
+</body>
+</html>

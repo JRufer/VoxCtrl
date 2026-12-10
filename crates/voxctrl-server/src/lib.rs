@@ -25,6 +25,7 @@ mod llm;
 mod plain_http;
 mod queue;
 mod speech;
+mod system;
 mod tls;
 mod voices;
 
@@ -489,6 +490,11 @@ async fn run(cli: Cli) -> Result<()> {
         users,
         speech_pool: http::SpeechPool(queue::Pool::new("speech", speech_limits)),
     });
+    let monitor = system::monitor();
+    monitor.watch(&state.engine.pool_arc());
+    if state.speech.is_some() {
+        monitor.watch(&state.speech_pool.0);
+    }
     let app = http::router(state);
 
     let listener = std::net::TcpListener::bind(&effective.bind)
@@ -513,6 +519,11 @@ async fn run(cli: Cli) -> Result<()> {
         effective.capacity.max_waiting_per_key
     );
     info!("  Endpoint: {scheme}://{addr}/v1  (use this machine's address from a client)");
+    if effective.admin_token.trim().is_empty() {
+        info!("  Live load page: off (set admin_token to watch CPU, GPU and queues at /status)");
+    } else {
+        info!("  Live load page: {scheme}://{addr}/status  (sign in with the admin token)");
+    }
     match &identity {
         Some(identity) => info!(
             "  Encryption: on. Certificate fingerprint {}",

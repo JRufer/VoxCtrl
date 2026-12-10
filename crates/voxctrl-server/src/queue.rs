@@ -130,6 +130,10 @@ impl Histogram {
         self.sum_ms.load(Ordering::Relaxed) as f64 / 1000.0
     }
 
+    pub fn sum_ms(&self) -> u64 {
+        self.sum_ms.load(Ordering::Relaxed)
+    }
+
     pub fn count(&self) -> u64 {
         self.count.load(Ordering::Relaxed)
     }
@@ -189,6 +193,10 @@ impl Pool {
             }),
             counters: Counters::default(),
         })
+    }
+
+    pub fn name(&self) -> &'static str {
+        self.name
     }
 
     pub fn load(&self) -> Load {

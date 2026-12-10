@@ -26,6 +26,9 @@
 //! | `GET /admin/v1/keys/{id}` | admin token | One key |
 //! | `PATCH /admin/v1/keys/{id}` | admin token | Rename, suspend, resume or change the limits of a key |
 //! | `DELETE /admin/v1/keys/{id}` | admin token | Revoke a key; with `?purge=true`, forget it and its voices |
+//! | `GET /admin/v1/system` | admin token | Live CPU, memory, GPU and queue load, with the last five minutes (`system.rs`) |
+//! | `GET /metrics` | admin token | Queues and machine load in Prometheus' text format |
+//! | `GET /status` | none (the page asks for the admin token) | A live page drawing `/admin/v1/system` |
 //!
 //! "key" is the server's own `api_key`, or a per-user key (`keys.rs`). A
 //! per-user key reaches every route above but the agent's and
@@ -179,6 +182,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     let admin = Router::new()
         .route("/admin/v1/keys", get(admin_list_keys).post(admin_create_key))
         .route("/admin/v1/keys/{id}", get(admin_get_key).patch(admin_update_key).delete(admin_delete_key))
+        .route("/admin/v1/system", get(admin_system))
         .route("/metrics", get(metrics))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_admin))
         .layer(DefaultBodyLimit::max(64 * 1024));
@@ -187,6 +191,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         Router::new()
             .route("/", get(root))
             .route("/health", get(health))
+            .route("/status", get(status_page))
             .merge(protected)
             .merge(admin)
             .with_state(state),
@@ -1580,8 +1585,40 @@ async fn metrics(State(state): State<Arc<AppState>>) -> Response {
     if state.speech.is_some() {
         pools.push(&state.speech_pool.0);
     }
-    let body = crate::queue::render_metrics(&pools);
+    let mut body = crate::queue::render_metrics(&pools);
+    if let Some(sample) = crate::system::monitor().latest() {
+        body.push_str(&crate::system::render_metrics(&sample));
+    }
     ([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], body).into_response()
+}
+
+#[derive(serde::Deserialize)]
+struct SystemQuery {
+    /// Only samples taken after this Unix time in milliseconds.
+    since: Option<u64>,
+}
+
+/// `GET /admin/v1/system`: CPU, memory, GPU and queue load, sampled once a
+/// second, with up to five minutes of history.
+async fn admin_system(axum::extract::Query(q): axum::extract::Query<SystemQuery>) -> Json<crate::system::Report> {
+    Json(crate::system::monitor().report(q.since))
+}
+
+/// `GET /status`: a page that draws `/admin/v1/system` live. It holds no
+/// data itself; it asks for the admin token and keeps it in the browser.
+async fn status_page() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
+            ),
+        ],
+        include_str!("status.html"),
+    )
+        .into_response()
 }
 
 const NO_ADMIN_API: &str = "This server has no admin API. Set admin_token in server.toml (or \
@@ -2817,6 +2854,49 @@ mod tests {
         // Without the admin token there is nothing to see.
         let res = app.oneshot(axum::http::Request::get("/metrics").body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    /// The live load page is public (it holds no data); what it draws comes
+    /// from `/admin/v1/system`, behind the admin token.
+    #[tokio::test]
+    async fn the_load_page_is_open_and_its_data_needs_the_admin_token() {
+        let (engine, _) = fake_engine("x", false);
+        let state = Arc::new(AppState {
+            engine,
+            cleanup: None,
+            llm: None,
+            agent: None,
+            agent_log: Default::default(),
+            speech: None,
+            voices: None,
+            isolation: None,
+            api_key: Some(KEY.into()),
+            max_upload_bytes: 1024,
+            users: UserKeys { admin_token: Some(ADMIN.into()), ..Default::default() },
+            speech_pool: Default::default(),
+        });
+        let app = router(state);
+
+        let page = app.clone().oneshot(axum::http::Request::get("/status").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(page.status(), StatusCode::OK);
+        assert!(page.headers()[header::CONTENT_TYPE].to_str().unwrap().starts_with("text/html"));
+        assert!(page.headers().contains_key(header::CONTENT_SECURITY_POLICY));
+
+        let get = |auth: Option<&str>| {
+            let mut req = axum::http::Request::get("/admin/v1/system");
+            if let Some(token) = auth {
+                req = req.header(header::AUTHORIZATION, format!("Bearer {token}"));
+            }
+            app.clone().oneshot(req.body(Body::empty()).unwrap())
+        };
+        assert_eq!(get(None).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(get(Some(KEY)).await.unwrap().status(), StatusCode::UNAUTHORIZED, "a client key is not enough");
+        let res = get(Some(ADMIN)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let json = body_json(res).await;
+        assert_eq!(json["interval_ms"], 1000);
+        assert!(json["cores"].as_u64().unwrap() >= 1);
+        assert!(json["history"].is_array());
     }
 
     #[tokio::test]

@@ -1501,6 +1501,68 @@ The server handles one transcription at a time. Requests that arrive while one
 is running wait their turn, so several clients can share a server; they just
 don't run in parallel.
 
+### Watching the load
+
+From 1.0.14 the server keeps an eye on the machine it runs on. Open
+`http(s)://<server>:8787/status` in a browser, sign in with the
+`admin_token` (see [Turn on the admin API](#turn-on-the-admin-api); without
+one the page says so), and it shows, updated every second, with the last five
+minutes drawn:
+
+- CPU use of the whole machine, and how much of it is voxctrl-server;
+- memory in use, the machine's and the server's;
+- for each NVIDIA GPU: how busy it is, its memory, temperature and power draw;
+- for each model queue: workers busy, requests waiting, and the share of the
+  workers' time spent on requests (which catches dictations too short to be
+  seen as "busy" at the moment of a sample).
+
+Dictate from a client while it is open to see what each dictation costs. The
+token is kept in that browser only; **Sign out** forgets it.
+
+The same numbers are at `GET /admin/v1/system` as JSON (with
+`Authorization: Bearer <admin_token>`; `?since=<unix ms>` returns only newer
+samples), and the latest of them in `/metrics` as `voxctrl_system_cpu_percent`,
+`voxctrl_process_cpu_percent`, `voxctrl_system_memory_used_bytes`,
+`voxctrl_system_memory_total_bytes`, `voxctrl_process_resident_bytes` and, per
+GPU (`gpu="0"`, `name="…"`), `voxctrl_gpu_utilization_percent`,
+`voxctrl_gpu_memory_used_bytes`, `voxctrl_gpu_memory_total_bytes`,
+`voxctrl_gpu_temperature_celsius` and `voxctrl_gpu_power_watts`.
+
+What the numbers mean:
+
+- CPU and memory come from `/proc`. In Docker that is the **host's** CPU and
+  memory, not only the container's, which is what you want when watching the
+  machine. Server CPU is the server process alone, shown as a share of all
+  cores (the tile also says how many cores' worth it is using).
+- GPU figures are the **whole card's**, read from `nvidia-smi`: another
+  program on the same GPU (an image generator, a game) shows up there too.
+  AMD and Intel GPUs are not shown.
+- Sampling costs a few file reads a second and one `nvidia-smi` left running.
+
+**GPU figures in Docker.** The container only sees the GPU, and only has
+`nvidia-smi`, when it is given the GPU through the [NVIDIA Container
+Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
+with the `utility` capability. `docker-compose.gpu.yml` already does that
+(`NVIDIA_DRIVER_CAPABILITIES: all`). To watch the GPU from a server that runs
+its models on the CPU, add this to the `voxctrl-server` service:
+
+```yaml
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, utility]
+```
+
+Without it the page shows CPU, memory and queues, and says why there are no
+GPU figures. Check from the host with `docker compose exec voxctrl-server
+nvidia-smi`.
+
 ### Live text and server load
 
 A client with live text on sends the server a short clip a few times a second
@@ -1670,6 +1732,9 @@ keyboard. Before changing an endpoint, see
 | `DELETE /v1/voice-sample` | Yes, plus client id | Forget this client's voice sample |
 | `GET /v1/usage` | Yes | What this key used this month and its limits: `{"limited": false}` for the server's own key |
 | `/admin/v1/keys…` | Admin token | Per-user keys: see [Per-user keys](#manage-keys) |
+| `GET /admin/v1/system` | Admin token | Live CPU, memory, GPU and queue load: see [Watching the load](#watching-the-load) |
+| `GET /metrics` | Admin token | Prometheus metrics: queues and machine load |
+| `GET /status` | No (the page asks for the admin token) | The live load page |
 
 The voice endpoints, and speech with an uploaded voice, need an
 `X-VoxCtrl-Client` header of 16 to 64 hex digits naming the client.
