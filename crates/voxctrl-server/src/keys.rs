@@ -113,6 +113,11 @@ pub struct KeyRecord {
     pub month: Usage,
     #[serde(default)]
     pub total: Usage,
+    /// The voice this key's agent replies are spoken in (`PUT /v1/agent/voice`
+    /// with this key). Kept with the key, so a new secret for the same key
+    /// ([`KeyStore::rotate`]) keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_voice: Option<crate::voices::AgentVoice>,
 }
 
 impl KeyRecord {
@@ -293,6 +298,7 @@ impl KeyStore {
             limits,
             month: Usage { period: period_of(now), ..Default::default() },
             total: Usage::default(),
+            agent_voice: None,
         };
         inner.file.keys.push(record.clone());
         self.save(&mut inner)?;
@@ -331,6 +337,39 @@ impl KeyStore {
         let record = key.clone();
         self.save(&mut inner)?;
         Ok(Some(record))
+    }
+
+    /// Give a key a new secret, refusing the old one from now on. Everything
+    /// else stays: the id, so its uploaded voices, voice samples and agent
+    /// voice (all filed under the id); its usage, limits and suspension.
+    /// `Ok(None)` when there is no such key. A revoked key cannot be rotated.
+    pub fn rotate(&self, id: &str) -> Result<Option<(KeyRecord, String)>> {
+        let secret = format!("{KEY_PREFIX}{}", random_hex(32)?);
+        let mut inner = self.lock();
+        let Some(key) = inner.file.keys.iter_mut().find(|k| k.id == id) else { return Ok(None) };
+        if key.revoked_at.is_some() {
+            bail!("This key is revoked and cannot be used again. Make a new one.");
+        }
+        key.hash = hash_of(&secret);
+        key.hint = format!("{}…", &secret[..KEY_PREFIX.len() + 6]);
+        let record = key.clone();
+        self.save(&mut inner)?;
+        Ok(Some((record, secret)))
+    }
+
+    /// The voice `id`'s agent replies are spoken in, if it set one.
+    pub fn agent_voice(&self, id: &str) -> Option<crate::voices::AgentVoice> {
+        self.lock().file.keys.iter().find(|k| k.id == id).and_then(|k| k.agent_voice.clone())
+    }
+
+    /// Set or (with `None`) forget `id`'s agent voice. `Ok(false)` when there
+    /// is no such key.
+    pub fn set_agent_voice(&self, id: &str, voice: Option<crate::voices::AgentVoice>) -> Result<bool> {
+        let mut inner = self.lock();
+        let Some(key) = inner.file.keys.iter_mut().find(|k| k.id == id) else { return Ok(false) };
+        key.agent_voice = voice;
+        self.save(&mut inner)?;
+        Ok(true)
     }
 
     /// Refuse a key from now on, keeping its record. `Ok(None)` when there
@@ -497,6 +536,34 @@ mod tests {
 
     fn at(y: i32, m: u32, d: u32) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(y, m, d, 12, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn rotating_keeps_the_id_and_agent_voice_and_refuses_the_old_secret() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("keys.json");
+        let store = KeyStore::open(path.clone()).unwrap();
+        let (record, old) = store.create("Alice", None, Limits::default()).unwrap();
+        let voice = crate::voices::AgentVoice {
+            engine: Some("pocket-tts".into()),
+            voice: Some("custom:Me".into()),
+            owner: Some(scoped_client(&record.id, "0123456789abcdef")),
+        };
+        assert!(store.set_agent_voice(&record.id, Some(voice.clone())).unwrap());
+        store.update(&record.id, KeyPatch { suspended: Some(true), ..Default::default() }).unwrap();
+
+        let (rotated, new) = store.rotate(&record.id).unwrap().unwrap();
+        assert_eq!(rotated.id, record.id);
+        assert_ne!(new, old);
+        assert!(new.starts_with(rotated.hint.trim_end_matches('…')));
+        assert_eq!(store.authenticate(&old), Auth::Unknown);
+        assert_eq!(store.authenticate(&new), Auth::Suspended, "a suspended key stays suspended");
+
+        let again = KeyStore::open(path).unwrap();
+        assert_eq!(again.agent_voice(&record.id), Some(voice));
+        assert!(again.rotate("key_000000000000").unwrap().is_none());
+        again.revoke(&record.id).unwrap();
+        assert!(again.rotate(&record.id).is_err(), "a revoked key stays revoked");
     }
 
     #[test]

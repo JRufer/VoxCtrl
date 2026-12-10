@@ -1295,7 +1295,14 @@ server's own. What differs:
   own uploaded voices and voice sample. The agent and AI processing are the
   owner's: `GET /v1/agent` and `GET /v1/chat/completions` answer that there is
   none, and the other agent routes and `POST /v1/chat/completions` answer
-  `403`. Speech with `"agent_voice": true` uses the server's default voice.
+  `403`.
+- **Its own reply voice.** `GET`, `PUT` and `DELETE /v1/agent/voice` with a
+  per-user key set the voice that key's agent replies are spoken in (an
+  uploaded `custom:` voice must be one of that key's), kept with the key in
+  `keys.json`. Speech with `"agent_voice": true` then uses it, and with none
+  set, the server's default; never the owner's. (Before 1.0.16 a per-user key
+  could not set one and always got the default.) VoxCtrl Keys sets it from
+  the phone; see its docs/protocol.md, "Reply voice".
 - **Its voices are its own.** Uploaded voices and voice samples are filed
   under the key as well as the client id, so two people whose clients send the
   same id never see each other's.
@@ -1305,8 +1312,10 @@ server's own. What differs:
   a request that would pass it is refused with `429` and
   `"type": "usage_limit"`, before anything is run. `GET /v1/usage` tells a
   client what its key has used.
-- **Revocable.** Suspend a key (and resume it), revoke it for good, or delete
-  it together with the voices and samples its clients uploaded.
+- **Revocable.** Suspend a key (and resume it), give it a new secret (the old
+  one stops working; its voices, reply voice, usage and limits stay), revoke
+  it for good, or delete it together with the voices and samples its clients
+  uploaded.
 
 Keys are kept in `keys.json` beside `server.toml`, readable by the server's
 user only. Only a SHA-256 of each key is stored: the key is shown once, when
@@ -1342,6 +1351,7 @@ All requests carry `Authorization: Bearer <admin_token>`.
 | `POST /admin/v1/keys` | Make a key: `{"label", "user"?, "limits"?}`. Answers `201` |
 | `GET /admin/v1/keys/{id}` | One key |
 | `PATCH /admin/v1/keys/{id}` | Change any of `label`, `user`, `suspended`, `limits` (replaced whole: `{}` removes them) |
+| `POST /admin/v1/keys/{id}/rotate` | A new secret for the same key, answered like `POST /admin/v1/keys` (`200`). The old secret is refused at once. The id stays, so the voices, voice samples and reply voice filed under it, its usage, limits and suspension all stay. A revoked key is refused (`400`). From 1.0.16 |
 | `DELETE /admin/v1/keys/{id}` | Revoke: refused from now on, kept in the list with its usage |
 | `DELETE /admin/v1/keys/{id}?purge=true` | Forget the key and remove the voices and voice samples its clients uploaded |
 
@@ -1730,6 +1740,9 @@ keyboard. Before changing an endpoint, see
 | `GET /v1/voice-sample` | Yes, plus client id | Voice isolation: `{"available", "enrolled", "seconds"}` for this client |
 | `PUT /v1/voice-sample` | Yes, plus client id | Enroll this client's voice: multipart `audio`, a 3–30 s WAV |
 | `DELETE /v1/voice-sample` | Yes, plus client id | Forget this client's voice sample |
+| `GET /v1/agent/voice` | Yes | The voice agent replies are spoken in: `{"shared", "engine", "voice"}`. With a per-user key, that key's own |
+| `PUT /v1/agent/voice` | Yes (plus client id for an uploaded voice) | Set it: `{"engine"?, "voice"?}`; `custom:<name>` names a voice this client uploaded |
+| `DELETE /v1/agent/voice` | Yes | Back to the server's default voice |
 | `GET /v1/usage` | Yes | What this key used this month and its limits: `{"limited": false}` for the server's own key |
 | `/admin/v1/keys…` | Admin token | Per-user keys: see [Per-user keys](#manage-keys) |
 | `GET /admin/v1/system` | Admin token | Live CPU, memory, GPU and queue load: see [Watching the load](#watching-the-load) |

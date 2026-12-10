@@ -25,6 +25,7 @@
 //! | `POST /admin/v1/keys` | admin token | Make a per-user key; the answer holds it, once |
 //! | `GET /admin/v1/keys/{id}` | admin token | One key |
 //! | `PATCH /admin/v1/keys/{id}` | admin token | Rename, suspend, resume or change the limits of a key |
+//! | `POST /admin/v1/keys/{id}/rotate` | admin token | A new secret for the same key: its voices, usage and limits stay |
 //! | `DELETE /admin/v1/keys/{id}` | admin token | Revoke a key; with `?purge=true`, forget it and its voices |
 //! | `GET /admin/v1/system` | admin token | Live CPU, memory, GPU and queue load, with the last five minutes (`system.rs`) |
 //! | `GET /metrics` | admin token | Queues and machine load in Prometheus' text format |
@@ -182,6 +183,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     let admin = Router::new()
         .route("/admin/v1/keys", get(admin_list_keys).post(admin_create_key))
         .route("/admin/v1/keys/{id}", get(admin_get_key).patch(admin_update_key).delete(admin_delete_key))
+        .route("/admin/v1/keys/{id}/rotate", post(admin_rotate_key))
         .route("/admin/v1/system", get(admin_system))
         .route("/metrics", get(metrics))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_admin))
@@ -402,7 +404,8 @@ fn user_route(request: &Request) -> UserRoute {
     match path {
         "/v1/agent" if get => UserRoute::NotOffered(json!({ "available": false })),
         "/v1/chat/completions" if get => UserRoute::NotOffered(json!({ "available": false, "model": null })),
-        "/v1/agent/voice" if get => UserRoute::NotOffered(json!({ "shared": false, "engine": null, "voice": null })),
+        // A key's own reply voice (1.0.16): its own, never the owner's.
+        "/v1/agent/voice" => UserRoute::Allowed,
         "/v1/chat/completions" => UserRoute::Refused,
         p if p == "/v1/agent" || p.starts_with("/v1/agent/") => UserRoute::Refused,
         _ => UserRoute::Allowed,
@@ -936,10 +939,22 @@ struct SpeechBody {
 /// all `None` (the server's defaults) when none is shared. An uploaded voice
 /// its owner has since removed falls back to the engine's default voice, so a
 /// reply is still heard.
-fn shared_agent_voice(state: &AppState) -> (Option<String>, Option<String>, Option<std::path::PathBuf>) {
+fn shared_agent_voice(
+    state: &AppState,
+    caller: &Caller,
+) -> (Option<String>, Option<String>, Option<std::path::PathBuf>) {
     let Some(store) = state.voices.as_ref() else { return (None, None, None) };
-    let Some(shared) = store.agent_voice() else { return (None, None, None) };
-    let owner = shared.owner.as_deref().filter(|id| voices::valid_client_id(id));
+    let Some(shared) = agent_voice_of(state, caller) else { return (None, None, None) };
+    // A key's voice can only be in one of that key's own folders.
+    let scope = match caller {
+        Caller::Owner => None,
+        Caller::User(key) => Some(keys::scope_of(key)),
+    };
+    let owner = shared
+        .owner
+        .as_deref()
+        .filter(|id| voices::valid_client_id(id))
+        .filter(|id| scope.is_none_or(|s| id.starts_with(s)));
     let folder = owner.and_then(|id| store.client_dir(id));
     let voice = match shared.voice.as_deref().and_then(|v| v.strip_prefix("custom:")) {
         Some(name) if !owner.is_some_and(|id| store.exists(id, name)) => {
@@ -949,6 +964,27 @@ fn shared_agent_voice(state: &AppState) -> (Option<String>, Option<String>, Opti
         _ => shared.voice,
     };
     (shared.engine, voice, folder)
+}
+
+/// The voice agent replies are spoken in for this caller: the one the owner's
+/// clients shared, or a per-user key's own.
+fn agent_voice_of(state: &AppState, caller: &Caller) -> Option<voices::AgentVoice> {
+    match caller {
+        Caller::Owner => state.voices.as_ref()?.agent_voice(),
+        Caller::User(key) => state.users.store.as_ref()?.agent_voice(key),
+    }
+}
+
+/// Store this caller's agent voice: the owner's in the voices folder, a
+/// per-user key's with the key.
+fn set_agent_voice_of(state: &AppState, caller: &Caller, voice: Option<&voices::AgentVoice>) -> anyhow::Result<()> {
+    match caller {
+        Caller::Owner => state.voices.as_ref().map_or(Ok(()), |store| store.set_agent_voice(voice)),
+        Caller::User(key) => match state.users.store.as_ref() {
+            Some(store) => store.set_agent_voice(key, voice.cloned()).map(|_| ()),
+            None => Ok(()),
+        },
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -966,15 +1002,21 @@ fn agent_voice_json(shared: Option<&voices::AgentVoice>) -> serde_json::Value {
     }
 }
 
-async fn agent_voice_status(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, ApiError> {
-    let store = state.voices.as_ref().ok_or_else(|| ApiError::not_enabled(TTS_NOT_ENABLED))?;
-    Ok(Json(agent_voice_json(store.agent_voice().as_ref())))
+async fn agent_voice_status(
+    State(state): State<Arc<AppState>>,
+    Extension(caller): Extension<Caller>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    state.voices.as_ref().ok_or_else(|| ApiError::not_enabled(TTS_NOT_ENABLED))?;
+    Ok(Json(agent_voice_json(agent_voice_of(&state, &caller).as_ref())))
 }
 
 /// The desktop app shares the engine and voice picked in its settings, so a
-/// phone hears agent replies in the same voice. Whoever shares last wins.
+/// phone hears agent replies in the same voice; VoxCtrl Keys can pick one too.
+/// Whoever shares last wins. With a per-user key the voice is that key's own,
+/// and `custom:` names a voice uploaded with that key.
 async fn share_agent_voice(
     State(state): State<Arc<AppState>>,
+    Extension(caller): Extension<Caller>,
     headers: HeaderMap,
     request: Result<Json<AgentVoiceBody>, JsonRejection>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
@@ -987,7 +1029,7 @@ async fn share_agent_voice(
     let store = state.voices.as_ref().ok_or_else(|| ApiError::not_enabled(TTS_NOT_ENABLED))?;
     let clean = |v: Option<String>| v.map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
     let (engine, voice) = (clean(request.engine), clean(request.voice));
-    let owner = client_id(&headers);
+    let owner = caller_client(&headers, &caller);
     if let Some(name) = voice.as_deref().and_then(|v| v.strip_prefix("custom:")) {
         let Some(id) = owner.as_deref() else {
             return Err(ApiError::bad_request(
@@ -1006,7 +1048,7 @@ async fn share_agent_voice(
         }
     }
     let shared = voices::AgentVoice { engine, voice, owner };
-    store.set_agent_voice(Some(&shared)).map_err(|e| {
+    set_agent_voice_of(&state, &caller, Some(&shared)).map_err(|e| {
         warn!("Could not store the agent voice: {e:#}");
         ApiError::server("The voice could not be stored. See the server log.")
     })?;
@@ -1018,9 +1060,12 @@ async fn share_agent_voice(
     Ok(Json(agent_voice_json(Some(&shared))))
 }
 
-async fn unshare_agent_voice(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, ApiError> {
-    let store = state.voices.as_ref().ok_or_else(|| ApiError::not_enabled(TTS_NOT_ENABLED))?;
-    store.set_agent_voice(None).map_err(|e| {
+async fn unshare_agent_voice(
+    State(state): State<Arc<AppState>>,
+    Extension(caller): Extension<Caller>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    state.voices.as_ref().ok_or_else(|| ApiError::not_enabled(TTS_NOT_ENABLED))?;
+    set_agent_voice_of(&state, &caller, None).map_err(|e| {
         warn!("Could not forget the agent voice: {e:#}");
         ApiError::server("The voice could not be forgotten. See the server log.")
     })?;
@@ -1111,9 +1156,10 @@ async fn speech(
         store.check(key, Used::Speech(chars as u64)).map_err(ApiError::over_limit)?;
     }
 
-    // The shared agent voice is the owner's, for the owner's agent.
-    let (engine, voice, client_voices) = if request.agent_voice && caller == Caller::Owner {
-        shared_agent_voice(&state)
+    // The shared agent voice: the owner's for the owner's clients, a per-user
+    // key's own for that key.
+    let (engine, voice, client_voices) = if request.agent_voice {
+        shared_agent_voice(&state, &caller)
     } else {
         let mine = caller_client(&headers, &caller)
             .and_then(|id| state.voices.as_ref().and_then(|store| store.client_dir(&id)));
@@ -1711,19 +1757,40 @@ async fn admin_create_key(
         }
     })?;
     info!("Made per-user key {} ({})", record.id, record.label);
+    Ok((StatusCode::CREATED, Json(key_answer(&state, &record, &secret))).into_response())
+}
+
+/// What the admin API answers when it hands out a key: the key as is, as
+/// `server` (the shape VoxCtrl Keys' setup link carries), and in a pairing code.
+fn key_answer(state: &AppState, record: &keys::KeyRecord, secret: &str) -> serde_json::Value {
     let connect = &state.users.connect;
     let fingerprint = connect.fingerprint.clone();
     let pairing_code = connect.pairing.clone().map(|mut code| {
-        code.api_key = Some(secret.clone());
+        code.api_key = Some(secret.to_string());
         code.encode()
     });
-    let answer = json!({
+    json!({
         "key": record.view(),
         "secret": secret,
         "server": { "url": connect.url, "key": secret, "fingerprint": fingerprint },
         "pairing_code": pairing_code,
-    });
-    Ok((StatusCode::CREATED, Json(answer)).into_response())
+    })
+}
+
+/// A new secret for an existing key, in the same answer as a new key. The old
+/// secret stops working at once; the key's id, and so its voices, voice
+/// samples and agent voice, its usage, limits and suspension all stay.
+async fn admin_rotate_key(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let store = admin_store(&state)?;
+    let (record, secret) = store
+        .rotate(&id)
+        .map_err(|e| if e.to_string().contains("revoked") { ApiError::bad_request(e.to_string()) } else { stored(e) })?
+        .ok_or_else(|| no_such_key(&id))?;
+    info!("Gave per-user key {} a new secret", record.id);
+    Ok(Json(key_answer(&state, &record, &secret)))
 }
 
 async fn admin_get_key(
@@ -3303,6 +3370,11 @@ mod tests {
     /// A server with per-user keys and the admin API, speech, uploaded voices
     /// and a 2-second monthly transcription limit for keys that ask for one.
     fn app_with_users(admin: Option<&str>) -> (Router, Arc<KeyStore>, tempfile::TempDir) {
+        let (app, store, _, tmp) = users_app(admin);
+        (app, store, tmp)
+    }
+
+    fn users_app(admin: Option<&str>) -> (Router, Arc<KeyStore>, Arc<FakeSpeaker>, tempfile::TempDir) {
         let (engine, _) = fake_engine("hello", false);
         let speaker = Arc::new(FakeSpeaker { said: std::sync::Mutex::new(Vec::new()), fail: false });
         let tmp = tempfile::tempdir().unwrap();
@@ -3313,7 +3385,7 @@ mod tests {
             llm: None,
             agent: None,
             agent_log: Default::default(),
-            speech: Some(speaker as Arc<dyn Speaker>),
+            speech: Some(speaker.clone() as Arc<dyn Speaker>),
             voices: Some(VoiceStore::new(tmp.path().join("client-voices"))),
             isolation: None,
             api_key: Some(KEY.to_string()),
@@ -3334,7 +3406,7 @@ mod tests {
             },
             speech_pool: Default::default(),
         });
-        (router(state), store, tmp)
+        (router(state), store, speaker, tmp)
     }
 
     fn admin_req(method: &str, uri: &str, token: Option<&str>, body: Option<&str>) -> axum::http::Request<Body> {
@@ -3555,12 +3627,104 @@ mod tests {
             ("POST", "/v1/agent/check"),
             ("DELETE", "/v1/agent/conversation"),
             ("GET", "/v1/agent/history"),
-            ("PUT", "/v1/agent/voice"),
             ("POST", "/v1/chat/completions"),
         ] {
             let res = app.clone().oneshot(keyed(method, uri, &secret, None, Body::from("{}"))).await.unwrap();
             assert_eq!(res.status(), StatusCode::FORBIDDEN, "{method} {uri}");
         }
+    }
+
+    fn json_put(uri: &str, key: &str, client: Option<&str>, body: &str) -> axum::http::Request<Body> {
+        let mut req = keyed("PUT", uri, key, client, Body::from(body.to_string()));
+        req.headers_mut().insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+        req
+    }
+
+    fn agent_speech(key: &str, client: Option<&str>) -> axum::http::Request<Body> {
+        let mut req =
+            keyed("POST", "/v1/audio/speech", key, client, Body::from(r#"{"input": "Hi.", "agent_voice": true}"#));
+        req.headers_mut().insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+        req
+    }
+
+    #[tokio::test]
+    async fn a_user_key_picks_its_own_agent_voice_and_never_hears_the_owners() {
+        let (app, _, speaker, _tmp) = users_app(Some(ADMIN));
+        let made = new_key(&app, r#"{"label": "a"}"#).await;
+        let (secret, id) = (made["secret"].as_str().unwrap(), made["key"]["id"].as_str().unwrap());
+        let other = new_key(&app, r#"{"label": "b"}"#).await["secret"].as_str().unwrap().to_string();
+
+        // The owner shares an uploaded voice for the owner's agent.
+        app.clone().oneshot(voice_upload(KEY, ALICE, "Owner")).await.unwrap();
+        let res = app
+            .clone()
+            .oneshot(json_put("/v1/agent/voice", KEY, Some(ALICE), r#"{"engine": "piper", "voice": "custom:Owner"}"#))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        // A key with no voice of its own gets the server's defaults, not the owner's.
+        let res = app.clone().oneshot(keyed("GET", "/v1/agent/voice", secret, None, Body::empty())).await.unwrap();
+        assert_eq!(body_json(res).await, json!({ "shared": false, "engine": null, "voice": null }));
+        app.clone().oneshot(agent_speech(secret, Some(BOB))).await.unwrap();
+        {
+            let said = speaker.said.lock().unwrap();
+            assert_eq!((said[0].engine.as_deref(), said[0].voice.as_deref()), (None, None));
+        }
+
+        // Its phone uploads a voice and picks it; another device of the same key hears it.
+        app.clone().oneshot(voice_upload(secret, BOB, "Me")).await.unwrap();
+        let res = app
+            .clone()
+            .oneshot(json_put("/v1/agent/voice", secret, Some(BOB), r#"{"engine": "piper", "voice": "custom:Me"}"#))
+            .await
+            .unwrap();
+        assert_eq!(body_json(res).await, json!({ "shared": true, "engine": "piper", "voice": "custom:Me" }));
+        let res = app.clone().oneshot(agent_speech(secret, Some(ALICE))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        {
+            let said = speaker.said.lock().unwrap();
+            let last = said.last().unwrap();
+            assert_eq!((last.engine.as_deref(), last.voice.as_deref()), (Some("piper"), Some("custom:Me")));
+            let folder = last.client_voices.as_ref().unwrap().file_name().unwrap().to_str().unwrap().to_string();
+            assert_eq!(folder, keys::scoped_client(id, BOB));
+        }
+
+        // Another key cannot pick it, and the owner's voice is unchanged.
+        let res = app
+            .clone()
+            .oneshot(json_put("/v1/agent/voice", &other, Some(BOB), r#"{"voice": "custom:Me"}"#))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        let res = app.clone().oneshot(keyed("GET", "/v1/agent/voice", KEY, None, Body::empty())).await.unwrap();
+        assert_eq!(body_json(res).await["voice"], "custom:Owner");
+
+        // A new secret for the same key keeps its voices and its pick.
+        let res = app
+            .clone()
+            .oneshot(admin_req("POST", &format!("/admin/v1/keys/{id}/rotate"), Some(ADMIN), None))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let rotated = body_json(res).await;
+        let new_secret = rotated["secret"].as_str().unwrap();
+        assert_eq!(rotated["key"]["id"], id);
+        assert_eq!(rotated["server"]["key"], new_secret);
+        assert_ne!(new_secret, secret);
+        let res = app.clone().oneshot(keyed("GET", "/v1/models", secret, None, Body::empty())).await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "the old secret stops working");
+        assert_eq!(voice_names(&app, new_secret, BOB).await, vec!["Me"]);
+        let res = app.clone().oneshot(keyed("GET", "/v1/agent/voice", new_secret, None, Body::empty())).await.unwrap();
+        assert_eq!(body_json(res).await["voice"], "custom:Me");
+
+        // Forgetting it goes back to the defaults.
+        let res =
+            app.clone().oneshot(keyed("DELETE", "/v1/agent/voice", new_secret, None, Body::empty())).await.unwrap();
+        assert_eq!(body_json(res).await["shared"], false);
+        let res =
+            app.oneshot(admin_req("POST", "/admin/v1/keys/key_000000000000/rotate", Some(ADMIN), None)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
