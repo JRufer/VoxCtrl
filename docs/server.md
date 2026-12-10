@@ -1601,6 +1601,24 @@ more to see what the copies buy on that machine. A dictation every 20 s is a
 person dictating steadily; most people dictate far less, so the step it names
 is a floor for how many people can use the server through a day.
 
+**Measured on an RTX 4090** (1.0.12, Parakeet TDT 0.6B v3 with
+`parakeet-cuda`, the card shared with another process holding about 14 GB; a
+5.6 s dictation every ~20 s per person, target p95 ≤ 1.5 s with no refusals):
+
+| `transcription_workers` | Extra GPU memory under load | People within target | Peak throughput |
+|---|---|---|---|
+| 1 | ~0.7 GB | 50 | 4.8 dictations/s (27× real time) |
+| 2 | ~1.2 GB | 50 | 7.3 dictations/s (41× real time) |
+| 4 | ~2.1 GB | 100 | 10.6 dictations/s (59× real time) |
+
+At 4 workers and 200 people p95 was 3.3 s with 3-6% refused; the queue limit
+keeps latency level rather than letting it climb.
+
+A `parakeet-cuda` (or `moonshine-cuda`) build still runs the model on the CPU
+unless `device = "auto"` is set under `[engine.parakeet]` (or
+`VOXCTRL_SERVER_DEVICE=auto`): set it on a GPU box, and check that the log
+says `Parakeet acceleration: cuda`.
+
 ### Stalled connections
 
 The server closes a connection that has not finished sending a request's
