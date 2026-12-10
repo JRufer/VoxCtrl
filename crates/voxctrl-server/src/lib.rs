@@ -17,6 +17,7 @@ mod cleanup;
 mod client_contract_tests;
 mod config;
 mod engine;
+mod events;
 mod http;
 mod isolation;
 mod keys;
@@ -216,16 +217,25 @@ pub fn main_with(program: &str, args: impl IntoIterator<Item = String>) -> i32 {
         }
     };
 
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .with_writer(std::io::stderr)
-        // Colour codes only for a terminal: in `journalctl` and
-        // `docker logs` they would show up as escape sequences.
-        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
-        .init();
+    {
+        use tracing_subscriber::layer::SubscriberExt;
+        use tracing_subscriber::util::SubscriberInitExt;
+        tracing_subscriber::registry()
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .with_writer(std::io::stderr)
+                    // Colour codes only for a terminal: in `journalctl` and
+                    // `docker logs` they would show up as escape sequences.
+                    .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr())),
+            )
+            // Warnings and errors also go to `/admin/v1/events`.
+            .with(events::Layer)
+            .with(
+                tracing_subscriber::EnvFilter::try_from_default_env()
+                    .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+            )
+            .init();
+    }
 
     let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(rt) => rt,
@@ -234,7 +244,10 @@ pub fn main_with(program: &str, args: impl IntoIterator<Item = String>) -> i32 {
             return 1;
         }
     };
-    if let Err(e) = runtime.block_on(run(cli)) {
+    let result = runtime.block_on(run(cli));
+    // Stopped on its own terms, with or without an error: not a crash.
+    events::events().end_run();
+    if let Err(e) = result {
         // `{:#}` prints the whole cause chain on one line.
         eprintln!("{program}: {e:#}");
         return 1;
@@ -350,6 +363,10 @@ async fn run(cli: Cli) -> Result<()> {
         print!("{}", toml::to_string_pretty(&shown).context("Could not print the config")?);
         return Ok(());
     }
+
+    // From here on this is a run of the server: note it, so a crash is
+    // reported at the next start (`/admin/v1/events`).
+    events::events().start_run(&identity_dir);
 
     let mut generated_key = false;
     if effective.require_api_key && effective.api_key.is_empty() {

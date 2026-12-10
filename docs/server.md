@@ -1573,6 +1573,43 @@ Without it the page shows CPU, memory and queues, and says why there are no
 GPU figures. Check from the host with `docker compose exec voxctrl-server
 nvidia-smi`.
 
+### Errors, crashes and where the time went
+
+`GET /admin/v1/events` (admin token) lists what went wrong, newest last:
+every warning and error the server logged, every panic (with the file and
+line), and, as the first event after a restart, whether the **previous run
+ended without shutting down**. `?since=<seq>` returns only events after that
+number; the answer's `latest_seq` is the number to ask from next time. The
+last 2000 events are kept; `oldest_seq` says where the kept ones start.
+
+```sh
+curl -s -H "Authorization: Bearer $ADMIN" http://127.0.0.1:8787/admin/v1/events?since=0
+```
+
+How a crash is noticed: the server writes `server.running` beside
+`server.toml` when it starts and removes it when it stops on its own terms. If
+the file is still there at the next start, the run before was killed (out of
+memory, `docker kill`, the machine lost power) or crashed in native code. That
+start logs an error saying so and `previous_run` in the answer holds its
+version, process id and start time. Panics are also appended to `crash.log`
+in the same folder (cut back once it passes 256 KB), so the panic that took a
+run down is named in `previous_run.last_panic`. The log lines never hold
+audio or transcript text, so neither do the events.
+
+Each transcription's answer carries a `Server-Timing` header saying where its
+time went, in milliseconds:
+
+```text
+Server-Timing: isolate;dur=0.1, queue;dur=412.0, infer;dur=183
+```
+
+`isolate` is voice isolation (about 0 when it is off), `queue` the wait for a
+model worker, `infer` the model itself. The VoxCtrl dashboard's load test
+reads it to tell a server that is short of workers (long `queue`) from one
+whose model is slow (long `infer`). `/admin/v1/system` also names the
+server's `version` and `cpu_model`, so a load test report says what machine
+it measured.
+
 ### Live text and server load
 
 A client with live text on sends the server a short clip a few times a second
@@ -1746,6 +1783,7 @@ keyboard. Before changing an endpoint, see
 | `GET /v1/usage` | Yes | What this key used this month and its limits: `{"limited": false}` for the server's own key |
 | `/admin/v1/keys…` | Admin token | Per-user keys: see [Per-user keys](#manage-keys) |
 | `GET /admin/v1/system` | Admin token | Live CPU, memory, GPU and queue load: see [Watching the load](#watching-the-load) |
+| `GET /admin/v1/events` | Admin token | Logged warnings and errors, panics, and a crash of the previous run: see [Errors, crashes and where the time went](#errors-crashes-and-where-the-time-went) |
 | `GET /metrics` | Admin token | Prometheus metrics: queues and machine load |
 | `GET /status` | No (the page asks for the admin token) | The live load page |
 
