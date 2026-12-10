@@ -27,6 +27,17 @@ pub struct ServerConfig {
     /// `false` accepts requests with no key. Only for a trusted network: the
     /// requests are recordings of someone's microphone.
     pub require_api_key: bool,
+    /// The token for the admin API (`/admin/v1/keys`), which makes and
+    /// revokes per-user keys. Empty = no admin API (the default): the server
+    /// has only the one key above, as before.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub admin_token: String,
+    /// The address clients reach this server at when it is behind a proxy
+    /// that does HTTPS for it (Tailscale serve, Caddy), e.g.
+    /// `https://vox.example.ts.net`. Given to clients with each key the admin
+    /// API makes. Empty = built from `public_host` and the port.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub public_url: String,
     /// Largest upload accepted, in megabytes. 16 kHz mono 16-bit audio is
     /// about 2 MB a minute.
     pub max_upload_mb: u64,
@@ -373,6 +384,8 @@ impl Default for ServerConfig {
             bind: DEFAULT_BIND.into(),
             api_key: String::new(),
             require_api_key: true,
+            admin_token: String::new(),
+            public_url: String::new(),
             max_upload_mb: 256,
             engine: ServerEngineConfig::default(),
             cleanup: CleanupConfig::default(),
@@ -430,6 +443,12 @@ impl ServerConfig {
         }
         if let Some(v) = var("VOXCTRL_SERVER_REQUIRE_API_KEY") {
             self.require_api_key = parse_bool("VOXCTRL_SERVER_REQUIRE_API_KEY", &v)?;
+        }
+        if let Some(v) = var("VOXCTRL_SERVER_ADMIN_TOKEN") {
+            self.admin_token = v;
+        }
+        if let Some(v) = var("VOXCTRL_SERVER_PUBLIC_URL") {
+            self.public_url = v;
         }
         if let Some(v) = var("VOXCTRL_SERVER_MAX_UPLOAD_MB") {
             self.max_upload_mb =
@@ -587,6 +606,27 @@ impl ServerConfig {
         if self.max_upload_mb == 0 {
             bail!("max_upload_mb must be at least 1");
         }
+        if !self.admin_token.is_empty() {
+            if self.admin_token.trim().len() < MIN_ADMIN_TOKEN_CHARS {
+                bail!(
+                    "admin_token must be at least {MIN_ADMIN_TOKEN_CHARS} characters. Make one with \
+                     `openssl rand -hex 32`."
+                );
+            }
+            if self.admin_token == self.api_key {
+                bail!("admin_token must differ from api_key: clients hold the api_key.");
+            }
+            if !self.require_api_key {
+                bail!(
+                    "admin_token is set but require_api_key is off: per-user keys mean nothing on a server \
+                     that accepts requests with no key. Turn require_api_key on, or remove admin_token."
+                );
+            }
+        }
+        let url = self.public_url.trim();
+        if !url.is_empty() && !(url.starts_with("https://") || url.starts_with("http://")) {
+            bail!("public_url must start with https:// (or http://), got '{url}'");
+        }
         if !ISOLATION_PRECISIONS.contains(&self.voice_isolation.precision.as_str()) {
             bail!(
                 "voice_isolation.precision must be one of {}, got '{}'",
@@ -629,6 +669,9 @@ fn parse_backend(value: &str) -> Result<BackendChoice> {
         )
     })
 }
+
+/// Shortest admin token accepted: it unlocks every user's key.
+pub const MIN_ADMIN_TOKEN_CHARS: usize = 24;
 
 /// A new API key: 32 random bytes as hex, behind a prefix that makes it
 /// recognizable in a config file or a log line.
@@ -1080,5 +1123,31 @@ mod tests {
         let app = cfg.to_app_config();
         assert_eq!(app.engine.backend, BackendChoice::Moonshine);
         assert_eq!(app.engine.moonshine.model_size, "tiny");
+    }
+
+    #[test]
+    fn the_admin_api_is_off_until_given_a_long_enough_token() {
+        let cfg = ServerConfig::from_toml_str("").unwrap();
+        assert!(cfg.admin_token.is_empty() && cfg.public_url.is_empty());
+        assert!(!toml::to_string_pretty(&cfg).unwrap().contains("admin_token"));
+
+        let mut cfg = ServerConfig { api_key: "vx_k".into(), ..Default::default() };
+        cfg.apply_env(env(&[
+            ("VOXCTRL_SERVER_ADMIN_TOKEN", "short"),
+            ("VOXCTRL_SERVER_PUBLIC_URL", "https://vox.example.ts.net"),
+        ]))
+        .unwrap();
+        assert_eq!(cfg.public_url, "https://vox.example.ts.net");
+        assert!(cfg.validate().unwrap_err().to_string().contains("at least 24"));
+        cfg.admin_token = "a".repeat(32);
+        cfg.validate().unwrap();
+        cfg.api_key = cfg.admin_token.clone();
+        assert!(cfg.validate().unwrap_err().to_string().contains("differ"));
+        cfg.api_key = "vx_k".into();
+        cfg.require_api_key = false;
+        assert!(cfg.validate().unwrap_err().to_string().contains("require_api_key"));
+        cfg.require_api_key = true;
+        cfg.public_url = "vox.example.ts.net".into();
+        assert!(cfg.validate().unwrap_err().to_string().contains("https://"));
     }
 }

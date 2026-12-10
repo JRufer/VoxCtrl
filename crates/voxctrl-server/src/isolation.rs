@@ -184,6 +184,23 @@ impl Isolation {
         self.samples.remove(client)
     }
 
+    /// Forget every sample stored under a user key (see
+    /// `voices::in_scope`). Returns how many were removed.
+    pub fn forget_scope(&self, scope: &str) -> Result<usize> {
+        self.voices.lock().unwrap_or_else(|p| p.into_inner()).retain(|id, _| !crate::voices::in_scope(id, scope));
+        let Ok(entries) = std::fs::read_dir(&self.samples.root) else { return Ok(0) };
+        let mut removed = 0;
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(id) = name.to_str().and_then(|n| n.strip_suffix(".wav")) else { continue };
+            if crate::voices::in_scope(id, scope) {
+                std::fs::remove_file(entry.path()).with_context(|| format!("remove {}", entry.path().display()))?;
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    }
+
     /// `client`'s voice, enrolling its stored sample on first use.
     fn voice(&self, client: &str) -> Result<Option<VoiceHandle>> {
         let key = client.to_ascii_lowercase();
@@ -543,5 +560,18 @@ pub(crate) mod tests {
         assert_eq!(iso.status(CLIENT), None);
         assert_eq!(iso.apply(Some(CLIENT), tone(16_000), false).1, Outcome::NoSample);
         assert_eq!(*model.isolated.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_keys_samples_are_forgotten_together_and_no_one_elses() {
+        let (iso, _, dir) = setup(true);
+        let mine = format!("aaaaaaaaaaaa{}", "1".repeat(52));
+        iso.put(&mine, &wav(5.0, 0.3)).unwrap();
+        iso.put(CLIENT, &wav(5.0, 0.3)).unwrap();
+        assert_eq!(iso.forget_scope("aaaaaaaaaaaa").unwrap(), 1);
+        assert_eq!(iso.status(&mine), None);
+        assert_eq!(iso.apply(Some(&mine), tone(16_000), false).1, Outcome::NoSample);
+        assert!(iso.status(CLIENT).is_some());
+        assert!(dir.path().join(format!("{CLIENT}.wav")).exists());
     }
 }

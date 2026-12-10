@@ -33,12 +33,16 @@ tracing-subscriber = { workspace = true }
 dirs = { workspace = true }
 # `multipart` is how OpenAI-compatible clients (the VoxCtrl app's "Remote
 # OpenAI" engine among them) upload audio.
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "multipart", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "multipart", "query", "tokio"] }
 futures-util = { workspace = true }
 # Passing clients' AI-processing requests on to the language model service.
 reqwest = { workspace = true }
 # Random bytes for the API key generated on first start.
 getrandom = "0.3"
+# Per-user keys (`keys.rs`): stored as SHA-256, counted by calendar month.
+sha2 = { workspace = true }
+hex = { workspace = true }
+chrono = { workspace = true }
 # Encryption (`[tls] enabled`): a self-made certificate, served with rustls on
 # the `ring` provider, and the pairing code that carries its fingerprint.
 voxctrl-pairing = { workspace = true }

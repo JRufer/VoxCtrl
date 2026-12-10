@@ -81,6 +81,17 @@ It reads `contract` from `/health` (from Keys 0.1.2) but not `min_client`,
 which is about the desktop app.
 Those can change without affecting it.
 
+**Per-user keys (1.0.11)** add no new client behaviour. A per-user key
+(`vxu_…`) is sent as `Authorization: Bearer`, like the server's own key, and
+goes into the pairing code's `k` unchanged. A client using one should expect:
+`401` for a revoked key and `403` for a suspended one (row 5); `429` with
+`"type": "usage_limit"` on a transcription or speech request past the key's
+monthly limit, whose `message` says when it resets; `{"available": false}`
+from `GET /v1/agent` and `GET /v1/chat/completions`, as from a server without
+them; and `403` on the other agent routes. `GET /v1/usage` is new and
+optional. The admin API that makes the keys (`/admin/v1/keys`, see
+[Per-user keys](./server.md#per-user-keys)) is for dashboards, not clients.
+
 ## Before you change the server
 
 If a pull request touches a file in the "Defined in" column:
