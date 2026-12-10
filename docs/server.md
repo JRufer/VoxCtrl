@@ -1601,23 +1601,34 @@ more to see what the copies buy on that machine. A dictation every 20 s is a
 person dictating steadily; most people dictate far less, so the step it names
 is a floor for how many people can use the server through a day.
 
-**Measured on an RTX 4090** (1.0.12, Parakeet TDT 0.6B v3 with
-`parakeet-cuda`, the card shared with another process holding about 14 GB; a
-5.6 s dictation every ~20 s per person, target p95 ≤ 1.5 s with no refusals):
+**Measured on an RTX 4090** with a Ryzen 7 5800X3D (8 cores), 1.0.12, the
+card shared with another process holding about 14 GB; a 5.6 s dictation every
+~20 s per person, target p95 ≤ 1.5 s with under 1% refused:
 
-| `transcription_workers` | Extra GPU memory under load | People within target | Peak throughput |
-|---|---|---|---|
-| 1 | ~0.7 GB | 50 | 4.8 dictations/s (27× real time) |
-| 2 | ~1.2 GB | 50 | 7.3 dictations/s (41× real time) |
-| 4 | ~2.1 GB | 100 | 10.6 dictations/s (59× real time) |
+| Engine | Device | Workers | People within target | GPU memory | Server CPU at 100 people |
+|---|---|---|---|---|---|
+| Parakeet TDT 0.6B v3 | CPU | 1 | 50 | none | ~4 threads |
+| Parakeet TDT 0.6B v3 | CPU | 4 | 100 | none | ~3.5 threads |
+| Parakeet TDT 0.6B v3 | GPU | 4 | 100 | 0.9 GB | ~3.5 threads |
+| Whisper large-v3-turbo | GPU | 1 | 100 | 1.3 GB | ~0.6 thread |
+| Whisper large-v3-turbo | GPU | 2 | **150** | 2.3 GB | ~0.7 thread |
+| Whisper large-v3-turbo | GPU | 4 | 150 | 4.1 GB | ~0.9 thread |
 
-At 4 workers and 200 people p95 was 3.3 s with 3-6% refused; the queue limit
-keeps latency level rather than letting it climb.
+On a GPU box, Whisper large-v3-turbo with 2 workers serves the most people
+(p95 0.7 s at 150 people) on little CPU. Parakeet gains nothing from the GPU
+on a busy server: its CPU and GPU runs matched step for step, so a CPU-only
+box with Parakeet and 4 workers serves about 100. Past its capacity a server
+refuses some requests (503) rather than let latency climb.
 
-A `parakeet-cuda` (or `moonshine-cuda`) build still runs the model on the CPU
-unless `device = "auto"` is set under `[engine.parakeet]` (or
-`VOXCTRL_SERVER_DEVICE=auto`): set it on a GPU box, and check that the log
-says `Parakeet acceleration: cuda`.
+Every engine is loaded `transcription_workers` times, whichever it is.
+whisper.cpp (in a `cuda` or `vulkan` build) and Cohere use the GPU by
+default. A `parakeet-cuda` (or `moonshine-cuda`) build still runs Parakeet or
+Moonshine on the CPU unless `device = "auto"` is set under `[engine.parakeet]`
+(or `[engine.moonshine]`, or `VOXCTRL_SERVER_DEVICE=auto`): one dictation at a
+time they measured slower on a GPU than on a CPU, and under load no faster
+(table above). From 1.0.13 the server warns
+at startup when a GPU build leaves them on the CPU. Check that the log says
+`Parakeet acceleration: cuda`.
 
 ### Stalled connections
 
