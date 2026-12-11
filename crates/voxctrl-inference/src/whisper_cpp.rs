@@ -197,7 +197,13 @@ impl TranscriptionBackend for WhisperCppBackend {
         }
         let mut guard = self.state.lock().unwrap();
         let state = guard.as_mut().context("whisper state not initialised")?;
-        transcribe_with_state(state, req, self.threads())
+        // A request's own thread count wins over the share, but not over a
+        // number the user set.
+        let threads = match req.threads {
+            Some(n) if self.cfg.threads == 0 => n.max(1) as u32,
+            _ => self.threads(),
+        };
+        transcribe_with_state(state, req, threads)
     }
 
     fn unload(&mut self) {
@@ -472,6 +478,7 @@ mod tests {
             word_timestamps: false,
             initial_prompt: None,
             interim_session: None,
+            threads: None,
         };
         assert!(backend.transcribe(&req).is_err());
     }

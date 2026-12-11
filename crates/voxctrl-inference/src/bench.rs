@@ -305,6 +305,7 @@ fn measure(step: &BenchStep, cfg: &AppConfig, progress: &mut dyn FnMut(usize)) -
         word_timestamps: false,
         initial_prompt: None,
         interim_session: None,
+        threads: None,
     };
     let device = if gpu { "auto" } else { "cpu" };
 

@@ -134,6 +134,12 @@ pub struct Engine {
     info: EngineInfo,
     /// The model runs on the CPU, so its copies compete for the cores.
     on_cpu: bool,
+    /// The cores, to lend the idle ones to requests (`cores.rs`). `None`
+    /// off the CPU, or with `[capacity] lend_idle_cores = false`.
+    cores: Option<crate::cores::Cores>,
+    /// Kept text of recordings in progress, so a live clip is transcribed
+    /// from its last pause on (`live_tail.rs`).
+    live_tails: crate::live_tail::LiveTails,
     /// whisper.cpp takes its language per request; the ONNX backends read
     /// theirs from their own config when they are built.
     whisper_language: Option<String>,
@@ -176,6 +182,9 @@ impl Engine {
             preempted_live: AtomicU64::new(0),
             info,
             on_cpu,
+            cores: (on_cpu && cfg.capacity.lend_idle_cores)
+                .then(|| crate::cores::Cores::new(voxctrl_inference::physical_cores())),
+            live_tails: crate::live_tail::LiveTails::new(cfg.capacity.live_tail_secs),
             whisper_language,
         })
     }
@@ -197,6 +206,8 @@ impl Engine {
             preempted_live: AtomicU64::new(0),
             info,
             on_cpu: false,
+            cores: None,
+            live_tails: crate::live_tail::LiveTails::new(0),
             whisper_language: None,
         }
     }
@@ -209,6 +220,19 @@ impl Engine {
 
     pub fn info(&self) -> &EngineInfo {
         &self.info
+    }
+
+    /// The kept text of live recordings: see `live_tail.rs`.
+    pub fn live_tails(&self) -> &crate::live_tail::LiveTails {
+        &self.live_tails
+    }
+
+    /// Turn on live tails and core lending as a server on a CPU has them.
+    #[cfg(test)]
+    pub fn with_capacity_features(mut self, live_tail_secs: u64, cores: usize) -> Self {
+        self.live_tails = crate::live_tail::LiveTails::new(live_tail_secs);
+        self.cores = Some(crate::cores::Cores::new(cores));
+        self
     }
 
     /// Whether the model runs on the CPU (see [`runs_on_cpu`]).
@@ -358,21 +382,62 @@ impl Engine {
     /// stop a live pass; it is ignored for a dictation, which nothing may stop.
     pub fn transcribe_on(
         &self,
-        mut slot: Slot,
+        slot: Slot,
         audio: Vec<f32>,
         language: Option<String>,
         prompt: Option<String>,
         purpose: Purpose,
         live_ticket: Option<u64>,
     ) -> Result<TranscriptionResult, TranscribeError> {
+        self.transcribe_parts_on(slot, vec![audio], language, prompt, purpose, live_ticket)
+            .map(|mut results| results.pop().expect("one result per part"))
+    }
+
+    /// [`transcribe_on`](Self::transcribe_on) for several stretches of audio
+    /// in a row on the same worker, each transcribed on its own: one result
+    /// per part, in order. A live clip cut at a pause is two parts
+    /// (`live_tail.rs`). If any part fails or is stopped, so is the whole.
+    pub fn transcribe_parts_on(
+        &self,
+        mut slot: Slot,
+        parts: Vec<Vec<f32>>,
+        language: Option<String>,
+        prompt: Option<String>,
+        purpose: Purpose,
+        live_ticket: Option<u64>,
+    ) -> Result<Vec<TranscriptionResult>, TranscribeError> {
         let live_ticket = live_ticket.filter(|_| purpose == Purpose::Live);
-        let result = self.run(&mut slot, audio, language, prompt, live_ticket);
+        // Cores nothing else is using, for as long as this request runs. A
+        // dictation, which someone is waiting for, may take up to half the
+        // machine; a live clip two cores, so live text never crowds the
+        // cores a dictation arriving next could have had.
+        let lease = self.cores.as_ref().map(|cores| {
+            let share = (cores.total() / self.pool.load().workers.max(1)).max(1);
+            let cap = match purpose {
+                Purpose::Dictation => cores.total().div_ceil(2),
+                Purpose::Live => 2,
+            };
+            cores.lend(share, cap)
+        });
+        let threads = lease.as_ref().map(|l| l.threads());
+        let mut results = Vec::with_capacity(parts.len());
+        let mut outcome = Ok(());
+        for audio in parts {
+            match self.run(&mut slot, audio, language.clone(), prompt.clone(), live_ticket, threads) {
+                Ok(result) => results.push(result),
+                Err(e) => {
+                    outcome = Err(e);
+                    break;
+                }
+            }
+        }
+        drop(lease);
         drop(slot);
         // The pass is over, so nothing will ask again whether it was stopped.
         if let Some(ticket) = live_ticket {
             voxctrl_inference::forget_interim_pass(ticket);
         }
-        result
+        outcome.map(|()| results)
     }
 
     fn run(
@@ -382,6 +447,7 @@ impl Engine {
         language: Option<String>,
         prompt: Option<String>,
         live_ticket: Option<u64>,
+        threads: Option<usize>,
     ) -> Result<TranscriptionResult, TranscribeError> {
         if let Some(silent) = self.silent(&audio, language.as_deref()) {
             slot.untimed();
@@ -395,6 +461,7 @@ impl Engine {
             initial_prompt: prompt.filter(|p| !p.trim().is_empty()),
             // What lets a live pass be stopped part-way. `None` for a dictation.
             interim_session: live_ticket,
+            threads,
         };
         let worker = self.copies()[slot.worker()].clone();
         // A panic in an earlier request must not take the server down for
@@ -596,6 +663,8 @@ pub(crate) mod test_support {
         pub language: Option<String>,
         pub prompt: Option<String>,
         pub calls: usize,
+        /// The CPU threads the last request was given.
+        pub threads: Option<usize>,
     }
 
     /// A backend that returns fixed text and records what it was given.
@@ -617,6 +686,7 @@ pub(crate) mod test_support {
             seen.samples = req.audio.len();
             seen.language = req.language.clone();
             seen.prompt = req.initial_prompt.clone();
+            seen.threads = req.threads;
             seen.calls += 1;
             if self.fail {
                 bail!("the model fell over");

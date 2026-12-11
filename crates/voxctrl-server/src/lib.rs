@@ -17,12 +17,14 @@ mod cleanup;
 #[cfg(test)]
 mod client_contract_tests;
 mod config;
+mod cores;
 mod engine;
 mod events;
 mod http;
 mod isolation;
 mod keys;
 mod limits;
+mod live_tail;
 mod llm;
 mod plain_http;
 mod queue;
