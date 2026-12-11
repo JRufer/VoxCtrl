@@ -1700,10 +1700,17 @@ fn capacity_report(state: &AppState) -> serde_json::Value {
         "max_wait_secs": c.max_wait_secs,
         "max_workers": crate::config::MAX_WORKERS,
         "model": state.engine.info().model_id(),
+        "advice": machine(state).advice(),
     })
 }
 
-/// `GET /admin/v1/capacity`: how many copies of each model run now.
+/// The machine as it is now, for the capacity warnings (`advice.rs`).
+fn machine(state: &AppState) -> crate::advice::Machine {
+    crate::advice::Machine::measure(state.engine.on_cpu(), state.engine.pool().load().workers)
+}
+
+/// `GET /admin/v1/capacity`: how many copies of each model run now, and
+/// what the machine can carry.
 async fn admin_capacity(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
     Json(capacity_report(&state))
 }
@@ -1738,6 +1745,11 @@ async fn admin_set_capacity(
     }
     let capacity = state.capacity.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let before = state.engine.pool().load().workers;
+    // Said before loading, while the log can still be written: copies that
+    // do not fit can take the server down with them.
+    for warning in machine(&state).warnings_for(n) {
+        warn!("Changing transcription workers from {before} to {n}: {warning}");
+    }
     let now = match state.engine.resize(&capacity, n).await {
         Ok(now) => now,
         Err(e) => {
@@ -3588,6 +3600,9 @@ mod tests {
         let got = body_json(res).await;
         assert_eq!(got["transcription_workers"], 1);
         assert_eq!(got["max_workers"], crate::config::MAX_WORKERS);
+        // What the machine can carry comes with it, for a settings page.
+        assert!(got["advice"]["physical_cores"].as_u64().is_some_and(|c| c >= 1), "{got}");
+        assert!(got["advice"]["warnings"].is_array(), "{got}");
 
         let put = |body: &str| admin_req("PUT", "/admin/v1/capacity", Some(ADMIN), Some(body));
         for bad in [r#"{"transcription_workers": 0}"#, r#"{"transcription_workers": 9999}"#, r#"{"workers": 2}"#] {

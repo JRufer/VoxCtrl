@@ -132,6 +132,8 @@ pub struct Engine {
     /// is reported as "busy" and not as a failure of the model.
     preempted_live: AtomicU64,
     info: EngineInfo,
+    /// The model runs on the CPU, so its copies compete for the cores.
+    on_cpu: bool,
     /// whisper.cpp takes its language per request; the ONNX backends read
     /// theirs from their own config when they are built.
     whisper_language: Option<String>,
@@ -157,6 +159,11 @@ impl Engine {
             workers.push(Arc::new(load_copy(cfg, &info, n, limits.workers).await?));
         }
 
+        let on_cpu = runs_on_cpu(cfg);
+        for warning in crate::advice::Machine::measure(on_cpu, limits.workers).advice().warnings {
+            tracing::warn!("{warning}");
+        }
+
         let whisper_language = (cfg.engine.backend == BackendChoice::WhisperCpp)
             .then(|| normalize_language(&cfg.engine.whisper_cpp.language))
             .flatten();
@@ -168,6 +175,7 @@ impl Engine {
             resizing: tokio::sync::Mutex::new(()),
             preempted_live: AtomicU64::new(0),
             info,
+            on_cpu,
             whisper_language,
         })
     }
@@ -188,6 +196,7 @@ impl Engine {
             resizing: tokio::sync::Mutex::new(()),
             preempted_live: AtomicU64::new(0),
             info,
+            on_cpu: false,
             whisper_language: None,
         }
     }
@@ -200,6 +209,11 @@ impl Engine {
 
     pub fn info(&self) -> &EngineInfo {
         &self.info
+    }
+
+    /// Whether the model runs on the CPU (see [`runs_on_cpu`]).
+    pub fn on_cpu(&self) -> bool {
+        self.on_cpu
     }
 
     fn copies(&self) -> std::sync::RwLockReadGuard<'_, Vec<Arc<Worker>>> {
@@ -458,6 +472,21 @@ fn gpu_left_unused(cfg: &ServerConfig, onnx_gpu_compiled: bool) -> Option<String
              To use the GPU, set device = \"auto\" under [{section}] (or VOXCTRL_SERVER_DEVICE=auto)."
         )
     })
+}
+
+/// Whether the configured model runs on the CPU: it was told to, or this
+/// build has no GPU path for it. Decides whether copies beyond the cores are
+/// worth warning about (`advice.rs`).
+fn runs_on_cpu(cfg: &ServerConfig) -> bool {
+    let e = &cfg.engine;
+    let (device, gpu_backend) = match e.backend {
+        BackendChoice::WhisperCpp => (&e.whisper_cpp.device, voxctrl_inference::whisper_gpu_backend()),
+        BackendChoice::Moonshine => (&e.moonshine.device, voxctrl_inference::moonshine_gpu_backend()),
+        BackendChoice::Parakeet => (&e.parakeet.device, voxctrl_inference::parakeet_gpu_backend()),
+        BackendChoice::Cohere => (&e.cohere.device, voxctrl_inference::cohere::gpu_backend()),
+        BackendChoice::RemoteOpenAi => return false,
+    };
+    device.trim().eq_ignore_ascii_case("cpu") || gpu_backend.is_none()
 }
 
 /// A model given as a path to a file is named by the file, without its

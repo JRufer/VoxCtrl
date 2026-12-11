@@ -10,6 +10,7 @@
 //! run as `voxctrl --server`, which is how one AppImage download covers both
 //! the client and the server. See [`main_with`].
 
+mod advice;
 mod agent_log;
 mod audio;
 mod cleanup;

@@ -1542,8 +1542,13 @@ What the numbers mean:
 
 - CPU and memory come from `/proc`. In Docker that is the **host's** CPU and
   memory, not only the container's, which is what you want when watching the
-  machine. Server CPU is the server process alone, shown as a share of all
-  cores (the tile also says how many cores' worth it is using).
+  machine. Server CPU and memory are the server process and, from 1.0.19,
+  the helper programs it starts (`voxctrl-cohere-sidecar`, one per Cohere
+  worker, and `voxctrl-llm-sidecar`): with the Cohere engine that is where
+  nearly all of it is. CPU is shown as a share of all cores (the tile also
+  says how many cores' worth it is using). Memory is resident memory; what
+  the system has moved to swap is not in it, so a figure that falls while
+  the machine's memory is full means the server is being swapped out.
 - GPU figures are the **whole card's**, read from `nvidia-smi`: another
   program on the same GPU (an image generator, a game) shows up there too.
   AMD and Intel GPUs are not shown.
@@ -1659,8 +1664,9 @@ four dictations then run at once, each on its own copy. Each copy takes the
 model's memory again (on a GPU, GPU memory: Parakeet TDT 0.6B takes roughly
 2-3 GB a copy, Whisper large-v3-turbo about 1.6 GB). `speech_workers` does the
 same for text-to-speech. On a CPU the copies split the cores between them
-rather than each starting a thread per core, so more copies than about half
-the cores rarely helps there; on a GPU, start with 2-4 and measure (below).
+rather than each starting a thread per core, so more copies than the
+physical cores never helps there (see "Too many workers for the machine"
+below); on a GPU, start with 2-4 and measure (below).
 The server refuses to start, naming the setting, if a copy cannot be loaded.
 At most 256 copies of each (before 1.0.18, 64).
 
@@ -1685,6 +1691,37 @@ VoxCtrl dashboard's Settings page has a field for it.
   "max_waiting_per_key": 4, "max_wait_secs": 30, "max_workers": 256, "model": "parakeet/tdt-0.6b-v3"}`
   (`PUT` adds `"saved"` and `"note"`). Text-to-speech workers still change
   only in `server.toml` and a restart.
+
+**Too many workers for the machine** (1.0.19). Two mistakes cost more than
+they look, and neither is an error until the machine falls over:
+
+- *More copies than CPU cores.* With the model on the CPU, each copy gets
+  `cores / copies` threads, at least one. Past one copy per physical core
+  nothing gets faster: the copies take turns on the cores and every request
+  is slower, while each copy still takes its memory.
+- *More copies than memory.* When memory runs out, Linux first swaps (every
+  request stalls) and then kills a process: the server, or something else on
+  the host. A server that vanished under load with nothing in its log was
+  most likely this; `dmesg | grep -i oom` on the host says so.
+
+The server warns about both in its log when it starts and when the number is
+changed, and `GET /admin/v1/capacity` carries the same under `"advice"`:
+
+```json
+"advice": {"on_cpu": true, "physical_cores": 8,
+           "mem_total_bytes": 32985264128, "mem_available_bytes": 21474836480,
+           "per_worker_bytes": 429496729, "recommended_max_workers": 8,
+           "warnings": []}
+```
+
+`per_worker_bytes` is measured (the memory of the server and its helpers,
+divided by the copies loaded), `recommended_max_workers` is the cores on a
+CPU or what fits in four fifths of the free memory, whichever is less
+(`null` on a GPU with memory to spare, where the GPU's own memory is the
+limit and is not judged), and `warnings` are sentences about the number
+running now, also when less than a tenth of the machine's memory is free.
+The warnings do not stop a change: the dashboard shows them before one is
+applied.
 
 **The queue.** When every copy is busy, a request waits:
 
