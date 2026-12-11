@@ -36,7 +36,10 @@ fn phonon_downloads_and_speaks() {
         assert_eq!(&wav[..4], b"RIFF");
         assert_eq!(u32::from_le_bytes(wav[24..28].try_into().unwrap()), 24_000, "sample rate");
         let seconds = (wav.len() - 44) as f64 / 2.0 / 24_000.0;
-        println!("{voice:?}: {seconds:.2}s of audio in {elapsed:?} ({:.1}x real time)", seconds / elapsed.as_secs_f64());
+        println!(
+            "{voice:?}: {seconds:.2}s of audio in {elapsed:?} ({:.1}x real time)",
+            seconds / elapsed.as_secs_f64()
+        );
         assert!(seconds > 2.0 && seconds < 15.0, "{seconds}s is not a plausible length for the text");
         let samples: Vec<i16> = wav[44..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
         let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap();
