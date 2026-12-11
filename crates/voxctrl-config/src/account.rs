@@ -64,6 +64,11 @@ pub struct HostedCredentials {
     /// The account's name for the agent; empty = keep the one set here.
     #[serde(default)]
     pub agent_name: String,
+    /// The account's reply voice, spoken on this computer by Phonon: empty
+    /// (the model's own), a catalog voice name, or `custom:<id>` for one the
+    /// account made from the user's recording.
+    #[serde(default)]
+    pub reply_voice: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +95,9 @@ pub struct HostedBackup {
     pub tts_engine: TtsEngine,
     pub tts_server_engine: String,
     pub tts_server_voice: String,
+    /// Older backups have none: the default voice.
+    #[serde(default)]
+    pub tts_phonon_voice: Option<String>,
     pub agent: AgentConfig,
     pub openai_enabled: bool,
     pub openai_on_server: bool,
@@ -103,6 +111,7 @@ impl HostedBackup {
             tts_engine: cfg.tts.engine.clone(),
             tts_server_engine: cfg.tts.server_engine.clone(),
             tts_server_voice: cfg.tts.server_voice.clone(),
+            tts_phonon_voice: Some(cfg.tts.phonon.voice.clone()),
             agent: cfg.agent.clone(),
             openai_enabled: cfg.openai.enabled,
             openai_on_server: cfg.openai.on_server,
@@ -120,6 +129,9 @@ impl HostedBackup {
         cfg.tts.engine = self.tts_engine.clone();
         cfg.tts.server_engine = self.tts_server_engine.clone();
         cfg.tts.server_voice = self.tts_server_voice.clone();
+        if let Some(v) = &self.tts_phonon_voice {
+            cfg.tts.phonon.voice = v.clone();
+        }
         cfg.agent = self.agent.clone();
         cfg.agent.reply_window_secs = in_hosted.reply_window_secs;
         cfg.agent.speak_replies = in_hosted.speak_replies;
@@ -140,9 +152,9 @@ fn speech_endpoint(url: &str) -> String {
     }
 }
 
-/// Point dictation, speech and the agent at the service. Keeps what hosted
-/// mode doesn't manage (language, timeouts, reply settings, targets) and the
-/// voice chosen on the service. `offline_fallback` picks Parakeet on this
+/// Point dictation and the agent at the service, and speak replies on this
+/// computer (Phonon) in the account's reply voice. Keeps what hosted mode
+/// doesn't manage (language, timeouts, reply settings, targets). `offline_fallback` picks Parakeet on this
 /// computer while the service is unreachable.
 pub fn apply_hosted(cfg: &mut AppConfig, creds: &HostedCredentials, offline_fallback: bool) {
     if let Some(s) = &creds.speech {
@@ -155,8 +167,12 @@ pub fn apply_hosted(cfg: &mut AppConfig, creds: &HostedCredentials, offline_fall
         r.cleanup_on_server = false;
         r.fallback = if offline_fallback { FallbackChoice::Parakeet } else { FallbackChoice::None };
         cfg.engine.backend = BackendChoice::RemoteOpenAi;
-        cfg.tts.engine = TtsEngine::Server;
     }
+    // Replies are spoken on this computer, so no reply audio crosses the
+    // network. Until the model has downloaded, the service's server speaks.
+    cfg.tts.engine = TtsEngine::Phonon;
+    let voice = creds.reply_voice.trim();
+    cfg.tts.phonon.voice = if voice.is_empty() { "default".into() } else { voice.to_string() };
     if let Some(a) = &creds.agent {
         cfg.agent.on_server = false;
         cfg.agent.kind = "voxagent".into();
@@ -205,6 +221,7 @@ mod tests {
                 fingerprint: None,
             }),
             agent_name: "Jarvis".into(),
+            reply_voice: "custom:Gv0ice".into(),
         }
     }
 
@@ -242,7 +259,8 @@ mod tests {
         assert_eq!(cfg.engine.remote_openai.endpoint, "https://speech.example.net/v1");
         assert_eq!(cfg.engine.remote_openai.api_key.as_deref(), Some("vxu_1"));
         assert_eq!(cfg.engine.remote_openai.fallback, FallbackChoice::None);
-        assert_eq!(cfg.tts.engine, TtsEngine::Server);
+        assert_eq!(cfg.tts.engine, TtsEngine::Phonon, "replies are spoken on this computer");
+        assert_eq!(cfg.tts.phonon.voice, "custom:Gv0ice");
         assert_eq!(cfg.agent.kind, "voxagent");
         assert!(!cfg.agent.on_server);
         assert_eq!(cfg.agent.url, "https://agent.example.net");
@@ -258,6 +276,7 @@ mod tests {
         backup.restore(&mut cfg);
         assert_eq!(cfg.engine, before.engine);
         assert_eq!(cfg.tts.engine, before.tts.engine);
+        assert_eq!(cfg.tts.phonon.voice, before.tts.phonon.voice);
         assert_eq!(cfg.agent.url, before.agent.url);
         assert_eq!(cfg.agent.name, "Hermes");
         assert_eq!(cfg.agent.speak_replies, !before.agent.speak_replies);

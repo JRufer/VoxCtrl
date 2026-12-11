@@ -64,8 +64,8 @@ pub use kitten::{
     KITTEN_TTS_2_VOICES,
 };
 pub use phonon::{
-    download_phonon_assets, is_phonon_ready, phonon_model_dir, PhononVoice, PHONON_COMPILED, PHONON_LICENSE_NOTE,
-    PHONON_VOICES,
+    download_phonon_assets, is_phonon_ready, phonon_custom_id, phonon_custom_voice_path, phonon_model_dir, PhononVoice,
+    PHONON_COMPILED, PHONON_CUSTOM_PREFIX, PHONON_LICENSE_NOTE, PHONON_VOICES,
 };
 pub use piper::{
     download_piper_binary, download_voice, get_voice_path, is_voice_downloaded, piper_binary, piper_voice_catalogue,

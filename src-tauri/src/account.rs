@@ -12,6 +12,11 @@
 //!   copy of those settings in the same file so turning hosted mode off (or
 //!   signing out) puts them back.
 //! - The agent token is renewed in the background every few hours.
+//! - Replies are spoken on this computer (Phonon), hosted mode included, so no
+//!   reply audio crosses the network. Hosted mode downloads the model (65 MB)
+//!   and the account's reply voice; a voice of the user's own is made by the
+//!   account service from a recording (`/account/v1/me/voices`) and comes
+//!   back as a small voice file kept beside the model.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -44,6 +49,12 @@ pub struct AccountInfo {
     pub subscriber: bool,
     #[serde(default)]
     pub agent_name: String,
+    /// The voice replies are spoken in (see [`HostedCredentials::reply_voice`]).
+    #[serde(default)]
+    pub reply_voice: String,
+    /// The account can make a voice from a recording.
+    #[serde(default)]
+    pub voice_cloning: bool,
 }
 
 /// What `/account/v1/login` and `/account/v1/me` answer.
@@ -177,6 +188,36 @@ impl CallError {
     }
 }
 
+/// Send a request to the account server and turn a refusal into the server's
+/// own message. `authed`: a 401 means the session is gone.
+async fn send(rb: reqwest::RequestBuilder, authed: bool) -> Result<reqwest::Response, CallError> {
+    let resp = rb.send().await.map_err(|e| {
+        CallError::Other(if e.is_timeout() {
+            "The account server didn't answer in time.".into()
+        } else if e.is_connect() {
+            "Couldn't reach the account server. Check the address and your connection.".into()
+        } else {
+            format!("Couldn't reach the account server: {e}")
+        })
+    })?;
+    let status = resp.status();
+    if status.is_success() {
+        return Ok(resp);
+    }
+    let v: serde_json::Value = resp.json().await.unwrap_or(serde_json::Value::Null);
+    let msg = v.pointer("/error/message").and_then(|m| m.as_str()).map(str::to_owned).unwrap_or_else(|| {
+        match status.as_u16() {
+            404 => "This server doesn't offer VoxCtrl accounts. Check the address.".into(),
+            _ => format!("The account server answered HTTP {}.", status.as_u16()),
+        }
+    });
+    if status == reqwest::StatusCode::UNAUTHORIZED && authed {
+        Err(CallError::SignedOut(msg))
+    } else {
+        Err(CallError::Other(msg))
+    }
+}
+
 async fn call(
     method: reqwest::Method,
     server: &str,
@@ -191,31 +232,8 @@ async fn call(
     if let Some(b) = body {
         rb = rb.json(&b);
     }
-    let resp = rb.send().await.map_err(|e| {
-        CallError::Other(if e.is_timeout() {
-            "The account server didn't answer in time.".into()
-        } else if e.is_connect() {
-            "Couldn't reach the account server. Check the address and your connection.".into()
-        } else {
-            format!("Couldn't reach the account server: {e}")
-        })
-    })?;
-    let status = resp.status();
-    let v: serde_json::Value = resp.json().await.unwrap_or(serde_json::Value::Null);
-    if status.is_success() {
-        return Ok(v);
-    }
-    let msg = v.pointer("/error/message").and_then(|m| m.as_str()).map(str::to_owned).unwrap_or_else(|| {
-        match status.as_u16() {
-            404 => "This server doesn't offer VoxCtrl accounts. Check the address.".into(),
-            _ => format!("The account server answered HTTP {}.", status.as_u16()),
-        }
-    });
-    if status == reqwest::StatusCode::UNAUTHORIZED && token.is_some() {
-        Err(CallError::SignedOut(msg))
-    } else {
-        Err(CallError::Other(msg))
-    }
+    let resp = send(rb, token.is_some()).await?;
+    Ok(resp.json().await.unwrap_or(serde_json::Value::Null))
 }
 
 fn credentials(reply: &MeReply) -> Option<HostedCredentials> {
@@ -227,6 +245,7 @@ fn credentials(reply: &MeReply) -> Option<HostedCredentials> {
         agent: h.agent.clone(),
         speech: h.speech.clone(),
         agent_name: reply.account.agent_name.clone(),
+        reply_voice: reply.account.reply_voice.clone(),
     })
 }
 
@@ -273,10 +292,90 @@ async fn reconcile(app: &tauri::AppHandle, session: &mut Session, reply: &MeRepl
         }
     }
     save_session(session)?;
+    let hosted = cfg.account.hosted_mode;
     if differs(&cfg, &before) {
         save(app, cfg).await?;
     }
+    if hosted {
+        spawn_prepare_voice(app.clone());
+    }
     Ok(())
+}
+
+/// Set while the model or a voice file is downloading, so renewals don't start a second.
+static PREPARING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// In the background: download the Phonon model if it is missing, and the
+/// reply voice (a catalog voice, or the user's own from the account). Until
+/// the model is here the service's server speaks.
+fn spawn_prepare_voice(app: tauri::AppHandle) {
+    use std::sync::atomic::Ordering;
+    if PREPARING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = prepare_voice(&app).await {
+            tracing::warn!("Account: on-device voice not ready: {e}");
+        }
+        PREPARING.store(false, Ordering::SeqCst);
+    });
+}
+
+async fn prepare_voice(app: &tauri::AppHandle) -> Result<(), String> {
+    let cfg = current_config(app).await;
+    if !cfg.account.hosted_mode {
+        return Ok(());
+    }
+    let model_dir = cfg.tts.phonon.model_dir.clone();
+    let voice = cfg.tts.phonon.voice.clone();
+    let fresh = !voxctrl_tts::is_phonon_ready(&model_dir);
+    if fresh {
+        tracing::info!("Account: downloading the on-device voice model");
+    }
+    voxctrl_tts::download_phonon_assets(&model_dir, &voice, cfg.tts.hf_token.clone())
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+    if let Some(id) = voxctrl_tts::phonon_custom_id(&voice) {
+        let session = load_session().ok_or("Signed out.")?;
+        fetch_own_voice(&session, &model_dir, id).await?;
+    }
+    if fresh {
+        let _ = app.emit("account-changed", ());
+    }
+    Ok(())
+}
+
+/// Download the voice file of the user's own voice `id`, unless it is here.
+async fn fetch_own_voice(session: &Session, model_dir: &str, id: &str) -> Result<(), String> {
+    let path = voxctrl_tts::phonon_custom_voice_path(model_dir, id);
+    if path.exists() {
+        return Ok(());
+    }
+    let resp = send(
+        client()
+            .map_err(|e| e.to_string())?
+            .get(format!("{}/account/v1/me/voices/{id}/file", session.server))
+            .bearer_auth(&session.token),
+        true,
+    )
+    .await
+    .map_err(CallError::message)?;
+    let want = resp.headers().get("x-voice-sha256").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+    let got = sha256_hex(&bytes);
+    if want.as_deref().is_some_and(|w| w != got) {
+        return Err("Your voice didn't download whole. It will be tried again.".into());
+    }
+    let dir = path.parent().ok_or("bad voice path")?;
+    tokio::fs::create_dir_all(dir).await.map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("part");
+    tokio::fs::write(&tmp, &bytes).await.map_err(|e| e.to_string())?;
+    tokio::fs::rename(&tmp, &path).await.map_err(|e| e.to_string())
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 async fn status(app: &tauri::AppHandle) -> AccountStatus {
@@ -510,6 +609,115 @@ pub async fn account_change_password(current: String, new: String) -> Result<(),
     .map_err(CallError::message)
 }
 
+// --- reply voices ------------------------------------------------------------------------------
+
+/// The account's own voices and reply voice: `{reply_voice, cloning, max, voices: [...]}`.
+#[tauri::command]
+pub async fn account_voices() -> Result<serde_json::Value, String> {
+    let session = load_session().ok_or("Sign in first.")?;
+    call(reqwest::Method::GET, &session.server, "/v1/me/voices", Some(&session.token), None)
+        .await
+        .map_err(CallError::message)
+}
+
+/// Largest recording sent to make a voice (the account takes up to 8 MB).
+const MAX_RECORDING_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Make a voice of the user's own from a recording, through the account
+/// service, and make it the reply voice. `consent`: the user confirmed it is
+/// their voice or the speaker agreed. The recording goes to the account
+/// service (which has Gradium make the voice) and is not kept.
+#[tauri::command]
+pub async fn account_make_voice(
+    app: tauri::AppHandle,
+    path: String,
+    name: String,
+    consent: bool,
+) -> Result<serde_json::Value, String> {
+    if !consent {
+        return Err("Confirm that this is your voice, or that the speaker agreed to it being copied.".into());
+    }
+    let name = name.trim().to_string();
+    if name.is_empty() || name.chars().count() > 40 {
+        return Err("Give the voice a name of 1 to 40 characters.".into());
+    }
+    let meta = tokio::fs::metadata(&path).await.map_err(|e| format!("Can't read the recording: {e}"))?;
+    if meta.len() > MAX_RECORDING_BYTES {
+        return Err("The recording is too large. Use a clip under 8 MB (20 seconds is plenty).".into());
+    }
+    let audio = tokio::fs::read(&path).await.map_err(|e| format!("Can't read the recording: {e}"))?;
+    let session = load_session().ok_or("Sign in first.")?;
+    let resp = send(
+        reqwest::Client::builder()
+            // Gradium takes a while to make the voice.
+            .timeout(Duration::from_secs(180))
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent(concat!("VoxCtrl/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(|e| e.to_string())?
+            .post(format!("{}/account/v1/me/voices", session.server))
+            .query(&[("name", name.as_str()), ("consent", "true")])
+            .bearer_auth(&session.token)
+            .header(reqwest::header::CONTENT_TYPE, "audio/wav")
+            .body(audio),
+        true,
+    )
+    .await
+    .map_err(CallError::message)?;
+    let made: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let setting = made["setting"].as_str().unwrap_or_default().to_string();
+    if !setting.is_empty() {
+        account_set_reply_voice(app, setting).await?;
+    }
+    account_voices().await
+}
+
+/// Remove one of the user's own voices from the account (and this computer).
+#[tauri::command]
+pub async fn account_delete_voice(app: tauri::AppHandle, id: String) -> Result<serde_json::Value, String> {
+    if voxctrl_tts::phonon_custom_id(&format!("{}{id}", voxctrl_tts::PHONON_CUSTOM_PREFIX)).is_none() {
+        return Err("No such voice.".into());
+    }
+    let session = load_session().ok_or("Sign in first.")?;
+    let v = call(reqwest::Method::DELETE, &session.server, &format!("/v1/me/voices/{id}"), Some(&session.token), None)
+        .await
+        .map_err(CallError::message)?;
+    let mut cfg = current_config(&app).await;
+    let _ = std::fs::remove_file(voxctrl_tts::phonon_custom_voice_path(&cfg.tts.phonon.model_dir, &id));
+    if cfg.tts.phonon.voice == format!("{}{id}", voxctrl_tts::PHONON_CUSTOM_PREFIX) {
+        cfg.tts.phonon.voice = "default".into();
+        save(&app, cfg).await?;
+    }
+    Ok(v)
+}
+
+/// Set the reply voice on the account (it follows the user to their other
+/// apps) and here, and fetch it for this computer.
+#[tauri::command]
+pub async fn account_set_reply_voice(app: tauri::AppHandle, voice: String) -> Result<AccountStatus, String> {
+    let voice = voice.trim().to_string();
+    let mut session = load_session().ok_or("Sign in first.")?;
+    let v = call(
+        reqwest::Method::PUT,
+        &session.server,
+        "/v1/me/reply-voice",
+        Some(&session.token),
+        Some(serde_json::json!({ "voice": voice })),
+    )
+    .await
+    .map_err(CallError::message)?;
+    let saved = v["reply_voice"].as_str().unwrap_or_default().to_string();
+    session.account.reply_voice = saved.clone();
+    save_session(&session)?;
+    let mut cfg = current_config(&app).await;
+    if cfg.account.hosted_mode {
+        cfg.tts.phonon.voice = if saved.is_empty() { "default".into() } else { saved };
+        save(&app, cfg).await?;
+        spawn_prepare_voice(app.clone());
+    }
+    Ok(status(&app).await)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -532,6 +740,7 @@ mod tests {
         .unwrap();
         let c = credentials(&r).unwrap();
         assert_eq!(c.agent_name, "Jarvis");
+        assert_eq!(c.reply_voice, "", "no reply voice: the model's own");
         assert_eq!(c.speech.unwrap().key.as_deref(), Some("vxu_1"));
         r.account.subscriber = false;
         assert!(credentials(&r).is_none());

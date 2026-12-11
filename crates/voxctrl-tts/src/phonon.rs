@@ -84,12 +84,35 @@ pub fn phonon_voice(name: &str) -> Option<&'static PhononVoice> {
     PHONON_VOICES.iter().find(|v| v.name.eq_ignore_ascii_case(name))
 }
 
+/// A voice of the user's own, made from their recording by the account
+/// service (Gradium) and kept in `voices/custom/<id>.safetensors` beside the
+/// model: `custom:<id>`.
+pub const PHONON_CUSTOM_PREFIX: &str = "custom:";
+
+/// The id of a `custom:<id>` voice, if `voice` is one with a usable id.
+pub fn phonon_custom_id(voice: &str) -> Option<&str> {
+    let id = voice.trim().strip_prefix(PHONON_CUSTOM_PREFIX)?;
+    (!id.is_empty() && id.len() <= 64 && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_'))
+        .then_some(id)
+}
+
+/// Where the voice file of the user's own voice `id` is kept.
+pub fn phonon_custom_voice_path(model_dir: &str, id: &str) -> PathBuf {
+    resolve_phonon_dir(model_dir).join("voices").join("custom").join(format!("{id}.safetensors"))
+}
+
 /// The voice to speak with: the utterance's own, else the configured one,
 /// else the model's. An unknown name is an error, not a silent fallback.
 fn chosen_voice<'a>(config: &'a TtsConfig, requested: Option<&'a str>) -> Result<&'a str> {
     let name = requested.map(str::trim).filter(|v| !v.is_empty()).unwrap_or_else(|| config.phonon.voice.trim());
     if name.is_empty() || name.eq_ignore_ascii_case(PHONON_DEFAULT_VOICE) {
         return Ok(PHONON_DEFAULT_VOICE);
+    }
+    if name.starts_with(PHONON_CUSTOM_PREFIX) {
+        return match phonon_custom_id(name) {
+            Some(_) => Ok(name),
+            None => anyhow::bail!("'{name}' is not a voice of yours. Pick one in TTS settings."),
+        };
     }
     match phonon_voice(name) {
         Some(v) => Ok(v.name),
@@ -189,7 +212,16 @@ mod model {
 
         /// Options that speak in `voice`, registering it first if needed.
         fn options(&mut self, config: &TtsConfig, voice: &str) -> Result<SpeechOptions> {
-            if voice != PHONON_DEFAULT_VOICE && !self.voices.contains(voice) {
+            if let Some(id) = phonon_custom_id(voice) {
+                if !self.voices.contains(voice) {
+                    let path = phonon_custom_voice_path(&config.phonon.model_dir, id);
+                    if !path.exists() {
+                        anyhow::bail!("Your voice is still downloading from your account. Try again in a moment.");
+                    }
+                    self.synth.add_voice_file(voice, &path).with_context(|| format!("load your voice {id}"))?;
+                    self.voices.insert(voice.to_string());
+                }
+            } else if voice != PHONON_DEFAULT_VOICE && !self.voices.contains(voice) {
                 let v = phonon_voice(voice).expect("chosen_voice returns catalog names");
                 let path =
                     crate::audiocpp::resolve_hf_reference_blocking(&voice_reference(v), config.hf_token.as_deref())
@@ -383,6 +415,17 @@ mod tests {
         assert_eq!(chosen_voice(&config, Some("Maeve")).unwrap(), "Maeve");
         assert_eq!(chosen_voice(&config, Some("  ")).unwrap(), "Easton");
         assert!(chosen_voice(&config, Some("Nobody")).is_err());
+        assert_eq!(chosen_voice(&config, Some("custom:Gv0ice_1")).unwrap(), "custom:Gv0ice_1");
+        assert!(chosen_voice(&config, Some("custom:../x")).is_err());
+    }
+
+    #[test]
+    fn own_voices_are_kept_beside_the_model() {
+        assert_eq!(phonon_custom_id("custom:abc-1"), Some("abc-1"));
+        assert_eq!(phonon_custom_id("custom:"), None);
+        assert_eq!(phonon_custom_id("custom:a/b"), None);
+        assert_eq!(phonon_custom_id("Maeve"), None);
+        assert_eq!(phonon_custom_voice_path("/m", "abc"), PathBuf::from("/m/voices/custom/abc.safetensors"));
     }
 
     #[test]

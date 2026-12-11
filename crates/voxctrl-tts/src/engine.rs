@@ -450,6 +450,21 @@ impl TtsEngineWorker {
                                 &self.generation,
                                 generation,
                             ),
+                            // Until the model has downloaded (hosted mode turns Phonon on at
+                            // sign-in), a configured VoxCtrl server speaks instead.
+                            TtsEngine::Phonon
+                                if current_server.is_some()
+                                    && !crate::phonon::is_phonon_ready(&current_config.phonon.model_dir) =>
+                            {
+                                speak_on_server(
+                                    current_server.as_ref(),
+                                    &utterance,
+                                    &self.on_playback_start,
+                                    &sink,
+                                    &self.generation,
+                                    generation,
+                                )
+                            }
                             TtsEngine::Phonon => speak_phonon(
                                 &current_config,
                                 &utterance,

@@ -121,6 +121,12 @@ glibc requirement beyond the app's own.
   also pinned to one commit. A voice is a 250 KB file, fetched into the voice
   clip cache the first time it speaks. Phonon cannot clone a voice from a clip
   on this computer: the published model has no speaker encoder.
+- **Your own voice (hosted mode).** `tts.phonon.voice = "custom:<id>"` speaks
+  in a voice the account service made from your recording through Gradium's
+  API; its file is downloaded from the account to `voices/custom/<id>.safetensors`
+  in the model folder. Hosted mode uses Phonon for replies and picks the voice
+  from the account (see [Account](account.md#hosted-mode)). While the model is
+  not downloaded yet and a VoxCtrl server is set up, that server speaks instead.
 - **Threads.** `tts.phonon.threads`, 0 for automatic (two). Two measured faster
   than four on a four-core machine, and leave the rest of the CPU to dictation.
 - **Text.** Phonon spells out numbers, times, amounts and the like itself, in

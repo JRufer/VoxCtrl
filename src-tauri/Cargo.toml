@@ -23,6 +23,7 @@ tauri-plugin-notification = "2"
 tauri-plugin-fs        = "2"
 tauri-plugin-dialog    = "2"
 dirs                   = { workspace = true }
+sha2                   = { workspace = true }
 
 # Internal crates
 voxctrl-config    = { workspace = true }

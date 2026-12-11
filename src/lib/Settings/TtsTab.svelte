@@ -717,6 +717,87 @@
     }
   }
 
+  // ── Phonon in hosted mode: the account's voices ───────────────────────────
+  //
+  // Replies are spoken on this computer; the pick is kept with the account
+  // (it follows the user to VoxCtrl Keys). A voice of their own is made by
+  // the account service from a recording.
+
+  type OwnVoice = { id: string; name: string; setting: string };
+  let accountVoices = $state<OwnVoice[]>([]);
+  let accountCloning = $state(false);
+  let accountVoiceMax = $state(0);
+  let accountVoiceNote = $state<{ ok: boolean; text: string } | null>(null);
+  let makingVoice = $state(false);
+  let ownClipPath = $state("");
+  let ownClipName = $state("");
+  let ownClipConsent = $state(false);
+
+  function takeAccountVoices(v: { cloning?: boolean; max?: number; voices?: OwnVoice[]; reply_voice?: string }) {
+    accountCloning = !!v.cloning;
+    accountVoiceMax = v.max ?? 0;
+    accountVoices = v.voices ?? [];
+  }
+
+  async function loadAccountVoices() {
+    try {
+      takeAccountVoices(await invoke("account_voices"));
+    } catch (e) {
+      accountVoiceNote = { ok: false, text: `Couldn't get your voices from your account: ${e}` };
+    }
+  }
+
+  async function chooseAccountVoice() {
+    accountVoiceNote = null;
+    try {
+      await invoke("account_set_reply_voice", { voice: cfg.tts.phonon.voice === "default" ? "" : cfg.tts.phonon.voice });
+    } catch (e) {
+      accountVoiceNote = { ok: false, text: `Couldn't save the voice to your account: ${e}` };
+    }
+  }
+
+  async function pickOwnClip() {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const picked = await open({ multiple: false, filters: [{ name: "Voice recording", extensions: ["wav", "mp3", "flac", "ogg", "m4a"] }] });
+    if (typeof picked === "string") {
+      ownClipPath = picked;
+      if (!ownClipName) {
+        const base = picked.split(/[\\/]/).pop()?.replace(/\.[a-z0-9]+$/i, "") ?? "";
+        ownClipName = base.replace(/[^A-Za-z0-9 _-]/g, " ").trim().slice(0, 40);
+      }
+    }
+  }
+
+  async function makeOwnVoice() {
+    makingVoice = true;
+    accountVoiceNote = null;
+    try {
+      takeAccountVoices(await invoke("account_make_voice", { path: ownClipPath, name: ownClipName, consent: ownClipConsent }));
+      const made = accountVoices.find((v) => v.name.toLowerCase() === ownClipName.trim().toLowerCase());
+      if (made) cfg.tts.phonon.voice = made.setting;
+      accountVoiceNote = { ok: true, text: `${ownClipName.trim()} is ready and selected. It is downloading to this computer.` };
+      ownClipPath = "";
+      ownClipName = "";
+      ownClipConsent = false;
+    } catch (e) {
+      accountVoiceNote = { ok: false, text: String(e) };
+    } finally {
+      makingVoice = false;
+    }
+  }
+
+  async function removeOwnVoice(id: string) {
+    accountVoiceNote = null;
+    try {
+      takeAccountVoices(await invoke("account_delete_voice", { id }));
+      if (cfg.tts.phonon.voice === `custom:${id}`) cfg.tts.phonon.voice = "default";
+    } catch (e) {
+      accountVoiceNote = { ok: false, text: String(e) };
+    }
+  }
+
+  const selectedOwnVoice = $derived(accountVoices.find((v) => v.setting === cfg.tts.phonon.voice) ?? null);
+
   // ── Inflect-Micro-v2 ───────────────────────────────────────────────────────
   //
   // A fixed-voice model, so there is no voice picker here — the knobs are the
@@ -1142,6 +1223,7 @@
         phononReady = false;
         await loadPhononVoices();
         await checkPhononReady();
+        if (managed) await loadAccountVoices();
       } else if (cfg.tts.engine === "inflect_micro") {
         inflectReady = false;
         await checkInflectAvailable();
@@ -1206,6 +1288,7 @@
     if (cfg.tts.engine === "phonon") {
       loadPhononVoices();
       checkPhononReady();
+      if (managed) loadAccountVoices();
     }
 
     if (cfg.tts.engine === "inflect_micro") {
@@ -2112,7 +2195,13 @@
 
   {#if cfg.tts.engine === "phonon"}
   <div class="field-group">
-    <h3>Phonon</h3>
+    <h3>{managed ? "Voice" : "Phonon"}</h3>
+    {#if managed}
+    <p class="hint">
+      Replies are spoken on this computer with Gradium's Phonon model, so no reply audio is sent over the
+      network. Hosted mode downloads it (about 65 MB) by itself; until it is here, the service speaks.
+    </p>
+    {/if}
     <p class="hint">
       Gradium's 31M-parameter English model, run inside VoxCtrl on the CPU. It starts speaking
       in about a tenth of a second and needs no GPU and no helper program. The model and its
@@ -2163,14 +2252,74 @@
 
     <label class="field">
       <span>Voice</span>
-      <select bind:value={cfg.tts.phonon.voice} onchange={markDirty}>
+      <select bind:value={cfg.tts.phonon.voice} onchange={managed ? chooseAccountVoice : markDirty} data-testid="phonon-voice">
         <option value="default">Model default</option>
+        {#if managed && accountVoices.length}
+          <optgroup label="Your voices">
+            {#each accountVoices as v (v.id)}
+              <option value={v.setting}>{v.name}</option>
+            {/each}
+          </optgroup>
+        {/if}
         {#each phononVoices as v (v.name)}
           <option value={v.name}>{v.name} ({v.accent} {v.gender})</option>
         {/each}
       </select>
     </label>
-    <p class="hint">A voice is downloaded (about 250 KB) the first time it speaks.</p>
+    {#if managed}
+      <p class="hint">Your pick is kept with your account, so VoxCtrl Keys speaks in it too.</p>
+      {#if selectedOwnVoice}
+        <div class="row">
+          <button type="button" class="vx-btn vx-sm" onclick={() => removeOwnVoice(selectedOwnVoice.id)}>
+            Remove {selectedOwnVoice.name}
+          </button>
+        </div>
+      {/if}
+      {#if accountCloning}
+        <div class="add-voice" data-testid="make-own-voice">
+          <span class="field-title">Make a voice from a recording</span>
+          <p class="hint">
+            A clean 10-20 second recording of one person speaking English, without music. It is sent to your
+            account once, made into a voice by Gradium, and not kept; the voice then speaks on this computer.
+            {#if accountVoiceMax}You can keep up to {accountVoiceMax}.{/if}
+          </p>
+          <div class="row">
+            <button type="button" class="vx-btn vx-sm" onclick={pickOwnClip}>
+              <VxIcon name="upload" size={13} /> {ownClipPath ? "Choose another recording" : "Choose a recording"}
+            </button>
+            {#if ownClipPath}<code class="clip-path">{ownClipPath.split(/[\\/]/).pop()}</code>{/if}
+          </div>
+          {#if ownClipPath}
+            <label class="field col">
+              <span class="field-title">Name</span>
+              <input type="text" maxlength="40" bind:value={ownClipName} placeholder="My voice" />
+            </label>
+            <label class="field">
+              <span>This is my voice, or the speaker agreed to it being copied</span>
+              <input type="checkbox" bind:checked={ownClipConsent} />
+            </label>
+            <div class="row">
+              <button
+                type="button"
+                class="vx-btn vx-primary vx-sm"
+                onclick={makeOwnVoice}
+                disabled={makingVoice || !ownClipName.trim() || !ownClipConsent}
+              >
+                {#if makingVoice}<span class="vx-spinner" aria-hidden="true"></span> Making the voice…{:else}Make voice{/if}
+              </button>
+            </div>
+          {/if}
+        </div>
+      {/if}
+      {#if accountVoiceNote}
+        <div class="vx-banner" class:good={accountVoiceNote.ok} class:bad={!accountVoiceNote.ok} role="status">
+          <VxIcon name={accountVoiceNote.ok ? "check" : "alert"} size={15} />
+          <span>{accountVoiceNote.text}</span>
+        </div>
+      {/if}
+    {:else}
+      <p class="hint">A voice is downloaded (about 250 KB) the first time it speaks.</p>
+    {/if}
 
     <label class="field">
       <span>CPU threads (0 = automatic)</span>
@@ -2184,6 +2333,7 @@
     </label>
     <p class="hint">Loads the model at startup so the first reply doesn't pay the load cost.</p>
 
+    {#if !managed}
     <div class="field">
       <span>Model directory (leave blank for default)</span>
       <input
@@ -2193,6 +2343,7 @@
       />
     </div>
     <p class="hint">Default: <code>~/.local/share/voxctrl/models/phonon-31m-en/</code></p>
+    {/if}
   </div>
   {/if}
 
