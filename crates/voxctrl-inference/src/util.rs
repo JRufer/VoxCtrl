@@ -31,6 +31,12 @@ pub fn set_inference_thread_share(copies: usize) {
     THREAD_SHARE.store(copies.max(1), std::sync::atomic::Ordering::Relaxed);
 }
 
+/// The machine's physical CPU cores (logical ones halved where they could
+/// not be counted), which is how many threads all the copies share.
+pub fn physical_cores() -> usize {
+    all_inference_threads()
+}
+
 fn all_inference_threads() -> usize {
     static THREADS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *THREADS.get_or_init(|| {
