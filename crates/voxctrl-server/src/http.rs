@@ -110,6 +110,16 @@ pub struct AppState {
     pub users: UserKeys,
     /// The queue in front of the text-to-speech workers.
     pub speech_pool: SpeechPool,
+    /// `[capacity]` as the server runs it, for `/admin/v1/capacity`.
+    pub capacity: Capacity,
+}
+
+/// The server's `[capacity]` and where to keep a change to it.
+#[derive(Default)]
+pub struct Capacity {
+    pub config: std::sync::Mutex<crate::config::CapacityConfig>,
+    /// server.toml, to save a change in. `None`: changes last until restart.
+    pub save_to: Option<std::path::PathBuf>,
 }
 
 /// The queue in front of the text-to-speech workers (`queue.rs`). The
@@ -187,6 +197,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/admin/v1/keys/{id}/rotate", post(admin_rotate_key))
         .route("/admin/v1/system", get(admin_system))
         .route("/admin/v1/events", get(admin_events))
+        .route("/admin/v1/capacity", get(admin_capacity).put(admin_set_capacity))
         .route("/metrics", get(metrics))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_admin))
         .layer(DefaultBodyLimit::max(64 * 1024));
@@ -1678,6 +1689,92 @@ async fn admin_events(axum::extract::Query(q): axum::extract::Query<SystemQuery>
     Json(crate::events::events().report(q.since))
 }
 
+/// What `/admin/v1/capacity` answers.
+fn capacity_report(state: &AppState) -> serde_json::Value {
+    let c = state.capacity.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    json!({
+        "transcription_workers": state.engine.pool().load().workers,
+        "speech_workers": state.speech_pool.0.load().workers,
+        "max_waiting_per_worker": c.max_waiting_per_worker,
+        "max_waiting_per_key": c.max_waiting_per_key,
+        "max_wait_secs": c.max_wait_secs,
+        "max_workers": crate::config::MAX_WORKERS,
+        "model": state.engine.info().model_id(),
+    })
+}
+
+/// `GET /admin/v1/capacity`: how many copies of each model run now.
+async fn admin_capacity(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    Json(capacity_report(&state))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetCapacity {
+    transcription_workers: usize,
+}
+
+const WORKERS_ENV: &str = "VOXCTRL_SERVER_TRANSCRIPTION_WORKERS";
+
+/// `PUT /admin/v1/capacity` `{"transcription_workers": n}`: load or unload
+/// copies of the speech model while the server runs, and keep the number in
+/// server.toml for the next start. Answers once the copies are loaded (a
+/// large model takes a while per copy); requests keep being served meanwhile.
+async fn admin_set_capacity(
+    State(state): State<Arc<AppState>>,
+    body: Result<Json<SetCapacity>, JsonRejection>,
+) -> Response {
+    let Json(body) = match body {
+        Ok(body) => body,
+        Err(e) => {
+            return ApiError::bad_request(format!("Send {{\"transcription_workers\": <number>}}: {e}")).into_response()
+        }
+    };
+    let max = crate::config::MAX_WORKERS;
+    let n = body.transcription_workers;
+    if !(1..=max).contains(&n) {
+        return ApiError::bad_request(format!("transcription_workers must be between 1 and {max}, got {n}"))
+            .into_response();
+    }
+    let capacity = state.capacity.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let before = state.engine.pool().load().workers;
+    let now = match state.engine.resize(&capacity, n).await {
+        Ok(now) => now,
+        Err(e) => {
+            // Copies loaded before the failure stay in use.
+            let now = state.engine.pool().load().workers;
+            warn!("Could not change transcription workers from {before} to {n}: {e:#}");
+            return ApiError::server(format!("{e:#}. {now} worker(s) are running.")).into_response();
+        }
+    };
+    state.capacity.config.lock().unwrap_or_else(|e| e.into_inner()).transcription_workers = now;
+    info!("An admin changed transcription workers from {before} to {now}");
+    let mut note = None;
+    let saved = match &state.capacity.save_to {
+        Some(path) => match crate::config::ServerConfig::load(path).and_then(|mut file| {
+            file.capacity.transcription_workers = now;
+            file.save(path)
+        }) {
+            Ok(()) => true,
+            Err(e) => {
+                warn!("Could not save transcription_workers to {}: {e:#}", path.display());
+                note = Some(format!("Not saved ({e:#}); the server goes back to its old number when restarted."));
+                false
+            }
+        },
+        None => false,
+    };
+    if saved && std::env::var(WORKERS_ENV).is_ok_and(|v| !v.trim().is_empty()) {
+        note = Some(format!(
+            "Saved in server.toml, but {WORKERS_ENV} is set and wins at the next start: change or remove it too."
+        ));
+    }
+    let mut report = capacity_report(&state);
+    report["saved"] = json!(saved);
+    report["note"] = json!(note);
+    Json(report).into_response()
+}
+
 /// `GET /status`: a page that draws `/admin/v1/system` live. It holds no
 /// data itself; it asks for the admin token and keeps it in the browser.
 async fn status_page() -> Response {
@@ -1904,6 +2001,7 @@ mod tests {
             max_upload_bytes: 1024 * 1024,
             users: Default::default(),
             speech_pool: Default::default(),
+            capacity: Default::default(),
         });
         (router(state), seen)
     }
@@ -1938,6 +2036,7 @@ mod tests {
             max_upload_bytes: 1024 * 1024,
             users: Default::default(),
             speech_pool: Default::default(),
+            capacity: Default::default(),
         });
         (router(state), cleaner)
     }
@@ -1987,6 +2086,7 @@ mod tests {
             max_upload_bytes: 1024 * 1024,
             users: Default::default(),
             speech_pool: Default::default(),
+            capacity: Default::default(),
         });
         (router(state), speaker)
     }
@@ -2079,6 +2179,7 @@ mod tests {
             max_upload_bytes: 1024 * 1024,
             users: Default::default(),
             speech_pool: Default::default(),
+            capacity: Default::default(),
         });
         (router(state), speaker, tmp)
     }
@@ -2542,6 +2643,7 @@ mod tests {
             max_upload_bytes: 1024 * 1024,
             users: Default::default(),
             speech_pool: Default::default(),
+            capacity: Default::default(),
         });
         router(state)
     }
@@ -2829,6 +2931,7 @@ mod tests {
             max_upload_bytes: 1024 * 1024,
             users: Default::default(),
             speech_pool: Default::default(),
+            capacity: Default::default(),
         });
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -2876,6 +2979,7 @@ mod tests {
             max_upload_bytes: 1024 * 1024,
             users: UserKeys { admin_token: Some(ADMIN.into()), ..Default::default() },
             speech_pool: Default::default(),
+            capacity: Default::default(),
         });
         let app = router(state.clone());
         let dictate = |client: &str| {
@@ -2969,6 +3073,7 @@ mod tests {
             max_upload_bytes: 1024,
             users: UserKeys { admin_token: Some(ADMIN.into()), ..Default::default() },
             speech_pool: Default::default(),
+            capacity: Default::default(),
         });
         let app = router(state);
 
@@ -3210,6 +3315,7 @@ mod tests {
             max_upload_bytes: 1024,
             users: Default::default(),
             speech_pool: Default::default(),
+            capacity: Default::default(),
         });
         let app = router(state);
         let res = app.oneshot(post(multipart(&[], Some(&speech_wav())), None)).await.unwrap();
@@ -3262,6 +3368,7 @@ mod tests {
             max_upload_bytes: 4 * 1024 * 1024,
             users: Default::default(),
             speech_pool: Default::default(),
+            capacity: Default::default(),
         });
         (router(state), seen, model, tmp)
     }
@@ -3468,8 +3575,35 @@ mod tests {
                 },
             },
             speech_pool: Default::default(),
+            capacity: Default::default(),
         });
         (router(state), store, speaker, tmp)
+    }
+
+    #[tokio::test]
+    async fn the_admin_api_reports_and_checks_worker_counts() {
+        let (app, _, _) = app_with_users(Some(ADMIN));
+        let res = app.clone().oneshot(admin_req("GET", "/admin/v1/capacity", Some(ADMIN), None)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let got = body_json(res).await;
+        assert_eq!(got["transcription_workers"], 1);
+        assert_eq!(got["max_workers"], crate::config::MAX_WORKERS);
+
+        let put = |body: &str| admin_req("PUT", "/admin/v1/capacity", Some(ADMIN), Some(body));
+        for bad in [r#"{"transcription_workers": 0}"#, r#"{"transcription_workers": 9999}"#, r#"{"workers": 2}"#] {
+            let res = app.clone().oneshot(put(bad)).await.unwrap();
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{bad}");
+        }
+        let res = app.clone().oneshot(put(r#"{"transcription_workers": 1}"#)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let got = body_json(res).await;
+        assert_eq!((got["transcription_workers"].as_u64(), got["saved"].as_bool()), (Some(1), Some(false)));
+
+        let res = app
+            .oneshot(admin_req("PUT", "/admin/v1/capacity", Some(KEY), Some(r#"{"transcription_workers": 1}"#)))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     }
 
     fn admin_req(method: &str, uri: &str, token: Option<&str>, body: Option<&str>) -> axum::http::Request<Body> {

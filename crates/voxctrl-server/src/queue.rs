@@ -80,8 +80,13 @@ struct KeyState {
 }
 
 struct State {
-    /// Workers with nothing to do.
+    /// Current limits; [`Pool::resize`] changes them while the server runs.
+    limits: Limits,
+    /// Workers with nothing to do. All below `limits.workers`.
     free: Vec<usize>,
+    /// Workers at or above `limits.workers`, removed by a resize while busy:
+    /// they finish their request and are then not handed out again.
+    retiring: Vec<usize>,
     /// In arrival order.
     waiting: Vec<Waiter>,
     /// Keys with a request running or waiting.
@@ -170,7 +175,6 @@ pub struct Load {
 
 pub struct Pool {
     name: &'static str,
-    limits: Limits,
     state: Mutex<State>,
     pub counters: Counters,
 }
@@ -181,10 +185,11 @@ impl Pool {
         let limits = Limits { workers, ..limits };
         Arc::new(Self {
             name,
-            limits,
             state: Mutex::new(State {
+                limits,
                 // Popped from the end: worker 0 is handed out first.
                 free: (0..workers).rev().collect(),
+                retiring: Vec::new(),
                 waiting: Vec::new(),
                 keys: HashMap::new(),
                 next_id: 0,
@@ -202,9 +207,48 @@ impl Pool {
     pub fn load(&self) -> Load {
         let state = self.lock();
         Load {
-            workers: self.limits.workers,
-            busy: self.limits.workers - state.free.len(),
+            workers: state.limits.workers,
+            busy: state.limits.workers - state.free.len() + state.retiring.len(),
             waiting: state.waiting.len(),
+        }
+    }
+
+    /// Workers removed by [`Pool::resize`] that are still finishing a request.
+    pub fn retiring(&self) -> usize {
+        self.lock().retiring.len()
+    }
+
+    /// The limits in force now.
+    pub fn limits(&self) -> Limits {
+        self.lock().limits
+    }
+
+    /// Change the limits while the server runs. Workers added are handed to
+    /// waiting requests at once (the caller must have their models ready
+    /// first); workers removed that are busy finish their request and are
+    /// then retired, so nothing running is cut short.
+    pub fn resize(&self, limits: Limits) {
+        let mut state = self.lock();
+        let old = state.limits.workers;
+        let new = limits.workers.max(1);
+        state.limits = Limits { workers: new, ..limits };
+        if new < old {
+            for i in new..old {
+                if !state.free.contains(&i) && !state.retiring.contains(&i) {
+                    state.retiring.push(i);
+                }
+            }
+            state.free.retain(|w| *w < new);
+        } else {
+            for i in old..new {
+                if let Some(at) = state.retiring.iter().position(|w| *w == i) {
+                    // Still busy from before it was removed: it comes back
+                    // when that request ends.
+                    state.retiring.remove(at);
+                } else {
+                    self.hand_on(&mut state, i);
+                }
+            }
         }
     }
 
@@ -217,7 +261,7 @@ impl Pool {
     /// Seconds until a request joining the back of the queue could expect to
     /// start: the queue ahead, shared among the workers, at the recent pace.
     fn retry_after(&self, state: &State) -> u64 {
-        let ahead = (state.waiting.len() + 1) as f64 / self.limits.workers as f64;
+        let ahead = (state.waiting.len() + 1) as f64 / state.limits.workers as f64;
         (ahead * state.pace).ceil().clamp(1.0, 60.0) as u64
     }
 
@@ -235,12 +279,12 @@ impl Pool {
                 return Ok(Entry::Ready(Slot::new(self.clone(), worker, key)));
             }
         }
-        if wait == Wait::IfIdle || state.waiting.len() >= self.limits.max_waiting {
+        if wait == Wait::IfIdle || state.waiting.len() >= state.limits.max_waiting {
             self.counters.refused_busy.fetch_add(1, Ordering::Relaxed);
             return Err(Refusal::Busy { retry_after: self.retry_after(&state) });
         }
         let mine = state.waiting.iter().filter(|w| w.key == key).count();
-        if mine >= self.limits.max_waiting_per_key {
+        if mine >= state.limits.max_waiting_per_key {
             self.counters.refused_key.fetch_add(1, Ordering::Relaxed);
             return Err(Refusal::KeyBusy { retry_after: self.retry_after(&state) });
         }
@@ -257,6 +301,11 @@ impl Pool {
     /// requests running, then the one served longest ago (round robin), then
     /// the oldest request of that key. Or mark it free if nobody is waiting.
     fn hand_on(&self, state: &mut State, worker: usize) {
+        if worker >= state.limits.workers {
+            // Removed by a resize while it was busy.
+            state.retiring.retain(|w| *w != worker);
+            return;
+        }
         loop {
             let next = state
                 .waiting
@@ -353,7 +402,7 @@ pub struct Pending {
 
 impl Pending {
     async fn wait(mut self) -> Result<Slot, Refusal> {
-        let max_wait = self.pool.limits.max_wait;
+        let max_wait = self.pool.lock().limits.max_wait;
         let answer = self.answer.as_mut().expect("answered only once");
         let got = tokio::time::timeout(max_wait, answer).await;
         match got {
@@ -471,7 +520,9 @@ pub fn render_metrics(pools: &[&Pool]) -> String {
     gauge(&mut out, "voxctrl_pool_waiting", "Requests waiting for a model instance.", &|p| {
         p.load().waiting.to_string()
     });
-    gauge(&mut out, "voxctrl_pool_max_waiting", "Most requests that may wait.", &|p| p.limits.max_waiting.to_string());
+    gauge(&mut out, "voxctrl_pool_max_waiting", "Most requests that may wait.", &|p| {
+        p.limits().max_waiting.to_string()
+    });
 
     let _ = writeln!(
         out,
@@ -555,6 +606,54 @@ mod tests {
         assert_eq!(pool.load(), Load { workers: 3, busy: 3, waiting: 0 });
         drop(slots);
         assert_eq!(pool.load(), Load { workers: 3, busy: 0, waiting: 0 });
+    }
+
+    fn limits(workers: usize) -> Limits {
+        Limits { workers, max_waiting: 8, max_waiting_per_key: 8, max_wait: Duration::from_secs(5) }
+    }
+
+    #[test]
+    fn growing_the_pool_serves_the_queue_at_once() {
+        let pool = pool(1, 8, 8);
+        let _a = ready(pool.enter("a", Wait::Queue));
+        let waiting = queued(pool.enter("b", Wait::Queue));
+        pool.resize(limits(3));
+        let b = waiting.wait_blocking().unwrap();
+        assert_eq!(b.worker(), 1);
+        assert_eq!(pool.load(), Load { workers: 3, busy: 2, waiting: 0 });
+        assert_eq!(ready(pool.enter("c", Wait::Queue)).worker(), 2);
+    }
+
+    #[test]
+    fn shrinking_the_pool_lets_busy_workers_finish_then_retires_them() {
+        let pool = pool(3, 8, 8);
+        let slots: Vec<Slot> = (0..3).map(|_| ready(pool.enter("a", Wait::Queue))).collect();
+        pool.resize(limits(1));
+        assert_eq!(pool.load(), Load { workers: 1, busy: 3, waiting: 0 });
+        let waiting = queued(pool.enter("b", Wait::Queue));
+        let mut slots = slots.into_iter();
+        let (w0, w1, w2) = (slots.next().unwrap(), slots.next().unwrap(), slots.next().unwrap());
+        // Retired workers are not handed on to the waiting request.
+        drop(w2);
+        drop(w1);
+        assert_eq!(pool.load(), Load { workers: 1, busy: 1, waiting: 1 });
+        drop(w0);
+        assert_eq!(waiting.wait_blocking().unwrap().worker(), 0);
+        assert_eq!(pool.load(), Load { workers: 1, busy: 0, waiting: 0 });
+        assert_eq!(pool.limits().max_waiting, 8);
+    }
+
+    #[test]
+    fn a_worker_removed_and_added_back_while_busy_is_not_handed_out_twice() {
+        let pool = pool(2, 8, 8);
+        let _w0 = ready(pool.enter("a", Wait::Queue));
+        let w1 = ready(pool.enter("a", Wait::Queue));
+        pool.resize(limits(1));
+        pool.resize(limits(2));
+        // Worker 1 is still busy, so nothing is free.
+        assert!(matches!(pool.enter("c", Wait::IfIdle), Err(Refusal::Busy { .. })));
+        drop(w1);
+        assert_eq!(ready(pool.enter("c", Wait::Queue)).worker(), 1);
     }
 
     #[test]

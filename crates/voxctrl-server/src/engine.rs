@@ -120,7 +120,14 @@ pub struct Engine {
     pool: Arc<Pool>,
     /// `[capacity] transcription_workers` copies of the model. Each backend
     /// holds a single inference state, so one copy runs one request at a time.
-    workers: Vec<Worker>,
+    /// [`Engine::resize`] adds and removes copies while the server runs; a
+    /// request holds its copy's `Arc`, so one removed mid-request finishes.
+    workers: std::sync::RwLock<Vec<Arc<Worker>>>,
+    /// The settings the copies were loaded with, to load more. `None` for
+    /// engines built from test backends.
+    config: Option<Box<ServerConfig>>,
+    /// One resize at a time.
+    resizing: tokio::sync::Mutex<()>,
     /// The newest live pass a dictation told to stop, so that pass's error
     /// is reported as "busy" and not as a failure of the model.
     preempted_live: AtomicU64,
@@ -147,38 +154,7 @@ impl Engine {
         voxctrl_inference::set_inference_thread_share(limits.workers);
         let mut workers = Vec::with_capacity(limits.workers);
         for n in 0..limits.workers {
-            let app_config = cfg.to_app_config();
-            if limits.workers == 1 {
-                info!("Loading {} — this can take a while for a large model", info.model_id());
-            } else {
-                info!(
-                    "Loading {} ({} of {}) — this can take a while for a large model",
-                    info.model_id(),
-                    n + 1,
-                    limits.workers
-                );
-            }
-            let backend = tokio::task::spawn_blocking(move || -> Result<Box<dyn TranscriptionBackend>> {
-                let mut backend = voxctrl_inference::build_backend(&app_config);
-                backend.load()?;
-                Ok(backend)
-            })
-            .await
-            .context("The model loading task stopped unexpectedly")?
-            .with_context(|| {
-                if n == 0 {
-                    format!("Could not load {}", info.model_id())
-                } else {
-                    format!(
-                        "Could not load copy {} of {}; the machine may not have the memory for {} copies. \
-                         Lower transcription_workers under [capacity].",
-                        n + 1,
-                        info.model_id(),
-                        limits.workers
-                    )
-                }
-            })?;
-            workers.push(Worker { backend: Mutex::new(backend), running_live: AtomicU64::new(0) });
+            workers.push(Arc::new(load_copy(cfg, &info, n, limits.workers).await?));
         }
 
         let whisper_language = (cfg.engine.backend == BackendChoice::WhisperCpp)
@@ -187,7 +163,9 @@ impl Engine {
 
         Ok(Self {
             pool: Pool::new("transcription", limits),
-            workers,
+            workers: std::sync::RwLock::new(workers),
+            config: Some(Box::new(cfg.clone())),
+            resizing: tokio::sync::Mutex::new(()),
             preempted_live: AtomicU64::new(0),
             info,
             whisper_language,
@@ -200,10 +178,14 @@ impl Engine {
         let limits = Limits { workers: backends.len(), ..limits };
         Self {
             pool: Pool::new("transcription", limits),
-            workers: backends
-                .into_iter()
-                .map(|backend| Worker { backend: Mutex::new(backend), running_live: AtomicU64::new(0) })
-                .collect(),
+            workers: std::sync::RwLock::new(
+                backends
+                    .into_iter()
+                    .map(|backend| Arc::new(Worker { backend: Mutex::new(backend), running_live: AtomicU64::new(0) }))
+                    .collect(),
+            ),
+            config: None,
+            resizing: tokio::sync::Mutex::new(()),
             preempted_live: AtomicU64::new(0),
             info,
             whisper_language: None,
@@ -218,6 +200,44 @@ impl Engine {
 
     pub fn info(&self) -> &EngineInfo {
         &self.info
+    }
+
+    fn copies(&self) -> std::sync::RwLockReadGuard<'_, Vec<Arc<Worker>>> {
+        self.workers.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Change how many copies of the model run, while the server runs: load
+    /// the new copies first, then hand them to the queue; or take copies out
+    /// of the queue at once and unload each when its request (if any) ends.
+    /// Returns the number now running. Only the model the server started
+    /// with is loaded; the queue's other limits follow `capacity`.
+    pub async fn resize(&self, capacity: &crate::config::CapacityConfig, workers: usize) -> Result<usize> {
+        let _one_at_a_time = self.resizing.lock().await;
+        let limits = capacity.limits(workers);
+        let have = self.copies().len();
+        if limits.workers > have {
+            let cfg = self.config.as_deref().context("This engine cannot load more copies of its model")?;
+            voxctrl_inference::set_inference_thread_share(limits.workers);
+            for n in have..limits.workers {
+                let copy = Arc::new(load_copy(cfg, &self.info, n, limits.workers).await?);
+                // Each copy goes to work as soon as it is loaded.
+                self.workers.write().unwrap_or_else(|e| e.into_inner()).push(copy);
+                self.pool.resize(crate::queue::Limits { workers: n + 1, ..limits });
+            }
+        } else {
+            self.pool.resize(limits);
+            if limits.workers < have {
+                voxctrl_inference::set_inference_thread_share(limits.workers);
+            }
+            // The pool hands these out no more. Requests already given one
+            // finish on it first; then it is unloaded.
+            while self.pool.retiring() > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            self.workers.write().unwrap_or_else(|e| e.into_inner()).truncate(limits.workers);
+        }
+        info!("Now running {} transcription worker(s)", limits.workers);
+        Ok(limits.workers)
     }
 
     /// The queue in front of the workers, for `/metrics`.
@@ -269,7 +289,7 @@ impl Engine {
         let entry = self.pool.enter(key, wait).map_err(|r| TranscribeError::refused(purpose, r))?;
         if matches!(entry, Entry::Queued(_)) {
             if let Some(running) =
-                self.workers.iter().map(|w| w.running_live.load(Ordering::SeqCst)).filter(|t| *t != 0).max()
+                self.copies().iter().map(|w| w.running_live.load(Ordering::SeqCst)).filter(|t| *t != 0).max()
             {
                 self.preempted_live.fetch_max(running, Ordering::SeqCst);
                 voxctrl_inference::cancel_interim_pass(running);
@@ -362,7 +382,7 @@ impl Engine {
             // What lets a live pass be stopped part-way. `None` for a dictation.
             interim_session: live_ticket,
         };
-        let worker = &self.workers[slot.worker()];
+        let worker = self.copies()[slot.worker()].clone();
         // A panic in an earlier request must not take the server down for
         // every later one, so a poisoned lock is recovered rather than unwrapped.
         let backend = worker.backend.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -390,6 +410,37 @@ impl Engine {
         }
         Ok(result)
     }
+}
+
+/// Load copy `n` (from 0) of `total` of the configured model.
+async fn load_copy(cfg: &ServerConfig, info: &EngineInfo, n: usize, total: usize) -> Result<Worker> {
+    let app_config = cfg.to_app_config();
+    if total == 1 {
+        info!("Loading {} — this can take a while for a large model", info.model_id());
+    } else {
+        info!("Loading {} ({} of {}) — this can take a while for a large model", info.model_id(), n + 1, total);
+    }
+    let backend = tokio::task::spawn_blocking(move || -> Result<Box<dyn TranscriptionBackend>> {
+        let mut backend = voxctrl_inference::build_backend(&app_config);
+        backend.load()?;
+        Ok(backend)
+    })
+    .await
+    .context("The model loading task stopped unexpectedly")?
+    .with_context(|| {
+        if n == 0 {
+            format!("Could not load {}", info.model_id())
+        } else {
+            format!(
+                "Could not load copy {} of {}; the machine may not have the memory for {} copies. \
+                 Lower transcription_workers under [capacity].",
+                n + 1,
+                info.model_id(),
+                total
+            )
+        }
+    })?;
+    Ok(Worker { backend: Mutex::new(backend), running_live: AtomicU64::new(0) })
 }
 
 /// A warning for a server built to run Moonshine or Parakeet on a GPU but
@@ -794,6 +845,42 @@ mod tests {
         let mut done: Vec<String> = running.into_iter().map(|r| r.join().unwrap().unwrap().text).collect();
         done.sort();
         assert_eq!(done, ["1 samples", "2 samples", "3 samples"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn removing_workers_lets_their_requests_finish_first() {
+        let (engine, started, release) = super::test_support::held_engine_with(3, Limits::default());
+        let engine = Arc::new(engine);
+        let running: Vec<_> = (1..=3)
+            .map(|n| {
+                let engine = engine.clone();
+                std::thread::spawn(move || engine.transcribe(speech(n), None, None, Purpose::Dictation))
+            })
+            .collect();
+        for _ in 0..3 {
+            started.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        }
+        let capacity = crate::config::CapacityConfig::default();
+        let shrink = {
+            let engine = engine.clone();
+            tokio::spawn(async move { engine.resize(&capacity, 1).await })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        // Still waiting on the two removed workers' dictations.
+        assert!(!shrink.is_finished());
+        assert_eq!(engine.pool.load().workers, 1);
+        for _ in 0..3 {
+            release.send(()).unwrap();
+        }
+        assert_eq!(shrink.await.unwrap().unwrap(), 1);
+        assert_eq!(engine.copies().len(), 1);
+        for r in running {
+            r.join().unwrap().unwrap();
+        }
+        // Test backends cannot be loaded again: growing says so and changes nothing.
+        let capacity = crate::config::CapacityConfig::default();
+        assert!(engine.resize(&capacity, 2).await.is_err());
+        assert_eq!(engine.pool.load().workers, 1);
     }
 
     use std::sync::Arc;
