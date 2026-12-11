@@ -317,7 +317,7 @@ impl Default for LlmConfig {
 }
 
 /// Voice conversations with an AI agent (docs/agents.md): a client says "Hey
-/// Vox, send this to Hermes", this server runs the turn on the agent and
+/// Carl, …" (or "Hey Vox, …" for an agent without a name), this server runs the turn on the agent and
 /// streams the reply back. Off until `enabled` is set and `url` and `api_key`
 /// name a running agent: a Hermes you run, or the hosted VoxCtrl agent with
 /// your own account's key. Either way this server holds one key and runs one
@@ -329,7 +329,8 @@ pub struct AgentConfig {
     /// Which agent's API this is: `hermes`, or `voxagent` for the hosted
     /// VoxCtrl agent (adds local actions and a usage meter).
     pub kind: String,
-    /// The name people say and see: "send this to Hermes".
+    /// The agent's name: what people say to wake it ("Hey Carl") and what it
+    /// is told it is called. Empty = no name, so "Vox".
     pub name: String,
     /// The agent's API address as this server reaches it, without `/v1`:
     /// `http://hermes:8642` for a Hermes container on a shared Docker network,
@@ -359,7 +360,7 @@ impl Default for AgentConfig {
         Self {
             enabled: false,
             kind: "hermes".into(),
-            name: "Hermes".into(),
+            name: String::new(),
             url: "http://127.0.0.1:8642".into(),
             api_key: String::new(),
             instructions: String::new(),
@@ -871,7 +872,7 @@ mod tests {
             ServerConfig::from_toml_str("[agent]\nenabled = true\nurl = \"http://hermes:8642\"\napi_key = \"hk\"\n")
                 .unwrap();
         assert!(from_file.agent.enabled);
-        assert_eq!((from_file.agent.kind.as_str(), from_file.agent.name.as_str()), ("hermes", "Hermes"));
+        assert_eq!((from_file.agent.kind.as_str(), from_file.agent.name.as_str()), ("hermes", ""));
         assert_eq!((from_file.agent.timeout_secs, from_file.agent.idle_minutes), (300, 30));
 
         let mut from_env = ServerConfig::default();
@@ -880,7 +881,7 @@ mod tests {
                 ("VOXCTRL_SERVER_AGENT", "true"),
                 ("VOXCTRL_SERVER_AGENT_URL", "http://gpu-box.tail1.ts.net:8642"),
                 ("VOXCTRL_SERVER_AGENT_API_KEY", "secret"),
-                ("VOXCTRL_SERVER_AGENT_NAME", "Hermes"),
+                ("VOXCTRL_SERVER_AGENT_NAME", "Carl"),
                 ("VOXCTRL_SERVER_AGENT_TIMEOUT_SECS", "120"),
                 ("VOXCTRL_SERVER_AGENT_IDLE_MINUTES", "10"),
             ]))
@@ -889,6 +890,7 @@ mod tests {
             from_env.agent,
             AgentConfig {
                 enabled: true,
+                name: "Carl".into(),
                 url: "http://gpu-box.tail1.ts.net:8642".into(),
                 api_key: "secret".into(),
                 timeout_secs: 120,

@@ -87,7 +87,24 @@
     };
   }
 
-  const name = $derived(cfg.agent.name?.trim() || "Hermes");
+  /** The agent's name: what you say after "Hey", and what it is told it is called. No name = "Vox". */
+  const name = $derived(
+    (cfg.agent.on_server && !cfg.account?.hosted_mode && check?.ok && check.name ? check.name : cfg.agent.name)?.trim() ||
+      "Vox",
+  );
+  /** Short names are easy for speech recognition to mishear. */
+  const shortName = $derived(name !== "Vox" && name.replace(/[^\p{L}\p{N}]/gu, "").length < 5);
+  let alsoHeardDraft = $state("");
+  $effect(() => {
+    alsoHeardDraft = (cfg.agent.also_heard_as ?? []).join(", ");
+  });
+  function saveAlsoHeard() {
+    cfg.agent.also_heard_as = alsoHeardDraft
+      .split(",")
+      .map((s: string) => s.trim())
+      .filter((s: string) => s.length > 0);
+    markDirty();
+  }
   /** Hosted mode: the account sets the agent's address and key. */
   const managed = $derived(!!cfg.account?.hosted_mode);
   let nameDraft = $state("");
@@ -142,8 +159,8 @@
       <span class="vx-eyebrow">// voice &amp; ai · agent</span>
       <h2 class="vx-page-title">AI Agent</h2>
       <p class="vx-page-sub">
-        Talk to your {name} agent by voice. Say <strong>“Hey Vox, send this to {name}”</strong> and your message; the
-        reply is spoken and shown on the overlay, never typed.
+        Talk to your agent by voice. Say <strong>“Hey {name}”</strong> and your message; the reply is spoken and shown
+        on the overlay, never typed.
       </p>
     </div>
   </div>
@@ -168,7 +185,8 @@
         <div class="vx-row-copy">
           <span class="vx-row-label">Agent commands</span>
           <span class="vx-row-hint">
-            Off, nothing you say is ever sent to an agent. On, only what follows the wake word and the agent's name is.
+            Off, nothing you say is ever sent to an agent. On, only what follows “Hey {name}” (or “Vox Control” and
+            the agent's name) is.
           </span>
         </div>
         <input type="checkbox" checked={cfg.agent.enabled} onchange={toggle("enabled")} data-testid="agent-enabled" />
@@ -200,36 +218,7 @@
       {/if}
 
       {#if managed}
-        <div class="vx-row">
-          <div class="vx-row-copy">
-            <span class="vx-row-label">Name you say</span>
-            <span class="vx-row-hint">
-              Your hosted agent answers to this name. It is saved to your account, so VoxCtrl Keys on your phone uses
-              it too. The address and key come from your account (<strong>Account</strong>).
-            </span>
-          </div>
-        </div>
-        <div class="name-row">
-          <input
-            type="text"
-            class="full"
-            maxlength="40"
-            bind:value={nameDraft}
-            placeholder="Vox"
-            data-testid="agent-hosted-name"
-          />
-          <button
-            type="button"
-            class="vx-btn"
-            onclick={saveName}
-            disabled={savingName || !nameDraft.trim() || nameDraft.trim() === (cfg.agent.name ?? "")}
-          >
-            {#if savingName}<span class="vx-spinner"></span>{/if} Save name
-          </button>
-        </div>
-        {#if nameNote}
-          <span class="hint" class:bad-text={!nameNote.ok} role="status">{nameNote.text}</span>
-        {/if}
+        <span class="hint">The agent's address and key come from your account (<strong>Account</strong>).</span>
       {:else if !cfg.agent.on_server}
         <div class="vx-row">
           <div class="vx-row-copy">
@@ -275,10 +264,6 @@
           </label>
         </div>
         <div class="vx-grid-2">
-          <label class="col-field">
-            <span class="vx-row-label">Name you say</span>
-            <input type="text" class="full" bind:value={cfg.agent.name} onchange={markDirty} placeholder="Hermes" />
-          </label>
           <label class="col-field">
             <span class="vx-row-label">Longest turn (seconds)</span>
             <input type="number" class="full" min="10" max="3600" bind:value={cfg.agent.timeout_secs} onchange={markDirty} />
@@ -397,6 +382,87 @@
 
   <div class="vx-card">
     <div class="vx-card-head">
+      <h3 class="vx-card-title"><VxIcon name="mic" size={14} /> Name and wake phrase</h3>
+    </div>
+    <div class="vx-card-body padded">
+      <div class="vx-row" style="padding-top: 0;">
+        <div class="vx-row-copy">
+          <span class="vx-row-label">Agent's name</span>
+          <span class="vx-row-hint">
+            Say <strong>“Hey {name}”</strong> to talk to it, and it answers to this name when you ask. “Vox Control”
+            always works too. With no name it is Vox: “Hey Vox”.
+            {#if managed}
+              It is saved to your account, so VoxCtrl Keys on your phone uses it too.
+            {:else if cfg.agent.on_server}
+              Your VoxCtrl server names its agent (<code>VOXCTRL_SERVER_AGENT_NAME</code>), and that name wins once
+              the server has been asked; this one is used until then.
+            {/if}
+          </span>
+        </div>
+      </div>
+      {#if managed}
+        <div class="name-row">
+          <input
+            type="text"
+            class="full"
+            maxlength="40"
+            bind:value={nameDraft}
+            placeholder="Vox"
+            data-testid="agent-hosted-name"
+          />
+          <button
+            type="button"
+            class="vx-btn"
+            onclick={saveName}
+            disabled={savingName || !nameDraft.trim() || nameDraft.trim() === (cfg.agent.name ?? "")}
+          >
+            {#if savingName}<span class="vx-spinner"></span>{/if} Save name
+          </button>
+        </div>
+        {#if nameNote}
+          <span class="hint" class:bad-text={!nameNote.ok} role="status">{nameNote.text}</span>
+        {/if}
+      {:else}
+        <input
+          type="text"
+          class="full"
+          maxlength="40"
+          bind:value={cfg.agent.name}
+          onchange={markDirty}
+          placeholder="Vox"
+          data-testid="agent-name"
+        />
+      {/if}
+
+      <label class="col-field also-heard">
+        <span class="vx-row-label">Also heard as</span>
+        <input
+          type="text"
+          class="full"
+          bind:value={alsoHeardDraft}
+          onchange={saveAlsoHeard}
+          placeholder={name === "Vox" ? "" : "e.g. other spellings of " + name}
+          data-testid="agent-also-heard"
+        />
+        <span class="vx-row-hint">
+          Other ways your speech engine writes the name, separated by commas. If “Hey {name}” does not wake it, look
+          in <strong>History</strong> for how the name came out and add that spelling here.
+        </span>
+      </label>
+      {#if shortName}
+        <div class="vx-banner warn" role="status">
+          <VxIcon name="alert" size={15} />
+          <span>
+            Short names are easy to mishear, and only an exact match counts for names under five letters. Add the
+            spellings you see in History above.
+          </span>
+        </div>
+      {/if}
+    </div>
+  </div>
+
+  <div class="vx-card">
+    <div class="vx-card-head">
       <h3 class="vx-card-title"><VxIcon name="volume" size={14} /> Replies</h3>
     </div>
     <div class="vx-card-body padded">
@@ -422,7 +488,7 @@
           <span class="vx-row-label">Reply window (seconds)</span>
           <span class="vx-row-hint">
             After a reply, your next dictation goes straight back to {name} for this long, with no wake word. The
-            overlay shows when it is open. 0 turns it off; “Hey Vox, reply to {name}” always works.
+            overlay shows when it is open. 0 turns it off; “Hey {name}” always works.
           </span>
         </div>
         <input type="number" class="num-sm" min="0" max="120" bind:value={cfg.agent.reply_window_secs} onchange={markDirty} />
@@ -444,19 +510,19 @@
     </div>
     <div class="vx-card-body padded">
       <dl class="phrases">
-        <dt>“Hey Vox, send this to {name} …”</dt>
-        <dd>Sends the rest. Also “tell {name}” and “ask {name}”.</dd>
+        <dt>“Hey {name}, …”</dt>
+        <dd>Sends the rest to {name}, unless it names a command (“Hey {name}, notes, …”).</dd>
         <dt>Just speak, while the reply window is open</dt>
         <dd>Replies in the same conversation.</dd>
-        <dt>“Hey Vox, reply to {name} …”</dt>
-        <dd>Replies to the last conversation at any time.</dd>
-        <dt>“Hey Vox, new {name} conversation …”</dt>
+        <dt>“Vox Control, tell {name} …”</dt>
+        <dd>The long form, which always works. Also “ask {name}” and “reply to {name}”.</dd>
+        <dt>“Hey {name}, new conversation …”</dt>
         <dd>Starts fresh.</dd>
         <dt>“Yes” or “no”</dt>
         <dd>Answers when {name} asks to approve a command. Silence is a no.</dd>
-        <dt>“Hey Vox, stop”</dt>
+        <dt>“Hey {name}, stop”</dt>
         <dd>Stops the speech; said again, stops {name}'s run.</dd>
-        <dt>“Hey Vox, done with {name}”</dt>
+        <dt>“Hey {name}, we're done”</dt>
         <dd>Ends the conversation.</dd>
       </dl>
       <span class="hint">
@@ -467,6 +533,9 @@
 </section>
 
 <style>
+  .also-heard {
+    padding-top: 12px;
+  }
   .name-row {
     display: flex;
     gap: 8px;

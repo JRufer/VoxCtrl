@@ -1,4 +1,5 @@
-//! Voice conversations with an AI agent ("Hey Vox, send this to Hermes").
+//! Voice conversations with an AI agent ("Hey Carl, …", or "Hey Vox, …" when
+//! it has no name).
 //! See docs/agents.md.
 
 use serde::{Deserialize, Serialize};
@@ -17,9 +18,17 @@ pub struct AgentConfig {
     /// for the hosted VoxCtrl agent. With `on_server` the server's setting
     /// decides.
     pub kind: String,
-    /// The name you say and see. With `on_server` the server's own name for
-    /// its agent replaces it once the server has been asked.
+    /// The agent's name: what you say to wake it ("Hey Carl") and what it is
+    /// told it is called. Empty = no name, so "Vox" ("Hey Vox"). With
+    /// `on_server` the server's own name for its agent replaces it once the
+    /// server has been asked; in hosted mode it is the account's.
     pub name: String,
+    /// Other ways the speech engine writes the name ("Karl" for Carl), each
+    /// recognised as the name in "Hey Carl".
+    pub also_heard_as: Vec<String>,
+    /// Set once a saved name has been checked for the old default "Hermes",
+    /// which is cleared (so the name falls back to "Vox"). Not a setting.
+    pub legacy_name_checked: bool,
     /// The agent's API address, without `/v1` (direct connection only).
     pub url: String,
     /// The agent's key — Hermes's `API_SERVER_KEY` (direct connection only).
@@ -58,7 +67,9 @@ impl Default for AgentConfig {
             enabled: false,
             on_server: true,
             kind: "hermes".into(),
-            name: "Hermes".into(),
+            name: String::new(),
+            also_heard_as: Vec::new(),
+            legacy_name_checked: false,
             url: "http://127.0.0.1:8642".into(),
             api_key: None,
             instructions: String::new(),

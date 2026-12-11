@@ -7,6 +7,9 @@ edition.workspace = true
 # `find_in_path`: one implementation of "can this be spawned?", shared with the
 # rest of the app rather than a second, subtly different copy here.
 voxctrl-text = { workspace = true }
+# What a dictation asks for (wake phrases, agent, field and target commands),
+# shared with VoxCtrl Keys.
+voxctrl-commands = { workspace = true }
 voxctrl-config = { workspace = true }
 # Where VoxCtrl's own MCP server listens, the default for MCP targets.
 voxctrl-mcp = { workspace = true }

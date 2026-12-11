@@ -1,9 +1,11 @@
 # Talking to an AI agent
 
-Say **"Hey Vox, send this to Hermes"** and what you said goes to your
-[Hermes](https://hermes-agent.nousresearch.com/) agent. Its reply is spoken
-back to you and shown on the overlay, never typed into the app you were in.
-You can answer by voice and Hermes keeps the thread.
+Say **"Hey"** and your agent's name, then what you want: **"Hey Carl, what's
+on my calendar?"** goes to your agent (a
+[Hermes](https://hermes-agent.nousresearch.com/) you run, or the hosted
+VoxCtrl agent). Its reply is spoken back to you and shown on the overlay,
+never typed into the app you were in. You can answer by voice and the agent
+keeps the thread. An agent you have not named is called Vox: "Hey Vox, …".
 
 It works two ways. Through a **VoxCtrl server**, which holds the agent's
 address and key and shares one conversation between your computer and your
@@ -15,6 +17,7 @@ decisions behind it, is in the
 [VoxCtrl and Hermes design doc](https://claude.ai/artifact/MpVSJEj1tomFjfX8PjPKPf).
 
 - [What to say](#what-to-say)
+- [The agent's name](#the-agents-name)
 - [In the app](#in-the-app)
 - [How it fits together](#how-it-fits-together)
 - [Set up Hermes](#set-up-hermes)
@@ -27,26 +30,62 @@ decisions behind it, is in the
 
 ## What to say
 
-Nothing reaches the agent without the wake word and the agent's name, except
-inside the reply window, which the overlay shows.
+Nothing reaches the agent without a wake phrase, except inside the reply
+window, which the overlay shows. The examples use an agent named Carl.
 
 | Say | What happens |
 |---|---|
-| "Hey Vox, send this to Hermes …" (also "tell Hermes", "ask Hermes") | Sends the rest, continuing the conversation or starting one |
+| "Hey Carl, …" (also "Hi Carl", "Okay, hey Carl") | Sends the rest, continuing the conversation or starting one |
 | Just speak, while the reply window is open | A reply in the same conversation |
-| "Hey Vox, reply to Hermes …" | A reply to the last conversation, at any time |
-| "Hey Vox, new Hermes conversation …" | Starts fresh with the rest of the phrase |
-| "Yes" / "no" | Answers when Hermes asks to approve a command. Silence is a no |
-| "Hey Vox, stop" | Stops the speech; said again, stops Hermes's run |
-| "Hey Vox, done with Hermes" | Closes the reply window and ends the conversation |
+| "Hey Carl, new conversation …" | Starts fresh with the rest of the phrase |
+| "Yes" / "no" | Answers when Carl asks to approve a command. Silence is a no |
+| "Hey Carl, stop" | Stops the speech; said again, stops Carl's run |
+| "Hey Carl, we're done" (also "goodbye", "end the conversation") | Closes the reply window and ends the conversation |
+| "Vox Control, tell Carl …" (also "ask Carl", "reply to Carl …", "new Carl conversation …", "done with Carl") | The long form. "Vox Control" always works, whatever the agent is called |
 
-Common mishearings of "Hermes" ("her mess", "Hermies", "Hermès") are
-recognised, as the usual ones of "Vox" already are. The rules live in
-`crates/voxctrl-routing/src/agent_command.rs`; VoxCtrl Keys carries the same
-rules and the same test cases.
+"Hey Carl" counts only at the start of what you say, after at most a word
+like "okay" or "so": "I said hey Carl to him" is dictation. A bare "Carl, …"
+without "hey" is dictation too. Anything after "Hey Carl" that is not one of
+these commands goes to Carl, except a command for something else: "Hey Carl,
+notes, buy milk" goes to your **notes** output command, as "Hey Vox, notes …"
+always has.
 
-A command for something else still goes where it was meant to: "Hey Vox, notes
-…" inside the reply window is a note, not a reply.
+Common mishearings of "Vox" and of "Hermes" ("her mess", "Hermies", "Hermès")
+are recognised. The rules are the `voxctrl-commands` crate, which VoxCtrl Keys
+builds for Android too, so a phrase that works on one works on the other (see
+[Voice commands](./voice-commands.md)).
+
+## The agent's name
+
+Settings → AI Agent → **Name and wake phrase**. The name is what you say after
+"Hey" and what the agent is told it is called, on every turn: ask it its name
+and it answers with this one. Leave it empty and it is **Vox**, and the wake
+phrase is "Hey Vox". Whatever the name, "Vox Control" also wakes VoxCtrl.
+
+- **Through a VoxCtrl server**, the server's name for its agent
+  (`VOXCTRL_SERVER_AGENT_NAME`) wins once the server has been asked, so your
+  phone and this computer use the same one.
+- **In hosted mode** the name is on your account, shared with your other
+  signed-in apps.
+- **Also heard as.** Speech recognition may write a name its own way ("Karl"
+  for Carl). Add those spellings, separated by commas, and each counts as the
+  name. History shows how your engine wrote it. Names of five letters or more
+  also allow one wrong letter; shorter names must match exactly, because one
+  letter away from a short name is usually an ordinary word ("Carl" and
+  "car").
+- **Choosing a name.** A name that is also a common word, or that people
+  around you are called, makes "Hey <name>" more likely to be said when you
+  meant to dictate it ("Hey Carl, thanks for lunch" in an email to a real
+  Carl). Those dictations would go to the agent. "Vox Control, …" always
+  works if you'd rather keep the name and avoid that.
+
+Engines that take a prompt (whisper.cpp) are told the wake phrase so they
+spell it the way VoxCtrl looks for it; Parakeet and Moonshine take none, which
+is what "Also heard as" is for.
+
+VoxCtrl used to fill in "Hermes" when no name was set. That saved default is
+cleared once on upgrade, so an agent you never named becomes Vox. A name you
+set yourself, even "Hermes", is kept.
 
 ### Typing the answer
 
@@ -56,8 +95,8 @@ server.
 
 | Say | What happens |
 |---|---|
-| "Hey Vox, type that" (also "paste that", "type Hermes's answer"); "type that" in the reply window | The last reply is typed at the cursor, as it is. Nothing is sent to the agent |
-| "Type a shorter version" in the reply window, or "Hey Vox, tell Hermes to type a shorter version" | The agent is asked for text to type: no greeting or explanation. It shows on the overlay as **HERMES IS WRITING**, is not spoken, and is typed at the cursor |
+| "Hey Carl, type that" (also "paste that", "type Carl's answer"); "type that" in the reply window | The last reply is typed at the cursor, as it is. Nothing is sent to the agent |
+| "Type a shorter version" in the reply window, or "Hey Carl, type a shorter version" | The agent is asked for text to type: no greeting or explanation. It shows on the overlay as **CARL IS WRITING**, is not spoken, and is typed at the cursor |
 
 **In any other words, the agent decides.** Every spoken turn tells the agent
 that this app can type at your cursor, so "write Sam a reply saying I'm
@@ -67,7 +106,8 @@ reply's first characters show which kind it is. VoxCtrl Keys also tells it
 that it can rewrite the field; the agent then answers a request to change the
 field's text with `[[rewrite]]` (everything) or `[[rewrite last]]` (what it
 typed last), and the keyboard sends the text. A custom `agent.instructions`
-replaces only the default speaking instructions; this part is always added.
+replaces only the default speaking instructions; this part is always added,
+and so is the sentence that tells the agent its name.
 
 Afterwards the overlay shows **TYPED FROM HERMES** for the reply-window time,
 and dictation types as usual. The rules live in
@@ -131,7 +171,8 @@ asks loses them.
 "agent": {
   "enabled": true,
   "on_server": true,
-  "name": "Hermes",
+  "name": "Carl",
+  "also_heard_as": ["Karl"],
   "url": "http://127.0.0.1:8642",
   "api_key": null,
   "instructions": "",
@@ -223,7 +264,7 @@ or in `server.toml`:
 [agent]
 enabled = true
 kind = "hermes"
-name = "Hermes"
+name = "Carl"
 url = "http://hermes:8642"
 api_key = "<Hermes's API_SERVER_KEY>"
 ```
@@ -238,7 +279,7 @@ All settings:
 |---|---|---|---|
 | `agent.enabled` | `VOXCTRL_SERVER_AGENT` | `false` | Offer agent conversations to clients |
 | `agent.kind` | `VOXCTRL_SERVER_AGENT_KIND` | `hermes` | Which agent's API: `hermes`, or `voxagent` for the hosted VoxCtrl agent |
-| `agent.name` | `VOXCTRL_SERVER_AGENT_NAME` | `Hermes` | The name shown and said |
+| `agent.name` | `VOXCTRL_SERVER_AGENT_NAME` | (none: "Vox") | The agent's name: clients wake it with "Hey <name>", and it is told it is called that every turn. Before 1.0.21 the default was `Hermes` |
 | `agent.url` | `VOXCTRL_SERVER_AGENT_URL` | `http://127.0.0.1:8642` | The agent's API address, without `/v1` |
 | `agent.api_key` | `VOXCTRL_SERVER_AGENT_API_KEY` | (none) | The agent's key. Required. Never sent to clients |
 | `agent.instructions` | `VOXCTRL_SERVER_AGENT_INSTRUCTIONS` | (built in) | Added to the agent's own prompt every turn. The built-in text asks for short, plain, speakable answers |

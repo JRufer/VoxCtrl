@@ -1,0 +1,14 @@
+[package]
+name = "voxctrl-commands"
+description = "What a dictation asks for: wake phrases, agent commands, field commands, output-target commands. Shared by VoxCtrl and VoxCtrl Keys."
+# Written out rather than inherited from the workspace: VoxCtrl Keys builds
+# this crate on its own, from a checkout of just this folder, where there is
+# no workspace to inherit from. Its version is not the app's.
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+
+# No dependencies, on purpose: VoxCtrl Keys builds this crate for Android
+# through its own small JNI wrapper (voxctrl-keys: native/voxcommands), and
+# every dependency here would be one more thing to build for the phone.
+[dependencies]

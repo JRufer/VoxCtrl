@@ -66,7 +66,7 @@ impl Default for AgentConfig {
     fn default() -> Self {
         Self {
             kind: "hermes".into(),
-            name: "Hermes".into(),
+            name: String::new(),
             url: "http://127.0.0.1:8642".into(),
             api_key: String::new(),
             instructions: String::new(),
@@ -87,6 +87,18 @@ pub const DEFAULT_INSTRUCTIONS: &str = "Your reply will be spoken aloud by VoxCt
 user spoke into, in the voice they chose. Answer in one to three short sentences of plain speech. No \
 lists, tables, code or markdown unless asked. If you ran something, say what happened, not how. Never \
 use a text-to-speech tool or play audio yourself: to say something, put it in your reply.";
+
+/// The instructions sent with a turn: who the agent is ([`voxctrl_commands::identity_instructions`],
+/// so it answers to its name and not to "Vox" or its own), then `instructions`
+/// (the setting, or [`DEFAULT_INSTRUCTIONS`]), then what this turn adds.
+/// VoxCtrl Keys composes a hosted agent's turns the same way.
+pub fn turn_instructions(name: &str, instructions: &str, extra: Option<&str>) -> String {
+    let identity = voxctrl_commands::identity_instructions(&voxctrl_commands::WakeWords::named(name));
+    match extra {
+        Some(extra) => format!("{identity}\n\n{instructions}\n\n{extra}"),
+        None => format!("{identity}\n\n{instructions}"),
+    }
+}
 
 /// Added to the instructions of a turn whose reply is typed, not spoken.
 pub const TYPE_INSTRUCTIONS: &str = "This reply will not be spoken. VoxCtrl types it into the text field the \
@@ -480,7 +492,7 @@ impl Agent {
             http,
             base: url.trim_end_matches("/v1").to_string(),
             api_key: config.api_key.trim().to_string(),
-            name: Some(config.name.trim()).filter(|n| !n.is_empty()).unwrap_or("Hermes").to_string(),
+            name: voxctrl_commands::WakeWords::named(&config.name).name().to_string(),
             instructions: Some(config.instructions.trim())
                 .filter(|i| !i.is_empty())
                 .unwrap_or(DEFAULT_INSTRUCTIONS)
@@ -895,10 +907,7 @@ impl Agent {
         extra: Option<&str>,
         targets: &[LocalTarget],
     ) -> std::result::Result<String, String> {
-        let instructions = match extra {
-            Some(extra) => format!("{}\n\n{extra}", self.instructions),
-            None => self.instructions.clone(),
-        };
+        let instructions = turn_instructions(&self.name, &self.instructions, extra);
         let mut body = json!({ "input": input, "session_id": session_id, "instructions": instructions });
         // Names and descriptions only: what a target runs never leaves this device.
         if !targets.is_empty() {
@@ -1132,7 +1141,9 @@ impl RemoteAgent {
         if status.get("available").and_then(Value::as_bool) != Some(true) {
             return Err("No agent is set up on your VoxCtrl server. Turn it on there (see docs/agents.md).".into());
         }
-        let name = status.get("name").and_then(Value::as_str).unwrap_or("Hermes").to_string();
+        // A server without a name for its agent: "Vox".
+        let name = status.get("name").and_then(Value::as_str).unwrap_or_default();
+        let name = voxctrl_commands::WakeWords::named(name).name().to_string();
         Ok(Self::new(http, base, key.map(str::to_string), name))
     }
 
@@ -2223,9 +2234,22 @@ mod tests {
         );
         let runs = seen.runs.lock().unwrap();
         assert_eq!(runs[0]["input"], "Did the backup run?");
-        assert_eq!(runs[0]["instructions"], DEFAULT_INSTRUCTIONS);
+        // Told its name first: none is set, so "Vox".
+        assert_eq!(runs[0]["instructions"], turn_instructions("Vox", DEFAULT_INSTRUCTIONS, None));
+        assert!(runs[0]["instructions"].as_str().unwrap().starts_with("Your name is Vox."));
         assert!(runs[0]["session_id"].as_str().unwrap().starts_with("voxctrl-"));
         assert_eq!(seen.idempotency_keys.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_agent_is_told_the_name_it_was_given() {
+        let (url, seen) = testing::fake_hermes(testing::SIMPLE_REPLY).await;
+        let named = AgentConfig { name: " Carl ".into(), ..config(&url) };
+        let agent = Arc::new(Agent::prepare(&named).await.unwrap());
+        assert_eq!(agent.name(), "Carl");
+        collect(agent.start_turn("What's your name?".into(), false)).await;
+        let runs = seen.runs.lock().unwrap();
+        assert!(runs[0]["instructions"].as_str().unwrap().starts_with("Your name is Carl."));
     }
 
     #[tokio::test]
@@ -2241,11 +2265,11 @@ mod tests {
 
         let runs = seen.runs.lock().unwrap();
         assert_eq!(runs[0]["input"], "type a shorter version");
-        assert_eq!(runs[0]["instructions"], format!("{DEFAULT_INSTRUCTIONS}\n\n{TYPE_INSTRUCTIONS}"));
+        assert_eq!(runs[0]["instructions"], turn_instructions("Vox", DEFAULT_INSTRUCTIONS, Some(TYPE_INSTRUCTIONS)));
         let input = runs[1]["input"].as_str().unwrap();
         assert!(input.starts_with("make it more formal\n\nTEXT TO CHANGE:\n<<<\nThe backup ran at 2 a.m.\n>>>"));
         assert!(input.contains("Status: The backup ran at 2 a.m."));
-        assert_eq!(runs[1]["instructions"], format!("{DEFAULT_INSTRUCTIONS}\n\n{REWRITE_INSTRUCTIONS}"));
+        assert_eq!(runs[1]["instructions"], turn_instructions("Vox", DEFAULT_INSTRUCTIONS, Some(REWRITE_INSTRUCTIONS)));
         // Both stay in the one conversation, so "that" still means the last answer.
         assert_eq!(runs[0]["session_id"], runs[1]["session_id"]);
     }
@@ -2260,11 +2284,9 @@ mod tests {
         collect(agent.start_turn("plain".into(), false)).await;
         let runs = seen.runs.lock().unwrap();
         let first = runs[0]["instructions"].as_str().unwrap();
-        assert!(
-            first.starts_with(DEFAULT_INSTRUCTIONS) && first.contains(TYPE_MARKER) && first.contains(REWRITE_MARKER)
-        );
-        assert_eq!(runs[1]["instructions"], format!("{DEFAULT_INSTRUCTIONS}\n\n{TYPE_INSTRUCTIONS}"));
-        assert_eq!(runs[2]["instructions"], DEFAULT_INSTRUCTIONS);
+        assert!(first.contains(DEFAULT_INSTRUCTIONS) && first.contains(TYPE_MARKER) && first.contains(REWRITE_MARKER));
+        assert_eq!(runs[1]["instructions"], turn_instructions("Vox", DEFAULT_INSTRUCTIONS, Some(TYPE_INSTRUCTIONS)));
+        assert_eq!(runs[2]["instructions"], turn_instructions("Vox", DEFAULT_INSTRUCTIONS, None));
         let typing_only = FieldAccess { type_text: true, rewrite: false }.instructions().unwrap();
         assert!(typing_only.contains(TYPE_MARKER) && !typing_only.contains(REWRITE_MARKER));
         assert_eq!(FieldAccess::default().instructions(), None);

@@ -23,7 +23,7 @@ Both files are hot-reloaded when changed on disk.
 
 Defined in `~/.config/voxctrl/targets.toml`. Each `[[target]]` block describes one destination.
 
-**Saying one by name.** Start dictation and say *"Hey Vox"* (or *"Vox Control"*), then the command's
+**Saying one by name.** Start dictation and say *"Hey Vox"* (or *"Vox Control"*; with the AI agent on and named, *"Hey"* and its name, such as *"Hey Carl"*), then the command's
 name, then the text: *"Hey Vox, notes, remember to call the plumber"* (or *"Vox Control notes, remember to call the plumber"*) delivers
 *remember to call the plumber* to the command named **notes**, whatever the
 active hotkey was pointed at. Everything after the name is the payload. The full
@@ -267,14 +267,15 @@ typing into the focused window — so voice command routing works the day anothe
 target is added, with no re-binding.
 
 **How Voice Command Routing Works:**
-- **Trigger Keyword**: Listens for the `"Hey Vox"` or `"Vox Control"` keywords (case-insensitive, supporting `Hey Vox`, `Hey, Vox`, `Hey-Vox`, `VoxCtrl`, `voxctrl`, `vox ctrl`, `vox-ctrl`, `vox control`, and trailing punctuation like `Hey Vox:`).
+- **Trigger Keyword**: Listens for `"Vox Control"` (case-insensitive, also `VoxCtrl`, `vox ctrl`, `vox-ctrl`) and for "Hey" and the AI agent's name: `"Hey Vox"` (also `Hey, Vox`, `Hey-Vox`, trailing punctuation like `Hey Vox:`) while the agent is off or has no name, `"Hey Carl"` once it is on and named Carl. "Hey Vox" then stops being a trigger and "Vox Control" stays one. "Hey Carl" counts only at the start of the dictation, after at most a lead-in like "okay". See [Talking to an AI agent → The agent's name](./agents.md#the-agents-name).
 - **Mis-hearing Tolerance**: A wake word the recogniser got slightly wrong is still recognised — `"box control"`, `"walks control"`, `"hey fox"` and similar near-misses. Unlike the exact keywords above, which are found anywhere in the transcript, these are only looked for in the opening few words, where a wake word actually is; and past the very first word the match has to be closer, so ordinary speech like *"I lost control"* is not mistaken for one. A mis-heard wake word therefore still works behind a lead-in the recogniser wrote in (*"Okay, hey Fox, notes buy milk"*), which engines differ in emitting.
 - **Target Resolution**: Matches spoken target names against all configured target IDs and Labels (case-insensitively). Longest candidate target names take precedence (e.g. `"Personal Notes"` is matched before `"Notes"`).
 - **Conversational Lead-in Support**: Supports natural lead-in command phrases between the trigger keyword and the target name, such as *"Hey Vox, send this to my notes. I love you."*, *"Hey Vox, add this to my personal notes, help"*, *"Vox Control put this into my Notes: hello"*, or *"Hey, Vox, send us to my notes. I love you."*.
 - **Payload Extraction**: Strips transition punctuation (`.`, `:`, `,`, `;`) and connector words (`saying`, `that`, `with text`) and routes the remaining text payload to the matched target.
 - **Command UI Overlay**: When a voice command trigger is matched and executed, VoxCtrl automatically displays a temporary purple/indigo HUD overlay pill displaying the command name and text payload summary for a configurable duration (default: 3 seconds).
 - **Auto-Trigger Detection**: Dictating with the `"Hey Vox"` or `"Vox Control"` keyword (e.g. *"Hey Vox, notes Help me!"* or *"VoxCtrl notes Help me!"*) automatically activates voice command routing and surfaces the overlay pill regardless of whether the active hotkey target is set to `command` or `inject`.
-- **Fallback**: If no trigger keyword is spoken or if no target matches, it falls back to direct text injection into the active application (identical to the `inject` target).
+- **Fallback**: If no trigger keyword is spoken or if no target matches, it falls back to direct text injection into the active application (identical to the `inject` target). With the AI agent on, "Hey Carl" (or "Hey Vox") followed by something that names no target goes to the agent instead.
+- **One set of rules**: the matching is the `voxctrl-commands` crate, shared with VoxCtrl Keys ([Voice commands](./voice-commands.md)).
 
 ---
 

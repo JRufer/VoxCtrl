@@ -2,6 +2,7 @@
 members = [
     "crates/voxctrl-config",
     "crates/voxctrl-routing",
+    "crates/voxctrl-commands",
     "crates/voxctrl-hotkeys",
     "crates/voxctrl-audio",
     "crates/voxctrl-inference",
@@ -28,7 +29,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "1.0.20"
+version = "1.0.21"
 edition = "2021"
 authors = ["VoxCtrl Contributors"]
 license = "MIT"
@@ -130,6 +131,7 @@ ndarray = "0.16"
 # Internal crates
 voxctrl-config   = { path = "crates/voxctrl-config" }
 voxctrl-routing  = { path = "crates/voxctrl-routing" }
+voxctrl-commands = { path = "crates/voxctrl-commands" }
 voxctrl-hotkeys  = { path = "crates/voxctrl-hotkeys" }
 voxctrl-audio    = { path = "crates/voxctrl-audio" }
 voxctrl-inference = { path = "crates/voxctrl-inference" }

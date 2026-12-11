@@ -118,6 +118,9 @@ impl Config {
         // per engine. Rewrite the file so the duplicates go away for good.
         migrated |= migrate_hf_token(&mut data);
 
+        // The old default agent name, "Hermes", becomes no name ("Vox").
+        migrated |= migrate_legacy_agent_name(&mut data);
+
         let config = Self { data, path };
         if migrated {
             if let Err(e) = config.save() {

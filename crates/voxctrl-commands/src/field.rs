@@ -2,10 +2,10 @@
 //! them: "type that", "type a shorter version", "make it more formal".
 //!
 //! These are parsed only from what is already going to the agent (the reply
-//! window, or the payload of "Hey Vox, tell Hermes …"), plus a few exact
-//! phrases right after the wake word ("Hey Vox, type that"). They are the same
-//! rules as `FieldCommand.kt` in the voxctrl-keys repository, and the tests
-//! hold the same cases: change both together (docs/clients.md).
+//! window, agent mode on the phone, or the payload of "Hey Carl, …"), plus a
+//! few exact phrases right after the wake phrase ("Hey Carl, type that").
+
+use crate::wake::{after_wake_word, WakeWords};
 
 /// What a request asks of the text field.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -254,12 +254,12 @@ pub fn parse_field_command(text: &str, agent_name: &str, has_typed: bool, can_re
     rewrite.then_some(FieldCommand::Rewrite { request, whole: whole || !has_typed })
 }
 
-/// "Hey Vox, type that": only the exact type-it-as-it-is phrases, right after the wake word.
-pub fn parse_field_command_after_wake_word(text: &str, agent_name: &str) -> Option<FieldCommand> {
-    let after = crate::targets::after_wake_word(text)?;
+/// "Hey Carl, type that": only the exact type-it-as-it-is phrases, right after the wake phrase.
+pub fn parse_field_command_after_wake_word(text: &str, wake: &WakeWords) -> Option<FieldCommand> {
+    let after = after_wake_word(text, wake)?.rest;
     let all = words(after);
-    let name = words(agent_name);
-    is_type_last(core(&all, &name), &name).then_some(FieldCommand::TypeLast)
+    let name = wake.name_words();
+    is_type_last(core(&all, name), name).then_some(FieldCommand::TypeLast)
 }
 
 #[cfg(test)]
@@ -362,14 +362,16 @@ mod tests {
     }
 
     #[test]
-    fn after_the_wake_word_only_type_that_counts() {
-        assert_eq!(parse_field_command_after_wake_word("Hey Vox, type that.", "Hermes"), Some(FieldCommand::TypeLast));
-        assert_eq!(
-            parse_field_command_after_wake_word("Hey Vox, paste Hermes's answer", "Hermes"),
-            Some(FieldCommand::TypeLast)
-        );
-        assert_eq!(parse_field_command_after_wake_word("Hey Vox, type a shorter version", "Hermes"), None);
-        assert_eq!(parse_field_command_after_wake_word("type that", "Hermes"), None);
-        assert_eq!(parse_field_command_after_wake_word("Hey Vox, notes buy milk", "Hermes"), None);
+    fn after_the_wake_phrase_only_type_that_counts() {
+        let hermes = WakeWords::named("Hermes");
+        let after = |said: &str| parse_field_command_after_wake_word(said, &hermes);
+        assert_eq!(after("Vox Control, type that."), Some(FieldCommand::TypeLast));
+        assert_eq!(after("Vox Control, paste Hermes's answer"), Some(FieldCommand::TypeLast));
+        assert_eq!(after("Hey Hermes, type that"), Some(FieldCommand::TypeLast));
+        assert_eq!(after("Vox Control, type a shorter version"), None);
+        assert_eq!(after("type that"), None);
+        assert_eq!(after("Vox Control, notes buy milk"), None);
+        let vox = WakeWords::default();
+        assert_eq!(parse_field_command_after_wake_word("Hey Vox, type that.", &vox), Some(FieldCommand::TypeLast));
     }
 }

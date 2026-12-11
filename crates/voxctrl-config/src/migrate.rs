@@ -110,3 +110,19 @@ pub fn canonicalize_key_names(keys: &mut [String]) -> bool {
     }
     changed
 }
+
+/// Clear an agent name that is the old default, "Hermes", once. VoxCtrl used
+/// to fill that in when no name was set; the agent is now "Vox" until it is
+/// given a name, and the name is also the wake phrase ("Hey Carl"), so a
+/// leftover default would have made "Hey Hermes" the phrase. Returns whether
+/// anything changed, so the caller rewrites the file and this runs only once.
+pub(crate) fn migrate_legacy_agent_name(data: &mut AppConfig) -> bool {
+    if data.agent.legacy_name_checked {
+        return false;
+    }
+    data.agent.legacy_name_checked = true;
+    if data.agent.name.trim() == "Hermes" {
+        data.agent.name.clear();
+    }
+    true
+}

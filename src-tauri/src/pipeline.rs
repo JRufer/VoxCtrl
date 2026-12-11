@@ -695,11 +695,13 @@ pub fn spawn_text_delivery_worker(
 
             // The in-memory cache `save_targets` keeps current — the same set
             // the router delivers to, so a matched target is always deliverable.
-            // A dictation meant for the AI agent ("Hey Vox, send this to
-            // Hermes", a reply inside the reply window, a yes or no to an
-            // approval) goes to it and nowhere else: it is never typed.
+            let targets = state.targets.blocking_lock().clone();
+            // A dictation meant for the AI agent ("Hey Carl, …", a reply
+            // inside the reply window, a yes or no to an approval) goes to it
+            // and nowhere else: it is never typed. "Hey Carl, notes, …" names
+            // a target and is left for the match below.
             let agent_cfg = rt_handle.block_on(async { state.config.lock().await.data.agent.clone() });
-            if let Some(action) = state.agent.intercept(&agent_cfg, state.is_speaking(), &output.text) {
+            if let Some(action) = state.agent.intercept(&agent_cfg, state.is_speaking(), &output.text, &targets) {
                 withdraw_early_command();
                 crate::agent::act(state.clone(), &rt_handle, action);
                 continue;
@@ -707,7 +709,6 @@ pub fn spawn_text_delivery_worker(
             // An ordinary dictation takes a pinned reply off the overlay.
             state.agent.dismiss_pinned();
 
-            let targets = state.targets.blocking_lock().clone();
             let (target_id, raw_text) =
                 if let Some(parsed) = voxctrl_routing::targets::parse_voice_command(&output.text, &targets) {
                     let matched_label = voxctrl_routing::targets_display_label(&parsed.matched_target_id, &targets);

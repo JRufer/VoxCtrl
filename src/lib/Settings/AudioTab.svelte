@@ -150,7 +150,7 @@
         <div class="vx-row-copy">
           <span class="vx-row-label">Dynamic Stream (Open on trigger)</span>
           <span class="vx-row-hint">
-            Only opens the microphone stream when recording is triggered, which saves power but cannot capture anything spoken while opening. Turn this off to keep a 300ms pre-roll buffer so a wake-phrase like "Hey Vox" is never clipped.
+            Only opens the microphone stream when recording is triggered, which saves power but cannot capture anything spoken while opening. Turn this off to keep a 300ms pre-roll buffer so a wake phrase like "Hey Vox" (or "Hey" and your agent's name) is never clipped.
           </span>
         </div>
         <input type="checkbox" bind:checked={cfg.audio.dynamic_stream} onchange={markDirty} />

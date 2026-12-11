@@ -47,6 +47,7 @@ VoxCtrl/
     ├── voxctrl-ort/        # The one ONNX Runtime environment the ONNX engines (Moonshine, Parakeet, Inflect-Micro) share
     ├── voxctrl-isolate/    # Voice isolation: VoxLock target-speaker extraction on ONNX Runtime (enroll a voice, keep only it); pinned model download; `cuda`/`webgpu`/`coreml` features
     ├── voxctrl-routing/    # OutputTarget + HotkeyBinding data models, 11-target router
+    ├── voxctrl-commands/   # Wake phrases and voice commands; shared with VoxCtrl Keys (docs/voice-commands.md)
     ├── voxctrl-inject/     # Text delivery: paste (with clipboard restore) or type; key sending per platform
     ├── voxctrl-clipboard/  # Full-format clipboard backup/restore (Windows / X11 / Wayland)
     ├── voxctrl-winput/     # Windows SendInput: Unicode typing, paste shortcuts, window class
