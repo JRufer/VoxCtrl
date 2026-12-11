@@ -215,11 +215,36 @@ impl LiveTails {
 }
 
 /// Two stretches of text as one, with a single space between.
+///
+/// A model ends every clip with a full stop and starts it with a capital,
+/// wherever the clip was cut, so neither says a sentence ended at the join.
+/// The stop is dropped and the capital lowered: a live text that misses a
+/// sentence break reads better than one with a break in mid-sentence, and
+/// the dictation's own text replaces it either way. A question or
+/// exclamation mark is the model's own choice and stays, as do "I" and
+/// words with capitals further in ("NASA", "McKay").
 fn join(a: &str, b: &str) -> String {
-    match (a.trim(), b.trim()) {
-        ("", b) => b.to_owned(),
-        (a, "") => a.to_owned(),
-        (a, b) => format!("{a} {b}"),
+    let (a, b) = (a.trim(), b.trim());
+    if a.is_empty() || b.is_empty() {
+        return format!("{a}{b}");
+    }
+    if a.ends_with(['?', '!', '\u{3002}']) || a.ends_with("..") || a.ends_with('\u{2026}') {
+        return format!("{a} {b}");
+    }
+    let a = a.strip_suffix('.').unwrap_or(a);
+    format!("{a} {}", lowered(b))
+}
+
+/// `text` with its first letter in lower case, unless its first word is one
+/// that keeps its capital anywhere in a sentence.
+fn lowered(text: &str) -> String {
+    let word = text.split_whitespace().next().unwrap_or("");
+    let letters: Vec<char> = word.chars().filter(|c| c.is_alphabetic()).collect();
+    let keeps = word == "I" || word.starts_with("I'") || letters.iter().skip(1).any(|c| c.is_uppercase());
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) if !keeps => first.to_lowercase().chain(chars).collect(),
+        _ => text.to_owned(),
     }
 }
 
@@ -329,14 +354,14 @@ mod tests {
         let cut = plan.parts[0].end;
         assert!((6.7 * RATE as f32..7.0 * RATE as f32).contains(&(cut as f32)), "cut at {cut}");
         assert_eq!(plan.parts, vec![0..cut, cut..clip.len()]);
-        assert_eq!(tails.finish("a", clip, &plan, &texts(&["one two.", "three"])), "one two. three");
+        assert_eq!(tails.finish("a", clip, &plan, &texts(&["One two.", "Three."])), "One two three.");
 
         // 13 s of the same recording: only what follows the cut.
         let clip = at(13.0);
         let plan = tails.plan("a", clip);
         assert_eq!(plan.parts, vec![cut..clip.len()]);
         assert!(plan.samples() < 7 * RATE);
-        assert_eq!(tails.finish("a", clip, &plan, &texts(&["three four"])), "one two. three four");
+        assert_eq!(tails.finish("a", clip, &plan, &texts(&["Three four."])), "One two three four.");
 
         // 24 s: the tail is past the window again, so the cut moves on and
         // the kept text grows by the stretch between the cuts.
@@ -347,8 +372,8 @@ mod tests {
         let cut2 = plan.parts[0].end;
         assert!(cut2 > cut + 5 * RATE && cut2 < clip.len() - 2 * RATE);
         assert_eq!(
-            tails.finish("a", clip, &plan, &texts(&["three four five.", "six"])),
-            "one two. three four five. six"
+            tails.finish("a", clip, &plan, &texts(&["Three four five.", "Six."])),
+            "One two three four five six."
         );
         let plan = tails.plan("a", at(25.0));
         assert_eq!(plan.parts, vec![cut2..25 * RATE]);
@@ -417,5 +442,11 @@ mod tests {
         assert_eq!(join("one ", " two"), "one two");
         assert_eq!(join("", "two"), "two");
         assert_eq!(join("one", "  "), "one");
+        // No sentence break is made up where the recording was cut.
+        assert_eq!(join("My recording so that.", "It can be used."), "My recording so that it can be used.");
+        assert_eq!(join("Is that so?", "It is."), "Is that so? It is.");
+        assert_eq!(join("Then.", "I'm sure NASA knows."), "Then I'm sure NASA knows.");
+        assert_eq!(join("We asked.", "NASA knows."), "We asked NASA knows.");
+        assert_eq!(join("Wait...", "No."), "Wait... No.");
     }
 }

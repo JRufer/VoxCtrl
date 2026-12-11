@@ -1671,7 +1671,10 @@ the part already heard:
 
 What it costs: the model hears the two sides of a pause separately, so live
 text can differ slightly there from what the whole clip would give (measured
-with Cohere Nano on a 30 second clip: one word in 64 and a comma). **The
+with Cohere Nano on a 30 second clip: one word in 64 and a comma). A model
+ends every clip with a full stop and starts it with a capital, so where the
+two texts meet the server drops that stop and lowers that capital: live text
+can miss a real sentence break at a pause, never gain a false one. **The
 dictation sent when the user stops is always transcribed whole**, and
 replaces the live text on the client. The remembered text is held in memory
 only, per key or client, and dropped when that dictation arrives or after a
