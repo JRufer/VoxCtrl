@@ -135,6 +135,10 @@ pub const CONFIG_HANDLING: &[(&str, Handling)] = &[
     ("tts.reverb.model_dir", Path),
     ("tts.reverb.prewarm", Safe),
     ("tts.reverb.gpu", Safe),
+    ("tts.phonon.voice", Safe),
+    ("tts.phonon.model_dir", Path),
+    ("tts.phonon.threads", Safe),
+    ("tts.phonon.prewarm", Safe),
     ("tts.audiocpp_server", Path),
     ("updates.skipped_version", Safe),
     // The agent's name is one someone chose ("Carl"), and so are the other

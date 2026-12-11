@@ -242,6 +242,13 @@ export interface VoxCpm2Config {
   gpu: boolean;
 }
 
+export interface PhononConfig {
+  voice: string;
+  model_dir: string;
+  threads: number;
+  prewarm: boolean;
+}
+
 export interface KittenTts2Config {
   /** "preset" (a voice built into the model) or "clone" (a voice-folder clip). */
   voice_mode: "preset" | "clone";
@@ -282,6 +289,7 @@ export interface TtsConfig {
     | "vox_cpm_2"
     | "kitten_tts_2"
     | "reverb"
+    | "phonon"
     | "server";
   /** With the "server" engine: which of the server's engines. "" = its default. */
   server_engine?: string;
@@ -306,6 +314,7 @@ export interface TtsConfig {
   vox_cpm_2: VoxCpm2Config;
   kitten_tts_2: KittenTts2Config;
   reverb: ReverbConfig;
+  phonon: PhononConfig;
   /**
    * An audiocpp_server binary to use instead of the one VoxCtrl manages.
    * Reverb-TTS needs one built with the `reverb` family. "" = managed.
@@ -463,6 +472,12 @@ const defaultConfig: AppConfig = {
       model_dir: "",
       prewarm: false,
       gpu: false,
+    },
+    phonon: {
+      voice: "default",
+      model_dir: "",
+      threads: 0,
+      prewarm: false,
     },
     reverb: {
       voice_mode: "preset",

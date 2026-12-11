@@ -18,6 +18,9 @@ pub enum TtsEngine {
     KittenTts2,
     #[serde(rename = "reverb", alias = "reverb_tts", alias = "reverb-tts")]
     Reverb,
+    /// Phonon (Gradium), run in-process by the `ptts` crate: small, fast,
+    /// English, streamed frame by frame.
+    Phonon,
     /// Speak on the VoxCtrl server set as the Remote Speech Engine, with the
     /// engine and voice chosen there; this machine only plays the audio.
     Server,
@@ -278,6 +281,37 @@ fn default_kitten_tts_2_preset() -> String {
     "stable".into()
 }
 
+/// Phonon 31m (Gradium) — a 31M-parameter English model run in-process by
+/// the `ptts` crate on the CPU. Weights and voices are Apache 2.0. Voices
+/// come from Gradium's catalog (`gradium/phonon-voices`), one small file each.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PhononConfig {
+    /// A catalog voice name, e.g. "Easton", or "default" for the model's own.
+    #[serde(default = "default_phonon_voice")]
+    pub voice: String,
+    /// Directory holding the checkpoint. Empty = platform default
+    /// (`~/.local/share/voxctrl/models/phonon-31m-en/`).
+    #[serde(default)]
+    pub model_dir: String,
+    /// CPU threads for synthesis. 0 = VoxCtrl's choice (two, which measured
+    /// faster than four on a four-core machine).
+    #[serde(default)]
+    pub threads: u32,
+    /// Pre-warm the model on startup so the first synthesis is instant.
+    #[serde(default)]
+    pub prewarm: bool,
+}
+
+fn default_phonon_voice() -> String {
+    "default".into()
+}
+
+impl Default for PhononConfig {
+    fn default() -> Self {
+        Self { voice: default_phonon_voice(), model_dir: String::new(), threads: 0, prewarm: false }
+    }
+}
+
 /// Reverb-TTS (Software Mansion) — a 297M-parameter zero-shot voice-cloning
 /// model for English, German, French, Spanish, Italian, Polish and Portuguese,
 /// run through audio.cpp's `reverb` family. Preset voices are built into the
@@ -444,6 +478,8 @@ pub struct TtsConfig {
     pub kitten_tts_2: KittenTts2Config,
     #[serde(default)]
     pub reverb: ReverbConfig,
+    #[serde(default)]
+    pub phonon: PhononConfig,
     /// An `audiocpp_server` to run the audio.cpp engines with, in place of
     /// VoxCtrl's managed install (`~/.local/share/voxctrl/audiocpp/`) and
     /// PATH — for example one built from source with a model family no
@@ -488,6 +524,7 @@ impl Default for TtsConfig {
             vox_cpm_2: VoxCpm2Config::default(),
             kitten_tts_2: KittenTts2Config::default(),
             reverb: ReverbConfig::default(),
+            phonon: PhononConfig::default(),
             audiocpp_server: String::new(),
             server_engine: String::new(),
             server_voice: String::new(),

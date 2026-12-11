@@ -556,6 +556,24 @@ fn test_reverb_serde() {
     }
 }
 
+#[test]
+fn test_phonon_serde() {
+    assert_eq!(serde_json::to_string(&TtsEngine::Phonon).unwrap(), r#""phonon""#);
+    let parsed: TtsEngine = serde_json::from_str(r#""phonon""#).unwrap();
+    assert_eq!(parsed, TtsEngine::Phonon);
+}
+
+/// A config written before Phonon existed loads with its defaults.
+#[test]
+fn phonon_section_defaults_when_absent() {
+    let data: TtsConfig = serde_json::from_str(r#"{"enabled": true, "engine": "piper"}"#).unwrap();
+    let p = &data.phonon;
+    assert_eq!(p.voice, "default");
+    assert!(p.model_dir.is_empty());
+    assert_eq!(p.threads, 0);
+    assert!(!p.prewarm);
+}
+
 /// A config written before Reverb-TTS existed loads with its defaults.
 #[test]
 fn reverb_section_defaults_when_absent() {

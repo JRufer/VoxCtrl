@@ -16,3 +16,13 @@ GGML_AVX2 = "ON"
 GGML_FMA = "ON"
 GGML_F16C = "ON"
 GGML_AVX512 = "OFF"
+
+# The same baseline for Rust code that picks its SIMD kernels at compile time,
+# above all `xn` under the Phonon TTS engine: without these it builds its
+# scalar fallback, about four times slower. Not `target-cpu=native`, for the
+# reason above. A RUSTFLAGS variable replaces these.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "target-feature=+avx,+avx2,+fma,+f16c"]
+
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+avx,+avx2,+fma,+f16c"]

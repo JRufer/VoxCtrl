@@ -43,7 +43,10 @@ is on, VoxCtrl:
 
 - sends dictation to the service's speech server, with your own key
   (`engine.backend = "remote-openai"`);
-- speaks with the service's voices (`tts.engine = "server"`);
+- speaks agent replies **on this computer** with Phonon (`tts.engine =
+  "phonon"`), in the reply voice kept with your account, so no reply audio
+  crosses the network. The model (about 65 MB) downloads by itself in the
+  background; until it is here, the service's speech server speaks;
 - talks to the hosted agent directly with a short-lived token from your
   account (`agent.kind = "voxagent"`). The token is renewed in the background
   about every 6 hours, and lasts 7 days;
@@ -56,16 +59,24 @@ Settings then shows only what you decide on this computer:
 |---|---|
 | Audio input, hotkeys, output commands, visual feedback | **Engine** (models, backends, the remote server) |
 | Post-processing: S1-mini cleanup (runs here), text cleanup, dictionary, snippets | **OpenAI API** |
-| Text-to-speech: on or off, speed, volume, the service's voices, **Add a voice**, playback, pronunciation | TTS engine choice, model downloads, model memory, Hugging Face token |
+| Text-to-speech: on or off, speed, volume, the reply voice, **Make a voice from a recording**, playback, pronunciation | TTS engine choice, model folder, model memory, Hugging Face token |
 | AI agent: on or off, **name you say**, replies, what to say, targets it may use, usage | Agent type, address, key, "Use the VoxCtrl server", test attestation |
 | General: start-up, updates | Setup wizard, MCP server |
 
 **Your agent's name** is saved to your account, so VoxCtrl Keys on your phone
 answers to the same name. Change it under Settings → AI Agent.
 
-**Your own voices.** Under Text-to-Speech → Voice, **Add a voice** takes a
-clean 5-20 second `.wav` clip. It is saved in your cloned voices folder and
-sent to the service, where only you can use it.
+**Your reply voice** is saved to your account too, so VoxCtrl Keys speaks in
+the same voice. Pick it under Text-to-Speech → Voice: the model's own, one of
+Phonon's English voices, or one of yours.
+
+**Your own voices.** Phonon can't learn a voice from a recording by itself.
+Under Text-to-Speech → Voice, **Make a voice from a recording** sends a clean
+10-20 second recording (with your confirmation that it is your voice or that
+the speaker agreed) to your account once. The service has Gradium make it
+into a voice file, keeps that file for your account and does not keep the
+recording. Each of your devices downloads the voice file (about 250 KB, to
+`voices/custom/` beside the model) and speaks in it locally.
 
 **Offline.** **Dictate on this computer when offline** (off by default)
 transcribes with Parakeet while the service can't be reached. It downloads the
@@ -88,11 +99,17 @@ service repository, `voxops`' public listener):
 | `POST /account/v1/login` `{username, password, device}` | `{session_token, account, hosted}` |
 | `GET /account/v1/me` with `Authorization: Bearer vxs_…` | `{account, hosted}`, with a fresh agent token |
 | `PUT /account/v1/me/agent-name` `{name}` | `{agent_name}` |
+| `GET /account/v1/me/voices` | `{reply_voice, cloning, max, voices: [{id, name, setting, created_at, sha256, bytes}]}` |
+| `POST /account/v1/me/voices?name=…&consent=true`, body: the recording | `201 {id, name, setting, …}` (Gradium makes the voice; can take a minute) |
+| `GET /account/v1/me/voices/{id}/file` | The Phonon voice file (`.safetensors`), with `X-Voice-Sha256` |
+| `DELETE /account/v1/me/voices/{id}` | The `GET …/voices` answer; a reply voice set to it goes back to the default |
+| `PUT /account/v1/me/reply-voice` `{voice}` | `{reply_voice}`: `""` (the model's own), a Phonon voice name, or `custom:<id>` |
 | `POST /account/v1/me/password` `{current, new}` | `{changed: true}`; other sessions end |
 | `POST /account/v1/logout` | `{}` |
 
 - `account` is `{username, name, email, plan, status, subscriber,
-  agent_name}`, where `status` is `active` or `paused`.
+  agent_name, reply_voice, voice_cloning}`, where `status` is `active` or
+  `paused`, and `voice_cloning` says whether the account can make voices.
 - `hosted` is `null` unless the account is a subscriber. Otherwise it is
   `{agent: {url, token, expires_at, trust_test_attestation}, speech: {url,
   key, fingerprint}}`. Either part may be `null`, and `speech_error` is set

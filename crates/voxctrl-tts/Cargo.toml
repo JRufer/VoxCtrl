@@ -36,6 +36,14 @@ rodio = { workspace = true, optional = true }
 ort = { version = "2.0.0-rc.15", optional = true }
 # The one ONNX Runtime environment, shared with voxctrl-inference.
 voxctrl-ort = { workspace = true, optional = true }
+# Phonon (Gradium) text-to-speech, in-process on the CPU. Pinned exactly: the
+# runtime is young and its model files are pinned to the commit this version
+# expects. `hf` is the JSON tokenizer; downloads go through VoxCtrl's own
+# code, so not `hub`. `xn` is its tensor library, named here only to set its
+# thread count. Its kernels are chosen at compile time from the target
+# features, which .cargo/config.toml sets to VoxCtrl's AVX2 baseline.
+ptts = { version = "=0.8.5", optional = true, default-features = false, features = ["hf"] }
+xn = { version = "=0.2.15", optional = true }
 
 # Linux only: PR_SET_PDEATHSIG so a spawned `audiocpp_server` never outlives
 # this process, even on an ungraceful exit. See `audiocpp::AudioCppServer::spawn`.
@@ -53,6 +61,9 @@ playback = ["dep:rodio"]
 # eSpeak-NG phoneme frontend is a runtime dependency, checked for before
 # synthesis.
 inflect-micro = ["dep:ort", "dep:voxctrl-ort"]
+# Phonon text-to-speech (`phonon.rs`). Without it the engine is listed but
+# reports that the build lacks it.
+phonon = ["dep:ptts", "dep:xn"]
 
 [build-dependencies]
 cc = "1"

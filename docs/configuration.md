@@ -367,7 +367,7 @@ text) and the **user prompt** (the message itself). The user prompt must contain
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `enabled` | bool | `false` | Enable TTS subsystem |
-| `engine` | string | `"espeak"` | Synthesis engine: `"kitten_tts_2"`, `"reverb"`, `"breeze_tts_2"`, `"vox_cpm_2"`, `"piper"`, `"pocket_tts"`, `"inflect_micro"`, `"espeak"`, or `"server"`. `"server"` has the VoxCtrl server at `engine.remote_openai.endpoint` synthesize with its own engine and voice, and plays the result here; see [VoxCtrl server](./tts.md#voxctrl-server) |
+| `engine` | string | `"espeak"` | Synthesis engine: `"phonon"`, `"kitten_tts_2"`, `"reverb"`, `"breeze_tts_2"`, `"vox_cpm_2"`, `"piper"`, `"pocket_tts"`, `"inflect_micro"`, `"espeak"`, or `"server"`. `"server"` has the VoxCtrl server at `engine.remote_openai.endpoint` synthesize with its own engine and voice, and plays the result here; see [VoxCtrl server](./tts.md#voxctrl-server) |
 | `voice` | string | `"en-us-lessac-medium"` | Active Piper voice name (hyphen-delimited, e.g. `"en-us-ryan-high"`) |
 | `voice_dir` | string | `""` | Directory for Piper voice files; empty = `~/.local/share/voxctrl/piper-voices/`. Supports `~` expansion. |
 | `stop_key` | string[] | `["KEY_ESCAPE"]` | Keys that cancel current TTS playback |
@@ -378,6 +378,7 @@ text) and the **user prompt** (the message itself). The user prompt must contain
 | `breeze_tts_2` | object | | Breeze-TTS-2 engine sub-configuration (see below) |
 | `vox_cpm_2` | object | | VoxCPM2 engine sub-configuration (see below) |
 | `kitten_tts_2` | object | | Kitten TTS 2 engine sub-configuration (see below) |
+| `phonon` | object | | Phonon engine sub-configuration (see below) |
 | `reverb` | object | | Reverb-TTS engine sub-configuration (see below) |
 | `audiocpp_server` | string | `""` | Path to an `audiocpp_server` binary used by every audio.cpp engine instead of the one VoxCtrl manages. Reverb-TTS needs one built with the `reverb` family; see [tts.md](tts.md#reverb-tts-neural-7-languages-voice-cloning). Empty = managed |
 | `server_engine` | string | `""` | With `engine: "server"`: which of the server's engines to speak with, by id (e.g. `"kitten_tts_2"`). Empty means the server's default |
@@ -431,6 +432,17 @@ text) and the **user prompt** (the message itself). The user prompt must contain
 | `model_dir` | string | `""` | Directory holding the GGUF model; empty = `~/.local/share/voxctrl/models/kitten-tts-2/` |
 | `prewarm` | bool | `false` | Pre-warm the model on startup for faster first synthesis (see [tts.md](tts.md#pre-warming)) |
 | `gpu` | bool | `false` | Enable Vulkan GPU acceleration (experimental for this model) |
+
+**`phonon` sub-object:**
+
+[Phonon 31m](https://huggingface.co/gradium/phonon-31m-en) is Gradium's 31M-parameter English model, run inside the app on the CPU, under **Apache 2.0**. See [tts.md](tts.md#phonon-neural-in-process-english).
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `voice` | string | `"default"` | `"default"` for the model's own voice, or an English catalog voice by name (e.g. `"Easton"`, `"Maeve"`) |
+| `model_dir` | string | `""` | Directory holding the checkpoint; empty = `~/.local/share/voxctrl/models/phonon-31m-en/` |
+| `threads` | number | `0` | CPU threads for synthesis; 0 = automatic (two) |
+| `prewarm` | bool | `false` | Pre-warm the model on startup for faster first synthesis (see [tts.md](tts.md#pre-warming)) |
 
 **`reverb` sub-object:**
 

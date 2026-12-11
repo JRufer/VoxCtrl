@@ -108,7 +108,7 @@ impl EngineSpeaker {
             if !synth::supports(engine) {
                 anyhow::bail!(
                     "The TTS engine \"{}\" cannot run on the server. Use piper, espeak, pocket_tts, breeze_tts_2, \
-                     vox_cpm_2, kitten_tts_2 or reverb.",
+                     vox_cpm_2, kitten_tts_2, reverb or phonon.",
                     synth::engine_id(engine)
                 );
             }
@@ -193,6 +193,7 @@ fn engine_name(engine: &TtsEngine) -> &'static str {
         TtsEngine::VoxCpm2 => "VoxCPM2",
         TtsEngine::KittenTts2 => "Kitten TTS 2",
         TtsEngine::Reverb => "Reverb-TTS",
+        TtsEngine::Phonon => "Phonon",
         TtsEngine::InflectMicro => "Inflect-Micro",
         TtsEngine::Server => "VoxCtrl server",
     }
@@ -226,6 +227,11 @@ fn builtin_voices(config: &TtsConfig, engine: &TtsEngine) -> Vec<String> {
             .collect(),
         TtsEngine::KittenTts2 => voxctrl_tts::KITTEN_TTS_2_VOICES.iter().map(|v| v.to_string()).collect(),
         TtsEngine::Reverb => voxctrl_tts::REVERB_VOICES.iter().map(|v| v.to_string()).collect(),
+        // A fixed list of small files from one pinned catalog, fetched when
+        // first used, so offering them all lets no client choose a download.
+        TtsEngine::Phonon => std::iter::once(voxctrl_tts::phonon::PHONON_DEFAULT_VOICE.to_string())
+            .chain(voxctrl_tts::PHONON_VOICES.iter().map(|v| v.name.to_string()))
+            .collect(),
         _ => Vec::new(),
     }
 }
@@ -319,6 +325,7 @@ fn plan(base: &TtsConfig, offered: &[TtsEngine], request: &SpeechRequest) -> Res
             config.reverb.voice_mode = "preset".into();
             config.reverb.voice = voice.to_string();
         }
+        TtsEngine::Phonon => config.phonon.voice = voice.to_string(),
         _ => {}
     }
     Ok(config)
@@ -401,6 +408,7 @@ pub fn configured_voice(config: &TtsConfig) -> Option<String> {
         TtsEngine::PocketTts => named(&config.pocket_tts.voice),
         TtsEngine::KittenTts2 => named(&config.kitten_tts_2.voice),
         TtsEngine::Reverb => named(&config.reverb.voice),
+        TtsEngine::Phonon => named(&config.phonon.voice),
         _ => None,
     }
 }
@@ -455,6 +463,22 @@ mod tests {
         assert_eq!(cloned.reverb.voice_mode, "clone");
         assert_eq!(cloned.reverb.cloned_voice, "Rick");
         assert_eq!(cloned.reverb.voice_dir, mine.path().to_string_lossy());
+    }
+
+    #[test]
+    fn phonon_offers_its_catalog_voices_and_takes_one_by_name() {
+        let config = TtsConfig { engine: TtsEngine::Phonon, ..Default::default() };
+        let offered = vec![TtsEngine::Phonon];
+        let phonon = offer(&config, &TtsEngine::Phonon);
+        assert_eq!(phonon.id, "phonon");
+        assert_eq!(phonon.name, "Phonon");
+        assert_eq!(phonon.voices.first().map(String::as_str), Some("default"));
+        assert!(phonon.voices.contains(&"Easton".to_string()));
+        assert!(!phonon.custom_voices);
+        assert_eq!(phonon.default_voice.as_deref(), Some("default"));
+        let planned = plan(&config, &offered, &request(Some("phonon"), Some("Maeve"), None)).unwrap();
+        assert_eq!(planned.phonon.voice, "Maeve");
+        assert!(plan(&config, &offered, &request(Some("phonon"), Some("../../etc/passwd"), None)).is_err());
     }
 
     #[test]
