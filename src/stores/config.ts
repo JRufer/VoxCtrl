@@ -29,14 +29,19 @@ export interface AccountConfig {
   offline_fallback: boolean;
 }
 
-/** Voice conversations with an AI agent ("Hey Vox, send this to Hermes"). */
+/** Voice conversations with an AI agent ("Hey Carl, …"; "Hey Vox, …" with no name). */
 export interface AgentConfig {
   enabled: boolean;
   /** Run turns through the VoxCtrl server set under Engine. */
   on_server: boolean;
   /** "hermes", or "voxagent" for the hosted VoxCtrl agent (direct connection only). */
   kind: string;
+  /** The agent's name: "Hey <name>" wakes it, and it is told it is called that. Empty = "Vox". */
   name: string;
+  /** Other ways the speech engine writes the name, each recognised as the name. */
+  also_heard_as: string[];
+  /** Internal: the old default name "Hermes" has been cleared. */
+  legacy_name_checked: boolean;
   /** The agent's API address (direct connection only). */
   url: string;
   api_key?: string | null;
@@ -483,7 +488,9 @@ const defaultConfig: AppConfig = {
     enabled: false,
     on_server: true,
     kind: "hermes",
-    name: "Hermes",
+    name: "",
+    also_heard_as: [],
+    legacy_name_checked: true,
     url: "http://127.0.0.1:8642",
     api_key: null,
     instructions: "",

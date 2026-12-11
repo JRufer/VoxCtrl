@@ -184,6 +184,26 @@ fn migrates_a_breeze_only_token() {
     assert_eq!(data.tts.hf_token.as_deref(), Some("hf_from_breeze"));
 }
 
+/// The old default agent name is cleared once; a name chosen afterwards stays,
+/// even "Hermes".
+#[test]
+fn the_old_default_agent_name_is_cleared_once() {
+    // A config saved before the flag existed: it reads back as false.
+    let agent: AgentConfig = serde_json::from_str(r#"{"enabled": true, "name": "Hermes"}"#).unwrap();
+    assert!(!agent.legacy_name_checked);
+    let mut data = AppConfig { agent, ..Default::default() };
+    assert!(migrate_legacy_agent_name(&mut data));
+    assert_eq!(data.agent.name, "");
+    data.agent.name = "Hermes".into();
+    assert!(!migrate_legacy_agent_name(&mut data), "runs only once");
+    assert_eq!(data.agent.name, "Hermes");
+
+    let mut named = AppConfig::default();
+    named.agent.name = "Carl".into();
+    assert!(migrate_legacy_agent_name(&mut named));
+    assert_eq!(named.agent.name, "Carl");
+}
+
 /// A config that already has the single key keeps it, and needs no rewrite.
 #[test]
 fn a_config_with_one_token_is_left_alone() {

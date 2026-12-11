@@ -52,7 +52,7 @@ trigger for the checklist below.
 | 8 | A bare host typed by a user means `http://<host>:8787/v1`; the default port is 8787 | `src/lib/Settings/server-setup.ts` (`normalizeServerAddress`); `crates/voxctrl-inference/src/remote_openai.rs` (`normalize_*_url`) | VoxCtrl Keys (completes addresses the same way) |
 | 9 | Live text is done by sending the recording so far to `/v1/audio/transcriptions` repeatedly, one request at a time. There is no separate live endpoint. From 1.0.20 the server may transcribe a live clip (`X-VoxCtrl-Purpose: live`) only from its last pause on and answer with the text it kept for the earlier part in front: same answer, whole text, which holds only while each clip begins with the exact samples of the one before | [Live text and server load](./server.md#live-text-and-server-load) | VoxCtrl Keys |
 | 10 | Each copy of the model (`[capacity] transcription_workers`, default 1) handles one transcription at a time. A request without `X-VoxCtrl-Purpose: live` is a dictation and is queued; from 0.9.20 at most 8 per copy wait, and past that the answer is `503` with `Retry-After` in the usual error envelope. A request with the header (a live-text clip) runs only when a copy is idle and nothing is waiting, else gets `503` at once. From 1.0.12 `Retry-After` is an estimate in whole seconds (it was always 1), one key or client may have at most `max_waiting_per_key` (default 4) waiting, past which the answer is `429` with `"type": "rate_limited"` and `Retry-After` (treat it like `503`), and a dictation that waited `max_wait_secs` (default 30) gets `503`. `POST /v1/audio/speech` queues the same way | `crates/voxctrl-server/src/queue.rs` (`Pool`); `engine.rs` (`MAX_WAITING_DICTATIONS`); `http.rs` (`purpose`, `queue_key`) | VoxCtrl Keys (marks its live clips from 0.1.2, treats `503` on one as skipped and on a dictation as "Server busy" with Retry); the VoxCtrl app (marks its live passes) |
-| 11 | `GET /v1/agent` answers `{"available": bool, "name": string}`; a server with no agent answers `{"available": false}`, and a 404 (a server before agent conversations) is read as the same | `http.rs` (`agent_status`) | VoxCtrl Keys 0.5.0 (asked after each successful check of the server) |
+| 11 | `GET /v1/agent` answers `{"available": bool, "name": string}`; a server with no agent answers `{"available": false}`, and a 404 (a server before agent conversations) is read as the same. `name` is the agent's name, which clients make the wake phrase ("Hey <name>"); from 1.0.21 a server with none set answers `"Vox"` (it was `"Hermes"`) | `http.rs` (`agent_status`) | VoxCtrl Keys 0.5.0 (asked after each successful check of the server) |
 | 12 | `POST /v1/agent/turns` takes `{"input", "new_conversation", "source"}` and answers `text/event-stream`. Each event's `data:` line is one JSON object with a `type` of `started` (`run_id`, `new_conversation`), `tool` (`tool`, `preview`), `delta` (`text`), `approval` (`request_id`, `generation`, `command`, `description`) or `done` (`status`, `text`, optional `error`). `done` is last, exactly once. A comment line arrives at least every 10 seconds. Clients skip a `type` they do not know, so adding one is safe; removing or renaming one, or a field above, is breaking | `http.rs` (`agent_turn`); `crates/voxctrl-agent/src/lib.rs` (`TurnEvent`) | VoxCtrl Keys 0.5.0 (35 s read timeout: three missed keep-alives); the VoxCtrl app (`RemoteAgent`) |
 | 13 | `POST /v1/agent/turns/{run}/stop` (body `{}`), `POST /v1/agent/turns/{run}/approval` (`{"approve", "request_id"?, "generation"?}`) and `DELETE /v1/agent/conversation` answer 200 | `http.rs` (`agent_stop`, `agent_approval`, `agent_end_conversation`) | VoxCtrl Keys 0.5.0; the VoxCtrl app |
 | 14 | `POST /v1/audio/speech` with `{"input", "response_format": "wav"}` and no engine or voice answers 200 with a WAV in 16-bit PCM, mono or stereo | `http.rs` (`speech`); `crates/voxctrl-server/src/speech.rs` | VoxCtrl Keys 0.5.0 (it plays nothing else: a float or 24-bit WAV would be silence on the phone) |
@@ -63,15 +63,17 @@ trigger for the checklist below.
 | 16 | `POST /v1/audio/speech` with `"agent_voice": true` speaks in the voice shared with `PUT /v1/agent/voice`, or the server's default when none is; a server before 1.0.2 ignores the field and uses its default. With a per-user key, the key's own voice (1.0.16; before, always the default) | `http.rs` (`speech`, `shared_agent_voice`, `agent_voice_of`, `share_agent_voice`); `keys.rs` (`agent_voice`) | VoxCtrl Keys 0.5.4 (every agent reply); the VoxCtrl app shares its server engine and voice |
 | 20 | The reply voice from a client: `GET /v1/audio/speech` lists `engines` (`id`, `name`, `voices`, `custom_voices`) and `custom_voices`; `GET /v1/voices` answers `{"voices": [{name, fingerprint}]}`; `PUT /v1/voices/{name}` takes multipart `audio` (a WAV), `transcript`, `fingerprint` (the name may hold spaces, sent as `%20`); `DELETE /v1/voices/{name}`; `GET`/`PUT`/`DELETE /v1/agent/voice` answer `{"shared", "engine", "voice"}`, and from 1.0.16 work with a per-user key (before: `403` on `PUT`/`DELETE`) | `http.rs` (`speech_status`, `list_voices`, `put_voice`, `delete_voice`, `agent_voice_status`, `share_agent_voice`, `unshare_agent_voice`, `user_route`); `speech.rs` (`EngineOffer`) | VoxCtrl Keys 0.11.0 (Settings → Reply voice); the VoxCtrl app |
 
-The words that make a dictation an agent command, which requests put the
-agent's words in the text field ("type that"), and what is spoken of a reply,
-are rules each client applies itself, so they exist twice: in
-`crates/voxctrl-routing/src/agent_command.rs`, `field_command.rs` and
-`crates/voxctrl-agent/src/speech.rs` here, and in `AgentCommand.kt`,
-`FieldCommand.kt` and `Speakable.kt` in VoxCtrl Keys, with the same test
-cases; so are the reply markers (`marker_state` and `marked` in
-`voxctrl-agent`, `FieldMarker.kt` in Keys). A phrase added to one is added to the other. Rewrites of the field are
-recognised only where the field can be read (VoxCtrl Keys).
+The words that make a dictation an agent command (the wake phrase, "Hey
+Carl"), which requests put the agent's words in the text field ("type that"),
+the recognition prompt's opening and the sentence that tells the agent its
+name are one crate, `crates/voxctrl-commands`, which VoxCtrl Keys builds for
+Android from a pinned commit of this repository
+([Voice commands](./voice-commands.md)). What is spoken of a reply still
+exists twice: `crates/voxctrl-agent/src/speech.rs` here and `Speakable.kt` in
+VoxCtrl Keys, with the same test cases; so do the reply markers
+(`marker_state` and `marked` in `voxctrl-agent`, `FieldMarker.kt` in Keys).
+Rewrites of the field are recognised only where the field can be read
+(VoxCtrl Keys).
 
 VoxCtrl Keys does **not** use `/v1/cleanup`, `/v1/chat/completions` or
 `/v1/agent/history`. It sends `X-VoxCtrl-Client` on transcriptions only while

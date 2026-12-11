@@ -425,6 +425,9 @@ pub fn run() {
         history: Arc::new(crate::history::HistoryService::system()),
         agent: Arc::new(crate::agent::AgentService::default()),
     });
+    // The wake phrases ("Hey Carl" for an agent called Carl) before the first
+    // dictation, so early command detection and the speech prompt have them.
+    app_state.agent.refresh_wake_words(&cfg_data.agent);
 
     // Bring history up to the saved settings off the main thread: loading a
     // kept history asks the keyring for its key, which may show the

@@ -275,6 +275,7 @@ jobs:
           cargo test
           -p voxctrl-config
           -p voxctrl-routing
+          -p voxctrl-commands
           -p voxctrl-hotkeys
           -p voxctrl-winput
           -p voxctrl-update

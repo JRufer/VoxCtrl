@@ -89,10 +89,10 @@ ENVIRONMENT (each overrides the config file):
     VOXCTRL_SERVER_LLM_MODEL         The model it should answer with
     VOXCTRL_SERVER_LLM_API_KEY       The service's key, if it needs one
     VOXCTRL_SERVER_AGENT             true = let clients talk to an AI agent by voice
-                                     (\"Hey Vox, send this to Hermes\")
+                                     (\"Hey Carl, …\", or \"Hey Vox, …\" with no name)
     VOXCTRL_SERVER_AGENT_URL         The agent's API address, e.g. http://hermes:8642
     VOXCTRL_SERVER_AGENT_API_KEY     The agent's key (Hermes's API_SERVER_KEY)
-    VOXCTRL_SERVER_AGENT_NAME        The name people say, default Hermes
+    VOXCTRL_SERVER_AGENT_NAME        The agent's name (\"Hey Carl\"), default none (\"Vox\")
     VOXCTRL_SERVER_AGENT_TIMEOUT_SECS    Longest one turn may run, default 300
     VOXCTRL_SERVER_AGENT_IDLE_MINUTES    Minutes before a quiet conversation ends, default 30
     VOXCTRL_SERVER_VOICE_ISOLATION   true = keep only each client's enrolled voice

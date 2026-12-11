@@ -527,7 +527,8 @@ Voice conversations with an AI agent. See [Talking to an AI agent](./agents.md).
 "agent": {
   "enabled": false,
   "on_server": true,
-  "name": "Hermes",
+  "name": "",
+  "also_heard_as": [],
   "url": "http://127.0.0.1:8642",
   "api_key": null,
   "instructions": "",
@@ -546,7 +547,9 @@ Voice conversations with an AI agent. See [Talking to an AI agent](./agents.md).
 |---|---|---|---|
 | `enabled` | bool | `false` | Nothing is sent to an agent until this is on. |
 | `on_server` | bool | `true` | Run turns through the VoxCtrl server under `engine.remote_openai`, which holds the agent's address and key. `false` = this app talks to the agent itself, with `url` and `api_key`. |
-| `name` | string | `"Hermes"` | The name you say and see. With `on_server`, the server's name for its agent replaces it. |
+| `name` | string | `""` | The agent's name: "Hey &lt;name&gt;" wakes it (instead of "Hey Vox"), and it is told it is called that every turn. Empty = "Vox". With `on_server`, the server's name for its agent replaces it; in hosted mode it is the account's. A saved `"Hermes"`, the old default, is cleared once on upgrade (1.0.21). |
+| `also_heard_as` | string[] | `[]` | Other ways the speech engine writes the name ("Karl" for Carl); each counts as the name. |
+| `legacy_name_checked` | bool | `false` | Internal: set once the old default name has been cleared. |
 | `url` | string | `"http://127.0.0.1:8642"` | The agent's API address, without `/v1`. Direct connection only. |
 | `api_key` | string \| null | `null` | The agent's key (Hermes's `API_SERVER_KEY`). Direct connection only. |
 | `instructions` | string | `""` | Added to the agent's own prompt every turn. Empty = ask for short, speakable answers. Direct connection only. |

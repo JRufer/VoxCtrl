@@ -1,13 +1,10 @@
-pub mod agent_command;
-pub mod field_command;
 pub mod loader;
 pub mod models;
 pub mod router;
 pub mod targets;
 pub mod timestamp;
 
-pub use agent_command::{parse_agent_command, parse_yes_no, AgentCommand};
-pub use field_command::{parse_field_command, parse_field_command_after_wake_word, FieldCommand};
+// What a dictation asks for: one set of rules, shared with VoxCtrl Keys.
 pub use loader::{config_dir, load_bindings, load_targets, save_bindings, save_targets};
 pub use models::{
     targets_display_label, DeliveryResult, DeliveryType, GestureType, HotkeyBinding, OutputTarget,
@@ -15,11 +12,15 @@ pub use models::{
 };
 pub use router::OutputTargetRouter;
 pub use targets::{
-    build_target, chat_history, parse_voice_command, reset_chat_history, ChatMessage, CommandTarget, DeliveryTarget,
-    VoiceCommandParseResult,
+    build_target, chat_history, parse_voice_command, reset_chat_history, set_wake_words, target_names, wake_words,
+    ChatMessage, CommandTarget, DeliveryTarget, VoiceCommandParseResult,
 };
 pub use timestamp::{
     default_file_timestamp_format, render_timestamp, validate_timestamp_format, DEFAULT_TIMESTAMP_FORMAT,
+};
+pub use voxctrl_commands::{
+    after_wake_word, identity_instructions, parse_agent_command, parse_field_command,
+    parse_field_command_after_wake_word, parse_yes_no, recognition_opening, AgentCommand, FieldCommand, WakeWords,
 };
 
 #[cfg(test)]

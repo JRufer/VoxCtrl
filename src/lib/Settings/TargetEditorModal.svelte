@@ -6,8 +6,11 @@
   import VxModal from "../ui/VxModal.svelte";
   import VxIcon from "../ui/VxIcon.svelte";
   import { autoResize } from "../actions";
+  import { config } from "../../stores/config";
 
   let validationBanner = $state<string | null>(null);
+  /** The wake phrase: "Hey" and the agent's name while the agent is on, else "Hey Vox". */
+  const wake = $derived("Hey " + (($config?.agent?.enabled && $config.agent.name?.trim()) || "Vox"));
 
   let {
     editingTarget = $bindable(),
@@ -314,8 +317,8 @@
         </label>
         <p class="hint">
           Names this target in the app, and is what you say to send dictation here through a
-          Voice Command Router target: &ldquo;Hey Vox, <em>{editingTarget.label || "Obsidian Notes"}</em>,
-          buy milk tomorrow&rdquo; (or &ldquo;VoxCtrl, <em>{editingTarget.label || "Obsidian Notes"}</em>...&rdquo;). The Target ID works as a spoken name too, so pick something
+          Voice Command Router target: &ldquo;{wake}, <em>{editingTarget.label || "Obsidian Notes"}</em>,
+          buy milk tomorrow&rdquo; (or &ldquo;Vox Control, <em>{editingTarget.label || "Obsidian Notes"}</em>...&rdquo;). The Target ID works as a spoken name too, so pick something
           easy to say and easy for speech recognition to catch.
         </p>
 
@@ -324,7 +327,7 @@
           <CustomSelect
             bind:value={editingTarget.delivery}
             options={[
-              { value: "command", label: "Voice Command Router (Hey Vox / Vox Control keyword)" },
+              { value: "command", label: "Voice Command Router (Hey <name> / Vox Control keyword)" },
               { value: "inject", label: "Inject Text Directly (Simulate keyboard)" },
               { value: "clipboard", label: "Save to Clipboard" },
               { value: "exec", label: "Execute Command" },
@@ -346,7 +349,7 @@
           <div class="morph-section mcp-container">
             <h5>Voice Command Router Settings</h5>
             <p class="hint">
-              Types dictated text into your active application by default. If your dictation contains <code>Hey Vox &lt;target_name&gt; &lt;text&gt;</code> or <code>Vox Control &lt;target_name&gt; &lt;text&gt;</code> (for example, <em>"Hey Vox, Notes Hello world"</em> or <em>"Vox Control Notes Hello world"</em>), VoxCtrl dynamically reroutes the text to that target instead.
+              Types dictated text into your active application by default. If your dictation contains <code>{wake} &lt;target_name&gt; &lt;text&gt;</code> or <code>Vox Control &lt;target_name&gt; &lt;text&gt;</code> (for example, <em>"{wake}, Notes Hello world"</em> or <em>"Vox Control Notes Hello world"</em>), VoxCtrl dynamically reroutes the text to that target instead.
             </p>
           </div>
         {/if}

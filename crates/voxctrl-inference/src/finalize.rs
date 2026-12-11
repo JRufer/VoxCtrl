@@ -17,6 +17,10 @@ use crate::postprocess::{is_silence_hallucination, run_pipeline, PostProcessConf
 pub const SILENCE_RMS: f32 = 0.003;
 
 /// The recognition prompt every engine that accepts one is given.
+/// The prompt's opening with no agent name: it teaches the engine "Vox
+/// Control" and "Hey Vox". With a name it says "Hey Carl" instead
+/// ([`voxctrl_routing::recognition_opening`], shared with VoxCtrl Keys).
+#[cfg(test)]
 const BASE_PROMPT: &str =
     "VoxCtrl is a voice control assistant application. VoxCtrl commands start with Vox Control or Hey Vox.";
 
@@ -87,10 +91,12 @@ pub fn initial_prompt(custom_vocabulary: &[String], snippets: &std::collections:
         terms.push(term);
     }
 
+    // The wake phrases in force, so "Hey Carl" comes back spelled that way.
+    let opening = voxctrl_routing::recognition_opening(&voxctrl_routing::wake_words());
     if terms.is_empty() {
-        BASE_PROMPT.to_string()
+        opening
     } else {
-        format!("{BASE_PROMPT} Vocabulary: {}.", terms.join(", "))
+        format!("{opening} Vocabulary: {}.", terms.join(", "))
     }
 }
 

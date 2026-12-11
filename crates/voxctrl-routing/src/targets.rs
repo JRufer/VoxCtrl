@@ -8,7 +8,7 @@ use crate::models::{DeliveryResult, DeliveryType, OutputTarget, TestResult};
 
 use std::sync::Arc;
 use std::sync::OnceLock;
-use voxctrl_text::levenshtein_distance;
+use voxctrl_commands::{TargetName, WakeWords};
 
 pub type SpeakCallback = Arc<dyn Fn(&str) + Send + Sync + 'static>;
 static SPEAK_CALLBACK: OnceLock<SpeakCallback> = OnceLock::new();
@@ -1093,375 +1093,47 @@ pub struct VoiceCommandParseResult {
     pub payload: String,
 }
 
-fn is_valid_pre_target_fillers(pre: &str) -> bool {
-    let cleaned = pre.trim_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
-    if cleaned.is_empty() {
-        return true;
-    }
-
-    let words: Vec<&str> = cleaned.split_whitespace().collect();
-    if words.len() > 10 {
-        return false;
-    }
-
-    let filler_words = [
-        "add",
-        "put",
-        "send",
-        "write",
-        "save",
-        "log",
-        "append",
-        "record",
-        "post",
-        "push",
-        "dispatch",
-        "deliver",
-        "type",
-        "copy",
-        "place",
-        "insert",
-        "route",
-        "direct",
-        "pass",
-        "transfer",
-        "go",
-        "get",
-        "take",
-        "set",
-        "store",
-        "keep",
-        "this",
-        "that",
-        "it",
-        "us",
-        "me",
-        "is",
-        "them",
-        "some",
-        "these",
-        "those",
-        "message",
-        "text",
-        "note",
-        "entry",
-        "content",
-        "data",
-        "info",
-        "information",
-        "payload",
-        "to",
-        "in",
-        "into",
-        "for",
-        "on",
-        "at",
-        "with",
-        "from",
-        "onto",
-        "through",
-        "my",
-        "the",
-        "a",
-        "an",
-        "our",
-        "your",
-        "its",
-        "please",
-        "can",
-        "you",
-        "could",
-        "would",
-        "i",
-        "want",
-        "like",
-        "need",
-        "have",
-        "too",
-        "2",
-        "so",
-        "just",
-        "now",
-        "here",
-        "also",
-    ];
-
-    for word in words {
-        let clean_w = word.trim_matches(|c: char| c.is_ascii_punctuation()).to_lowercase();
-        if clean_w.is_empty() {
-            continue;
-        }
-        if !filler_words.contains(&clean_w.as_str()) {
-            return false;
-        }
-    }
-
-    true
+/// The wake phrases in force, set by the app from the agent's settings
+/// ([`set_wake_words`]); "Hey Vox" and "Vox Control" until it does.
+fn wake_cell() -> &'static std::sync::RwLock<WakeWords> {
+    static WAKE: OnceLock<std::sync::RwLock<WakeWords>> = OnceLock::new();
+    WAKE.get_or_init(|| std::sync::RwLock::new(WakeWords::default()))
 }
 
-pub(crate) fn clean_payload(post: &str) -> String {
-    let trimmed = post.trim();
-    let text_without_punct = trimmed
-        .trim_start_matches(|c: char| {
-            c.is_whitespace()
-                || c == ':'
-                || c == ','
-                || c == '.'
-                || c == ';'
-                || c == '-'
-                || c == '!'
-                || c == '?'
-                || c == '"'
-                || c == '\''
-        })
-        .trim();
-
-    let lower = text_without_punct.to_lowercase();
-    let connectors = ["saying that", "saying", "that says", "that", "with text", "with content", "with"];
-
-    for connector in &connectors {
-        if lower.starts_with(connector) {
-            let after_conn = &text_without_punct[connector.len()..];
-            let cleaned = after_conn
-                .trim_start_matches(|c: char| {
-                    c.is_whitespace()
-                        || c == ':'
-                        || c == ','
-                        || c == '.'
-                        || c == ';'
-                        || c == '-'
-                        || c == '!'
-                        || c == '?'
-                        || c == '"'
-                        || c == '\''
-                })
-                .trim();
-            if !cleaned.is_empty() {
-                return cleaned.to_string();
-            }
-        }
-    }
-
-    text_without_punct.to_string()
+/// Use `wake` from now on: "Hey" and the agent's name, and "Vox Control".
+pub fn set_wake_words(wake: WakeWords) {
+    *wake_cell().write().unwrap_or_else(|e| e.into_inner()) = wake;
 }
 
-/// Lowercase `s` without changing any character's byte length, so byte offsets
-/// found in the result are valid in `s` too. The few characters whose lowercase
-/// form is longer or shorter in UTF-8 (e.g. `İ`, `ẞ`) are left as they are,
-/// which only costs them case-insensitive matching.
-pub(crate) fn fold_case(s: &str) -> String {
-    s.chars()
-        .map(|c| {
-            let mut lower = c.to_lowercase();
-            match (lower.next(), lower.next()) {
-                (Some(l), None) if l.len_utf8() == c.len_utf8() => l,
-                _ => c,
-            }
-        })
+/// The wake phrases in force.
+pub fn wake_words() -> WakeWords {
+    wake_cell().read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Parse text for the wake phrase ("Hey Carl", "Vox Control", "Hey Vox" for
+/// an agent without a name) followed by a target's id or label. Supports
+/// direct commands ("Hey Vox notes Hi there") and conversational phrasing
+/// ("Hey Vox, add this to my notes. What are you doing here?"). Without the
+/// wake phrase nothing matches, so normal dictation is never misclassified as
+/// a command. The rules are `voxctrl-commands`, shared with VoxCtrl Keys.
+pub fn parse_voice_command(text: &str, targets: &[OutputTarget]) -> Option<VoiceCommandParseResult> {
+    let names = target_names(targets);
+    let command = voxctrl_commands::parse_target_command(text, &wake_words(), &names)?;
+    Some(VoiceCommandParseResult { matched_target_id: command.target_id, payload: command.payload })
+}
+
+/// The targets that can be named in a voice command: every one but the
+/// command router itself.
+pub fn target_names(targets: &[OutputTarget]) -> Vec<TargetName<'_>> {
+    targets
+        .iter()
+        .filter(|t| t.delivery != DeliveryType::Command)
+        .map(|t| TargetName { id: &t.id, label: &t.label })
         .collect()
 }
 
-/// How many words a misheard wake word may start after. Speech engines that
-/// write fluent prose open with a lead-in ("Okay, …", "So …", "Well, …")
-/// where a terser one gives the wake word first, and the mishearing checks
-/// in [`parse_voice_command`] are anchored to the start of the transcript —
-/// so without this, one lead-in word was the difference between a command
-/// firing and being typed out (#186).
-const MAX_LEAD_IN_WORDS: usize = 3;
-
-/// The whitespace-separated words of `text` with each one's byte offset into
-/// it, so a match on a word that is not the first can still be turned back
-/// into a position in the original string. (Searching for the word's text
-/// would find an earlier occurrence of the same word instead.)
-pub(crate) fn words_with_offsets(text: &str) -> Vec<(usize, &str)> {
-    let base = text.as_ptr() as usize;
-    text.split_whitespace().map(|w| (w.as_ptr() as usize - base, w)).collect()
-}
-
-/// True when `word` sounds like "vox" as speech recognition tends to mishear it
-/// ("box", "fox", "walks", "locks"): short and ending in an x/ks sound.
-fn sounds_like_vox(word: &str) -> bool {
-    word.len() <= 6 && (word.ends_with('x') || word.ends_with("ks") || word.ends_with("cs"))
-}
-
-/// Parse text for a trigger keyword ("VoxCtrl", "Vox Control", "Hey Vox", ...)
-/// followed by a target name/label. Supports both direct commands
-/// (e.g. "Hey Vox notes Hi there") and natural, conversational phrasing
-/// (e.g. "Hey Vox, add this to my notes. What are you doing here?").
-/// Without an explicit trigger nothing matches, so normal dictation is never
-/// misclassified as a command. Returns `Some(VoiceCommandParseResult)` if the
-/// trigger was found AND a target matched; otherwise `None`.
-pub fn parse_voice_command(text: &str, targets: &[OutputTarget]) -> Option<VoiceCommandParseResult> {
-    let after_trigger = after_wake_word(text)?;
-    parse_after_wake_word(after_trigger, targets)
-}
-
-/// What follows the wake word ("VoxCtrl", "Vox Control", "Hey Vox", or one of
-/// the ways speech recognition mishears them) in `text`, or `None` when the
-/// text holds no wake word and is ordinary dictation.
+/// What follows the wake phrase in `text`, or `None` when the text holds none
+/// and is ordinary dictation.
 pub fn after_wake_word(text: &str) -> Option<&str> {
-    let lower_text = fold_case(text);
-    let mut found_pos = None;
-    let mut trigger_len = 0;
-
-    // 1. Exact & standard triggers
-    let exact_triggers =
-        ["voxctrl", "vox ctrl", "vox-ctrl", "vox control", "hey vox", "hey, vox", "hey-vox", "hey_vox"];
-    for trigger in &exact_triggers {
-        let mut search_start = 0;
-        while let Some(match_idx) = lower_text[search_start..].find(trigger) {
-            let pos = search_start + match_idx;
-            let end_idx = pos + trigger.len();
-            let is_boundary_start = pos == 0 || {
-                let prev = lower_text[..pos].chars().last().unwrap();
-                prev.is_whitespace() || prev.is_ascii_punctuation()
-            };
-            let is_boundary_end = end_idx == lower_text.len() || {
-                let next = lower_text[end_idx..].chars().next().unwrap();
-                next.is_whitespace() || next.is_ascii_punctuation()
-            };
-            if is_boundary_start && is_boundary_end {
-                if found_pos.is_none_or(|p| pos < p) {
-                    found_pos = Some(pos);
-                    trigger_len = trigger.len();
-                }
-                break;
-            }
-            search_start = pos + 1;
-        }
-    }
-
-    // Steps 2 and 3 below recognise a *misheard* wake word, which — unlike
-    // the exact triggers above — cannot be searched for anywhere in the
-    // transcript without matching ordinary speech constantly. They are
-    // anchored near the start instead, where a wake word actually is.
-    //
-    // "Near" rather than "at": a recogniser that writes fluent prose puts a
-    // lead-in in front of it ("Okay, hey Fox, notes …", "So hey box notes …"),
-    // and anchoring at word 0 exactly meant one filler word was enough to
-    // stop a misheard wake word being recognised at all — reported as voice
-    // commands working on one speech engine and not another (#186), since
-    // engines differ in whether they emit those lead-ins. They are still
-    // anchored, just over the opening few words rather than the first one.
-    //
-    // This widens only where the trigger may *start*. What follows it must
-    // still name a target, or this function returns `None` and the text is
-    // dictated as usual, so a stray match mid-sentence stays harmless.
-    let words = words_with_offsets(&lower_text);
-    let starts = words.len().min(MAX_LEAD_IN_WORDS + 1);
-
-    // 2. Misheard "vox control" ("box control", "walks control"). Two
-    //    adjacent words, the first of which must sound like "vox": "take
-    //    control, say hello" or "I lost control" is ordinary dictation.
-    for skip in 0..starts {
-        if found_pos.is_some() {
-            break;
-        }
-        let Some([(first_at, first_w), (second_at, second_w)]) = words.get(skip..skip + 2) else {
-            break;
-        };
-        let first = first_w.trim_matches(|c: char| c.is_ascii_punctuation());
-        let second = second_w.trim_matches(|c: char| c.is_ascii_punctuation());
-        if sounds_like_vox(first) && matches!(second, "control" | "ctrl" | "ctl" | "kontrol") {
-            found_pos = Some(*first_at);
-            trigger_len = second_at + second_w.len() - first_at;
-        }
-    }
-
-    // 3. Dynamic Levenshtein fuzzy match on one or two words.
-    for skip in 0..starts {
-        if found_pos.is_some() {
-            break;
-        }
-        // Past the first word, demand a closer match. A transcript rarely
-        // *opens* with a near-miss of the wake word, so a loose match there
-        // is safe; mid-sentence it is not — "I lost control" is three edits
-        // from "vox control" and is ordinary dictation, not a command.
-        let (max_voxctrl, max_vox_control, max_hey_vox) = if skip == 0 { (2, 3, 1) } else { (1, 1, 1) };
-        for len in (1..=2.min(words.len() - skip)).rev() {
-            let span = &words[skip..skip + len];
-            let candidate = span.iter().map(|(_, w)| *w).collect::<Vec<_>>().join(" ");
-            let clean_cand = candidate.trim_matches(|c: char| c.is_ascii_punctuation());
-            let dist1 = levenshtein_distance(clean_cand, "voxctrl");
-            let dist2 = levenshtein_distance(clean_cand, "vox control");
-
-            // Check "hey vox" fuzzy match (distance <= 1) on normalized tokens
-            let clean_tokens: Vec<&str> = span
-                .iter()
-                .map(|(_, w)| w.trim_matches(|c: char| c.is_ascii_punctuation()))
-                .filter(|w| !w.is_empty())
-                .collect();
-            let hey_vox_cand = clean_tokens.join(" ");
-            let dist_hey_vox =
-                if !hey_vox_cand.is_empty() { levenshtein_distance(&hey_vox_cand, "hey vox") } else { usize::MAX };
-
-            if dist1 <= max_voxctrl || dist2 <= max_vox_control || dist_hey_vox <= max_hey_vox {
-                let (start_idx, _) = span[0];
-                let (last_at, last_w) = span[len - 1];
-                found_pos = Some(start_idx);
-                trigger_len = last_at + last_w.len() - start_idx;
-                break;
-            }
-        }
-    }
-
-    let pos = found_pos?;
-    Some(&text[pos + trigger_len..])
-}
-
-fn parse_after_wake_word(after_trigger: &str, targets: &[OutputTarget]) -> Option<VoiceCommandParseResult> {
-    // Flatten all target candidates (IDs and Labels) and sort by string length descending
-    // so longer/more specific target names (e.g. "Personal Notes") take precedence over shorter ones ("Notes").
-    let mut candidate_entries: Vec<(&str, &str)> = Vec::new();
-    for target in targets {
-        if target.delivery == DeliveryType::Command {
-            continue;
-        }
-        if !target.id.is_empty() {
-            candidate_entries.push((&target.id, &target.id));
-        }
-        if !target.label.is_empty() {
-            candidate_entries.push((&target.id, &target.label));
-        }
-    }
-
-    candidate_entries.sort_by_key(|entry| std::cmp::Reverse(entry.1.len()));
-
-    let after_trigger_lower = fold_case(after_trigger);
-
-    for (target_id, candidate) in candidate_entries {
-        let cand_lower = fold_case(candidate);
-
-        let mut search_start = 0;
-        while let Some(match_idx) = after_trigger_lower[search_start..].find(&cand_lower) {
-            let abs_match_start = search_start + match_idx;
-            let abs_match_end = abs_match_start + cand_lower.len();
-
-            let is_boundary_start = abs_match_start == 0 || {
-                let prev_char = after_trigger[..abs_match_start].chars().last().unwrap();
-                prev_char.is_whitespace() || prev_char.is_ascii_punctuation()
-            };
-
-            let is_boundary_end = abs_match_end == after_trigger.len() || {
-                let next_char = after_trigger[abs_match_end..].chars().next().unwrap();
-                next_char.is_whitespace() || next_char.is_ascii_punctuation()
-            };
-
-            if is_boundary_start && is_boundary_end {
-                let pre_target = &after_trigger[..abs_match_start];
-                if is_valid_pre_target_fillers(pre_target) {
-                    let post_target = &after_trigger[abs_match_end..];
-                    let payload = clean_payload(post_target);
-
-                    return Some(VoiceCommandParseResult { matched_target_id: target_id.to_string(), payload });
-                }
-            }
-
-            // Step past the whole first character: target names need not be ASCII.
-            search_start =
-                abs_match_start + after_trigger_lower[abs_match_start..].chars().next().map_or(1, char::len_utf8);
-        }
-    }
-
-    None
+    voxctrl_commands::after_wake_word(text, &wake_words()).map(|w| w.rest)
 }

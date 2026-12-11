@@ -12,6 +12,10 @@
   let { cfg = $bindable() } = $props<{ cfg?: AppConfig }>();
 
   let activeCfg = $derived(cfg ?? $config);
+  /** The wake phrase: "Hey" and the agent's name while the agent is on, else "Hey Vox". */
+  const wake = $derived(
+    "Hey " + ((activeCfg?.agent?.enabled && activeCfg.agent.name?.trim()) || "Vox"),
+  );
 
   function markDirty() {
     if (cfg) config.set(cfg);
@@ -202,7 +206,7 @@
           <div class="vx-row-copy">
             <span class="vx-row-label">Recognise commands while you're still speaking</span>
             <span class="vx-row-hint">
-              Transcribes the first few seconds early so a command like “Hey Vox, say …” shows its overlay and starts loading the voice before you release the hotkey.
+              Transcribes the first few seconds early so a command like “{wake}, say …” shows its overlay and starts loading the voice before you release the hotkey.
             </span>
           </div>
           <input type="checkbox" bind:checked={activeCfg.features.early_command_detection} onchange={markDirty} />
@@ -215,11 +219,11 @@
     <VxIcon name="info" size={15} />
     <p>
       <strong>Saying a command by name.</strong> Start dictation and say
-      <em>“Hey Vox,”</em> (or <em>“VoxCtrl”</em> / <em>“Vox Control”</em>), then the command's name, then what you want to send — for
-      example <em>“Hey Vox, notes, remember to call the plumber”</em> or <em>“VoxCtrl notes, remember to call the plumber”</em> routes
+      <em>“{wake},”</em> (or <em>“Vox Control”</em>), then the command's name, then what you want to send — for
+      example <em>“{wake}, notes, remember to call the plumber”</em> or <em>“Vox Control notes, remember to call the plumber”</em> routes
       <em>remember to call the plumber</em> to the command named <strong>notes</strong>.
       Everything after the name is the text. Natural phrasing works too
-      (<em>“Hey Vox, add this to my notes: …”</em>). Say nothing of the sort and
+      (<em>“{wake}, add this to my notes: …”</em>). Say nothing of the sort and
       dictation goes wherever your hotkey already points.
     </p>
   </div>
@@ -267,7 +271,7 @@
 
         <div class="binding-targets">
           {#if t.delivery === "command"}
-            Types into active window by default; reroutes spoken "Hey Vox &lt;target&gt;" commands.
+            Types into active window by default; reroutes spoken "{wake} &lt;target&gt;" commands.
           {:else if t.delivery === "inject"}
             Types or pastes text directly into the focused application window.
           {:else if t.delivery === "clipboard"}

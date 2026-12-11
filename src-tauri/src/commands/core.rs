@@ -137,6 +137,10 @@ pub async fn save_config(
     guard.save().map_err(|e| e.to_string())?;
     info!("Config saved");
 
+    // The agent's name is the wake phrase ("Hey Carl"): use the new one now,
+    // before the speech engine's prompt is rebuilt from it below.
+    state.agent.refresh_wake_words(&new_config.agent);
+
     // Hot-reload inference engine configuration
     let _ = state.inference_config_tx.send(Arc::new(new_config.clone()));
     // A remote server's address or key may just have changed: ask it now.

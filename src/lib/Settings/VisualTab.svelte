@@ -246,7 +246,7 @@
       <label class="vx-row">
         <div class="vx-row-copy">
           <span class="vx-row-label">Show overlay on voice command trigger</span>
-          <span class="vx-row-hint">Confirms which target matched a spoken "Hey Vox" or "VoxCtrl" command.</span>
+          <span class="vx-row-hint">Confirms which target matched a spoken command ("Hey" and the agent's name, or "Vox Control").</span>
         </div>
         <input type="checkbox" bind:checked={cfg.ui.show_command_overlay} onchange={markDirty} />
       </label>

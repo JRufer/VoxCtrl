@@ -79,7 +79,7 @@
   {/if}
 
   {#if card.phase === "typed"}
-    <div class="foot">Typed at the cursor. Say <strong>"Hey Vox, tell {card.agent} …"</strong> to ask again.</div>
+    <div class="foot">Typed at the cursor. Say <strong>"Hey {card.agent}, …"</strong> to ask again.</div>
   {/if}
 
   {#if card.phase === "reply"}

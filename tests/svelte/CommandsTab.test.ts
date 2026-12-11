@@ -47,9 +47,9 @@ describe("Output Commands tab", () => {
     expect(note).toBeTruthy();
 
     const text = note.textContent ?? "";
-    expect(text).toContain("VoxCtrl");
+    expect(text).toContain("Hey Vox");
     // The order the user has to say it in: trigger, name, then the text.
-    expect(text.indexOf("VoxCtrl notes")).toBeGreaterThan(-1);
+    expect(text.indexOf("Vox Control notes")).toBeGreaterThan(-1);
     expect(text).toMatch(/command's name/);
   });
 
