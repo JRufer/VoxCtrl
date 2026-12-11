@@ -17,7 +17,9 @@
 //!   GPU backend this binary was compiled with (`"vulkan"`, `"cuda"`,
 //!   `"metal"`) or `"cpu"`.
 //! - `load { model_path, gpu, threads }` → `{ arch, device }`. Loading the
-//!   model already loaded with the same settings is a no-op.
+//!   model already loaded with the same settings is a no-op, and a different
+//!   `threads` alone keeps the model and only reopens its session, so a
+//!   caller may ask for a different number with every `transcribe`.
 //! - `transcribe { model_path, gpu, threads, audio_b64, language, style,
 //!   word_timestamps }` → `{ text, language, words, encode_ms, decode_ms }`.
 //!   `audio_b64` is 16 kHz mono `f32` little-endian samples, base64-encoded.
@@ -102,7 +104,10 @@ struct TranscribeResult {
 }
 
 struct Loaded {
-    key: (String, bool, i32),
+    /// The model file and whether it was asked onto the GPU.
+    key: (String, bool),
+    /// CPU threads `session` was opened with.
+    threads: i32,
     // Declared before `model` so it is dropped first.
     session: Session,
     model: Model,
@@ -123,8 +128,16 @@ fn compiled_backend() -> &'static str {
 fn load(state: &mut Option<Loaded>, p: &LoadParams) -> Result<LoadResult, String> {
     let gpu = p.gpu.unwrap_or(true);
     let threads = p.threads.unwrap_or(0).max(0);
-    let key = (p.model_path.clone(), gpu, threads);
-    if let Some(l) = state.as_ref().filter(|l| l.key == key) {
+    let key = (p.model_path.clone(), gpu);
+    if let Some(l) = state.as_mut().filter(|l| l.key == key) {
+        if l.threads != threads {
+            // The thread count belongs to the session, not the model: open a
+            // new one on the model already in memory. The old session is
+            // dropped by the assignment, after the new one exists.
+            let options = SessionOptions { n_threads: threads, ..Default::default() };
+            l.session = l.model.session_with(&options).map_err(|e| format!("open session: {e}"))?;
+            l.threads = threads;
+        }
         return Ok(LoadResult { arch: l.model.arch(), device: l.model.backend() });
     }
     // Free the old model before reading the new one, so a switch between the
@@ -137,7 +150,7 @@ fn load(state: &mut Option<Loaded>, p: &LoadParams) -> Result<LoadResult, String
     let session = model.session_with(&session_options).map_err(|e| format!("open session: {e}"))?;
     let result = LoadResult { arch: model.arch(), device: model.backend() };
     tracing::info!("Loaded {} ({}) on {}", p.model_path, result.arch, result.device);
-    *state = Some(Loaded { key, session, model });
+    *state = Some(Loaded { key, threads, session, model });
     Ok(result)
 }
 

@@ -543,6 +543,7 @@ impl InferenceEngine {
                 &app_config.features.snippets,
             )),
             interim_session: is_interim.then_some(session_id),
+            threads: None,
         };
         let remote = match (route, self.live_remote.as_deref()) {
             (PassRoute::Remote, Some(remote)) => Some(remote),

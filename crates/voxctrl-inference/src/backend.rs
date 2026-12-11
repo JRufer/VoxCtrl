@@ -33,6 +33,11 @@ pub struct TranscribeRequest {
     /// up once that recording has ended. `None` for the final pass, which is
     /// never cancelled.
     pub interim_session: Option<u64>,
+    /// CPU threads to run this one request on, where the backend can choose
+    /// per request (whisper.cpp, Cohere). `None`: the backend's own share
+    /// (`util::inference_threads`). A server sets it to lend a request the
+    /// cores its other workers are not using; the desktop app leaves it.
+    pub threads: Option<usize>,
 }
 
 /// Common interface every backend must implement.

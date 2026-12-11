@@ -1140,6 +1140,8 @@ speech_workers = 1          # copies of the text-to-speech engine
 max_waiting_per_worker = 8  # requests that may wait, per copy; then 503
 max_waiting_per_key = 4     # requests one key (or one client) may have waiting; then 429
 max_wait_secs = 30          # longest a request waits for a copy; then 503
+lend_idle_cores = true      # on a CPU: run a request on cores nothing else is using
+live_tail_secs = 10         # live text: seconds re-transcribed per clip; 0 = the whole clip
 
 [llm]
 # AI processing for clients: an OpenAI-compatible language model service this
@@ -1222,6 +1224,8 @@ server. Changes to `server.toml` take effect when the server is restarted.
 | `VOXCTRL_SERVER_MAX_WAITING_PER_WORKER` | `capacity.max_waiting_per_worker` | `8` |
 | `VOXCTRL_SERVER_MAX_WAITING_PER_KEY` | `capacity.max_waiting_per_key` | `4` |
 | `VOXCTRL_SERVER_MAX_WAIT_SECS` | `capacity.max_wait_secs` | `30` |
+| `VOXCTRL_SERVER_LEND_IDLE_CORES` | `capacity.lend_idle_cores` | `true` |
+| `VOXCTRL_SERVER_LIVE_TAIL_SECS` | `capacity.live_tail_secs` | `10` |
 
 A variable that is set but empty is ignored. Environment variables are never
 written into `server.toml`.
@@ -1645,6 +1649,39 @@ and from 0.9.20 the server orders them:
   its client hangs up before the answer (the app gives a clip six seconds), so
   the server never finishes work nobody is waiting for.
 
+**A live clip is transcribed from its last pause on** (1.0.20). Every
+live clip carries the recording so far, and a model's work grows with the
+length of what it hears: a 20 second dictation sent every 0.6 seconds is
+about 30 clips averaging 10 seconds, fifteen times the work of the dictation
+itself. No engine here can pick a transcription up where the last clip ended
+(Cohere Transcribe has no streaming mode), so the server keeps the text of
+the part already heard:
+
+- Once a recording is longer than `live_tail_secs` (10 by default), the
+  server looks for a pause between words, transcribes the two sides
+  separately and remembers the text before the pause, for that client.
+- The client's next clips, which begin with the same audio, are transcribed
+  only from that pause on, and answered with the remembered text in front.
+  When the stretch after the pause has grown past `live_tail_secs` again, the
+  pause moves forward the same way. A speaker who never pauses is cut at the
+  quietest point once the stretch reaches twice `live_tail_secs`.
+- So a live clip costs at most about `live_tail_secs` of audio however long
+  the recording is. The answer has the same shape and still holds the whole
+  text: clients need no change.
+
+What it costs: the model hears the two sides of a pause separately, so live
+text can differ slightly there from what the whole clip would give (measured
+with Cohere Nano on a 30 second clip: one word in 64 and a comma). A model
+ends every clip with a full stop and starts it with a capital, so where the
+two texts meet the server drops that stop and lowers that capital: live text
+can miss a real sentence break at a pause, never gain a false one. **The
+dictation sent when the user stops is always transcribed whole**, and
+replaces the live text on the client. The remembered text is held in memory
+only, per key or client, and dropped when that dictation arrives or after a
+minute unused; a client whose clips do not repeat its earlier audio exactly
+(one that trims or rescales the recording) is transcribed whole as before.
+`live_tail_secs = 0` turns it off.
+
 The VoxCtrl app marks its live clips with the header `X-VoxCtrl-Purpose: live`
 (from 0.9.20). Requests without it, from older apps and other clients, are
 treated as dictations, as every request was before.
@@ -1668,6 +1705,22 @@ same for text-to-speech. On a CPU the copies split the cores between them
 rather than each starting a thread per core, so more copies than the
 physical cores never helps there (see "Too many workers for the machine"
 below); on a GPU, start with 2-4 and measure (below).
+
+**Idle cores are lent to the requests that are running** (1.0.20,
+whisper.cpp and Cohere on a CPU; `lend_idle_cores = false` turns it off). A
+copy's fixed share of the cores is right when every copy is busy and
+wasteful when one is: with eight copies on eight cores a lone dictation
+would run on one core while seven stand idle. So a request starts on the
+cores nothing else is using: a dictation on up to half the machine's
+physical cores, a live clip on up to two, and never fewer than its copy's
+share. The number is fixed when the request starts; under full load there
+are no idle cores and every request runs on its share, as before. Measured
+with Cohere Nano on a Ryzen 7 5800X3D: ten seconds of audio take 1.2 s on
+one thread, 0.35 s on four and 0.2 s on eight, while eight copies with one
+thread each transcribe the most audio per second (about 64 seconds of audio
+a second) when all are busy. For a CPU server that means: one copy per
+physical core, and leave this on. Parakeet and Moonshine (ONNX Runtime)
+keep their fixed share.
 The server refuses to start, naming the setting, if a copy cannot be loaded.
 At most 256 copies of each (before 1.0.18, 64).
 

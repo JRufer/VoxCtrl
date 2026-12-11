@@ -692,6 +692,7 @@ mod tests {
             word_timestamps: false,
             initial_prompt: None,
             interim_session: None,
+            threads: None,
         };
         assert!(b.transcribe(&req).is_err());
     }

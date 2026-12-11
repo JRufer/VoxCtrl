@@ -95,6 +95,13 @@ pub struct CapacityConfig {
     pub max_waiting_per_key: usize,
     /// Seconds a request may wait for a worker before it is given up (503).
     pub max_wait_secs: u64,
+    /// With the model on the CPU, run a request on the cores no other
+    /// request is using, not only on its copy's fixed share (`cores.rs`).
+    pub lend_idle_cores: bool,
+    /// Live text: the longest stretch of a recording, in seconds, that is
+    /// transcribed again for each live clip; the text before it is kept
+    /// (`live_tail.rs`). 0 transcribes every live clip whole.
+    pub live_tail_secs: u64,
 }
 
 /// More copies than this is a typo, not a plan: each is a whole model.
@@ -108,6 +115,8 @@ impl Default for CapacityConfig {
             max_waiting_per_worker: crate::engine::MAX_WAITING_DICTATIONS,
             max_waiting_per_key: 4,
             max_wait_secs: 30,
+            lend_idle_cores: true,
+            live_tail_secs: 10,
         }
     }
 }
@@ -669,6 +678,12 @@ impl ServerConfig {
         if let Some(v) = var("VOXCTRL_SERVER_MAX_WAIT_SECS") {
             self.capacity.max_wait_secs = number("VOXCTRL_SERVER_MAX_WAIT_SECS", &v)?;
         }
+        if let Some(v) = var("VOXCTRL_SERVER_LEND_IDLE_CORES") {
+            self.capacity.lend_idle_cores = parse_bool("VOXCTRL_SERVER_LEND_IDLE_CORES", &v)?;
+        }
+        if let Some(v) = var("VOXCTRL_SERVER_LIVE_TAIL_SECS") {
+            self.capacity.live_tail_secs = number("VOXCTRL_SERVER_LIVE_TAIL_SECS", &v)?;
+        }
         Ok(())
     }
 
@@ -694,6 +709,9 @@ impl ServerConfig {
         }
         if c.max_wait_secs == 0 {
             bail!("capacity.max_wait_secs must be at least 1");
+        }
+        if c.live_tail_secs != 0 && !(4..=120).contains(&c.live_tail_secs) {
+            bail!("capacity.live_tail_secs must be 0 (off) or between 4 and 120, got {}", c.live_tail_secs);
         }
         if !self.admin_token.is_empty() {
             if self.admin_token.trim().len() < MIN_ADMIN_TOKEN_CHARS {
@@ -1210,6 +1228,8 @@ mod tests {
             ("VOXCTRL_SERVER_MAX_WAITING_PER_WORKER", "16"),
             ("VOXCTRL_SERVER_MAX_WAITING_PER_KEY", "2"),
             ("VOXCTRL_SERVER_MAX_WAIT_SECS", "10"),
+            ("VOXCTRL_SERVER_LEND_IDLE_CORES", "false"),
+            ("VOXCTRL_SERVER_LIVE_TAIL_SECS", "0"),
         ]))
         .unwrap();
         assert_eq!(
@@ -1219,10 +1239,15 @@ mod tests {
                 speech_workers: 2,
                 max_waiting_per_worker: 16,
                 max_waiting_per_key: 2,
-                max_wait_secs: 10
+                max_wait_secs: 10,
+                lend_idle_cores: false,
+                live_tail_secs: 0,
             }
         );
         assert!(cfg.validate().is_ok());
+        let mut bad = ServerConfig::default();
+        bad.capacity.live_tail_secs = 2;
+        assert!(bad.validate().unwrap_err().to_string().contains("live_tail_secs"));
 
         let mut bad = ServerConfig::default();
         bad.capacity.transcription_workers = 0;

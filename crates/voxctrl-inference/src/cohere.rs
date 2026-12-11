@@ -221,11 +221,12 @@ impl CohereBackend {
         Self { cfg, sidecar: Mutex::new(None), loaded: false }
     }
 
-    fn model_params(&self) -> serde_json::Value {
+    /// `threads`: for one request; `None` is this copy's share of the cores.
+    fn model_params(&self, threads: Option<usize>) -> serde_json::Value {
         serde_json::json!({
             "model_path": model_path(&self.cfg.model_size, "").to_string_lossy(),
             "gpu": self.cfg.device != "cpu",
-            "threads": crate::util::inference_threads(),
+            "threads": threads.unwrap_or_else(crate::util::inference_threads).max(1),
         })
     }
 
@@ -270,7 +271,7 @@ impl TranscriptionBackend for CohereBackend {
                 model_path(size, "").display()
             );
         }
-        let params = self.model_params();
+        let params = self.model_params(None);
         let reply = self.with_sidecar(|s| s.call("load", params))?;
         info!(
             "Cohere Transcribe '{size}' loaded on {}",
@@ -299,7 +300,7 @@ impl TranscriptionBackend for CohereBackend {
 
         let t0 = Instant::now();
         let bytes: Vec<u8> = req.audio.iter().flat_map(|s| s.to_le_bytes()).collect();
-        let mut params = self.model_params();
+        let mut params = self.model_params(req.threads);
         params["audio_b64"] = base64::engine::general_purpose::STANDARD.encode(bytes).into();
         params["language"] = language.clone().into();
         params["style"] = self.cfg.style.clone().into();

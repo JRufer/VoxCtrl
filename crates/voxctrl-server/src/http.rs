@@ -681,6 +681,31 @@ async fn transcriptions(
     let client = caller_client(&headers, &caller);
     let queue_key = queue_key(&headers, &caller);
 
+    // A live clip repeats the recording so far: transcribe it only from the
+    // last pause its text is kept up to (`live_tail.rs`). `heard` is the
+    // clip as it arrived, which that text is matched against; `samples`
+    // becomes the stretch the model still has to hear. A dictation is
+    // always transcribed whole, and ends the recording's kept text.
+    let tail = match purpose {
+        Purpose::Live => {
+            let plan = state.engine.live_tails().plan(&queue_key, &samples);
+            (plan.parts.len() > 1 || plan.parts[0].start > 0).then_some(plan)
+        }
+        Purpose::Dictation => {
+            state.engine.live_tails().forget(&queue_key);
+            None
+        }
+    };
+    // Seconds the model is asked to hear, where that is not the whole clip.
+    let tail_secs = tail.as_ref().map(|plan| plan.samples() as f64 / audio::TARGET_RATE as f64);
+    let (heard, samples) = match &tail {
+        Some(plan) => {
+            let rest = samples[plan.parts[0].start..].to_vec();
+            (Some(samples), rest)
+        }
+        None => (None, samples),
+    };
+
     // Before the engine's queue, so a dictation waiting for the speech
     // model does not also hold the isolator.
     let isolate_started = std::time::Instant::now();
@@ -704,7 +729,11 @@ async fn transcriptions(
 
     let outcome = if isolated == Some(Outcome::Stopped) {
         Err(TranscribeError::Busy { purpose: Purpose::Live, retry_after: 1 })
-    } else if let Some(silent) = state.engine.silent(&samples, language.as_deref()) {
+    } else if let Some(mut silent) = state.engine.silent(&samples, language.as_deref()) {
+        // Nothing new was said since the last pause: the text so far stands.
+        if let Some(plan) = &tail {
+            silent.text = plan.joined(&[]);
+        }
         Ok(silent)
     } else {
         // Wait for a worker without holding a thread. If the client hangs
@@ -723,8 +752,42 @@ async fn transcriptions(
                             pass.launched = true;
                         }
                         let engine_state = state.clone();
+                        // Where a live clip is cut in two, relative to `samples`.
+                        let split = tail
+                            .as_ref()
+                            .filter(|plan| plan.parts.len() > 1)
+                            .map(|plan| plan.parts[0].len())
+                            .filter(|at| *at < samples.len());
+                        let tail_key = tail.as_ref().map(|_| queue_key.clone());
+                        let (tail, heard) = (tail.clone(), heard);
                         tokio::task::spawn_blocking(move || {
-                            engine_state.engine.transcribe_on(slot, samples, language, prompt, purpose, live_ticket)
+                            let engine = &engine_state.engine;
+                            let (Some(plan), Some(heard), Some(key)) = (tail, heard, tail_key) else {
+                                return engine.transcribe_on(slot, samples, language, prompt, purpose, live_ticket);
+                            };
+                            let mut samples = samples;
+                            let parts = match split {
+                                Some(at) => {
+                                    let rest = samples.split_off(at);
+                                    vec![samples, rest]
+                                }
+                                // Voice isolation shortened the clip past the
+                                // cut: hear it as one stretch, move no cut.
+                                None => vec![samples],
+                            };
+                            let moved = parts.len() == plan.parts.len();
+                            let results =
+                                engine.transcribe_parts_on(slot, parts, language, prompt, purpose, live_ticket)?;
+                            let texts: Vec<String> = results.iter().map(|r| r.text.clone()).collect();
+                            let inference_ms = results.iter().map(|r| r.inference_ms).sum();
+                            let mut result = results.into_iter().last().expect("one result per part");
+                            result.inference_ms = inference_ms;
+                            result.text = if moved {
+                                engine.live_tails().finish(&key, &heard, &plan, &texts)
+                            } else {
+                                plan.joined(&texts)
+                            };
+                            Ok(result)
                         })
                         .await
                         .map_err(|e| {
@@ -773,8 +836,9 @@ async fn transcriptions(
         store.record(key, Used::Audio(audio_secs));
     }
     // The length of what was said, never the words: this log stays on disk.
+    let heard = tail_secs.map(|s| format!(", {s:.1}s of it heard anew")).unwrap_or_default();
     info!(
-        "Transcribed {audio_secs:.1}s of audio in {} ms ({} characters; voice isolation: {isolated})",
+        "Transcribed {audio_secs:.1}s of audio{heard} in {} ms ({} characters; voice isolation: {isolated})",
         result.inference_ms,
         result.text.chars().count()
     );
@@ -1698,6 +1762,8 @@ fn capacity_report(state: &AppState) -> serde_json::Value {
         "max_waiting_per_worker": c.max_waiting_per_worker,
         "max_waiting_per_key": c.max_waiting_per_key,
         "max_wait_secs": c.max_wait_secs,
+        "lend_idle_cores": c.lend_idle_cores,
+        "live_tail_secs": c.live_tail_secs,
         "max_workers": crate::config::MAX_WORKERS,
         "model": state.engine.info().model_id(),
         "advice": machine(state).advice(),
@@ -2583,6 +2649,89 @@ mod tests {
 
     fn speech_wav() -> Vec<u8> {
         voxctrl_inference::remote_openai::encode_wav(&vec![0.2f32; 16_000])
+    }
+
+    /// A live clip of the first `secs` of `recording`, from `client`.
+    fn live_clip(recording: &[f32], secs: usize, client: &str) -> axum::http::Request<Body> {
+        let wav = voxctrl_inference::remote_openai::encode_wav(&recording[..secs * 16_000]);
+        let mut req = post(multipart(&[], Some(&wav)), Some(KEY));
+        req.headers_mut().insert(PURPOSE_HEADER, "live".parse().unwrap());
+        req.headers_mut().insert(CLIENT_HEADER, client.parse().unwrap());
+        req
+    }
+
+    #[tokio::test]
+    async fn a_live_clip_is_transcribed_from_its_last_pause_and_answers_the_whole_text() {
+        const A: &str = "0123456789abcdef0123456789abcdef";
+        // Eight copies on eight cores: each copy's own share is one thread.
+        let seen = Arc::new(std::sync::Mutex::new(crate::engine::test_support::Seen::default()));
+        let backends = (0..8)
+            .map(|_| {
+                Box::new(crate::engine::test_support::FakeBackend {
+                    text: "word".into(),
+                    fail: false,
+                    seen: seen.clone(),
+                }) as Box<dyn voxctrl_inference::backend::TranscriptionBackend>
+            })
+            .collect();
+        let info = crate::engine::EngineInfo { backend: "fake".into(), model: "test".into(), language: "auto".into() };
+        let engine = crate::engine::Engine::from_backends(backends, info, crate::queue::Limits::default());
+        let state = Arc::new(AppState {
+            engine: engine.with_capacity_features(10, 8),
+            cleanup: None,
+            llm: None,
+            agent: None,
+            agent_log: Default::default(),
+            speech: None,
+            voices: None,
+            isolation: None,
+            api_key: Some(KEY.to_string()),
+            max_upload_bytes: 4 * 1024 * 1024,
+            users: Default::default(),
+            speech_pool: Default::default(),
+            capacity: Default::default(),
+        });
+        let app = router(state);
+        let recording = crate::live_tail::test_speech(30.0, &[4.0, 7.0, 13.0, 19.0, 26.0]);
+        let text = |res: Response| async move { body_json(res).await["text"].as_str().unwrap().to_owned() };
+        let heard = |seen: &Arc<std::sync::Mutex<crate::engine::test_support::Seen>>| {
+            let s = seen.lock().unwrap();
+            (s.calls, s.samples)
+        };
+
+        // 6 s: under the window, heard whole, on two lent cores (a live clip's cap).
+        let res = app.clone().oneshot(live_clip(&recording, 6, A)).await.unwrap();
+        assert_eq!(text(res).await, "word");
+        assert_eq!(heard(&seen), (1, 6 * 16_000));
+        assert_eq!(seen.lock().unwrap().threads, Some(2));
+
+        // 12 s: cut at the pause before 7 s, each side heard on its own.
+        let res = app.clone().oneshot(live_clip(&recording, 12, A)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(text(res).await, "word word");
+        let (calls, tail) = heard(&seen);
+        assert_eq!(calls, 3);
+        assert!(tail > 5 * 16_000 && tail < 5 * 16_000 + 6_000, "the tail after the cut, got {tail}");
+
+        // 13 s: only the tail is heard, and the answer still holds it all.
+        let res = app.clone().oneshot(live_clip(&recording, 13, A)).await.unwrap();
+        assert_eq!(text(res).await, "word word");
+        let (calls, tail13) = heard(&seen);
+        assert_eq!(calls, 4);
+        assert_eq!(tail13, tail + 16_000);
+
+        // The dictation is heard whole, on up to half the cores, and ends
+        // the kept text: the next live clip starts over.
+        let wav = voxctrl_inference::remote_openai::encode_wav(&recording[..14 * 16_000]);
+        let mut req = post(multipart(&[], Some(&wav)), Some(KEY));
+        req.headers_mut().insert(CLIENT_HEADER, A.parse().unwrap());
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(text(res).await, "word");
+        assert_eq!(heard(&seen), (5, 14 * 16_000));
+        assert_eq!(seen.lock().unwrap().threads, Some(4));
+        let res = app.clone().oneshot(live_clip(&recording, 8, A)).await.unwrap();
+        assert_eq!(text(res).await, "word");
+        assert_eq!(heard(&seen), (6, 8 * 16_000));
     }
 
     /// A multipart body with the given text fields and, optionally, a file.
