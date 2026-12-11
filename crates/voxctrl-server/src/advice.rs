@@ -12,10 +12,15 @@
 //!   Linux first swaps (everything stalls) and then kills a process: the
 //!   server, or whatever else the host runs.
 //!
-//! What a copy costs is measured, not looked up: the memory of the server
-//! and its helper programs divided by the copies loaded. That is too low
-//! when part of it is already in swap, which is why low free memory is
-//! warned about on its own.
+//! What a copy costs is measured, not looked up: the private memory of the
+//! server and its helper programs divided by the copies loaded. Private,
+//! because weights that are memory-mapped from the model file (Cohere on a
+//! CPU) are held once however many copies map them: there an idle copy
+//! costs tens of megabytes, not the model's size. The figure is too low
+//! when part of the memory is already in swap, and a copy needs more while
+//! it transcribes (Cohere Nano: about 30 MB idle, up to 260 MB on a 30 s
+//! clip), which is why only four fifths of free memory is offered and low
+//! free memory is warned about on its own.
 
 use serde::Serialize;
 
@@ -35,7 +40,8 @@ pub struct Machine {
     pub mem_total_bytes: Option<u64>,
     /// Total less what `/proc/meminfo` calls available.
     pub mem_used_bytes: Option<u64>,
-    /// Resident memory of the server and its helpers.
+    /// Private resident memory of the server and its helpers (not mapped
+    /// files: see the module notes).
     pub family_rss_bytes: Option<u64>,
     /// Copies of the speech model loaded now.
     pub workers: usize,
@@ -49,7 +55,8 @@ pub struct Advice {
     pub physical_cores: usize,
     pub mem_total_bytes: Option<u64>,
     pub mem_available_bytes: Option<u64>,
-    /// About what one more copy takes, from the copies loaded now.
+    /// About what one more idle copy takes, from the copies loaded now;
+    /// more while it transcribes.
     pub per_worker_bytes: Option<u64>,
     /// The most copies this machine should run, where that can be told: the
     /// cores on a CPU, and what fits in free memory. `None` when neither
@@ -68,7 +75,7 @@ impl Machine {
             physical_cores: voxctrl_inference::physical_cores(),
             mem_total_bytes,
             mem_used_bytes,
-            family_rss_bytes: crate::system::family_rss_bytes(),
+            family_rss_bytes: crate::system::read_family_private_bytes(),
             workers,
         }
     }

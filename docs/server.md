@@ -1546,7 +1546,8 @@ What the numbers mean:
   the helper programs it starts (`voxctrl-cohere-sidecar`, one per Cohere
   worker, and `voxctrl-llm-sidecar`): with the Cohere engine that is where
   nearly all of it is. CPU is shown as a share of all cores (the tile also
-  says how many cores' worth it is using). Memory is resident memory; what
+  says how many cores' worth it is using). A model file that several
+  helpers map is counted once. Memory is resident memory; what
   the system has moved to swap is not in it, so a figure that falls while
   the machine's memory is full means the server is being swapped out.
 - GPU figures are the **whole card's**, read from `nvidia-smi`: another
@@ -1714,8 +1715,13 @@ changed, and `GET /admin/v1/capacity` carries the same under `"advice"`:
            "warnings": []}
 ```
 
-`per_worker_bytes` is measured (the memory of the server and its helpers,
-divided by the copies loaded), `recommended_max_workers` is the cores on a
+`per_worker_bytes` is measured: the private memory of the server and its
+helpers, divided by the copies loaded. Weights that are memory-mapped from
+the model file are not in it, because they are held once however many copies
+map them: Cohere Nano on a CPU shares its 370 MB of weights, an idle copy adds
+about 30 MB, and a copy that is transcribing needs 150 to 260 MB more while
+it runs (measured on a Ryzen 7 5800X3D). On a GPU, built-in graphics
+included, every copy holds its own weights. `recommended_max_workers` is the cores on a
 CPU or what fits in four fifths of the free memory, whichever is less
 (`null` on a GPU with memory to spare, where the GPU's own memory is the
 limit and is not judged), and `warnings` are sentences about the number

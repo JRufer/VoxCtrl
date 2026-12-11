@@ -52,8 +52,9 @@ pub struct Sample {
     pub process_cpu_percent: Option<f32>,
     pub mem_used_bytes: Option<u64>,
     pub mem_total_bytes: Option<u64>,
-    /// Resident memory of this server and the helper programs it started.
-    /// Memory the system moved to swap is not in it.
+    /// Resident memory of this server and the helper programs it started,
+    /// with a model file that several helpers map counted once. Memory the
+    /// system moved to swap is not in it.
     pub process_rss_bytes: Option<u64>,
     pub gpus: Vec<Gpu>,
     pub pools: Vec<PoolSample>,
@@ -224,7 +225,7 @@ impl Monitor {
                 process_cpu_percent,
                 mem_used_bytes,
                 mem_total_bytes,
-                process_rss_bytes: family.as_deref().map(|f| f.iter().map(|p| p.rss_bytes).sum()),
+                process_rss_bytes: family.as_deref().map(|f| family_resident_bytes(std::process::id(), f)),
                 gpus,
                 pools,
             };
@@ -377,7 +378,31 @@ pub struct Member {
     pub pid: u32,
     /// utime + stime so far, in clock ticks.
     pub ticks: u64,
-    pub rss_bytes: u64,
+    /// Resident memory that is this process's alone: its heap and stacks
+    /// (`RssAnon`) and shared memory (`RssShmem`).
+    pub private_bytes: u64,
+    /// Resident pages of files it has mapped (`RssFile`): its program, and a
+    /// model whose weights are memory-mapped. Every process mapping the same
+    /// file counts the same pages, which are in memory once.
+    pub file_bytes: u64,
+}
+
+/// Resident memory of the whole family, counting a file mapped by several
+/// helpers once. Each Cohere sidecar maps the same model file, so adding up
+/// their `VmRSS` would count the weights once per worker (50 workers of a
+/// 370 MB model would read as 18 GB while using 2). The server's own mapped
+/// files are its program, which no helper shares, so they count in full.
+pub fn family_resident_bytes(me: u32, family: &[Member]) -> u64 {
+    let private: u64 = family.iter().map(|p| p.private_bytes).sum();
+    let own_files = family.iter().find(|p| p.pid == me).map_or(0, |p| p.file_bytes);
+    let shared_files = family.iter().filter(|p| p.pid != me).map(|p| p.file_bytes).max().unwrap_or(0);
+    private + own_files + shared_files
+}
+
+/// Memory the family holds that is not shared file pages: what one more
+/// copy of the model costs is this divided by the copies (`advice.rs`).
+pub fn family_private_bytes(family: &[Member]) -> u64 {
+    family.iter().map(|p| p.private_bytes).sum()
 }
 
 /// The pid and parent pid from `/proc/<pid>/stat`.
@@ -403,11 +428,19 @@ pub fn family_pids(root: u32, procs: &[(u32, u32)]) -> Vec<u32> {
     family
 }
 
-/// `VmRSS` from `/proc/<pid>/status`, in bytes. A kernel thread has none.
-pub fn parse_status_rss(status: &str) -> Option<u64> {
-    let line = status.lines().find(|l| l.starts_with("VmRSS:"))?;
-    let kb: u64 = line["VmRSS:".len()..].trim().trim_end_matches("kB").trim().parse().ok()?;
-    Some(kb * 1024)
+/// `(private, file)` resident bytes from `/proc/<pid>/status`: `RssAnon` +
+/// `RssShmem`, and `RssFile`. A kernel before 4.5 has only `VmRSS`, which is
+/// then all counted as private. A kernel thread has none of them.
+pub fn parse_status_rss(status: &str) -> Option<(u64, u64)> {
+    let field = |name: &str| -> Option<u64> {
+        let line = status.lines().find(|l| l.starts_with(name))?;
+        let kb: u64 = line[name.len()..].trim().trim_end_matches("kB").trim().parse().ok()?;
+        Some(kb * 1024)
+    };
+    match (field("RssAnon:"), field("RssFile:")) {
+        (Some(anon), Some(file)) => Some((anon + field("RssShmem:").unwrap_or(0), file)),
+        _ => field("VmRSS:").map(|rss| (rss, 0)),
+    }
 }
 
 /// This server and the processes it started, from `/proc`. `None` off Linux.
@@ -433,16 +466,17 @@ fn read_family() -> Option<Vec<Member>> {
         .filter(|(pid, _, _)| family.contains(pid))
         .filter_map(|(pid, _, stat)| {
             let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-            Some(Member { pid: *pid, ticks: parse_self_stat(stat)?, rss_bytes: parse_status_rss(&status).unwrap_or(0) })
+            let (private_bytes, file_bytes) = parse_status_rss(&status).unwrap_or((0, 0));
+            Some(Member { pid: *pid, ticks: parse_self_stat(stat)?, private_bytes, file_bytes })
         })
         .collect();
     members.iter().any(|m| m.pid == me).then_some(members)
 }
 
-/// The latest resident memory of the server and its helpers, for
-/// `advice.rs`. `None` before the first sample and off Linux.
-pub fn family_rss_bytes() -> Option<u64> {
-    read_family().map(|f| f.iter().map(|p| p.rss_bytes).sum())
+/// The private memory of the server and its helpers now, for `advice.rs`.
+/// `None` off Linux.
+pub fn read_family_private_bytes() -> Option<u64> {
+    read_family().map(|f| family_private_bytes(&f))
 }
 
 /// Clock ticks the family used between two readings. A helper that ended in
@@ -592,13 +626,30 @@ mod tests {
         let mut family = family_pids(12, &procs);
         family.sort();
         assert_eq!(family, vec![12, 77, 78, 90]);
-        assert_eq!(parse_status_rss("Name:\tx\nVmRSS:\t  409600 kB\n"), Some(409_600 * 1024));
+        assert_eq!(parse_status_rss("Name:\tx\nVmRSS:\t  409600 kB\n"), Some((409_600 * 1024, 0)));
+        let status = "VmRSS:\t 400 kB\nRssAnon:\t 30 kB\nRssFile:\t 368 kB\nRssShmem:\t 2 kB\n";
+        assert_eq!(parse_status_rss(status), Some((32 * 1024, 368 * 1024)));
         assert_eq!(parse_status_rss("Name:\tkthreadd\n"), None);
+    }
+
+    /// Measured with Cohere Nano: the weights (368 MiB) are mapped by every
+    /// sidecar and held once; each sidecar adds about 30 MiB of its own.
+    #[test]
+    fn a_model_file_mapped_by_every_helper_is_counted_once() {
+        const MIB: u64 = 1 << 20;
+        let mut family = vec![Member { pid: 12, ticks: 0, private_bytes: 20 * MIB, file_bytes: 15 * MIB }];
+        for pid in 100..108 {
+            family.push(Member { pid, ticks: 0, private_bytes: 30 * MIB, file_bytes: 368 * MIB });
+        }
+        assert_eq!(family_resident_bytes(12, &family), (20 + 15 + 8 * 30 + 368) * MIB);
+        assert_eq!(family_private_bytes(&family), (20 + 8 * 30) * MIB);
+        // The server alone: everything it holds.
+        assert_eq!(family_resident_bytes(12, &family[..1]), 35 * MIB);
     }
 
     #[test]
     fn cpu_time_counts_helpers_that_started_and_forgets_ones_that_ended() {
-        let m = |pid, ticks| Member { pid, ticks, rss_bytes: 0 };
+        let m = |pid, ticks| Member { pid, ticks, private_bytes: 0, file_bytes: 0 };
         let before = [m(12, 100), m(77, 500), m(78, 900)];
         // 77 worked 50 ticks, 78 ended, 79 is new with 30 ticks.
         let now = [m(12, 110), m(77, 550), m(79, 30)];
@@ -608,7 +659,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_child_process_is_counted_in_the_servers_memory() {
-        let alone = family_rss_bytes().expect("readable on Linux");
+        let alone = read_family_private_bytes().expect("readable on Linux");
         let mut child = Command::new("sleep").arg("30").spawn().expect("sleep");
         let family = read_family().expect("readable on Linux");
         let _ = child.kill();
