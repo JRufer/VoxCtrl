@@ -217,6 +217,9 @@
     } else if (cfg.tts.engine === "reverb") {
       engineName = "Reverb";
       voice = null;
+    } else if (cfg.tts.engine === "phonon") {
+      engineName = "Phonon";
+      voice = null;
     } else if (cfg.tts.engine === "inflect_micro") {
       engineName = "Inflect Micro";
       voice = null;
@@ -261,6 +264,12 @@
       if (inflectChecking) return "Checking local model files...";
       if (inflectDownloading) return "Downloading the model...";
       if (!inflectReady) return "Download the model first.";
+    }
+    if (cfg.tts.engine === "phonon") {
+      if (!phononCompiled) return "This build of VoxCtrl was made without the Phonon engine.";
+      if (phononChecking) return "Checking local model files...";
+      if (phononDownloading) return "Downloading the model...";
+      if (!phononReady) return "Download the model first.";
     }
     if (cfg.tts.engine === "breeze_tts_2") {
       if (breezeChecking) return "Checking local model files...";
@@ -313,6 +322,9 @@
     }
     if (cfg.tts.engine === "inflect_micro") {
       return inflectChecking || inflectDownloading || !inflectReady || !inflectAvailable;
+    }
+    if (cfg.tts.engine === "phonon") {
+      return !phononCompiled || phononChecking || phononDownloading || !phononReady;
     }
     return false;
   }
@@ -471,6 +483,7 @@
   }
 
   const engineOptions = [
+    { value: "phonon", label: "Phonon (neural, fast, English, 65 MB)" },
     { value: "kitten_tts_2", label: "Kitten TTS 2 (neural, multilingual, voice cloning)" },
     { value: "reverb", label: "Reverb-TTS (neural, 7 languages, voice cloning, fast)" },
     { value: "vox_cpm_2", label: "VoxCPM2 (neural, voice cloning & design)" },
@@ -647,6 +660,60 @@
       ownVoices = await invoke<string[]>("list_own_voices");
     } catch {
       ownVoices = [];
+    }
+  }
+
+  // ── Phonon ─────────────────────────────────────────────────────────────────
+  //
+  // Runs inside VoxCtrl (no helper program), so there is no GPU switch. The
+  // checkpoint is one download; each catalog voice is a small file fetched the
+  // first time it speaks.
+
+  type PhononVoice = { name: string; id: string; accent: string; gender: string };
+  let phononVoices = $state<PhononVoice[]>([]);
+  let phononCompiled = $state(true);
+  let phononReady = $state(false);
+  let phononChecking = $state(false);
+  let phononDownloading = $state(false);
+  let phononError = $state<string | null>(null);
+
+  async function loadPhononVoices() {
+    try {
+      const found = await invoke<{ compiled: boolean; voices: PhononVoice[] }>("list_phonon_voices");
+      phononCompiled = found.compiled;
+      phononVoices = found.voices;
+    } catch (e) {
+      console.error("list_phonon_voices:", e);
+    }
+  }
+
+  async function checkPhononReady() {
+    phononChecking = true;
+    try {
+      phononReady = await invoke<boolean>("check_phonon_ready", { modelDir: cfg.tts.phonon.model_dir });
+    } catch (e) {
+      console.error("check_phonon_ready:", e);
+      phononReady = false;
+    } finally {
+      phononChecking = false;
+    }
+  }
+
+  async function downloadPhonon() {
+    if (phononDownloading) return;
+    phononDownloading = true;
+    phononError = null;
+    try {
+      await invoke("download_phonon", {
+        modelDir: cfg.tts.phonon.model_dir,
+        voice: cfg.tts.phonon.voice,
+        hfToken: cfg.tts.hf_token ?? null,
+      });
+      phononReady = true;
+    } catch (e) {
+      phononError = `${e}`;
+    } finally {
+      phononDownloading = false;
     }
   }
 
@@ -1071,6 +1138,10 @@
         pocketTtsReady = false;
         await loadPocketTtsVoices();
         await checkPocketTtsReady();
+      } else if (cfg.tts.engine === "phonon") {
+        phononReady = false;
+        await loadPhononVoices();
+        await checkPhononReady();
       } else if (cfg.tts.engine === "inflect_micro") {
         inflectReady = false;
         await checkInflectAvailable();
@@ -1130,6 +1201,11 @@
 
     if (cfg.tts.engine === "pocket_tts") {
       checkPocketTtsReady();
+    }
+
+    if (cfg.tts.engine === "phonon") {
+      loadPhononVoices();
+      checkPhononReady();
     }
 
     if (cfg.tts.engine === "inflect_micro") {
@@ -2031,6 +2107,92 @@
       <input type="checkbox" bind:checked={cfg.tts.pocket_tts.prewarm} onchange={markDirty} />
     </label>
     <p class="hint">Loads the model at startup so the first reply doesn't pay the load cost.</p>
+  </div>
+  {/if}
+
+  {#if cfg.tts.engine === "phonon"}
+  <div class="field-group">
+    <h3>Phonon</h3>
+    <p class="hint">
+      Gradium's 31M-parameter English model, run inside VoxCtrl on the CPU. It starts speaking
+      in about a tenth of a second and needs no GPU and no helper program. The model and its
+      voices are Apache 2.0.
+    </p>
+
+    {#if !phononCompiled}
+      <div class="vx-banner bad">
+        <VxIcon name="alert" size={16} />
+        <div class="banner-copy">
+          <strong>This build cannot run this engine.</strong>
+          <p>It was made without the <code>phonon</code> feature of <code>voxctrl-tts</code>.</p>
+        </div>
+      </div>
+    {/if}
+
+    <div class="vx-model-bar">
+      {#if phononChecking}
+        <span class="model-state muted"><span class="vx-spinner" aria-hidden="true"></span> Checking local model files…</span>
+      {:else if phononDownloading}
+        <span class="model-state accent"><span class="vx-spinner" aria-hidden="true"></span> Downloading Phonon (~65 MB)…</span>
+      {:else}
+        <span class="model-state" class:good={phononReady} class:bad={!phononReady}>
+          <VxIcon name={phononReady ? "check" : "alert"} size={15} />
+          {phononReady ? "Model downloaded and ready" : "Model files missing"}
+        </span>
+        <button
+          type="button"
+          class={phononReady ? "vx-btn vx-sm" : "vx-btn vx-primary vx-sm"}
+          onclick={downloadPhonon}
+          disabled={phononReady || phononDownloading}
+        >
+          {#if phononReady}
+            Downloaded
+          {:else}
+            <VxIcon name="download" size={14} /> Download
+          {/if}
+        </button>
+      {/if}
+    </div>
+
+    {#if phononError}
+      <div class="vx-banner bad" role="alert">
+        <VxIcon name="alert" size={15} />
+        <pre class="inline-pre">{phononError}</pre>
+      </div>
+    {/if}
+
+    <label class="field">
+      <span>Voice</span>
+      <select bind:value={cfg.tts.phonon.voice} onchange={markDirty}>
+        <option value="default">Model default</option>
+        {#each phononVoices as v (v.name)}
+          <option value={v.name}>{v.name} ({v.accent} {v.gender})</option>
+        {/each}
+      </select>
+    </label>
+    <p class="hint">A voice is downloaded (about 250 KB) the first time it speaks.</p>
+
+    <label class="field">
+      <span>CPU threads (0 = automatic)</span>
+      <input type="number" min="0" max="16" step="1" bind:value={cfg.tts.phonon.threads} onchange={markDirty} />
+    </label>
+    <p class="hint">Automatic uses two, which measured faster than four. Takes effect when the model next loads.</p>
+
+    <label class="field">
+      <span>Pre-warm on startup</span>
+      <input type="checkbox" bind:checked={cfg.tts.phonon.prewarm} onchange={markDirty} />
+    </label>
+    <p class="hint">Loads the model at startup so the first reply doesn't pay the load cost.</p>
+
+    <div class="field">
+      <span>Model directory (leave blank for default)</span>
+      <input
+        type="text"
+        bind:value={cfg.tts.phonon.model_dir}
+        onchange={() => { markDirty(); checkPhononReady(); }}
+      />
+    </div>
+    <p class="hint">Default: <code>~/.local/share/voxctrl/models/phonon-31m-en/</code></p>
   </div>
   {/if}
 

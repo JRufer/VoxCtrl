@@ -16,6 +16,7 @@ use crate::audiocpp::AudioCppSession;
 use crate::breeze::{ensure_breeze_tts_2_loaded, speak_breeze_tts_2};
 use crate::inflect::{ensure_inflect_micro_loaded, speak_inflect_micro};
 use crate::kitten::{ensure_kitten_tts_2_loaded, speak_kitten_tts_2};
+use crate::phonon::{ensure_phonon_loaded, speak_phonon, PhononModel};
 use crate::pocket::{ensure_pocket_tts_loaded, speak_pocket_tts};
 use crate::reverb::{ensure_reverb_loaded, speak_reverb};
 use crate::voxcpm::{ensure_vox_cpm_2_loaded, speak_vox_cpm_2};
@@ -143,6 +144,7 @@ fn prewarm_enabled(config: &TtsConfig) -> bool {
         TtsEngine::VoxCpm2 => config.vox_cpm_2.prewarm,
         TtsEngine::KittenTts2 => config.kitten_tts_2.prewarm,
         TtsEngine::Reverb => config.reverb.prewarm,
+        TtsEngine::Phonon => config.phonon.prewarm,
         _ => false,
     }
 }
@@ -153,8 +155,10 @@ fn load_selected_engine(
     config: &TtsConfig,
     inflect_model: &mut InflectModelSlot,
     audiocpp_session: &mut Option<AudioCppSession>,
+    phonon_model: &mut Option<PhononModel>,
 ) -> Option<Result<()>> {
     match config.engine {
+        TtsEngine::Phonon if phonon_model.is_none() => Some(ensure_phonon_loaded(config, phonon_model)),
         TtsEngine::InflectMicro if inflect_model.is_none() => Some(ensure_inflect_micro_loaded(config, inflect_model)),
         TtsEngine::PocketTts if audiocpp_session.is_none() => Some(ensure_pocket_tts_loaded(config, audiocpp_session)),
         TtsEngine::BreezeTts2 if audiocpp_session.is_none() => {
@@ -239,6 +243,8 @@ impl TtsEngineWorker {
         // only one engine is selected. `AudioCppSession::ensure` respawns it
         // when the family/model directory/GPU setting changes underneath it.
         let mut audiocpp_session: Option<AudioCppSession> = None;
+        // The loaded Phonon checkpoint, in-process.
+        let mut phonon_model: Option<PhononModel> = None;
 
         // Persistent Rodio Output Stream - kept alive for the lifetime of this thread!
         let mut audio_context: Option<(rodio::OutputStream, rodio::OutputStreamHandle, Arc<rodio::Sink>)> = None;
@@ -271,7 +277,7 @@ impl TtsEngineWorker {
             // Inflect-Micro-v2 keeps an in-process model, and the
             // audio.cpp-backed engines keep a resident server session —
             // both count as "resident" for the idle-unload countdown.
-            let model_resident = inflect_model.is_some() || audiocpp_session.is_some();
+            let model_resident = inflect_model.is_some() || audiocpp_session.is_some() || phonon_model.is_some();
 
             // Park until the next command, or until the idle window expires.
             let wait = if unload_when_idle && model_resident {
@@ -285,6 +291,7 @@ impl TtsEngineWorker {
                         // thread, its audio device and the queue stay up.
                         inflect_model = None;
                         audiocpp_session = None;
+                        phonon_model = None;
                         self.model_loaded.store(false, Ordering::SeqCst);
                         continue;
                     }
@@ -317,13 +324,18 @@ impl TtsEngineWorker {
                     // Switching to always-loaded (e.g. from the tray) with
                     // pre-warming on: load now, as a startup in this mode would.
                     if was_unloading && !current_config.unloads_when_idle() && prewarm_enabled(&current_config) {
-                        if let Some(Err(e)) =
-                            load_selected_engine(&current_config, &mut inflect_model, &mut audiocpp_session)
-                        {
+                        if let Some(Err(e)) = load_selected_engine(
+                            &current_config,
+                            &mut inflect_model,
+                            &mut audiocpp_session,
+                            &mut phonon_model,
+                        ) {
                             warn!("TTS pre-warm after switching to always-loaded failed: {e:#}");
                         }
-                        self.model_loaded
-                            .store(inflect_model.is_some() || audiocpp_session.is_some(), Ordering::SeqCst);
+                        self.model_loaded.store(
+                            inflect_model.is_some() || audiocpp_session.is_some() || phonon_model.is_some(),
+                            Ordering::SeqCst,
+                        );
                     }
                 }
                 TtsCommand::Play { mut utterance, generation } => {
@@ -438,6 +450,15 @@ impl TtsEngineWorker {
                                 &self.generation,
                                 generation,
                             ),
+                            TtsEngine::Phonon => speak_phonon(
+                                &current_config,
+                                &utterance,
+                                &mut phonon_model,
+                                &self.on_playback_start,
+                                &sink,
+                                &self.generation,
+                                generation,
+                            ),
                             TtsEngine::Reverb => speak_reverb(
                                 &current_config,
                                 &utterance,
@@ -480,7 +501,10 @@ impl TtsEngineWorker {
                         }
                     }
 
-                    self.model_loaded.store(inflect_model.is_some() || audiocpp_session.is_some(), Ordering::SeqCst);
+                    self.model_loaded.store(
+                        inflect_model.is_some() || audiocpp_session.is_some() || phonon_model.is_some(),
+                        Ordering::SeqCst,
+                    );
                     // A long utterance must not count against the idle window.
                     last_used = Instant::now();
                 }
@@ -491,13 +515,21 @@ impl TtsEngineWorker {
                     // Speculative: failures are logged, not surfaced. The same
                     // error is reported properly (with a toast) if an utterance
                     // actually arrives.
-                    let outcome = load_selected_engine(&current_config, &mut inflect_model, &mut audiocpp_session);
+                    let outcome = load_selected_engine(
+                        &current_config,
+                        &mut inflect_model,
+                        &mut audiocpp_session,
+                        &mut phonon_model,
+                    );
                     match outcome {
                         Some(Err(e)) => debug!("TTS preload skipped: {e:#}"),
                         Some(Ok(())) => debug!("TTS model pre-loaded and primed"),
                         None => {}
                     }
-                    self.model_loaded.store(inflect_model.is_some() || audiocpp_session.is_some(), Ordering::SeqCst);
+                    self.model_loaded.store(
+                        inflect_model.is_some() || audiocpp_session.is_some() || phonon_model.is_some(),
+                        Ordering::SeqCst,
+                    );
                     last_used = Instant::now();
                 }
                 TtsCommand::Shutdown => {

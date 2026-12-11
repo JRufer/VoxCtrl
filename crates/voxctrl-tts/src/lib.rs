@@ -15,6 +15,7 @@
 //! - [`voxcpm`]   — VoxCPM2 asset management + audio.cpp synthesis
 //! - [`kitten`]   — Kitten TTS 2 asset management + audio.cpp synthesis
 //! - [`reverb`]   — Reverb-TTS asset management + audio.cpp synthesis
+//! - [`phonon`]   — Phonon (Gradium), in-process through the `ptts` crate
 //! - [`inflect`]  — Inflect-Micro-v2 (ONNX VITS) phoneme frontend + synthesis
 //! - [`engine`]   — utterance queue, worker thread, Piper/eSpeak synthesis
 //! - [`fifo`]     — named-pipe responder for external speak triggers
@@ -36,6 +37,7 @@ mod fifo;
 pub mod hf;
 pub mod inflect;
 pub mod kitten;
+pub mod phonon;
 mod piper;
 mod pocket;
 pub mod remote;
@@ -60,6 +62,10 @@ pub use inflect::{
 pub use kitten::{
     download_kitten_tts_2_assets, is_kitten_tts_2_ready, kitten_tts_2_model_dir, KITTEN_TTS_2_LICENSE_NOTE,
     KITTEN_TTS_2_VOICES,
+};
+pub use phonon::{
+    download_phonon_assets, is_phonon_ready, phonon_model_dir, PhononVoice, PHONON_COMPILED, PHONON_LICENSE_NOTE,
+    PHONON_VOICES,
 };
 pub use piper::{
     download_piper_binary, download_voice, get_voice_path, is_voice_downloaded, piper_binary, piper_voice_catalogue,

@@ -418,7 +418,7 @@ pub struct SpeechConfig {
 fn parse_tts_engine(var: &str, value: &str) -> Result<voxctrl_config::TtsEngine> {
     serde_json::from_value(serde_json::Value::String(value.trim().to_string())).map_err(|_| {
         anyhow::anyhow!(
-            "{var}: unknown engine '{}'. Use piper, espeak, pocket_tts, breeze_tts_2, vox_cpm_2, kitten_tts_2 or reverb.",
+            "{var}: unknown engine '{}'. Use piper, espeak, pocket_tts, breeze_tts_2, vox_cpm_2, kitten_tts_2, reverb or phonon.",
             value.trim()
         )
     })
@@ -585,6 +585,7 @@ impl ServerConfig {
                 voxctrl_config::TtsEngine::PocketTts => self.tts.pocket_tts.voice = voice,
                 voxctrl_config::TtsEngine::KittenTts2 => self.tts.kitten_tts_2.voice = voice,
                 voxctrl_config::TtsEngine::Reverb => self.tts.reverb.voice = voice,
+                voxctrl_config::TtsEngine::Phonon => self.tts.phonon.voice = voice,
                 _ => self.tts.voice = voice,
             }
         }

@@ -99,6 +99,42 @@ model.
 Setting up the server side is covered in
 [Text-to-speech on the server](./server.md#text-to-speech-on-the-server).
 
+### Phonon (Neural, In-Process, English)
+
+[Phonon](https://github.com/gradium-ai/xn-ptts) is Gradium's on-device
+text-to-speech runtime, and **Phonon 31m** ([`gradium/phonon-31m-en`](https://huggingface.co/gradium/phonon-31m-en))
+its 31M-parameter English model, built on Kyutai's Pocket TTS and the Mimi
+codec. VoxCtrl runs it **inside the app**, through the `ptts` crate (pinned to
+0.8.5), on the CPU: no helper program, no audio.cpp runtime, no GPU and no
+glibc requirement beyond the app's own.
+
+- **Speed.** Audio is streamed frame by frame (80 ms), and playback starts with
+  the first frame. On a 4-core CI machine a 10.5 s reply took 1.25 s with two
+  threads (8.5x faster than real time), with the first audio after about 95 ms
+  and about 270 MB of memory.
+- **Model download.** About 65 MB (`config.json`, `tokenizer.json`,
+  `model.q8.gguf`, `default-voice.safetensors`) into
+  `~/.local/share/voxctrl/models/phonon-31m-en/` (`tts.phonon.model_dir`),
+  from the commit `ptts` 0.8.5 pins. Not gated: no Hugging Face token needed.
+- **Voices.** "Model default", or one of the 24 English voices (12 US, 12 UK)
+  of Gradium's catalog [`gradium/phonon-voices`](https://huggingface.co/gradium/phonon-voices),
+  also pinned to one commit. A voice is a 250 KB file, fetched into the voice
+  clip cache the first time it speaks. Phonon cannot clone a voice from a clip
+  on this computer: the published model has no speaker encoder.
+- **Threads.** `tts.phonon.threads`, 0 for automatic (two). Two measured faster
+  than four on a four-core machine, and leave the rest of the CPU to dictation.
+- **Text.** Phonon spells out numbers, times, amounts and the like itself, in
+  English.
+- **CPU.** The `xn` tensor library under it picks its SIMD kernels when it is
+  compiled. `.cargo/config.toml` builds Rust code for the same AVX2 + FMA + F16C
+  baseline as whisper.cpp; without it the engine falls back to scalar code,
+  about four times slower.
+- **Licenses.** The runtime is MIT or Apache 2.0, the model and the voices
+  Apache 2.0: free for commercial use. (The larger Phonon 40m models, for other
+  languages, are CC BY-NC 4.0 and are not offered.)
+- **Build feature.** `phonon` on `voxctrl-tts`, which the app and the server
+  turn on. Without it the engine is listed, and Settings says the build lacks it.
+
 ### Breeze-TTS-2 (Neural, Voice Cloning)
 [Breeze-TTS-2](https://huggingface.co/BreezeBlue/Breeze-TTS-2) is an open-weight, bilingual (English/Chinese) speech generation model by BreezeBlue, designed specifically for ultra-low latency real-time interaction. VoxCtrl runs it through audio.cpp's `breeze_tts` model family.
 

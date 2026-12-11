@@ -1,0 +1,48 @@
+name: Phonon check
+
+# Phonon end to end on a real CPU: downloads the pinned model and a catalog
+# voice from Hugging Face, speaks with three voices and checks the audio
+# (crates/voxctrl-tts/tests/phonon_live.rs). Run it by hand after changing the
+# engine or bumping `ptts`; it also runs on pull requests that touch them.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - crates/voxctrl-tts/src/phonon.rs
+      - crates/voxctrl-tts/tests/phonon_live.rs
+      - crates/voxctrl-tts/Cargo.toml
+      - .cargo/config.toml
+      - .github/workflows/phonon-check.yml
+
+concurrency:
+  group: phonon-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  phonon:
+    name: Phonon speaks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system packages
+        run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev pkg-config
+      # Keep the version the same as ci.yml (see the note there).
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - name: Download, speak, check
+        run: cargo test -p voxctrl-tts --no-default-features --features phonon --release --test phonon_live -- --ignored --nocapture
+      # The pinned files' sizes and SHA-256s, for clients that pin them too
+      # (VoxCtrl Keys' PhononModels.kt).
+      - name: Checksums of the pinned files
+        run: |
+          set -euo pipefail
+          model=https://huggingface.co/gradium/phonon-31m-en/resolve/92741c5b07d085ff840e26fea8ce43110b87852f
+          voices=https://huggingface.co/gradium/phonon-voices/resolve/a0637bef1714e5a42545a52932fedd71ed9ed522/voices
+          mkdir -p /tmp/pins && cd /tmp/pins
+          for f in config.json tokenizer.json model.q8.gguf default-voice.safetensors; do
+            curl -sSfL --retry 3 -o "$f" "$model/$f"
+          done
+          for id in $(grep -o 'voice("[^"]*", "[^"]*"' "$GITHUB_WORKSPACE/crates/voxctrl-tts/src/phonon.rs" | cut -d'"' -f4); do
+            curl -sSfL --retry 3 -o "$id.safetensors" "$voices/$id.safetensors"
+          done
+          for f in *; do echo "$(sha256sum "$f" | cut -d' ' -f1) $(stat -c %s "$f") $f"; done

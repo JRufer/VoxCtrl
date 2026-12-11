@@ -43,6 +43,8 @@ pub struct Synthesizer {
     /// The resident audio.cpp server behind Pocket-TTS, Breeze-TTS-2, VoxCPM2,
     /// Kitten TTS 2 and Reverb-TTS. Piper and eSpeak start a process per request.
     audiocpp: Option<AudioCppSession>,
+    /// The loaded Phonon checkpoint, in-process.
+    phonon: Option<crate::phonon::PhononModel>,
 }
 
 impl Synthesizer {
@@ -60,6 +62,7 @@ impl Synthesizer {
             TtsEngine::VoxCpm2 => crate::voxcpm::ensure_vox_cpm_2_loaded(config, &mut self.audiocpp),
             TtsEngine::KittenTts2 => crate::kitten::ensure_kitten_tts_2_loaded(config, &mut self.audiocpp),
             TtsEngine::Reverb => crate::reverb::ensure_reverb_loaded(config, &mut self.audiocpp),
+            TtsEngine::Phonon => crate::phonon::ensure_phonon_loaded(config, &mut self.phonon),
             TtsEngine::Piper | TtsEngine::Espeak | TtsEngine::InflectMicro | TtsEngine::Server => Ok(()),
         }
     }
@@ -81,6 +84,7 @@ impl Synthesizer {
             TtsEngine::VoxCpm2 => crate::voxcpm::synth_vox_cpm_2(config, &u, &mut self.audiocpp),
             TtsEngine::KittenTts2 => crate::kitten::synth_kitten_tts_2(config, &u, &mut self.audiocpp),
             TtsEngine::Reverb => crate::reverb::synth_reverb(config, &u, &mut self.audiocpp),
+            TtsEngine::Phonon => crate::phonon::synth_phonon(config, &u, &mut self.phonon),
             TtsEngine::InflectMicro | TtsEngine::Server => Err(unsupported(&config.engine)),
         }
     }
@@ -157,6 +161,14 @@ pub async fn ensure_assets(config: &TtsConfig) -> Result<()> {
                 crate::reverb::download_reverb_assets(&config.reverb.model_dir, token)
                     .await
                     .context("downloading Reverb-TTS")?;
+            }
+            Ok(())
+        }
+        TtsEngine::Phonon => {
+            if !crate::phonon::is_phonon_ready(&config.phonon.model_dir) {
+                crate::phonon::download_phonon_assets(&config.phonon.model_dir, &config.phonon.voice, token)
+                    .await
+                    .context("downloading Phonon")?;
             }
             Ok(())
         }
@@ -307,6 +319,7 @@ mod tests {
         assert_eq!(engine_id(&TtsEngine::Piper), "piper");
         assert_eq!(engine_id(&TtsEngine::KittenTts2), "kitten_tts_2");
         assert_eq!(engine_id(&TtsEngine::Reverb), "reverb");
+        assert_eq!(engine_id(&TtsEngine::Phonon), "phonon");
     }
 
     #[test]
@@ -324,6 +337,7 @@ mod tests {
             TtsEngine::VoxCpm2,
             TtsEngine::KittenTts2,
             TtsEngine::Reverb,
+            TtsEngine::Phonon,
         ] {
             assert!(supports(&engine), "{engine:?}");
         }

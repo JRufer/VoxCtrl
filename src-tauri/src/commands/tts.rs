@@ -78,6 +78,24 @@ pub fn list_kitten_tts_2_voices() -> Vec<&'static str> {
     voxctrl_tts::KITTEN_TTS_2_VOICES.to_vec()
 }
 
+#[tauri::command]
+pub async fn check_phonon_ready(model_dir: String) -> Result<bool, String> {
+    Ok(voxctrl_tts::is_phonon_ready(&model_dir))
+}
+
+/// Downloads the Phonon checkpoint, and `voice` when it is a catalog voice.
+#[tauri::command]
+pub async fn download_phonon(model_dir: String, voice: String, hf_token: Option<String>) -> Result<(), String> {
+    voxctrl_tts::download_phonon_assets(&model_dir, &voice, hf_token).await.map_err(|e| e.to_string())
+}
+
+/// Phonon's catalog voices, for the Settings voice picker, and whether this
+/// build can speak with Phonon at all.
+#[tauri::command]
+pub fn list_phonon_voices() -> serde_json::Value {
+    serde_json::json!({ "compiled": voxctrl_tts::PHONON_COMPILED, "voices": voxctrl_tts::PHONON_VOICES })
+}
+
 /// Whether the Reverb-TTS model is downloaded. Whether the runtime can run it
 /// is `reverb_runtime_supported`, which Settings shows separately. Takes the
 /// audio.cpp server path as typed, which may not be saved yet.
