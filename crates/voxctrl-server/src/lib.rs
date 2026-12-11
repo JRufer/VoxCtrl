@@ -506,6 +506,10 @@ async fn run(cli: Cli) -> Result<()> {
         max_upload_bytes: usize::try_from(effective.max_upload_mb.saturating_mul(1024 * 1024)).unwrap_or(usize::MAX),
         users,
         speech_pool: http::SpeechPool(queue::Pool::new("speech", speech_limits)),
+        capacity: http::Capacity {
+            config: std::sync::Mutex::new(effective.capacity.clone()),
+            save_to: Some(path.clone()),
+        },
     });
     let monitor = system::monitor();
     monitor.watch(&state.engine.pool_arc());
@@ -895,6 +899,7 @@ mod tests {
             max_upload_bytes: 1024,
             users: Default::default(),
             speech_pool: Default::default(),
+            capacity: Default::default(),
         });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();

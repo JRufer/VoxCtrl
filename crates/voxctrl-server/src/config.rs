@@ -98,7 +98,7 @@ pub struct CapacityConfig {
 }
 
 /// More copies than this is a typo, not a plan: each is a whole model.
-pub const MAX_WORKERS: usize = 64;
+pub const MAX_WORKERS: usize = 256;
 
 impl Default for CapacityConfig {
     fn default() -> Self {

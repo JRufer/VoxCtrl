@@ -1662,6 +1662,29 @@ same for text-to-speech. On a CPU the copies split the cores between them
 rather than each starting a thread per core, so more copies than about half
 the cores rarely helps there; on a GPU, start with 2-4 and measure (below).
 The server refuses to start, naming the setting, if a copy cannot be loaded.
+At most 256 copies of each (before 1.0.18, 64).
+
+**Change the number of workers while it runs** (1.0.18). With an
+`admin_token` set, `PUT /admin/v1/capacity` with
+`{"transcription_workers": 6}` (and `Authorization: Bearer <admin_token>`)
+loads the extra copies one by one, each going to work as soon as it is loaded,
+and answers when all are in; requests keep being served meanwhile. A lower
+number takes copies out of the queue at once and unloads each when the
+request running on it (if any) has finished, so nothing is cut short. The
+VoxCtrl dashboard's Settings page has a field for it.
+
+- The new number is saved as `transcription_workers` in `server.toml`, so a
+  restart keeps it. If `VOXCTRL_SERVER_TRANSCRIPTION_WORKERS` is set, that
+  still wins at the next start, and the answer's `note` says so.
+- If a copy cannot be loaded (out of memory), the answer is `500` naming the
+  copy; the copies loaded before it stay in use.
+- On a CPU, copies already loaded keep the share of the cores they started
+  with; restart the server after a large change for an even split.
+- `GET /admin/v1/capacity` answers the numbers in force:
+  `{"transcription_workers": 4, "speech_workers": 1, "max_waiting_per_worker": 8,
+  "max_waiting_per_key": 4, "max_wait_secs": 30, "max_workers": 256, "model": "parakeet/tdt-0.6b-v3"}`
+  (`PUT` adds `"saved"` and `"note"`). Text-to-speech workers still change
+  only in `server.toml` and a restart.
 
 **The queue.** When every copy is busy, a request waits:
 
