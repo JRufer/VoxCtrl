@@ -144,7 +144,7 @@
   let savingSoul = $state(false);
   let soulNote = $state<string | null>(null);
   const soulChanged = $derived(soul !== null && soulDraft !== soul.text);
-  const soulLength = $derived([...soulDraft.trim()].length);
+  const soulLength = $derived([...(soulDraft ?? "").trim()].length);
   const soulTooLong = $derived(soul !== null && soulLength > soul.max_chars);
   /** The connection the soul.md comes from: load it again when this changes. */
   const soulSource = $derived(
@@ -157,8 +157,10 @@
     soulError = null;
     soulNote = null;
     try {
-      soul = await invoke<Soul>("agent_soul", { config: cfg });
-      soulDraft = soul.text;
+      const answer = await invoke<Soul>("agent_soul", { config: cfg });
+      if (typeof answer?.text !== "string") throw new Error("The agent gave no soul.md.");
+      soul = answer;
+      soulDraft = answer.text;
     } catch (e: any) {
       soul = null;
       soulError = e.toString();
