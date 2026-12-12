@@ -87,6 +87,28 @@ VoxCtrl used to fill in "Hermes" when no name was set. That saved default is
 cleared once on upgrade, so an agent you never named becomes Vox. A name you
 set yourself, even "Hermes", is kept.
 
+## Reminders and timers
+
+The hosted VoxCtrl agent can set reminders ("remind me at 5 to call mum") and
+timers ("set a 10 minute timer for the pasta"). It asks when if you don't say.
+It keeps them as tasks with a due time. This app fetches them after every turn
+and every five minutes, and shows a notification when one is due. On Linux
+that notification stays until you close it and plays the desktop's alarm
+sound (1.0.26).
+
+- **Direct** to a hosted agent, the app reads its open tasks
+  (`GET /v1/tasks`). **Through a VoxCtrl server** it asks the server
+  (`GET /v1/agent/reminders`), which asks its hosted agent.
+- A reminder is shown at most 15 minutes late. One that came due while this
+  computer was off or asleep for longer is not shown. Each is shown once per
+  app session; one moved to a new time shows again then.
+- VoxCtrl Keys notifies on the phone the same way, so a reminder can show on
+  both.
+- Hermes sets no reminders here.
+
+The hosted agent also does exact arithmetic and unit conversions, tells the
+time in other places, and gives the weather.
+
 ## The current time
 
 The agent is told where you are in time on every turn, so it can answer "what
@@ -564,6 +586,15 @@ Answers `{"sent": true}`; the server logs whether it worked, never the output.
 A hosted agent's usage meter (1.0.9), `{"name", "usage": {"plan",
 "period_start", "period_end", "turns", "searches", "fetches", "skills_max"}}`,
 each counter `{"used", "limit", "remaining"}`. A Hermes agent has none: `502`.
+
+### `GET /v1/agent/reminders`
+
+The reminders and timers the server's hosted agent set, still to come or at
+most 15 minutes late, soonest first (1.0.26):
+`{"name", "reminders": [{"id", "title", "due_at", "timer"}]}`, with `due_at`
+in RFC 3339 UTC and `timer` true for a countdown timer. Clients show a
+notification when one is due ([Reminders and timers](#reminders-and-timers)).
+A Hermes agent has none: `502`.
 
 ### `GET /v1/agent/soul`, `PUT /v1/agent/soul`
 

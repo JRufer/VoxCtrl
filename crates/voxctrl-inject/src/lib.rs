@@ -518,6 +518,29 @@ pub fn show_notification(summary: &str, body: &str) {
     });
 }
 
+/// A notification that stays until it is dismissed, with the alarm sound where
+/// the desktop has one: a reminder or a timer that has gone off.
+pub fn show_lasting_notification(summary: &str, body: &str) {
+    let summary = summary.to_string();
+    let body = body.to_string();
+    std::thread::spawn(move || {
+        #[cfg(target_os = "linux")]
+        {
+            let _ = notify_rust::Notification::new()
+                .summary(&summary)
+                .body(&body)
+                .sound_name("alarm-clock-elapsed")
+                .urgency(notify_rust::Urgency::Critical)
+                .timeout(notify_rust::Timeout::Never)
+                .show();
+        }
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        {
+            let _ = notify_rust::Notification::new().summary(&summary).body(&body).show();
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -190,6 +190,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/agent/turns/{run_id}/approval", post(agent_approval))
         .route("/v1/agent/turns/{run_id}/tool_result", post(agent_tool_result))
         .route("/v1/agent/usage", get(agent_usage))
+        .route("/v1/agent/reminders", get(agent_reminders))
         .route("/v1/agent/soul", get(agent_soul).put(save_agent_soul))
         .route("/v1/agent/conversation", axum::routing::delete(agent_end_conversation))
         .route("/v1/agent/history", get(agent_history))
@@ -1602,6 +1603,14 @@ async fn agent_usage(State(state): State<Arc<AppState>>) -> Result<Json<serde_js
     Ok(Json(json!({ "name": agent.name(), "usage": usage })))
 }
 
+/// The reminders and timers the server's hosted agent set, still to come
+/// (1.0.26): clients notify for them when due.
+async fn agent_reminders(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, ApiError> {
+    let agent = agent_of(&state)?;
+    let reminders = agent.reminders().await.map_err(ApiError::upstream)?;
+    Ok(Json(json!({ "name": agent.name(), "reminders": reminders })))
+}
+
 /// The soul.md of the server's hosted agent: the owner's, as the agent keeps
 /// one per account. A per-user key never reaches this (`user_route`).
 async fn agent_soul(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, ApiError> {
@@ -2991,6 +3000,17 @@ mod tests {
         let usage = body_json(app.clone().oneshot(usage).await.unwrap()).await;
         assert_eq!(usage["usage"]["plan"], "basic");
         assert_eq!(usage["usage"]["turns"]["remaining"], 10);
+
+        // Reminders and timers, for clients to notify when due (1.0.26).
+        let reminders = Request::builder()
+            .uri("/v1/agent/reminders")
+            .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+            .body(Body::empty())
+            .unwrap();
+        let reminders = body_json(app.clone().oneshot(reminders).await.unwrap()).await;
+        assert_eq!(reminders["reminders"][0]["title"], "Call mum");
+        assert_eq!(reminders["reminders"][1]["timer"], true);
+        assert_eq!(reminders["reminders"].as_array().unwrap().len(), 2);
 
         // Without the server's own key, nothing reaches the agent.
         let res = app.oneshot(agent_post("/v1/agent/turns/run_abc123/tool_result", result, None)).await.unwrap();

@@ -217,7 +217,7 @@ impl AgentService {
 
     /// The connection for these settings, built on first use and again when
     /// the settings change. The error is in words for the person.
-    async fn link(&self, cfg: &voxctrl_config::AppConfig) -> Result<AgentLink, String> {
+    pub(crate) async fn link(&self, cfg: &voxctrl_config::AppConfig) -> Result<AgentLink, String> {
         let server = &cfg.engine.remote_openai;
         let key = if cfg.agent.on_server {
             format!("server|{}|{:?}|{:?}", server.endpoint, server.api_key, server.tls_fingerprint)
@@ -681,6 +681,8 @@ async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool, de
                     inner.approval = None;
                     inner.local_action = None;
                 }
+                // The turn may have set or changed a reminder or a timer.
+                crate::reminders::refresh();
                 // Lengths and outcomes, never the words.
                 tracing::info!(
                     "Agent turn: {said_chars} characters to {name}, {status} in {} ms, {} characters back",
