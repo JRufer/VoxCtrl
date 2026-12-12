@@ -21,11 +21,13 @@
 
 mod clock;
 pub mod hosted;
+pub mod reminders;
 #[cfg(feature = "sealed")]
 mod sealed;
 pub mod speech;
 pub use clock::Clock;
 pub use hosted::{LocalTarget, Soul, Usage, UsageCounter, MAX_TOOL_OUTPUT_BYTES};
+pub use reminders::{Alarm, Reminder};
 pub use speech::{speakable, SentenceBuffer};
 
 use std::sync::{Arc, Mutex};
@@ -1072,6 +1074,19 @@ impl Agent {
         Ok(Usage::from_json(&body))
     }
 
+    /// The reminders and timers still to come (`GET /v1/tasks`: open tasks
+    /// with a due time). Only a hosted agent sets them.
+    pub async fn reminders(&self) -> std::result::Result<Vec<Reminder>, String> {
+        if self.kind != hosted::KIND {
+            return Err(format!("{} sets no reminders here: only the hosted VoxCtrl agent does.", self.name));
+        }
+        let (status, body) = self.api(reqwest::Method::GET, "/v1/tasks?status=open", &[], None).await?;
+        if !(200..300).contains(&status) {
+            return Err(format!("{}: {}", self.name, error_message(&body, status)));
+        }
+        Ok(reminders::from_tasks(&body, chrono::Utc::now()))
+    }
+
     /// The user's soul.md (`GET /v1/me/soul`). Only a hosted agent keeps one.
     pub async fn soul(&self) -> std::result::Result<Soul, String> {
         self.soul_call(reqwest::Method::GET, None).await
@@ -1473,6 +1488,26 @@ impl RemoteAgent {
         Ok(Usage::from_json(body.get("usage").unwrap_or(&Value::Null)))
     }
 
+    /// `GET /v1/agent/reminders`: the reminders and timers the server's hosted
+    /// agent set (1.0.26).
+    pub async fn reminders(&self) -> std::result::Result<Vec<Reminder>, String> {
+        let response = self
+            .with_key(self.http.get(format!("{}/agent/reminders", self.base)))
+            .timeout(CALL_TIMEOUT * 2)
+            .send()
+            .await
+            .map_err(|e| format!("The VoxCtrl server could not be reached ({}).", describe(&e)))?;
+        let status = response.status();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Err("This VoxCtrl server is too old to pass on the agent's reminders. Update it.".into());
+        }
+        let body = response.json::<Value>().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            return Err(error_message(&body, status.as_u16()));
+        }
+        Ok(serde_json::from_value(body.get("reminders").cloned().unwrap_or(Value::Null)).unwrap_or_default())
+    }
+
     /// `GET /v1/agent/soul`: the soul.md of the server's hosted agent.
     pub async fn soul(&self) -> std::result::Result<Soul, String> {
         self.soul_call(self.http.get(format!("{}/agent/soul", self.base))).await
@@ -1609,6 +1644,13 @@ impl AgentLink {
         match self {
             AgentLink::Direct(a) => a.usage().await,
             AgentLink::Server(a) => a.usage().await,
+        }
+    }
+
+    pub async fn reminders(&self) -> std::result::Result<Vec<Reminder>, String> {
+        match self {
+            AgentLink::Direct(a) => a.reminders().await,
+            AgentLink::Server(a) => a.reminders().await,
         }
     }
 
@@ -1972,6 +2014,22 @@ pub mod testing {
                         "turns": {"used": 1990, "limit": 2000, "remaining": 10},
                         "searches": {"used": 3, "limit": 300, "remaining": 297},
                         "fetches": {"used": 0, "limit": 0, "remaining": 0}, "skills_max": 20}))
+                    .into_response()
+                }),
+            )
+            .route(
+                "/v1/tasks",
+                get(|headers: HeaderMap, uri: axum::http::Uri| async move {
+                    if !authorized(&headers) || uri.query() != Some("status=open") {
+                        return StatusCode::UNAUTHORIZED.into_response();
+                    }
+                    // One reminder and one timer, both ten minutes from now, and a to-do.
+                    let soon = (chrono::Utc::now() + chrono::Duration::minutes(10)).to_rfc3339();
+                    Json(json!({"tasks": [
+                        {"id": "t1", "title": "Call mum", "status": "open", "due_at": soon, "created_from": "chat"},
+                        {"id": "t2", "title": "Timer: pasta (10 minutes)", "status": "open", "due_at": soon,
+                         "created_from": "timer"},
+                        {"id": "t3", "title": "Buy milk", "status": "open", "created_from": "chat"}]}))
                     .into_response()
                 }),
             )
@@ -2635,6 +2693,21 @@ mod tests {
         assert_eq!(runs[1]["time_zone"], "America/Chicago");
         assert_eq!(runs[1]["utc_offset_minutes"], -360);
         assert!(runs[2].get("utc_offset_minutes").is_none() && runs[2].get("time_zone").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_hosted_agents_reminders_and_timers_are_fetched() {
+        let (url, _) = testing::fake_voxagent(testing::SIMPLE_REPLY).await;
+        let agent = Arc::new(Agent::prepare(&hosted(&url)).await.unwrap());
+        let reminders = agent.reminders().await.unwrap();
+        assert_eq!(
+            reminders.iter().map(|r| (r.id.as_str(), r.timer)).collect::<Vec<_>>(),
+            [("t1", false), ("t2", true)]
+        );
+        // Hermes sets none.
+        let (url, _) = testing::fake_hermes(testing::SIMPLE_REPLY).await;
+        let hermes = Arc::new(Agent::prepare(&config(&url)).await.unwrap());
+        assert!(hermes.reminders().await.unwrap_err().contains("only the hosted VoxCtrl agent"));
     }
 
     #[tokio::test]

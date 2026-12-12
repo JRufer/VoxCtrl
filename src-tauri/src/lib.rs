@@ -24,6 +24,7 @@ mod live_text;
 mod mint_shortcuts;
 mod model_cleanup;
 mod pipeline;
+mod reminders;
 mod remote_monitor;
 pub mod render_env;
 mod services;
@@ -696,6 +697,7 @@ pub fn run() {
 
             remote_monitor::spawn(app.handle().clone(), app_state.clone());
             agent::spawn_other_turns_sync(app_state.clone());
+            reminders::spawn(app_state.clone());
             account::spawn_renewal(app.handle().clone());
 
             // A VoxCtrl server isolates this client's voice by the id its
