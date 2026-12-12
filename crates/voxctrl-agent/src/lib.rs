@@ -19,10 +19,12 @@
 //! timings and outcomes. The conversation id lives in memory and is forgotten
 //! on restart; the agent keeps its own transcript, as it does for any chat.
 
+mod clock;
 pub mod hosted;
 #[cfg(feature = "sealed")]
 mod sealed;
 pub mod speech;
+pub use clock::Clock;
 pub use hosted::{LocalTarget, Soul, Usage, UsageCounter, MAX_TOOL_OUTPUT_BYTES};
 pub use speech::{speakable, SentenceBuffer};
 
@@ -816,6 +818,7 @@ impl Agent {
 
     /// [`Agent::start_turn_with`], offering a hosted agent the device's
     /// `targets` for local actions. Other agents are never told of them.
+    /// The person is taken to be in this machine's time zone.
     pub fn start_turn_offering(
         self: &Arc<Self>,
         input: String,
@@ -825,13 +828,31 @@ impl Agent {
         context: Option<FieldContext>,
         targets: Vec<LocalTarget>,
     ) -> mpsc::Receiver<TurnEvent> {
+        self.start_turn_at(input, start_new, deliver, access, context, targets, Clock::local())
+    }
+
+    /// [`Agent::start_turn_offering`] for a person whose device is on `clock`
+    /// (a server passes on its client's; an unknown clock tells the agent nothing).
+    // One turn's every part, as the start_turn_* calls take them.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_turn_at(
+        self: &Arc<Self>,
+        input: String,
+        start_new: bool,
+        deliver: Deliver,
+        access: FieldAccess,
+        context: Option<FieldContext>,
+        targets: Vec<LocalTarget>,
+        clock: Clock,
+    ) -> mpsc::Receiver<TurnEvent> {
+        let clock = clock.clean();
         let (tx, rx) = mpsc::channel(64);
         let agent = self.clone();
         let targets = if agent.kind == hosted::KIND { hosted::clean_targets(&targets) } else { Vec::new() };
         tokio::spawn(async move {
             let started = Instant::now();
             let chars = input.chars().count() + deliver.field_chars();
-            let outcome = agent.run_turn(input, start_new, deliver, access, context, &targets, &tx).await;
+            let outcome = agent.run_turn(input, start_new, deliver, access, context, &targets, &clock, &tx).await;
             // Lengths and outcomes, never the words: this log stays on disk.
             if let TurnEvent::Done { status, text, .. } = &outcome {
                 info!(
@@ -857,6 +878,7 @@ impl Agent {
         access: FieldAccess,
         context: Option<FieldContext>,
         targets: &[LocalTarget],
+        clock: &Clock,
         tx: &mpsc::Sender<TurnEvent>,
     ) -> TurnEvent {
         let (session_id, fresh) = self.conversation_for_turn(start_new);
@@ -868,7 +890,7 @@ impl Agent {
             (None, true) => access.instructions(),
             (None, false) => None,
         };
-        let run_id = match self.submit(&input, &session_id, extra.as_deref(), targets).await {
+        let run_id = match self.submit(&input, &session_id, extra.as_deref(), targets, clock).await {
             Ok(run_id) => run_id,
             Err(message) => {
                 warn!("Agent turn not started: {message}");
@@ -906,12 +928,26 @@ impl Agent {
         session_id: &str,
         extra: Option<&str>,
         targets: &[LocalTarget],
+        clock: &Clock,
     ) -> std::result::Result<String, String> {
-        let instructions = turn_instructions(&self.name, &self.instructions, extra);
+        // A hosted agent puts the time where it keeps its prompt cacheable;
+        // Hermes is told in the instructions.
+        let hosted = self.kind == hosted::KIND;
+        let now = if hosted { None } else { clock.sentence(chrono::Utc::now()) };
+        let extra = match (extra, now) {
+            (Some(extra), Some(now)) => Some(format!("{extra}\n\n{now}")),
+            (extra, now) => extra.map(str::to_string).or(now),
+        };
+        let instructions = turn_instructions(&self.name, &self.instructions, extra.as_deref());
         let mut body = json!({ "input": input, "session_id": session_id, "instructions": instructions });
         // Names and descriptions only: what a target runs never leaves this device.
         if !targets.is_empty() {
             body["local_targets"] = json!(targets);
+        }
+        if hosted {
+            if let (Value::Object(body), Value::Object(fields)) = (&mut body, json!(clock)) {
+                body.extend(fields);
+            }
         }
         // A retry after a dropped connection must never run a command twice.
         let idempotency = format!("voxctrl-{}", random_hex(16));
@@ -1315,6 +1351,13 @@ impl RemoteAgent {
         let mut body = json!({ "input": input, "new_conversation": start_new, "source": self.source });
         if !targets.is_empty() {
             body["local_targets"] = json!(targets);
+        }
+        // The server may be in another time zone (a container is often on UTC):
+        // the agent is told this device's.
+        if let Value::Object(fields) = json!(Clock::local()) {
+            if let Value::Object(body) = &mut body {
+                body.extend(fields);
+            }
         }
         if let (Some(context), false) = (&context, matches!(deliver, Deliver::Rewrite { .. })) {
             body["field"] = json!({ "text": context.text, "cursor": context.cursor });
@@ -2184,6 +2227,12 @@ id: 5\ndata: {\"event\": \"run.completed\", \"seq\": 5, \"output\": \"Added.\"}\
 mod tests {
     use super::*;
 
+    /// A Hermes turn's instructions without the local time at their end.
+    fn sans_clock(instructions: &Value) -> String {
+        let text = instructions.as_str().unwrap();
+        text.split("\n\nThe user's local date and time is now ").next().unwrap().to_string()
+    }
+
     fn config(url: &str) -> AgentConfig {
         AgentConfig { url: url.into(), api_key: testing::KEY.into(), ..AgentConfig::default() }
     }
@@ -2331,8 +2380,12 @@ mod tests {
         let runs = seen.runs.lock().unwrap();
         assert_eq!(runs[0]["input"], "Did the backup run?");
         // Told its name first: none is set, so "Vox".
-        assert_eq!(runs[0]["instructions"], turn_instructions("Vox", DEFAULT_INSTRUCTIONS, None));
+        assert_eq!(sans_clock(&runs[0]["instructions"]), turn_instructions("Vox", DEFAULT_INSTRUCTIONS, None));
         assert!(runs[0]["instructions"].as_str().unwrap().starts_with("Your name is Vox."));
+        // Hermes is told the local time at the end of its instructions, and
+        // gets no fields it does not know.
+        assert!(runs[0]["instructions"].as_str().unwrap().contains("\n\nThe user's local date and time is now "));
+        assert!(runs[0].get("utc_offset_minutes").is_none());
         assert!(runs[0]["session_id"].as_str().unwrap().starts_with("voxctrl-"));
         assert_eq!(seen.idempotency_keys.lock().unwrap().len(), 1);
     }
@@ -2361,11 +2414,17 @@ mod tests {
 
         let runs = seen.runs.lock().unwrap();
         assert_eq!(runs[0]["input"], "type a shorter version");
-        assert_eq!(runs[0]["instructions"], turn_instructions("Vox", DEFAULT_INSTRUCTIONS, Some(TYPE_INSTRUCTIONS)));
+        assert_eq!(
+            sans_clock(&runs[0]["instructions"]),
+            turn_instructions("Vox", DEFAULT_INSTRUCTIONS, Some(TYPE_INSTRUCTIONS))
+        );
         let input = runs[1]["input"].as_str().unwrap();
         assert!(input.starts_with("make it more formal\n\nTEXT TO CHANGE:\n<<<\nThe backup ran at 2 a.m.\n>>>"));
         assert!(input.contains("Status: The backup ran at 2 a.m."));
-        assert_eq!(runs[1]["instructions"], turn_instructions("Vox", DEFAULT_INSTRUCTIONS, Some(REWRITE_INSTRUCTIONS)));
+        assert_eq!(
+            sans_clock(&runs[1]["instructions"]),
+            turn_instructions("Vox", DEFAULT_INSTRUCTIONS, Some(REWRITE_INSTRUCTIONS))
+        );
         // Both stay in the one conversation, so "that" still means the last answer.
         assert_eq!(runs[0]["session_id"], runs[1]["session_id"]);
     }
@@ -2381,8 +2440,11 @@ mod tests {
         let runs = seen.runs.lock().unwrap();
         let first = runs[0]["instructions"].as_str().unwrap();
         assert!(first.contains(DEFAULT_INSTRUCTIONS) && first.contains(TYPE_MARKER) && first.contains(REWRITE_MARKER));
-        assert_eq!(runs[1]["instructions"], turn_instructions("Vox", DEFAULT_INSTRUCTIONS, Some(TYPE_INSTRUCTIONS)));
-        assert_eq!(runs[2]["instructions"], turn_instructions("Vox", DEFAULT_INSTRUCTIONS, None));
+        assert_eq!(
+            sans_clock(&runs[1]["instructions"]),
+            turn_instructions("Vox", DEFAULT_INSTRUCTIONS, Some(TYPE_INSTRUCTIONS))
+        );
+        assert_eq!(sans_clock(&runs[2]["instructions"]), turn_instructions("Vox", DEFAULT_INSTRUCTIONS, None));
         let typing_only = FieldAccess { type_text: true, rewrite: false }.instructions().unwrap();
         assert!(typing_only.contains(TYPE_MARKER) && !typing_only.contains(REWRITE_MARKER));
         assert_eq!(FieldAccess::default().instructions(), None);
@@ -2538,6 +2600,41 @@ mod tests {
             seen.controls.lock().unwrap().last().unwrap(),
             &("tool_result".to_string(), json!({"request_id": "la_1", "ok": true, "output": "appended"}))
         );
+    }
+
+    #[tokio::test]
+    async fn a_hosted_agent_gets_the_clock_as_fields_and_a_server_passes_its_clients_on() {
+        let (url, seen) = testing::fake_voxagent(testing::SIMPLE_REPLY).await;
+        let agent = Arc::new(Agent::prepare(&hosted(&url)).await.unwrap());
+        collect(agent.start_turn("what time is it?".into(), false)).await;
+        let chicago = Clock { time_zone: Some("America/Chicago".into()), utc_offset_minutes: Some(-360) };
+        let rx = agent.start_turn_at(
+            "and now?".into(),
+            false,
+            Deliver::Speak,
+            FieldAccess::default(),
+            None,
+            Vec::new(),
+            chicago,
+        );
+        collect(rx).await;
+        collect(agent.start_turn_at(
+            "old client".into(),
+            false,
+            Deliver::Speak,
+            FieldAccess::default(),
+            None,
+            Vec::new(),
+            Clock::default(),
+        ))
+        .await;
+        let runs = seen.runs.lock().unwrap();
+        // This machine's zone by default; the instructions stay the same every turn.
+        assert_eq!(runs[0]["utc_offset_minutes"], json!(Clock::local().utc_offset_minutes));
+        assert!(!runs[0]["instructions"].as_str().unwrap().contains("local date and time"));
+        assert_eq!(runs[1]["time_zone"], "America/Chicago");
+        assert_eq!(runs[1]["utc_offset_minutes"], -360);
+        assert!(runs[2].get("utc_offset_minutes").is_none() && runs[2].get("time_zone").is_none());
     }
 
     #[tokio::test]

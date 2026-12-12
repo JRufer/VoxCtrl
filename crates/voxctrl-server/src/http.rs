@@ -1387,6 +1387,10 @@ struct TurnBody {
     /// VoxCtrl 1.0.9.
     #[serde(default)]
     local_targets: Vec<voxctrl_agent::LocalTarget>,
+    /// The client's time zone (`time_zone`, `utc_offset_minutes`), so the
+    /// agent is told the person's time, not this server's. VoxCtrl 1.0.25.
+    #[serde(flatten)]
+    clock: voxctrl_agent::Clock,
 }
 
 /// The person's text field, for a `rewrite` turn.
@@ -1472,13 +1476,14 @@ async fn agent_turn(
             Some(voxctrl_agent::FieldContext { text: field.text.clone(), cursor: field.cursor.unwrap_or(usize::MAX) })
         }
     };
-    let mut from_agent = agent.start_turn_offering(
+    let mut from_agent = agent.start_turn_at(
         input.clone(),
         request.new_conversation,
         deliver,
         access,
         context,
         request.local_targets,
+        request.clock,
     );
     // Pass the events on through a task of its own, so a turn is logged for
     // other clients' History even when this client hangs up before the end.
@@ -3049,6 +3054,24 @@ mod tests {
         assert_eq!(names, ["started", "tool", "delta", "delta", "done"]);
         assert!(body.contains(r#""type":"done","status":"completed","text":"The backup ran at 2 a.m.""#), "{body}");
         assert_eq!(seen.runs.lock().unwrap()[0]["input"], "Did the backup run?");
+    }
+
+    #[tokio::test]
+    async fn the_agent_is_told_the_clients_time_not_the_servers() {
+        let (app, seen) = app_with_agent().await;
+        let turn = r#"{"input": "what time is it?", "time_zone": "America/Chicago", "utc_offset_minutes": -360}"#;
+        let res = app.clone().oneshot(agent_post("/v1/agent/turns", turn, Some(KEY))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let res = app.oneshot(agent_post("/v1/agent/turns", r#"{"input": "old client"}"#, Some(KEY))).await.unwrap();
+        axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let runs = seen.runs.lock().unwrap();
+        let told = runs[0]["instructions"].as_str().unwrap();
+        assert!(
+            told.contains("The user's local date and time is now ") && told.contains("(America/Chicago, UTC-06:00)")
+        );
+        // A client that says nothing leaves the agent without a time zone.
+        assert!(!runs[1]["instructions"].as_str().unwrap().contains("local date and time"));
     }
 
     #[tokio::test]
