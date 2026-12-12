@@ -87,6 +87,24 @@ VoxCtrl used to fill in "Hermes" when no name was set. That saved default is
 cleared once on upgrade, so an agent you never named becomes Vox. A name you
 set yourself, even "Hermes", is kept.
 
+## The current time
+
+The agent is told where you are in time on every turn, so it can answer "what
+time is it?" and set "tomorrow at 9" correctly. The app sends this computer's
+time zone (`Clock` in `voxctrl-agent`, 1.0.25):
+
+- **A hosted VoxCtrl agent** gets `time_zone` (such as `America/Chicago`) and
+  `utc_offset_minutes` with each run and puts the current time with your
+  words. Its own instructions stay the same from turn to turn, so the
+  provider can cache them.
+- **Hermes** gets a sentence with the local date and time at the end of its
+  instructions.
+- **Through a VoxCtrl server** the app and VoxCtrl Keys send their own zone
+  with the turn and the server passes it on, so a server running on UTC in a
+  container still tells the agent your time. A client that sends none (older
+  apps) leaves the agent without one: a hosted agent then gives it the time in
+  UTC and says your zone is unknown.
+
 ### Typing the answer
 
 Instead of saying the answer back yourself, have VoxCtrl type it where your
@@ -435,6 +453,12 @@ reachable, accepts the key, and offers what voice conversations need.
 
 Continues the shared conversation unless `new_conversation` is true or it has
 been idle longer than `agent.idle_minutes`. At most 20,000 characters.
+
+From 1.0.25 a turn may carry the client's time zone, `"time_zone":
+"America/Chicago", "utc_offset_minutes": -360` (minutes east of UTC now), and
+the agent is told that time, not the server's ([The current
+time](#the-current-time)). An offset beyond ±14 hours or an odd zone name is
+dropped; a server before 1.0.25 ignores both.
 
 From 1.0.3 a turn can ask for a reply to put into the user's text field
 instead of one to speak:

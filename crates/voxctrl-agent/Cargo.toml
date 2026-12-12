@@ -15,6 +15,9 @@ tracing = { workspace = true }
 futures-util = { workspace = true }
 reqwest = { workspace = true }
 getrandom = "0.3"
+# The device's time zone, sent with every turn so the agent knows the time.
+chrono = { workspace = true }
+iana-time-zone = "0.1"
 # What the agent is told it is called, in the same words VoxCtrl Keys uses.
 voxctrl-commands = { workspace = true }
 # The paired certificate of a VoxCtrl server, for `RemoteAgent::connect`.
