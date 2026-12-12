@@ -31,6 +31,8 @@
 //! | `DELETE /admin/v1/keys/{id}` | admin token | Revoke a key; with `?purge=true`, forget it and its voices |
 //! | `GET /admin/v1/system` | admin token | Live CPU, memory, GPU and queue load, with the last five minutes (`system.rs`) |
 //! | `GET /admin/v1/events` | admin token | Logged warnings and errors, panics, and whether the previous run crashed (`events.rs`) |
+//! | `GET /admin/v1/backup` | admin token | Everything the server keeps on disk but models, as a `.tar.gz` (`backup.rs`) |
+//! | `POST /admin/v1/restore` | admin token | Put a backup back; restarts the server when its settings changed |
 //! | `GET /metrics` | admin token | Queues and machine load in Prometheus' text format |
 //! | `GET /status` | none (the page asks for the admin token) | A live page drawing `/admin/v1/system` |
 //!
@@ -143,6 +145,9 @@ pub struct UserKeys {
     pub admin_token: Option<String>,
     /// How clients reach this server, handed out with each new key.
     pub connect: Connect,
+    /// What `/admin/v1/backup` saves and `/admin/v1/restore` puts back.
+    /// `None`: those routes answer 501.
+    pub backup: Option<crate::backup::Files>,
 }
 
 /// Where a client should connect, for the answer to a new key.
@@ -205,6 +210,13 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route_layer(middleware::from_fn_with_state(state.clone(), require_admin))
         .layer(DefaultBodyLimit::max(64 * 1024));
 
+    // Backups carry voices, so restore takes a much larger body.
+    let backup = Router::new()
+        .route("/admin/v1/backup", get(admin_backup))
+        .route("/admin/v1/restore", post(admin_restore))
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_admin))
+        .layer(DefaultBodyLimit::max(MAX_RESTORE_UPLOAD));
+
     crate::limits::with_body_timeout(
         Router::new()
             .route("/", get(root))
@@ -212,6 +224,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             .route("/status", get(status_page))
             .merge(protected)
             .merge(admin)
+            .merge(backup)
             .with_state(state),
     )
 }
@@ -1893,6 +1906,106 @@ async fn status_page() -> Response {
         include_str!("status.html"),
     )
         .into_response()
+}
+
+/// Largest backup `/admin/v1/restore` accepts, packed.
+const MAX_RESTORE_UPLOAD: usize = 1024 * 1024 * 1024;
+
+fn backup_files(state: &AppState) -> Result<crate::backup::Files, ApiError> {
+    state.users.backup.clone().ok_or_else(|| ApiError::not_enabled("This server was started without backups."))
+}
+
+/// `GET /admin/v1/backup`: server.toml, the files beside it, and clients'
+/// voices and voice samples, as a `.tar.gz` (`backup.rs`). Holds the
+/// server's secrets; the admin token already controls all of them.
+async fn admin_backup(State(state): State<Arc<AppState>>) -> Result<Response, ApiError> {
+    let files = backup_files(&state)?;
+    // The keys as the server holds them, with usage counted in the last seconds.
+    let keys = match &state.users.store {
+        Some(store) => Some(store.snapshot().map_err(|e| ApiError::server(format!("{e:#}")))?),
+        None => None,
+    };
+    let made = tokio::task::spawn_blocking(move || {
+        let mut out = Vec::new();
+        crate::backup::write(&files, keys, crate::backup::server_env(), &mut out).map(|s| (s, out))
+    })
+    .await
+    .map_err(|e| ApiError::server(format!("The backup stopped: {e}")))?;
+    let (summary, bytes) = made.map_err(|e| ApiError::server(format!("Could not make the backup: {e:#}")))?;
+    info!(
+        config_files = summary.config_files,
+        voice_files = summary.voice_files,
+        bytes = bytes.len(),
+        "Made a backup for the admin API"
+    );
+    let name = format!("voxctrl-server-{}.tar.gz", chrono::Utc::now().format("%Y-%m-%d_%H%M%S"));
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/gzip".to_string()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\"")),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+#[derive(serde::Deserialize)]
+struct RestoreQuery {
+    /// Start again by itself when the restored settings need it (default).
+    /// `false`: only say so.
+    #[serde(default = "yes")]
+    restart: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// `POST /admin/v1/restore` with a backup from `/admin/v1/backup` as the
+/// body: put it all back. Keys load at once; when server.toml or the
+/// certificate changed, the server stops a moment later so Docker or systemd
+/// starts it again with them (unless `?restart=false`).
+async fn admin_restore(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Query(query): axum::extract::Query<RestoreQuery>,
+    body: axum::body::Bytes,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let files = backup_files(&state)?;
+    let restored = tokio::task::spawn_blocking(move || crate::backup::restore(&files, body.as_ref()))
+        .await
+        .map_err(|e| ApiError::server(format!("The restore stopped: {e}")))?
+        .map_err(|e| ApiError::bad_request(format!("Could not restore this backup: {e:#}")))?;
+    let mut keys = None;
+    if let Some(text) = &restored.keys_json {
+        match &state.users.store {
+            Some(store) => {
+                keys = Some(store.replace(text).map_err(|e| ApiError::server(format!("{e:#}")))?);
+            }
+            // No key store running: write the file for the next start.
+            None => {
+                let path = KeyStore::default_path(&backup_files(&state)?.config_dir);
+                KeyStore::open(path).and_then(|s| s.replace(text)).map_err(|e| ApiError::server(format!("{e:#}")))?;
+            }
+        }
+    }
+    let restarting = query.restart && restored.restart_needed;
+    warn!(
+        created_at = %restored.created_at,
+        restart = restarting,
+        "Restored a backup through the admin API"
+    );
+    if restarting {
+        tokio::spawn(async {
+            // Let this answer reach the caller first.
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            crate::request_restart();
+        });
+    }
+    Ok(Json(json!({
+        "restored": restored,
+        "keys": keys,
+        "restarting": restarting,
+    })))
 }
 
 const NO_ADMIN_API: &str = "This server has no admin API. Set admin_token in server.toml (or \
@@ -3788,6 +3901,12 @@ mod tests {
                         fingerprint: Some("ab".repeat(32)),
                     }),
                 },
+                backup: Some(crate::backup::Files {
+                    config_file: tmp.path().join("config").join("server.toml"),
+                    config_dir: tmp.path().join("config"),
+                    voices: tmp.path().join("client-voices"),
+                    samples: tmp.path().join("client-voice-samples"),
+                }),
             },
             speech_pool: Default::default(),
             capacity: Default::default(),
@@ -3882,6 +4001,56 @@ mod tests {
         let res = app.oneshot(admin_req("GET", "/admin/v1/keys", Some(KEY), None)).await.unwrap();
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
         assert!(body_json(res).await["error"]["message"].as_str().unwrap().contains("admin_token"));
+    }
+
+    #[tokio::test]
+    async fn a_backup_brings_back_keys_and_voices_after_they_are_gone() {
+        let (app, store, _, tmp) = users_app(Some(ADMIN));
+        std::fs::create_dir_all(tmp.path().join("config")).unwrap();
+        std::fs::write(tmp.path().join("config").join("server.toml"), "api_key = \"k\"\n").unwrap();
+        let made = new_key(&app, r#"{"label": "Tester 1"}"#).await;
+        let id = made["key"]["id"].as_str().unwrap().to_string();
+        let secret = made["secret"].as_str().unwrap().to_string();
+        let client = "0123456789abcdef0123";
+        let res = app.clone().oneshot(voice_upload(&secret, client, "Rick")).await.unwrap();
+        assert!(res.status().is_success(), "{}", res.status());
+
+        // Only with the admin token.
+        let res = app.clone().oneshot(admin_req("GET", "/admin/v1/backup", Some(KEY), None)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        let res = app.clone().oneshot(admin_req("GET", "/admin/v1/backup", Some(ADMIN), None)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[header::CONTENT_TYPE], "application/gzip");
+        let backup = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+
+        // The key and its voice are deleted for good, then the backup comes back.
+        let res = app
+            .clone()
+            .oneshot(admin_req("DELETE", &format!("/admin/v1/keys/{id}?purge=true"), Some(ADMIN), None))
+            .await
+            .unwrap();
+        assert!(res.status().is_success());
+        assert_eq!(store.active_count(), 0);
+        let restore = |token: &str, body: axum::body::Bytes| {
+            axum::http::Request::post("/admin/v1/restore?restart=false")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::from(body))
+                .unwrap()
+        };
+        let res = app.clone().oneshot(restore(KEY, backup.clone())).await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        let res = app.clone().oneshot(restore(ADMIN, axum::body::Bytes::from_static(b"junk"))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        let res = app.clone().oneshot(restore(ADMIN, backup)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let got = body_json(res).await;
+        assert_eq!(got["keys"], 1, "{got}");
+        assert_eq!(got["restarting"], false, "{got}");
+        assert_eq!(got["restored"]["restart_needed"], false, "same server.toml: {got}");
+        assert_eq!(store.active_count(), 1);
+        let res = app.clone().oneshot(keyed("GET", "/v1/voices", &secret, Some(client), Body::empty())).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(body_json(res).await.to_string().contains("Rick"));
     }
 
     #[tokio::test]

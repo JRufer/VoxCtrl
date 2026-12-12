@@ -1621,6 +1621,44 @@ whose model is slow (long `infer`). `/admin/v1/system` also names the
 server's `version` and `cpu_model`, so a load test report says what machine
 it measured.
 
+### Backup and restore
+
+With an admin token set, the server can hand out a backup of everything it
+keeps on disk except the models (which it downloads again), and take one
+back. The voxops dashboard of a self-hosted VoxCtrl cloud stack uses this for
+its full backups; by hand:
+
+```sh
+curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" https://localhost:8787/admin/v1/backup -o voxctrl-server.tar.gz
+curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" --data-binary @voxctrl-server.tar.gz \
+  https://localhost:8787/admin/v1/restore
+```
+
+(`-k` or `--cacert` as for any request to a server with its own certificate.)
+
+| In the backup | From |
+|---|---|
+| `server.toml` | The config file, whatever its name |
+| `keys.json` | Per-user keys (hashes only), their limits, usage and voices, as the server holds them at that moment |
+| `server-cert.pem`, `server-key.pem` | The certificate clients pinned: restoring it means nobody pairs again |
+| `voxagent-device-key.json` | This server's device key for a hosted agent |
+| `client-voices/`, `client-voice-samples/` | Voices clients uploaded and voice isolation samples |
+| `manifest.json` | Server version, time, and the `VOXCTRL_SERVER_*` environment it ran with |
+
+The backup holds the server's secrets (its API key, admin token and TLS key),
+so keep it like `server.toml` itself; it is only handed out for the admin
+token, which already controls all of them.
+
+A restore checks the whole archive first and changes nothing unless every
+file in it is one the server expects. Then it puts the files back, loads the
+keys at once, and replaces the uploaded voices and samples with exactly the
+backup's. When `server.toml` or the certificate changed, the server stops
+half a second after answering, with exit code 75, so Docker
+(`restart: unless-stopped`) or systemd (`Restart=on-failure`) starts it again
+with them; add `?restart=false` to restart it yourself. A restore cannot set
+environment variables: the answer's `env_differs` names the ones that differ
+from the backup's, and their values are in the backup's `manifest.json`.
+
 ### Live text and server load
 
 A client with live text on sends the server a short clip a few times a second
@@ -1906,6 +1944,8 @@ keyboard. Before changing an endpoint, see
 | `/admin/v1/keys…` | Admin token | Per-user keys: see [Per-user keys](#manage-keys) |
 | `GET /admin/v1/system` | Admin token | Live CPU, memory, GPU and queue load: see [Watching the load](#watching-the-load) |
 | `GET /admin/v1/events` | Admin token | Logged warnings and errors, panics, and a crash of the previous run: see [Errors, crashes and where the time went](#errors-crashes-and-where-the-time-went) |
+| `GET /admin/v1/backup` | Admin token | Everything the server keeps but models, as a `.tar.gz`: see [Backup and restore](#backup-and-restore) |
+| `POST /admin/v1/restore` | Admin token | Put such a backup back (`?restart=false` to only report a needed restart) |
 | `GET /metrics` | Admin token | Prometheus metrics: queues and machine load |
 | `GET /status` | No (the page asks for the admin token) | The live load page |
 
