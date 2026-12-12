@@ -23,7 +23,7 @@ pub mod hosted;
 #[cfg(feature = "sealed")]
 mod sealed;
 pub mod speech;
-pub use hosted::{LocalTarget, Usage, UsageCounter, MAX_TOOL_OUTPUT_BYTES};
+pub use hosted::{LocalTarget, Soul, Usage, UsageCounter, MAX_TOOL_OUTPUT_BYTES};
 pub use speech::{speakable, SentenceBuffer};
 
 use std::sync::{Arc, Mutex};
@@ -1036,6 +1036,32 @@ impl Agent {
         Ok(Usage::from_json(&body))
     }
 
+    /// The user's soul.md (`GET /v1/me/soul`). Only a hosted agent keeps one.
+    pub async fn soul(&self) -> std::result::Result<Soul, String> {
+        self.soul_call(reqwest::Method::GET, None).await
+    }
+
+    /// Replace the user's soul.md (`PUT /v1/me/soul`); blank text goes back to
+    /// the agent's default. The agent's next turn uses it.
+    pub async fn save_soul(&self, text: &str, max_chars: usize) -> std::result::Result<Soul, String> {
+        let body = hosted::soul_body(text, max_chars)?;
+        self.soul_call(reqwest::Method::PUT, Some(&body)).await
+    }
+
+    async fn soul_call(&self, method: reqwest::Method, body: Option<&Value>) -> std::result::Result<Soul, String> {
+        if self.kind != hosted::KIND {
+            return Err(format!("{} keeps no soul.md here: only the hosted VoxCtrl agent does.", self.name));
+        }
+        let (status, answer) = self.api(method, "/v1/me/soul", &[], body).await?;
+        if status == 404 || status == 405 {
+            return Err(format!("{} is too old to keep a soul.md.", self.name));
+        }
+        if !(200..300).contains(&status) {
+            return Err(format!("{}: {}", self.name, error_message(&answer, status)));
+        }
+        Soul::from_json(&answer).ok_or_else(|| format!("{} gave an answer without a soul.md.", self.name))
+    }
+
     async fn control(&self, path: &str, body: Value) -> std::result::Result<(), ControlError> {
         let (status, answer) =
             self.api(reqwest::Method::POST, path, &[], Some(&body)).await.map_err(ControlError::Upstream)?;
@@ -1404,6 +1430,35 @@ impl RemoteAgent {
         Ok(Usage::from_json(body.get("usage").unwrap_or(&Value::Null)))
     }
 
+    /// `GET /v1/agent/soul`: the soul.md of the server's hosted agent.
+    pub async fn soul(&self) -> std::result::Result<Soul, String> {
+        self.soul_call(self.http.get(format!("{}/agent/soul", self.base))).await
+    }
+
+    /// `PUT /v1/agent/soul`: replace it; the agent's next turn uses it.
+    pub async fn save_soul(&self, text: &str, max_chars: usize) -> std::result::Result<Soul, String> {
+        let body = hosted::soul_body(text, max_chars)?;
+        self.soul_call(self.http.put(format!("{}/agent/soul", self.base)).json(&body)).await
+    }
+
+    async fn soul_call(&self, request: reqwest::RequestBuilder) -> std::result::Result<Soul, String> {
+        let response = self
+            .with_key(request)
+            .timeout(CALL_TIMEOUT * 2)
+            .send()
+            .await
+            .map_err(|e| format!("The VoxCtrl server could not be reached ({}).", describe(&e)))?;
+        let status = response.status();
+        if status == reqwest::StatusCode::NOT_FOUND || status == reqwest::StatusCode::METHOD_NOT_ALLOWED {
+            return Err("This VoxCtrl server is too old to pass on a soul.md. Update it.".into());
+        }
+        let body = response.json::<Value>().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            return Err(error_message(&body, status.as_u16()));
+        }
+        Soul::from_json(&body).ok_or_else(|| "The VoxCtrl server gave an answer without a soul.md.".into())
+    }
+
     pub async fn end_conversation(&self) -> std::result::Result<(), ControlError> {
         let response = self
             .with_key(self.http.delete(format!("{}/agent/conversation", self.base)))
@@ -1511,6 +1566,20 @@ impl AgentLink {
         match self {
             AgentLink::Direct(a) => a.usage().await,
             AgentLink::Server(a) => a.usage().await,
+        }
+    }
+
+    pub async fn soul(&self) -> std::result::Result<Soul, String> {
+        match self {
+            AgentLink::Direct(a) => a.soul().await,
+            AgentLink::Server(a) => a.soul().await,
+        }
+    }
+
+    pub async fn save_soul(&self, text: &str, max_chars: usize) -> std::result::Result<Soul, String> {
+        match self {
+            AgentLink::Direct(a) => a.save_soul(text, max_chars).await,
+            AgentLink::Server(a) => a.save_soul(text, max_chars).await,
         }
     }
 
@@ -1756,7 +1825,12 @@ pub mod testing {
         pub wrapped_keys: Mutex<Vec<(String, u64, String)>>,
         /// Sealed sessions opened: how many data keys each released.
         pub sessions: Mutex<Vec<usize>>,
+        /// The soul.md saved through `PUT /v1/me/soul`; none is the default.
+        pub soul: Mutex<Option<String>>,
     }
+
+    /// The stand-in hosted agent's default soul.md.
+    pub const DEFAULT_SOUL: &str = "# Soul\n\n- Be brief.";
 
     pub const KEY: &str = "hermes-test-key";
 
@@ -1859,6 +1933,19 @@ pub mod testing {
                 }),
             )
             .route(
+                "/v1/me/soul",
+                get(|State(seen): State<Arc<Seen>>| async move {
+                    let soul = seen.soul.lock().unwrap().clone();
+                    Json(soul_answer(soul.as_deref()))
+                })
+                .put(|State(seen): State<Arc<Seen>>, Json(body): Json<Value>| async move {
+                    let text = body["soul"].as_str().unwrap_or("").trim().to_string();
+                    let soul = (!text.is_empty()).then_some(text);
+                    *seen.soul.lock().unwrap() = soul.clone();
+                    Json(soul_answer(soul.as_deref()))
+                }),
+            )
+            .route(
                 "/v1/runs",
                 post(|State(seen): State<Arc<Seen>>, headers: HeaderMap, Json(body): Json<Value>| async move {
                     if !authorized(&headers) {
@@ -1902,6 +1989,15 @@ pub mod testing {
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         (format!("http://{addr}"), seen)
+    }
+
+    fn soul_answer(soul: Option<&str>) -> Value {
+        match soul {
+            Some(text) => {
+                json!({"soul": text, "default": false, "updated_at": "2026-12-11T10:00:00Z", "max_chars": 4000})
+            }
+            None => json!({"soul": DEFAULT_SOUL, "default": true, "updated_at": null, "max_chars": 4000}),
+        }
     }
 
     /// A run that uses one tool and answers in two pieces.
@@ -2469,6 +2565,28 @@ mod tests {
         assert_eq!(status, "failed");
         assert_eq!(error, testing::OVER_LIMIT_MESSAGE);
     }
+    #[tokio::test]
+    async fn a_hosted_agent_keeps_the_users_soul_and_hermes_has_none_here() {
+        let (url, seen) = testing::fake_voxagent(testing::SIMPLE_REPLY).await;
+        let agent = Agent::prepare(&hosted(&url)).await.unwrap();
+        let soul = agent.soul().await.unwrap();
+        assert!(soul.is_default);
+        assert_eq!(soul.text, testing::DEFAULT_SOUL);
+        let saved = agent.save_soul("Talk like a ship's captain.", soul.max_chars).await.unwrap();
+        assert!(!saved.is_default);
+        assert_eq!(seen.soul.lock().unwrap().as_deref(), Some("Talk like a ship's captain."));
+        assert_eq!(agent.soul().await.unwrap().text, "Talk like a ship's captain.");
+        // Too long never leaves the computer.
+        assert!(agent.save_soul(&"x".repeat(41), 40).await.unwrap_err().contains("41 characters"));
+        assert_eq!(seen.soul.lock().unwrap().as_deref(), Some("Talk like a ship's captain."));
+        // Blank goes back to the default.
+        assert!(agent.save_soul("  ", 4000).await.unwrap().is_default);
+
+        let (url, _) = testing::fake_hermes(testing::SIMPLE_REPLY).await;
+        let hermes = Agent::prepare(&config(&url)).await.unwrap();
+        assert!(hermes.soul().await.unwrap_err().contains("only the hosted VoxCtrl agent"));
+    }
+
     #[cfg(feature = "sealed")]
     fn sealed(url: &str, keys: &std::path::Path) -> AgentConfig {
         AgentConfig { allow_test_attestation: true, key_dir: Some(keys.to_path_buf()), ..hosted(url) }

@@ -1900,6 +1900,8 @@ keyboard. Before changing an endpoint, see
 | `GET /v1/agent/voice` | Yes | The voice agent replies are spoken in: `{"shared", "engine", "voice"}`. With a per-user key, that key's own |
 | `PUT /v1/agent/voice` | Yes (plus client id for an uploaded voice) | Set it: `{"engine"?, "voice"?}`; `custom:<name>` names a voice this client uploaded |
 | `DELETE /v1/agent/voice` | Yes | Back to the server's default voice |
+| `GET /v1/agent/soul` | Yes (server's own key) | A hosted agent's soul.md: `{"soul", "default", "updated_at", "max_chars"}` (see [AI agents](./agents.md#get-v1agentsoul-put-v1agentsoul)) |
+| `PUT /v1/agent/soul` | Yes (server's own key) | Replace it: `{"soul"}`; blank goes back to the default. The agent's next turn uses it |
 | `GET /v1/usage` | Yes | What this key used this month and its limits: `{"limited": false}` for the server's own key |
 | `/admin/v1/keys…` | Admin token | Per-user keys: see [Per-user keys](#manage-keys) |
 | `GET /admin/v1/system` | Admin token | Live CPU, memory, GPU and queue load: see [Watching the load](#watching-the-load) |

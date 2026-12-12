@@ -2,6 +2,7 @@
   import type { AppConfig } from "../../stores/config";
   import { config, configDirty } from "../../stores/config";
   import { invoke } from "@tauri-apps/api/core";
+  import { untrack } from "svelte";
   import VxIcon from "../ui/VxIcon.svelte";
   import CustomSelect from "./CustomSelect.svelte";
   import type { OutputTarget } from "./routing-types";
@@ -127,6 +128,79 @@
       savingName = false;
     }
   }
+  interface Soul {
+    text: string;
+    /** The user has written none: this is the agent's default. */
+    is_default: boolean;
+    updated_at: string | null;
+    max_chars: number;
+  }
+
+  /** soul.md: kept by the hosted agent, one per account, read on every turn. */
+  let soul = $state<Soul | null>(null);
+  let soulDraft = $state("");
+  let soulError = $state<string | null>(null);
+  let loadingSoul = $state(false);
+  let savingSoul = $state(false);
+  let soulNote = $state<string | null>(null);
+  const soulChanged = $derived(soul !== null && soulDraft !== soul.text);
+  const soulLength = $derived([...soulDraft.trim()].length);
+  const soulTooLong = $derived(soul !== null && soulLength > soul.max_chars);
+  /** The connection the soul.md comes from: load it again when this changes. */
+  const soulSource = $derived(
+    [cfg.agent.on_server, cfg.agent.kind, cfg.agent.url, cfg.agent.api_key, cfg.engine?.remote_openai?.endpoint].join("|"),
+  );
+
+  async function loadSoul(keepEdits: boolean) {
+    if (keepEdits && soulChanged) return;
+    loadingSoul = true;
+    soulError = null;
+    soulNote = null;
+    try {
+      soul = await invoke<Soul>("agent_soul", { config: cfg });
+      soulDraft = soul.text;
+    } catch (e: any) {
+      soul = null;
+      soulError = e.toString();
+    } finally {
+      loadingSoul = false;
+    }
+  }
+
+  /** Reload: save the edited soul.md to the agent. It reads it on every turn, so the next question uses it. */
+  async function reloadSoul() {
+    if (!soul) return;
+    savingSoul = true;
+    soulError = null;
+    soulNote = null;
+    try {
+      soul = await invoke<Soul>("save_agent_soul", { config: cfg, text: soulDraft, maxChars: soul.max_chars });
+      soulDraft = soul.text;
+      soulNote = soul.is_default
+        ? `Back to the default. Your next question to ${name} uses it.`
+        : `Reloaded. Your next question to ${name} uses it.`;
+    } catch (e: any) {
+      soulError = e.toString();
+    } finally {
+      savingSoul = false;
+    }
+  }
+
+  /** Open a .md file from disk into the editor; Reload sends it. */
+  async function openSoulFile(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    soulDraft = (await file.text()).replace(/\r\n/g, "\n");
+    soulNote = null;
+  }
+
+  $effect(() => {
+    soulSource;
+    if (hosted && !noServer) untrack(() => loadSoul(true));
+  });
+
   const ttsOff = $derived(cfg.agent.speak_replies && !cfg.tts.enabled);
   const noServer = $derived(cfg.agent.on_server && !cfg.engine?.remote_openai?.endpoint?.trim());
 
@@ -461,6 +535,89 @@
     </div>
   </div>
 
+  {#if hosted}
+    <div class="vx-card">
+      <div class="vx-card-head">
+        <h3 class="vx-card-title"><VxIcon name="sparkles" size={14} /> soul.md</h3>
+        {#if soul && !soul.is_default}
+          <span class="vx-pill">Your own</span>
+        {:else if soul}
+          <span class="vx-pill">Default</span>
+        {/if}
+      </div>
+      <div class="vx-card-body padded">
+        <div class="vx-row-copy" style="padding-bottom: 8px;">
+          <span class="vx-row-label">How {name} sounds</span>
+          <span class="vx-row-hint">
+            Your soul.md tells {name} its personality, tone and style, in plain words or Markdown. It is kept with
+            your agent account, so your phone uses the same one. It cannot change {name}'s name, tools or safety
+            rules, and how replies fit a spoken answer or a text field still applies.
+          </span>
+        </div>
+        <textarea
+          class="full mono soul-text"
+          rows="10"
+          bind:value={soulDraft}
+          oninput={() => (soulNote = null)}
+          disabled={!soul || savingSoul}
+          placeholder={loadingSoul ? "Loading…" : "Your soul.md"}
+          spellcheck="true"
+          data-testid="agent-soul"
+        ></textarea>
+        <div class="soul-actions">
+          <span class="vx-row-hint" class:bad-text={soulTooLong}>
+            {#if soul}{soulLength.toLocaleString()} of {soul.max_chars.toLocaleString()} characters{/if}
+          </span>
+          <span class="soul-buttons">
+            <label class="vx-btn" class:disabled={!soul}>
+              <VxIcon name="upload" size={14} /> Open file…
+              <input type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" onchange={openSoulFile} hidden disabled={!soul} />
+            </label>
+            {#if soul && !soul.is_default}
+              <button
+                type="button"
+                class="vx-btn"
+                onclick={() => {
+                  soulDraft = "";
+                  soulNote = null;
+                }}
+                disabled={savingSoul}
+                title="Clear it; Reload then goes back to the default"
+              >
+                Use default
+              </button>
+            {/if}
+            {#if soulChanged}
+              <button type="button" class="vx-btn" onclick={() => soul && (soulDraft = soul.text)} disabled={savingSoul}>
+                Discard
+              </button>
+              <button
+                type="button"
+                class="vx-btn vx-primary"
+                onclick={reloadSoul}
+                disabled={savingSoul || soulTooLong}
+                data-testid="agent-soul-reload"
+              >
+                {#if savingSoul}<span class="vx-spinner"></span>{:else}<VxIcon name="refresh" size={14} />{/if} Reload soul.md
+              </button>
+            {:else}
+              <button type="button" class="vx-btn" onclick={() => loadSoul(false)} disabled={loadingSoul || noServer}>
+                {#if loadingSoul}<span class="vx-spinner"></span>{:else}<VxIcon name="download" size={14} />{/if} Fetch again
+              </button>
+            {/if}
+          </span>
+        </div>
+        {#if soulError}
+          <span class="hint bad-text" role="alert">{soulError}</span>
+        {:else if soulNote}
+          <span class="hint" role="status">{soulNote}</span>
+        {:else if soulChanged}
+          <span class="hint">Not in use yet. Press <strong>Reload soul.md</strong> to send it to {name}.</span>
+        {/if}
+      </div>
+    </div>
+  {/if}
+
   <div class="vx-card">
     <div class="vx-card-head">
       <h3 class="vx-card-title"><VxIcon name="volume" size={14} /> Replies</h3>
@@ -533,6 +690,28 @@
 </section>
 
 <style>
+  .soul-text {
+    resize: vertical;
+    min-height: 160px;
+    line-height: 1.5;
+  }
+  .soul-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding-top: 8px;
+  }
+  .soul-buttons {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .vx-btn.disabled {
+    opacity: 0.5;
+    pointer-events: none;
+  }
   .also-heard {
     padding-top: 12px;
   }

@@ -20,6 +20,8 @@
 //! | `GET /v1/agent/voice` | key | The voice agent replies are spoken in, if one is shared |
 //! | `PUT /v1/agent/voice` | key (+ client id for an uploaded voice) | Share the voice agent replies are spoken in |
 //! | `DELETE /v1/agent/voice` | key | Stop sharing it: agent replies use the server's default voice |
+//! | `GET /v1/agent/soul` | key | The user's soul.md on the server's hosted agent (its default when none) |
+//! | `PUT /v1/agent/soul` | key | Replace it (`{"soul": "..."}`; blank resets); the agent's next turn uses it |
 //! | `GET /v1/usage` | key | What this key has used this month, and its limits |
 //! | `GET /admin/v1/keys` | admin token | Every per-user key, with its usage |
 //! | `POST /admin/v1/keys` | admin token | Make a per-user key; the answer holds it, once |
@@ -183,6 +185,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/agent/turns/{run_id}/approval", post(agent_approval))
         .route("/v1/agent/turns/{run_id}/tool_result", post(agent_tool_result))
         .route("/v1/agent/usage", get(agent_usage))
+        .route("/v1/agent/soul", get(agent_soul).put(save_agent_soul))
         .route("/v1/agent/conversation", axum::routing::delete(agent_end_conversation))
         .route("/v1/agent/history", get(agent_history))
         .route("/v1/agent/voice", get(agent_voice_status).put(share_agent_voice).delete(unshare_agent_voice))
@@ -1581,6 +1584,28 @@ async fn agent_usage(State(state): State<Arc<AppState>>) -> Result<Json<serde_js
     Ok(Json(json!({ "name": agent.name(), "usage": usage })))
 }
 
+/// The soul.md of the server's hosted agent: the owner's, as the agent keeps
+/// one per account. A per-user key never reaches this (`user_route`).
+async fn agent_soul(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, ApiError> {
+    let agent = agent_of(&state)?;
+    let soul = agent.soul().await.map_err(ApiError::upstream)?;
+    Ok(Json(soul.to_json()))
+}
+
+/// Replace it. The agent checks the length; its refusal is passed on.
+async fn save_agent_soul(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let agent = agent_of(&state)?;
+    let text = body
+        .get("soul")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| ApiError::bad_request("Send JSON: {\"soul\": \"your soul.md\"}."))?;
+    let soul = agent.save_soul(text, usize::MAX).await.map_err(ApiError::upstream)?;
+    Ok(Json(soul.to_json()))
+}
+
 /// The agent turns run from other clients since this client last asked, for
 /// its History. Each is handed to a client once.
 async fn agent_history(
@@ -2852,6 +2877,35 @@ mod tests {
         // Without the server's own key, nothing reaches the agent.
         let res = app.oneshot(agent_post("/v1/agent/turns/run_abc123/tool_result", result, None)).await.unwrap();
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn a_hosted_agents_soul_passes_through() {
+        let (app, seen) = app_with_hosted_agent().await;
+        let get_soul = || {
+            Request::builder()
+                .uri("/v1/agent/soul")
+                .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+                .body(Body::empty())
+                .unwrap()
+        };
+        let soul = body_json(app.clone().oneshot(get_soul()).await.unwrap()).await;
+        assert_eq!(soul["default"], true);
+        assert_eq!(soul["soul"], voxctrl_agent::testing::DEFAULT_SOUL);
+        let put = Request::builder()
+            .method("PUT")
+            .uri("/v1/agent/soul")
+            .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"soul": "Be a lighthouse keeper."}"#))
+            .unwrap();
+        let saved = body_json(app.clone().oneshot(put).await.unwrap()).await;
+        assert_eq!(saved["default"], false);
+        assert_eq!(seen.soul.lock().unwrap().as_deref(), Some("Be a lighthouse keeper."));
+        assert_eq!(body_json(app.clone().oneshot(get_soul()).await.unwrap()).await["soul"], "Be a lighthouse keeper.");
+        // Without the server's own key, nothing reaches the agent.
+        let anonymous = Request::builder().uri("/v1/agent/soul").body(Body::empty()).unwrap();
+        assert_eq!(app.oneshot(anonymous).await.unwrap().status(), StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]

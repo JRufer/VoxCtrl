@@ -731,6 +731,8 @@ pub fn run() {
             agent_card,
             check_agent,
             agent_usage,
+            agent_soul,
+            save_agent_soul,
             agent_stop,
             agent_end,
             check_server_tts,
