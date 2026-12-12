@@ -116,6 +116,60 @@ impl Usage {
     }
 }
 
+/// Longest soul.md a hosted agent takes when its answer does not say.
+pub const DEFAULT_MAX_SOUL_CHARS: usize = 4000;
+
+/// The user's soul.md on a hosted agent (`GET/PUT /v1/me/soul`): how they
+/// want it to sound. One per account, shared by all their devices; the
+/// agent reads it on every turn, so a saved change shapes the next reply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Soul {
+    /// The text the agent uses now: the service's default when `is_default`.
+    pub text: String,
+    /// The user has not written one.
+    pub is_default: bool,
+    /// When it was last saved (RFC 3339).
+    pub updated_at: Option<String>,
+    /// The longest text the agent takes, in characters.
+    pub max_chars: usize,
+}
+
+impl Soul {
+    /// Read the agent's answer; `None` when it holds no soul.md.
+    pub fn from_json(body: &Value) -> Option<Self> {
+        Some(Self {
+            text: body.get("soul")?.as_str()?.to_string(),
+            is_default: body.get("default").and_then(Value::as_bool).unwrap_or(false),
+            updated_at: body.get("updated_at").and_then(Value::as_str).map(str::to_string),
+            max_chars: body
+                .get("max_chars")
+                .and_then(Value::as_u64)
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(DEFAULT_MAX_SOUL_CHARS),
+        })
+    }
+
+    /// The same shape the agent answers with, for a VoxCtrl server to pass on.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "soul": self.text,
+            "default": self.is_default,
+            "updated_at": self.updated_at,
+            "max_chars": self.max_chars,
+        })
+    }
+}
+
+/// The body of `PUT /v1/me/soul`, refused here when the text is too long so
+/// the user hears why without a round trip.
+pub fn soul_body(text: &str, max_chars: usize) -> Result<Value, String> {
+    let n = text.trim().chars().count();
+    if n > max_chars {
+        return Err(format!("Your soul.md is {n} characters; the most is {max_chars}."));
+    }
+    Ok(json!({ "soul": text }))
+}
+
 /// Read what a hosted agent's capabilities say into `check`: its platform,
 /// whether it offers local actions, and whether this VoxCtrl can talk to it.
 pub(crate) fn read_capabilities(body: &Value, name: &str, sealed: bool, check: &mut Check) {
@@ -150,6 +204,27 @@ pub(crate) fn read_capabilities(body: &Value, name: &str, sealed: bool, check: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_soul_reads_from_the_agent_and_back() {
+        let body =
+            json!({"soul": "Be brief.", "default": false, "updated_at": "2026-12-11T10:00:00Z", "max_chars": 4000});
+        let soul = Soul::from_json(&body).unwrap();
+        assert_eq!(soul.text, "Be brief.");
+        assert!(!soul.is_default);
+        assert_eq!(soul.updated_at.as_deref(), Some("2026-12-11T10:00:00Z"));
+        assert_eq!(soul.to_json(), body);
+        // An older or odd answer still reads; none at all is None.
+        let soul = Soul::from_json(&json!({"soul": "x"})).unwrap();
+        assert_eq!(soul.max_chars, DEFAULT_MAX_SOUL_CHARS);
+        assert!(Soul::from_json(&json!({"error": "nope"})).is_none());
+    }
+
+    #[test]
+    fn a_soul_over_the_limit_is_refused_before_sending() {
+        assert_eq!(soul_body("  hi  ", 10).unwrap(), json!({"soul": "  hi  "}));
+        assert!(soul_body(&"x".repeat(11), 10).unwrap_err().contains("11 characters; the most is 10"));
+    }
 
     #[test]
     fn targets_are_names_and_descriptions_only_and_capped() {

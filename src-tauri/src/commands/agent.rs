@@ -27,6 +27,25 @@ pub async fn agent_usage(config: voxctrl_config::AppConfig) -> Result<voxctrl_ag
     crate::agent::usage(&config).await
 }
 
+/// Settings → AI Agent → soul.md, for a hosted agent: the text it uses now
+/// (its default when the user has written none), to fill the editor.
+#[tauri::command]
+pub async fn agent_soul(config: voxctrl_config::AppConfig) -> Result<voxctrl_agent::Soul, String> {
+    crate::agent::soul(&config).await
+}
+
+/// Settings → AI Agent → soul.md → Reload: save the edited text; the next
+/// question to the agent uses it.
+#[tauri::command]
+pub async fn save_agent_soul(
+    config: voxctrl_config::AppConfig,
+    text: String,
+    max_chars: Option<usize>,
+) -> Result<voxctrl_agent::Soul, String> {
+    let max = max_chars.unwrap_or(voxctrl_agent::hosted::DEFAULT_MAX_SOUL_CHARS);
+    crate::agent::save_soul(&config, &text, max).await
+}
+
 /// Stop the reply being spoken; asked twice, stop the agent's run.
 #[tauri::command]
 pub async fn agent_stop(state: State<'_, Arc<AppState>>) -> Result<(), String> {

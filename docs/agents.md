@@ -319,6 +319,17 @@ What the hosted agent adds, and what VoxCtrl does with it:
 - **Usage.** Settings → AI Agent → **Check usage** shows turns, searches and
   page reads left this month (`GET /v1/me/usage` on the agent; through a
   server, `GET /v1/agent/usage`).
+- **soul.md.** Settings → AI Agent → **soul.md** shows the soul.md the agent
+  uses now (its default until you write one), in a box you can edit or fill
+  from a file with **Open file…**. Once you change it, **Reload soul.md**
+  sends it to the agent, and your next question uses it; **Discard** puts the
+  one in use back, and **Use default** clears it so Reload returns to the
+  default. It sets personality, tone and style, up to 4,000 characters. The
+  agent keeps one per account (`GET`/`PUT /v1/me/soul`; through a server,
+  `/v1/agent/soul`), so VoxCtrl Keys edits the same one, and the agent reads
+  it on every turn. It cannot override the agent's name, tools or safety
+  rules, or how a reply fits being spoken or typed. Hermes keeps its own
+  persona on its own machine; this box is for the hosted agent only.
 - **Local actions.** Tick the targets the agent may use under **Targets … may
   use on this computer** (none are ticked at first). On each turn the agent is
   told their ids and labels, never what they run. When it wants one ("add that
@@ -529,6 +540,15 @@ Answers `{"sent": true}`; the server logs whether it worked, never the output.
 A hosted agent's usage meter (1.0.9), `{"name", "usage": {"plan",
 "period_start", "period_end", "turns", "searches", "fetches", "skills_max"}}`,
 each counter `{"used", "limit", "remaining"}`. A Hermes agent has none: `502`.
+
+### `GET /v1/agent/soul`, `PUT /v1/agent/soul`
+
+A hosted agent's soul.md (1.0.23): `{"soul", "default", "updated_at",
+"max_chars"}`, the agent's default text while `default` is true. `PUT` with
+`{"soul": "..."}` replaces it (blank: back to the default) and answers the
+same shape; the agent checks the length (4,000 characters) and its refusal is
+passed on. The agent reads it on every turn, so the next turn uses it. Your
+server's own key only: the agent is yours. A Hermes agent has none: `502`.
 
 ### `DELETE /v1/agent/conversation`
 

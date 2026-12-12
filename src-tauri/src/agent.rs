@@ -905,6 +905,23 @@ pub async fn usage(cfg: &voxctrl_config::AppConfig) -> Result<voxctrl_agent::Usa
     service.link(cfg).await?.usage().await
 }
 
+/// Settings → AI Agent → soul.md: the one the hosted agent uses now.
+pub async fn soul(cfg: &voxctrl_config::AppConfig) -> Result<voxctrl_agent::Soul, String> {
+    let service = AgentService::default();
+    service.link(cfg).await?.soul().await
+}
+
+/// Save the edited soul.md. The agent reads it on every turn, so the next
+/// question uses it; nothing here needs restarting.
+pub async fn save_soul(
+    cfg: &voxctrl_config::AppConfig,
+    text: &str,
+    max_chars: usize,
+) -> Result<voxctrl_agent::Soul, String> {
+    let service = AgentService::default();
+    service.link(cfg).await?.save_soul(text, max_chars).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
