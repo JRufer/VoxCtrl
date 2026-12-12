@@ -445,6 +445,23 @@ impl KeyStore {
         inner.dirty = true;
     }
 
+    /// keys.json as it would be written now, for a backup.
+    pub fn snapshot(&self) -> Result<String> {
+        serde_json::to_string_pretty(&self.lock().file).context("Could not serialize the keys")
+    }
+
+    /// Load `text` (a whole keys.json, from a backup) in place of the keys
+    /// held now, and save it. Under the store's lock, so usage counted at the
+    /// same moment can't write the old keys back over it.
+    pub fn replace(&self, text: &str) -> Result<usize> {
+        let file: KeysFile = serde_json::from_str(text).context("keys.json in the backup is not valid")?;
+        let count = file.keys.len();
+        let mut inner = self.lock();
+        inner.file = file;
+        self.save(&mut inner)?;
+        Ok(count)
+    }
+
     /// Write usage counted since the last write, if there is any.
     pub fn flush(&self) -> Result<()> {
         let mut inner = self.lock();

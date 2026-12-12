@@ -13,6 +13,7 @@
 mod advice;
 mod agent_log;
 mod audio;
+mod backup;
 mod cleanup;
 #[cfg(test)]
 mod client_contract_tests;
@@ -255,7 +256,30 @@ pub fn main_with(program: &str, args: impl IntoIterator<Item = String>) -> i32 {
         eprintln!("{program}: {e:#}");
         return 1;
     }
+    if RESTARTING.load(std::sync::atomic::Ordering::SeqCst) {
+        // Not 0, so `Restart=on-failure` (systemd) starts it again too;
+        // Docker's `unless-stopped` does for any code.
+        eprintln!("{program}: stopped to start again with a restored backup");
+        return RESTART_EXIT_CODE;
+    }
     0
+}
+
+/// Exit code after `/admin/v1/restore` asked for a restart (EX_TEMPFAIL).
+pub const RESTART_EXIT_CODE: i32 = 75;
+
+static RESTARTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn restart_signal() -> &'static tokio::sync::Notify {
+    static SIGNAL: std::sync::OnceLock<tokio::sync::Notify> = std::sync::OnceLock::new();
+    SIGNAL.get_or_init(tokio::sync::Notify::new)
+}
+
+/// Stop the server so whatever supervises it (Docker, systemd) starts it
+/// again: settings restored from a backup only load at start.
+pub(crate) fn request_restart() {
+    RESTARTING.store(true, std::sync::atomic::Ordering::SeqCst);
+    restart_signal().notify_one();
 }
 
 /// Download and load the voice isolation model, or say why this build can't.
@@ -481,6 +505,7 @@ async fn run(cli: Cli) -> Result<()> {
         store: key_store.clone(),
         admin_token: (!effective.admin_token.is_empty()).then(|| effective.admin_token.trim().to_string()),
         connect: connect_info(&effective, identity.as_ref().map(tls::Identity::fingerprint)),
+        backup: Some(backup::Files::for_config(&path)),
     };
     if let Some(store) = key_store.clone() {
         // Usage is counted in memory and written every few seconds.
@@ -733,6 +758,10 @@ async fn shutdown_signal() {
     tokio::select! {
         _ = ctrl_c => {}
         _ = terminate => {}
+        _ = restart_signal().notified() => {
+            info!("Restarting to load a restored backup");
+            return;
+        }
     }
     info!("Shutting down");
 }
