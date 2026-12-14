@@ -13,9 +13,11 @@ Write what the agent should do, step by step, in plain words.
   import { invoke } from "@tauri-apps/api/core";
   import { untrack } from "svelte";
   import VxIcon from "../ui/VxIcon.svelte";
+  import CustomSelect from "./CustomSelect.svelte";
 
   /** Settings → AI Agent → Skills: the skills the user taught the hosted agent,
-   * kept with their account. Edit one, or teach a new one, and save it back. */
+   * kept with their account. Pick one from the list to edit it, or start a new
+   * one, and save it back. The same layout as VoxCtrl Keys. */
   let { cfg, name, canLoad } = $props<{ cfg: AppConfig; name: string; canLoad: boolean }>();
 
   interface SkillInfo {
@@ -38,92 +40,130 @@ Write what the agent should do, step by step, in plain words.
 
   /** Longest SKILL.md the agent takes, in bytes. */
   const MAX_BYTES = 16 * 1024;
+  /** The dropdown's value while a new skill is being written. */
+  const NEW = "__new__";
 
   let list = $state<SkillList | null>(null);
   let loading = $state(false);
   let error = $state<string | null>(null);
   let note = $state<string | null>(null);
 
-  /** The skill open in the editor: `id` null is a new one. */
-  let editing = $state<{ id: string | null; version: number | null; original: string } | null>(null);
+  /** The dropdown's value: a skill id, or NEW. */
+  let selected = $state<string>("");
+  /** The skill whose text is in the box: `id` null is a new one. */
+  let open = $state<{ id: string | null; version: number | null; original: string } | null>(null);
+  /** The skill shown before New skill, to go back to on Discard. */
+  let before = "";
   let draft = $state("");
-  let opening = $state<string | null>(null);
+  let opening = $state(false);
   let saving = $state(false);
 
-  const changed = $derived(editing !== null && draft !== editing.original);
+  const isNew = $derived(open !== null && open.id === null);
+  const changed = $derived(open !== null && (isNew || draft !== open.original));
   const bytes = $derived(new TextEncoder().encode(draft).length);
   const tooLong = $derived(bytes > MAX_BYTES);
   const atLimit = $derived(list?.limit != null && list.skills.length >= list.limit);
+  const current = $derived(list?.skills.find((s) => s.id === selected) ?? null);
+  const options = $derived([
+    ...(list?.skills ?? []).map((s) => ({ value: s.id, label: s.enabled ? s.name : `${s.name} (off)` })),
+    ...(isNew ? [{ value: NEW, label: "New skill (not saved)" }] : []),
+  ]);
+  const stateText = $derived(
+    current && !isNew
+      ? [current.description, !current.enabled && "Turned off", current.gallery_slug && "From the gallery"]
+          .filter(Boolean)
+          .join(" · ")
+      : "",
+  );
   const source = $derived(
     [cfg.agent.on_server, cfg.agent.kind, cfg.agent.url, cfg.agent.api_key, cfg.engine?.remote_openai?.endpoint].join("|"),
   );
 
-  async function load() {
+  /** Fetch the list, then show the skill that was picked (or the first). */
+  async function load(keep: string | null = null) {
     loading = true;
     error = null;
     try {
       const answer = await invoke<SkillList>("agent_skills", { config: cfg });
       if (!Array.isArray(answer?.skills)) throw new Error("The agent gave no skill list.");
       list = answer;
+      const pick = answer.skills.find((s) => s.id === (keep ?? selected)) ?? answer.skills[0];
+      if (pick) {
+        await pickSkill(pick.id);
+      } else {
+        selected = "";
+        open = null;
+        draft = "";
+      }
     } catch (e: any) {
       list = null;
+      open = null;
       error = e.toString();
     } finally {
       loading = false;
     }
   }
 
-  async function edit(skill: SkillInfo) {
-    if (changed && !confirmDiscard()) return;
-    opening = skill.id;
+  /** Fill the box with one skill's SKILL.md. */
+  async function pickSkill(id: string) {
+    selected = id;
+    opening = true;
     error = null;
-    note = null;
     try {
-      const answer = await invoke<SkillText>("agent_skill", { config: cfg, id: skill.id });
-      editing = { id: answer.skill.id, version: answer.skill.version, original: answer.skill_md };
+      const answer = await invoke<SkillText>("agent_skill", { config: cfg, id });
+      open = { id: answer.skill.id, version: answer.skill.version, original: answer.skill_md };
       draft = answer.skill_md;
     } catch (e: any) {
+      open = null;
+      draft = "";
       error = e.toString();
     } finally {
-      opening = null;
+      opening = false;
     }
   }
 
   function startNew() {
-    if (changed && !confirmDiscard()) return;
-    editing = { id: null, version: null, original: NEW_SKILL };
+    before = selected;
+    selected = NEW;
+    open = { id: null, version: null, original: NEW_SKILL };
     draft = NEW_SKILL;
     error = null;
     note = null;
   }
 
-  function confirmDiscard(): boolean {
-    return window.confirm("Throw away the changes to the skill you are editing?");
-  }
-
-  function close() {
-    editing = null;
-    draft = "";
+  function discard() {
+    error = null;
+    note = null;
+    if (isNew) {
+      if (before) {
+        pickSkill(before);
+      } else {
+        selected = "";
+        open = null;
+        draft = "";
+      }
+    } else if (open) {
+      draft = open.original;
+    }
   }
 
   async function save() {
-    if (!editing) return;
+    if (!open) return;
     saving = true;
     error = null;
     note = null;
     try {
       const saved = await invoke<SkillInfo>("save_agent_skill", {
         config: cfg,
-        id: editing.id,
+        id: open.id,
         skillMd: draft,
-        expectedVersion: editing.version,
+        expectedVersion: open.version,
       });
-      note = editing.id
+      const done = open.id
         ? `Saved ${saved.name}. ${name} can use it from your next question.`
         : `Taught ${name} ${saved.name}. It can use it from your next question.`;
-      editing = null;
-      draft = "";
-      await load();
+      await load(saved.id);
+      note = done;
     } catch (e: any) {
       error = e.toString();
     } finally {
@@ -150,92 +190,80 @@ Write what the agent should do, step by step, in plain words.
     <div class="copy">
       <span class="label">What you have taught {name}</span>
       <span class="hint">
-        A skill tells {name} how to do something your way, such as a morning summary or a shopping list. Skills are
-        kept with your agent account, so your phone uses the same ones. You can also ask {name} to learn one by voice.
+        A skill tells {name} how to do something your way, such as a morning summary or a shopping list. Pick one to
+        edit it, or press <strong>New skill</strong>. Skills are kept with your agent account, so your phone uses the
+        same ones. You can also ask {name} to learn one by voice.
       </span>
     </div>
 
-    {#if list && list.skills.length === 0}
-      <p class="hint empty">No skills yet. Press <strong>New skill</strong> to write your first.</p>
-    {:else if list}
-      <ul class="skills" data-testid="agent-skill-list">
-        {#each list.skills as skill (skill.id)}
-          <li class="skill" class:open={editing?.id === skill.id}>
-            <div class="copy">
-              <span class="label mono">
-                {skill.name}
-                {#if !skill.enabled}<span class="vx-pill small">Off</span>{/if}
-                {#if skill.gallery_slug}<span class="vx-pill small">From the gallery</span>{/if}
-              </span>
-              {#if skill.description}<span class="hint">{skill.description}</span>{/if}
-            </div>
-            <button
-              type="button"
-              class="vx-btn"
-              onclick={() => edit(skill)}
-              disabled={opening !== null || saving || editing?.id === skill.id}
-              data-testid="agent-skill-edit"
-            >
-              {#if opening === skill.id}<span class="vx-spinner"></span>{/if} Edit
-            </button>
-          </li>
-        {/each}
-      </ul>
+    <div class="picker">
+      {#if list && (list.skills.length > 0 || isNew)}
+        <div class="select" data-testid="agent-skill-select">
+          <CustomSelect
+            value={selected}
+            {options}
+            disabled={changed || saving || opening}
+            onchange={(id: string) => {
+              note = null;
+              pickSkill(id);
+            }}
+          />
+        </div>
+      {:else if list}
+        <span class="hint grow">No skills yet. Press <strong>New skill</strong> to write your first.</span>
+      {:else}
+        <span class="hint grow">{loading ? "Asking the agent for your skills…" : ""}</span>
+      {/if}
+      <button
+        type="button"
+        class="vx-btn"
+        onclick={startNew}
+        disabled={!list || saving || changed || atLimit}
+        title={atLimit ? "You have reached your plan's limit of skills" : "Write a new skill"}
+        data-testid="agent-skill-new"
+      >
+        <VxIcon name="plus" size={14} /> New skill
+      </button>
+    </div>
+
+    {#if stateText}
+      <span class="hint state" data-testid="agent-skill-state">{stateText}</span>
     {/if}
 
-    {#if editing}
-      <div class="editor">
-        <span class="label">{editing.id ? "Edit skill" : "New skill"}</span>
-        <span class="hint">
-          The part between the <code>---</code> lines names the skill and says when to use it; the rest is what
-          {name} should do.
-        </span>
-        <textarea
-          class="full mono skill-text"
-          rows="14"
-          bind:value={draft}
-          oninput={() => (note = null)}
-          disabled={saving}
-          spellcheck="true"
-          data-testid="agent-skill-text"
-        ></textarea>
-        <div class="actions">
-          <span class="hint" class:bad-text={tooLong}>
-            {bytes.toLocaleString()} of {MAX_BYTES.toLocaleString()} bytes
-          </span>
-          <span class="buttons">
-            <button type="button" class="vx-btn" onclick={close} disabled={saving}>Cancel</button>
-            <button
-              type="button"
-              class="vx-btn vx-primary"
-              onclick={save}
-              disabled={saving || tooLong || !draft.trim() || (editing.id !== null && !changed)}
-              data-testid="agent-skill-save"
-            >
-              {#if saving}<span class="vx-spinner"></span>{:else}<VxIcon name="upload" size={14} />{/if} Save skill
-            </button>
-          </span>
-        </div>
-      </div>
+    {#if open}
+      <textarea
+        class="full mono skill-text"
+        rows="14"
+        bind:value={draft}
+        oninput={() => (note = null)}
+        disabled={saving || opening}
+        spellcheck="true"
+        aria-label={isNew ? "New skill" : `Skill ${current?.name ?? ""}`}
+        data-testid="agent-skill-text"
+      ></textarea>
     {/if}
 
     <div class="actions">
-      <span class="hint">
-        {#if atLimit && !editing}You have reached your plan's limit of skills. Edit one of them instead.{/if}
+      <span class="hint" class:bad-text={tooLong}>
+        {#if open}{bytes.toLocaleString()} of {MAX_BYTES.toLocaleString()} bytes{/if}
       </span>
       <span class="buttons">
-        <button type="button" class="vx-btn" onclick={load} disabled={loading || !canLoad}>
-          {#if loading}<span class="vx-spinner"></span>{:else}<VxIcon name="refresh" size={14} />{/if} Fetch again
-        </button>
-        <button
-          type="button"
-          class="vx-btn"
-          onclick={startNew}
-          disabled={!list || saving || atLimit || editing?.id === null}
-          data-testid="agent-skill-new"
-        >
-          <VxIcon name="plus" size={14} /> New skill
-        </button>
+        {#if changed}
+          <button type="button" class="vx-btn" onclick={discard} disabled={saving}>Discard</button>
+          <button
+            type="button"
+            class="vx-btn vx-primary"
+            onclick={save}
+            disabled={saving || tooLong || !draft.trim()}
+            data-testid="agent-skill-save"
+          >
+            {#if saving}<span class="vx-spinner"></span>{:else}<VxIcon name="upload" size={14} />{/if} Save skill
+          </button>
+        {:else}
+          <button type="button" class="vx-btn" onclick={() => load()} disabled={loading || !canLoad}>
+            {#if loading}<span class="vx-spinner"></span>{:else}<VxIcon name="refresh" size={14} />{/if} Fetch again
+          </button>
+        {/if}
       </span>
     </div>
 
@@ -244,7 +272,9 @@ Write what the agent should do, step by step, in plain words.
     {:else if note}
       <span class="hint" role="status">{note}</span>
     {:else if changed}
-      <span class="hint">Not saved yet. Press <strong>Save skill</strong> to send it to {name}.</span>
+      <span class="hint">Not saved yet. Press <strong>Save skill</strong> to send it to {name}; save or discard it before picking another skill.</span>
+    {:else if atLimit}
+      <span class="hint">You have reached your plan's limit of skills. Edit one of them instead.</span>
     {/if}
   </div>
 </div>
@@ -255,51 +285,36 @@ Write what the agent should do, step by step, in plain words.
     flex-direction: column;
     gap: 3px;
     min-width: 0;
-    flex: 1;
+    padding-bottom: 8px;
   }
   .label {
     font-size: 13px;
     font-weight: 500;
     color: var(--vx-txt-0);
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
   }
   .hint {
     font-size: 12px;
     line-height: 1.48;
     color: var(--vx-txt-2);
   }
-  .empty {
-    margin: 10px 0 0;
-  }
-  .skills {
-    list-style: none;
-    margin: 10px 0 0;
-    padding: 0;
-  }
-  .skill {
+  .picker {
     display: flex;
     align-items: center;
-    gap: 14px;
-    padding: 9px 0;
-    border-bottom: 1px solid var(--vx-line-subtle);
+    gap: 8px;
   }
-  .skill.open .label {
-    color: var(--vx-cyan-2);
+  .select {
+    flex: 1;
+    min-width: 0;
   }
-  .vx-pill.small {
-    font-size: 10px;
-    padding: 1px 6px;
+  .grow {
+    flex: 1;
   }
-  .editor {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding-top: 14px;
+  .state {
+    display: block;
+    padding: 6px 0 2px;
   }
   .skill-text {
+    margin-top: 8px;
     resize: vertical;
     min-height: 220px;
     line-height: 1.5;
