@@ -418,7 +418,7 @@ pub struct SpeechConfig {
 fn parse_tts_engine(var: &str, value: &str) -> Result<voxctrl_config::TtsEngine> {
     serde_json::from_value(serde_json::Value::String(value.trim().to_string())).map_err(|_| {
         anyhow::anyhow!(
-            "{var}: unknown engine '{}'. Use piper, espeak, pocket_tts, breeze_tts_2, vox_cpm_2, kitten_tts_2, reverb or phonon.",
+            "{var}: unknown engine '{}'. Use piper, espeak, pocket_tts, breeze_tts_2, vox_cpm_2, kitten_tts_2, reverb, qwen3_tts or phonon.",
             value.trim()
         )
     })
@@ -585,6 +585,7 @@ impl ServerConfig {
                 voxctrl_config::TtsEngine::PocketTts => self.tts.pocket_tts.voice = voice,
                 voxctrl_config::TtsEngine::KittenTts2 => self.tts.kitten_tts_2.voice = voice,
                 voxctrl_config::TtsEngine::Reverb => self.tts.reverb.voice = voice,
+                voxctrl_config::TtsEngine::Qwen3Tts => self.tts.qwen3_tts.voice = voice,
                 voxctrl_config::TtsEngine::Phonon => self.tts.phonon.voice = voice,
                 _ => self.tts.voice = voice,
             }
@@ -826,6 +827,15 @@ mod tests {
         assert_eq!(cfg.tts.engine, voxctrl_config::TtsEngine::Reverb);
         assert_eq!(cfg.tts.reverb.voice, "fr_female_standard");
         assert_eq!(cfg.tts.audiocpp_server, "/opt/audiocpp/bin/audiocpp_server");
+    }
+
+    #[test]
+    fn qwen3_tts_engine_and_voice_from_env() {
+        let mut cfg = ServerConfig::default();
+        cfg.apply_env(env(&[("VOXCTRL_SERVER_TTS_ENGINE", "qwen3_tts"), ("VOXCTRL_SERVER_TTS_VOICE", "vera")]))
+            .unwrap();
+        assert_eq!(cfg.tts.engine, voxctrl_config::TtsEngine::Qwen3Tts);
+        assert_eq!(cfg.tts.qwen3_tts.voice, "vera");
     }
 
     #[test]

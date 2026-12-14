@@ -158,6 +158,10 @@
           return await invoke<boolean>("check_kitten_tts_2_ready", {
             modelDir: cfg.tts.kitten_tts_2?.model_dir ?? "",
           });
+        case "qwen3_tts":
+          return await invoke<boolean>("check_qwen3_tts_ready", {
+            modelDir: cfg.tts.qwen3_tts?.model_dir ?? "",
+          });
       }
     } catch (e) {
       console.error("Wizard: TTS readiness check failed for", id, e);
@@ -219,6 +223,12 @@
             hfToken: cfg.tts.hf_token,
           });
           break;
+        case "qwen3_tts":
+          await invoke("download_qwen3_tts", {
+            modelDir: cfg.tts.qwen3_tts?.model_dir ?? "",
+            hfToken: cfg.tts.hf_token,
+          });
+          break;
         case "espeak":
           break;
       }
@@ -251,7 +261,7 @@
     }
   }
 
-  const GPU_CAPABLE: TtsEngineId[] = ["pocket_tts", "breeze_tts_2", "vox_cpm_2", "kitten_tts_2"];
+  const GPU_CAPABLE: TtsEngineId[] = ["pocket_tts", "breeze_tts_2", "vox_cpm_2", "kitten_tts_2", "qwen3_tts"];
   const gpuCapable = $derived(GPU_CAPABLE.includes(selected));
   const gpuOn = $derived(
     selected === "pocket_tts"
@@ -262,7 +272,9 @@
           ? $config.tts.vox_cpm_2.gpu
           : selected === "kitten_tts_2"
             ? $config.tts.kitten_tts_2.gpu
-            : false,
+            : selected === "qwen3_tts"
+              ? $config.tts.qwen3_tts.gpu
+              : false,
   );
 
   function setGpu(on: boolean) {
@@ -271,6 +283,7 @@
       else if (selected === "breeze_tts_2") cfg.tts.breeze_tts_2.gpu = on;
       else if (selected === "vox_cpm_2") cfg.tts.vox_cpm_2.gpu = on;
       else if (selected === "kitten_tts_2") cfg.tts.kitten_tts_2.gpu = on;
+      else if (selected === "qwen3_tts") cfg.tts.qwen3_tts.gpu = on;
     });
   }
 

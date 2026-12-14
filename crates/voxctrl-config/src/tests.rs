@@ -557,6 +557,25 @@ fn test_reverb_serde() {
 }
 
 #[test]
+fn test_qwen3_tts_serde() {
+    assert_eq!(serde_json::to_string(&TtsEngine::Qwen3Tts).unwrap(), r#""qwen3_tts""#);
+    for alias in [r#""qwen3_tts""#, r#""qwen3tts""#, r#""qwen3-tts""#, r#""qwen_tts""#] {
+        let parsed: TtsEngine = serde_json::from_str(alias).unwrap();
+        assert_eq!(parsed, TtsEngine::Qwen3Tts, "{alias}");
+    }
+}
+
+/// A config written before Qwen3-TTS existed loads with its defaults.
+#[test]
+fn qwen3_tts_section_defaults_when_absent() {
+    let data: TtsConfig = serde_json::from_str(r#"{"enabled": true, "engine": "piper"}"#).unwrap();
+    let q = &data.qwen3_tts;
+    assert_eq!(q.voice, "alba");
+    assert!(q.language.is_empty() && q.voice_dir.is_empty() && q.model_dir.is_empty());
+    assert!(!q.gpu && !q.prewarm);
+}
+
+#[test]
 fn test_phonon_serde() {
     assert_eq!(serde_json::to_string(&TtsEngine::Phonon).unwrap(), r#""phonon""#);
     let parsed: TtsEngine = serde_json::from_str(r#""phonon""#).unwrap();

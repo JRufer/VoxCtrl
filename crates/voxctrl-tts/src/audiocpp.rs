@@ -75,6 +75,7 @@ pub const FAMILY_BREEZE_TTS: &str = "breeze_tts";
 pub const FAMILY_VOXCPM2: &str = "voxcpm2";
 pub const FAMILY_KITTEN_TTS2: &str = "kitten_tts2";
 pub const FAMILY_REVERB: &str = "reverb";
+pub const FAMILY_QWEN3_TTS: &str = "qwen3_tts";
 
 /// Whether [`AUDIOCPP_RELEASE_VERSION`] ships the `reverb` family. No audio.cpp
 /// release does yet (it was contributed upstream after v0.9.4), so Reverb-TTS

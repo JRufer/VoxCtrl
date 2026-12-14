@@ -200,6 +200,7 @@ export type TtsEngineId =
   | "vox_cpm_2"
   | "breeze_tts_2"
   | "kitten_tts_2"
+  | "qwen3_tts"
   | "pocket_tts"
   | "piper"
   | "inflect_micro"
@@ -272,6 +273,15 @@ export const TTS_ENGINES: TtsEngineInfo[] = [
       "Kitten TTS 2 weights are under the Stellon Labs Community License: free for personal, research " +
       "and non-commercial use; commercial use requires registering with Stellon Labs and ends above " +
       "USD $1M revenue or funding; its audio may not be used to train other models. Powered by Stellon Labs.",
+  },
+  {
+    id: "qwen3_tts",
+    name: "Qwen3-TTS",
+    kind: "neural · 10 languages · 0.6B",
+    quality: 0.95,
+    speed: 0.15,
+    mb: 1990,
+    note: "Alibaba Qwen's model, Apache 2.0. Clones any voice from a short clip, in 10 languages. Runs via audio.cpp; slow on a CPU, so best with a Vulkan GPU.",
   },
   {
     id: "pocket_tts",

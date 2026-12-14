@@ -18,6 +18,10 @@ pub enum TtsEngine {
     KittenTts2,
     #[serde(rename = "reverb", alias = "reverb_tts", alias = "reverb-tts")]
     Reverb,
+    /// Qwen3-TTS 0.6B Base (Alibaba Qwen), through audio.cpp's `qwen3_tts`
+    /// family: ten languages, every voice cloned from a reference clip.
+    #[serde(rename = "qwen3_tts", alias = "qwen3tts", alias = "qwen3-tts", alias = "qwen_tts")]
+    Qwen3Tts,
     /// Phonon (Gradium), run in-process by the `ptts` crate: small, fast,
     /// English, streamed frame by frame.
     Phonon,
@@ -28,8 +32,8 @@ pub enum TtsEngine {
 
 /// How the TTS engine manages the memory of model-backed engines (currently
 /// Inflect-Micro-v2, plus the resident `audiocpp_server` process behind the
-/// audio.cpp-backed engines: Pocket-TTS, Breeze-TTS-2, VoxCPM2, Kitten TTS 2 and
-/// Reverb-TTS.
+/// audio.cpp-backed engines: Pocket-TTS, Breeze-TTS-2, VoxCPM2, Kitten TTS 2,
+/// Reverb-TTS and Qwen3-TTS.
 /// Piper and eSpeak shell out per utterance and hold nothing).
 ///
 /// * `AlwaysLoaded` — once loaded, the model stays resident for the lifetime of
@@ -372,6 +376,56 @@ impl Default for ReverbConfig {
     }
 }
 
+/// Qwen3-TTS 0.6B Base (Alibaba Qwen) — a 0.6B-parameter multilingual model
+/// for Chinese, English, Japanese, Korean, German, French, Russian,
+/// Portuguese, Spanish and Italian, run through audio.cpp's `qwen3_tts`
+/// family. The Base model has no voices of its own: every voice is cloned
+/// from a reference clip. Weights are Apache 2.0.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Qwen3TtsConfig {
+    /// A voice from the shared picker: a built-in clip ("alba", "anna",
+    /// "vera", "charles", "michael") or a clip ID from the shared voice
+    /// folder. A clip with a matching `<id>.txt` transcript is cloned in full;
+    /// without one, only the speaker's timbre is taken from it.
+    #[serde(default = "default_qwen3_tts_voice")]
+    pub voice: String,
+    /// Shared voice directory for custom clips (empty = platform default
+    /// `~/.local/share/voxctrl/cloned-tts-voices/`).
+    #[serde(default)]
+    pub voice_dir: String,
+    /// Language of the text: "zh", "en", "ja", "ko", "de", "fr", "ru", "pt",
+    /// "es" or "it". Empty = the model works it out from the text.
+    #[serde(default)]
+    pub language: String,
+    /// Directory holding the GGUF. Empty = platform default
+    /// (`~/.local/share/voxctrl/models/qwen3-tts/`).
+    #[serde(default)]
+    pub model_dir: String,
+    /// Pre-warm model on startup so the first synthesis is instant
+    #[serde(default)]
+    pub prewarm: bool,
+    /// Enable Vulkan GPU acceleration (via audio.cpp's `--backend vulkan`).
+    #[serde(default)]
+    pub gpu: bool,
+}
+
+fn default_qwen3_tts_voice() -> String {
+    "alba".into()
+}
+
+impl Default for Qwen3TtsConfig {
+    fn default() -> Self {
+        Self {
+            voice: default_qwen3_tts_voice(),
+            voice_dir: String::new(),
+            language: String::new(),
+            model_dir: String::new(),
+            prewarm: false,
+            gpu: false,
+        }
+    }
+}
+
 impl Default for KittenTts2Config {
     fn default() -> Self {
         Self {
@@ -479,6 +533,8 @@ pub struct TtsConfig {
     #[serde(default)]
     pub reverb: ReverbConfig,
     #[serde(default)]
+    pub qwen3_tts: Qwen3TtsConfig,
+    #[serde(default)]
     pub phonon: PhononConfig,
     /// An `audiocpp_server` to run the audio.cpp engines with, in place of
     /// VoxCtrl's managed install (`~/.local/share/voxctrl/audiocpp/`) and
@@ -524,6 +580,7 @@ impl Default for TtsConfig {
             vox_cpm_2: VoxCpm2Config::default(),
             kitten_tts_2: KittenTts2Config::default(),
             reverb: ReverbConfig::default(),
+            qwen3_tts: Qwen3TtsConfig::default(),
             phonon: PhononConfig::default(),
             audiocpp_server: String::new(),
             server_engine: String::new(),

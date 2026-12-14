@@ -397,6 +397,12 @@ The 16 built-in preset voice ids, e.g. `"en_female_narrator"`.
 #### `list_reverb_languages() → string[]`
 The language codes Reverb-TTS speaks: `en`, `de`, `fr`, `es`, `it`, `pl`, `pt`.
 
+#### `check_qwen3_tts_ready(modelDir: string) → boolean`
+Returns whether the Qwen3-TTS GGUF exists locally and the audio.cpp runtime can run it (the managed one at the pinned release, or one the user supplied).
+
+#### `download_qwen3_tts(modelDir: string, hfToken: string | null) → void`
+Downloads `qwen3-tts-12hz-0.6b-base-q8_0.gguf` (1.99 GB) from the ungated `audio-cpp/audio.cpp-gguf` mirror, installing or upgrading the audio.cpp runtime first. `hfToken` is optional.
+
 #### `check_breeze_tts_2_ready(modelDir: string) → boolean`
 Returns whether Breeze-TTS-2 model weights and tokenizer exist locally.
 
@@ -1181,6 +1187,15 @@ interface ReverbConfig {
   gpu: boolean;
 }
 
+interface Qwen3TtsConfig {
+  voice: string;            // built-in clip (alba|anna|vera|charles|michael) or clip id in voice_dir
+  voice_dir: string;
+  language: string;         // zh|en|ja|ko|de|fr|ru|pt|es|it, "" = from the text
+  model_dir: string;
+  prewarm: boolean;
+  gpu: boolean;
+}
+
 interface VoxCpm2Config {
   voice_mode: "prompt" | "clone";
   speaker_prompt: string;
@@ -1194,7 +1209,7 @@ interface VoxCpm2Config {
 
 interface TtsConfig {
   enabled: boolean;
-  engine: "piper" | "espeak" | "pocket_tts" | "inflect_micro" | "breeze_tts_2" | "vox_cpm_2" | "kitten_tts_2" | "reverb" | "server";
+  engine: "piper" | "espeak" | "pocket_tts" | "inflect_micro" | "breeze_tts_2" | "vox_cpm_2" | "kitten_tts_2" | "reverb" | "qwen3_tts" | "server";
   voice: string;
   voice_dir: string;
   stop_key: string[];       // singular field name, plural value
@@ -1209,6 +1224,7 @@ interface TtsConfig {
   vox_cpm_2: VoxCpm2Config;
   kitten_tts_2: KittenTts2Config;
   reverb: ReverbConfig;
+  qwen3_tts: Qwen3TtsConfig;
   audiocpp_server: string;  // "" = the managed audio.cpp runtime
   memory_mode: "always_loaded" | "on_demand"; // "on_demand" unloads model after 15 min idle
   idle_unload_secs: number;  // idle seconds before unloading (default 900)

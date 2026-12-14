@@ -136,6 +136,16 @@ pub fn list_reverb_languages() -> Vec<&'static str> {
 }
 
 #[tauri::command]
+pub async fn check_qwen3_tts_ready(model_dir: String) -> Result<bool, String> {
+    Ok(voxctrl_tts::is_qwen3_tts_ready(&model_dir))
+}
+
+#[tauri::command]
+pub async fn download_qwen3_tts(model_dir: String, hf_token: Option<String>) -> Result<(), String> {
+    voxctrl_tts::download_qwen3_tts_assets(&model_dir, hf_token).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn check_pocket_tts_ready(voice: String, voice_dir: String) -> Result<bool, String> {
     Ok(voxctrl_tts::is_pocket_tts_ready(&voice, &voice_dir))
 }
@@ -192,7 +202,7 @@ pub async fn inflect_micro_inspect(model_dir: String) -> Result<serde_json::Valu
 }
 
 /// The resolved, absolute path to the shared voice-cloning reference-clip
-/// folder (Pocket-TTS, Breeze-TTS-2, VoxCPM2, Kitten TTS 2, Reverb), for display in Settings.
+/// folder (Pocket-TTS, Breeze-TTS-2, VoxCPM2, Kitten TTS 2, Reverb, Qwen3-TTS), for display in Settings.
 #[tauri::command]
 pub fn get_cloned_tts_voices_dir() -> String {
     voxctrl_tts::cloned_tts_voices_dir().display().to_string()
