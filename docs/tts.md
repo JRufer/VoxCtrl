@@ -394,10 +394,13 @@ family on the managed runtime (`crates/voxctrl-tts/src/qwen3.rs`).
   into `~/.local/share/voxctrl/models/qwen3-tts/` (`tts.qwen3_tts.model_dir`).
   No HuggingFace token needed. VoxCtrl starts audio.cpp on the file, not the
   folder.
-- **Speed and memory:** see the "Qwen3-TTS check" numbers in
-  [development.md](development.md#what-is-verified). The whole reply is made
-  before playback starts (VoxCtrl does not use audio.cpp's streaming mode), so
-  on a CPU a long reply takes a while to begin.
+- **Speed and memory, CPU:** slow. On a 4-core CI machine (AMD EPYC, audio.cpp's
+  default four threads) a 5 s reply took about 13 s (0.37x real time) with a
+  built-in voice, and 23 s (0.23x) with a clip cloned in full from its
+  transcript; loading took about 4 s and the server peaked at about 3.5 GB.
+  The whole reply is made before playback starts (VoxCtrl does not use
+  audio.cpp's streaming mode), so on a CPU expect a wait several times the
+  length of the reply. Use a GPU, or Phonon for quick replies.
 - **GPU acceleration** (`tts.qwen3_tts.gpu`, off by default): Vulkan, as for
   the other audio.cpp engines. Not yet tried on a GPU with VoxCtrl.
 - **License:** Apache 2.0 for the weights; free for commercial use. Clone only

@@ -1857,9 +1857,9 @@
       {/if}
     </div>
     <p class="hint">
-      On the CPU it is a little faster than real time on a recent four-core machine, and the whole reply is
-      made before it starts playing. A GPU (Vulkan) helps a lot. Needs glibc 2.43 or newer, like every
-      audio.cpp engine.
+      Slow on the CPU: on a four-core machine a 5 second reply takes about 13 seconds to make, and the whole
+      reply is made before it starts playing. Turn on the GPU (Vulkan) if you have one. Uses about 3.5 GB of
+      memory. Needs glibc 2.43 or newer, like every audio.cpp engine.
     </p>
 
     <div class="field">

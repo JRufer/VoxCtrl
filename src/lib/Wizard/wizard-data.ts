@@ -279,9 +279,9 @@ export const TTS_ENGINES: TtsEngineInfo[] = [
     name: "Qwen3-TTS",
     kind: "neural · 10 languages · 0.6B",
     quality: 0.95,
-    speed: 0.35,
+    speed: 0.15,
     mb: 1990,
-    note: "Alibaba Qwen's model, Apache 2.0. Clones any voice from a short clip, in 10 languages. Runs via audio.cpp, best on a Vulkan GPU.",
+    note: "Alibaba Qwen's model, Apache 2.0. Clones any voice from a short clip, in 10 languages. Runs via audio.cpp; slow on a CPU, so best with a Vulkan GPU.",
   },
   {
     id: "pocket_tts",
