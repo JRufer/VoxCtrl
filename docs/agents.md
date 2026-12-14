@@ -370,17 +370,22 @@ What the hosted agent adds, and what VoxCtrl does with it:
   it on every turn. It cannot override the agent's name, tools or safety
   rules, or how a reply fits being spoken or typed. Hermes keeps its own
   persona on its own machine; this box is for the hosted agent only.
-- **Skills.** Settings → AI Agent → **Skills** lists the skills you have
-  taught the hosted agent, each with its description, and marks the ones that
-  are turned off or were copied from the gallery; the count beside the title
-  is out of your plan's limit. **Edit** opens a skill's `SKILL.md` in a box
-  (the frontmatter between the `---` lines names it and says when to use it,
-  the rest is what the agent does); **New skill** opens a template. **Save
-  skill** sends it to the agent, which checks it and says why when it refuses
-  (a bad name, an unknown tool, over 16 KB); the next question can use it. A
-  save names the version you opened, so a skill changed on another device in
-  the meantime is refused rather than overwritten ("Reload and try again").
-  The agent keeps them per account (`/v1/skills`; through a server,
+- **Skills.** Settings → AI Agent → **Skills**, just under soul.md, is for
+  the skills you have taught the hosted agent (the same layout as VoxCtrl
+  Keys). The count beside the title is out of your plan's limit. Pick a skill
+  from the dropdown (a skill turned off reads "(off)") and its `SKILL.md`
+  fills the box below, with its description, "Turned off" or "From the
+  gallery" above it. The frontmatter between the `---` lines names it and
+  says when to use it; the rest is what the agent does. Once you change the
+  text, **Save skill** and **Discard** appear and the dropdown is locked
+  until you save or discard. **New skill** puts a template in the box ("New
+  skill (not saved)" in the dropdown); Discard goes back to the skill shown
+  before. Save skill sends it to the agent, which checks it and says why
+  when it refuses (a bad name, an unknown tool, over 16 KB); the next
+  question can use it. A save names the version you opened, so a skill
+  changed on another device in the meantime is refused rather than
+  overwritten ("Reload and try again": press **Fetch again**). The agent
+  keeps them per account (`/v1/skills`; through a server,
   `/v1/agent/skills`), so VoxCtrl Keys shows the same list. Hermes keeps its
   own skills on its own machine; this card is for the hosted agent only.
 - **Local actions.** Tick the targets the agent may use under **Targets … may
