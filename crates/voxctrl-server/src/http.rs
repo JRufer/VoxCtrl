@@ -22,6 +22,10 @@
 //! | `DELETE /v1/agent/voice` | key | Stop sharing it: agent replies use the server's default voice |
 //! | `GET /v1/agent/soul` | key | The user's soul.md on the server's hosted agent (its default when none) |
 //! | `PUT /v1/agent/soul` | key | Replace it (`{"soul": "..."}`; blank resets); the agent's next turn uses it |
+//! | `GET /v1/agent/skills` | key | The skills the user taught the server's hosted agent, and the plan's limit |
+//! | `POST /v1/agent/skills` | key | Teach it a new skill (`{"skill_md": "..."}`) |
+//! | `GET /v1/agent/skills/{id}` | key | One skill with its `SKILL.md` text |
+//! | `PUT /v1/agent/skills/{id}` | key | Save its new text (`{"skill_md": "...", "expected_version": n}`) |
 //! | `GET /v1/usage` | key | What this key has used this month, and its limits |
 //! | `GET /admin/v1/keys` | admin token | Every per-user key, with its usage |
 //! | `POST /admin/v1/keys` | admin token | Make a per-user key; the answer holds it, once |
@@ -192,6 +196,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/agent/usage", get(agent_usage))
         .route("/v1/agent/reminders", get(agent_reminders))
         .route("/v1/agent/soul", get(agent_soul).put(save_agent_soul))
+        .route("/v1/agent/skills", get(agent_skills).post(create_agent_skill))
+        .route("/v1/agent/skills/{id}", get(agent_skill).put(save_agent_skill))
         .route("/v1/agent/conversation", axum::routing::delete(agent_end_conversation))
         .route("/v1/agent/history", get(agent_history))
         .route("/v1/agent/voice", get(agent_voice_status).put(share_agent_voice).delete(unshare_agent_voice))
@@ -1633,6 +1639,56 @@ async fn save_agent_soul(
     Ok(Json(soul.to_json()))
 }
 
+/// The skills the user taught the server's hosted agent: the owner's, like
+/// the soul.md (a per-user key never reaches this).
+async fn agent_skills(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, ApiError> {
+    let agent = agent_of(&state)?;
+    let list = agent.skills().await.map_err(ApiError::upstream)?;
+    Ok(Json(json!(list)))
+}
+
+/// One skill with its `SKILL.md` text, to edit.
+async fn agent_skill(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let agent = agent_of(&state)?;
+    let skill = agent.skill(&id).await.map_err(ApiError::upstream)?;
+    Ok(Json(json!(skill)))
+}
+
+/// The `SKILL.md` text and the version it was loaded at, from a save's body.
+fn skill_save_body(body: &serde_json::Value) -> Result<(&str, Option<i64>), ApiError> {
+    let text = body
+        .get("skill_md")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| ApiError::bad_request("Send JSON: {\"skill_md\": \"your SKILL.md\"}."))?;
+    Ok((text, body.get("expected_version").and_then(serde_json::Value::as_i64)))
+}
+
+/// Teach the agent a new skill. The agent checks it; its refusal is passed on.
+async fn create_agent_skill(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let agent = agent_of(&state)?;
+    let (text, _) = skill_save_body(&body)?;
+    let skill = agent.save_skill(None, text, None).await.map_err(ApiError::upstream)?;
+    Ok(Json(json!(skill)))
+}
+
+/// Save a skill's new text; the agent's next turn uses it.
+async fn save_agent_skill(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let agent = agent_of(&state)?;
+    let (text, version) = skill_save_body(&body)?;
+    let skill = agent.save_skill(Some(&id), text, version).await.map_err(ApiError::upstream)?;
+    Ok(Json(json!(skill)))
+}
+
 /// The agent turns run from other clients since this client last asked, for
 /// its History. Each is handed to a client once.
 async fn agent_history(
@@ -3043,6 +3099,56 @@ mod tests {
         assert_eq!(body_json(app.clone().oneshot(get_soul()).await.unwrap()).await["soul"], "Be a lighthouse keeper.");
         // Without the server's own key, nothing reaches the agent.
         let anonymous = Request::builder().uri("/v1/agent/soul").body(Body::empty()).unwrap();
+        assert_eq!(app.oneshot(anonymous).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn a_hosted_agents_skills_pass_through() {
+        let (app, seen) = app_with_hosted_agent().await;
+        let get = |uri: String| {
+            Request::builder()
+                .uri(uri)
+                .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+                .body(Body::empty())
+                .unwrap()
+        };
+        let send = |method: &str, uri: String, body: serde_json::Value| {
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap()
+        };
+        let list = body_json(app.clone().oneshot(get("/v1/agent/skills".into())).await.unwrap()).await;
+        assert_eq!(list["skills"], json!([]));
+        assert_eq!(list["limit"], 20);
+        let md = "---\nname: standup\ndescription: Morning summary\n---\nThree bullets.\n";
+        let made = body_json(
+            app.clone().oneshot(send("POST", "/v1/agent/skills".into(), json!({"skill_md": md}))).await.unwrap(),
+        )
+        .await;
+        assert_eq!(made["name"], "standup");
+        let id = made["id"].as_str().unwrap().to_string();
+        let one = body_json(app.clone().oneshot(get(format!("/v1/agent/skills/{id}"))).await.unwrap()).await;
+        assert_eq!(one["skill_md"], md);
+        let edited = md.replace("Three", "Two");
+        let body = json!({"skill_md": edited, "expected_version": 1});
+        let saved =
+            body_json(app.clone().oneshot(send("PUT", format!("/v1/agent/skills/{id}"), body)).await.unwrap()).await;
+        assert_eq!(saved["version"], 2);
+        assert_eq!(seen.skills.lock().unwrap()[0].1, edited);
+        // A stale save is refused by the agent, and its words passed on.
+        let stale = app
+            .clone()
+            .oneshot(send("PUT", format!("/v1/agent/skills/{id}"), json!({"skill_md": md, "expected_version": 1})))
+            .await
+            .unwrap();
+        assert_eq!(stale.status(), StatusCode::BAD_GATEWAY);
+        assert!(body_json(stale).await["error"]["message"].as_str().unwrap().contains("changed since"));
+        // Without the server's own key, nothing reaches the agent.
+        let anonymous = Request::builder().uri("/v1/agent/skills").body(Body::empty()).unwrap();
         assert_eq!(app.oneshot(anonymous).await.unwrap().status(), StatusCode::UNAUTHORIZED);
     }
 

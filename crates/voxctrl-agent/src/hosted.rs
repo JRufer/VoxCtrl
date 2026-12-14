@@ -170,6 +170,82 @@ pub fn soul_body(text: &str, max_chars: usize) -> Result<Value, String> {
     Ok(json!({ "soul": text }))
 }
 
+/// Longest `SKILL.md` a hosted agent takes, in bytes.
+pub const MAX_SKILL_BYTES: usize = 16 * 1024;
+
+/// One of the skills the user taught a hosted agent (`GET /v1/skills`): what
+/// Settings lists. The text itself comes with [`SkillText`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillInfo {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// Offered to the model; a skill turned off is kept but not used.
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// Store version, from 1; saving with it refuses a change made elsewhere since.
+    #[serde(default)]
+    pub version: i64,
+    /// Set when it was copied from the gallery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gallery_slug: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// The user's skills and the plan's limit on how many they may keep.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillList {
+    pub skills: Vec<SkillInfo>,
+    pub limit: Option<i64>,
+}
+
+impl SkillList {
+    /// Read `GET /v1/skills`; `None` when the answer holds no list.
+    pub fn from_json(body: &Value) -> Option<Self> {
+        let skills = body.get("skills")?.as_array()?;
+        Some(Self {
+            skills: skills.iter().filter_map(|s| serde_json::from_value(s.clone()).ok()).collect(),
+            limit: body.get("limit").and_then(Value::as_i64),
+        })
+    }
+}
+
+/// One skill with its `SKILL.md` text (`GET /v1/skills/{id}`), to edit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillText {
+    pub skill: SkillInfo,
+    pub skill_md: String,
+}
+
+/// A skill id as the agent gives them (a UUID): nothing else goes into a path.
+pub fn valid_skill_id(id: &str) -> bool {
+    id.len() == 36 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+}
+
+/// The body that saves a `SKILL.md` (`POST /v1/skills`, or `PUT
+/// /v1/skills/{id}` with the version it was loaded at), refused here when it
+/// is empty or too long so the user hears why without a round trip.
+pub fn skill_body(skill_md: &str, expected_version: Option<i64>) -> Result<Value, String> {
+    if skill_md.trim().is_empty() {
+        return Err("The skill is empty. Write its name, description and instructions.".into());
+    }
+    let n = skill_md.len();
+    if n > MAX_SKILL_BYTES {
+        return Err(format!("The skill is {n} bytes; the most is {MAX_SKILL_BYTES}."));
+    }
+    let mut body = json!({ "skill_md": skill_md });
+    if let Some(v) = expected_version {
+        body["expected_version"] = json!(v);
+    }
+    Ok(body)
+}
+
 /// Read what a hosted agent's capabilities say into `check`: its platform,
 /// whether it offers local actions, and whether this VoxCtrl can talk to it.
 pub(crate) fn read_capabilities(body: &Value, name: &str, sealed: bool, check: &mut Check) {
@@ -224,6 +300,32 @@ mod tests {
     fn a_soul_over_the_limit_is_refused_before_sending() {
         assert_eq!(soul_body("  hi  ", 10).unwrap(), json!({"soul": "  hi  "}));
         assert!(soul_body(&"x".repeat(11), 10).unwrap_err().contains("11 characters; the most is 10"));
+    }
+
+    #[test]
+    fn skills_read_from_the_agent_and_a_save_is_checked_first() {
+        let body = json!({"limit": 20, "skills": [
+            {"id": "6f1c2a9e-0000-4000-8000-000000000001", "name": "standup", "description": "Morning summary",
+             "enabled": false, "version": 3, "gallery_slug": "standup", "created_at": "2026-12-01T00:00:00Z",
+             "updated_at": "2026-12-02T00:00:00Z"},
+            {"id": "6f1c2a9e-0000-4000-8000-000000000002", "name": "groceries"}]});
+        let list = SkillList::from_json(&body).unwrap();
+        assert_eq!(list.limit, Some(20));
+        assert_eq!(list.skills.len(), 2);
+        assert!(!list.skills[0].enabled);
+        assert_eq!(list.skills[0].version, 3);
+        assert_eq!(list.skills[0].gallery_slug.as_deref(), Some("standup"));
+        assert!(list.skills[1].enabled);
+        assert!(SkillList::from_json(&json!({"error": "nope"})).is_none());
+
+        assert!(valid_skill_id("6f1c2a9e-0000-4000-8000-000000000001"));
+        assert!(!valid_skill_id("../me/soul"));
+        assert!(!valid_skill_id(""));
+
+        assert_eq!(skill_body("---\nname: a\n---\nx", None).unwrap(), json!({"skill_md": "---\nname: a\n---\nx"}));
+        assert_eq!(skill_body("x", Some(2)).unwrap()["expected_version"], 2);
+        assert!(skill_body("  \n", None).unwrap_err().contains("empty"));
+        assert!(skill_body(&"x".repeat(MAX_SKILL_BYTES + 1), None).unwrap_err().contains("the most is 16384"));
     }
 
     #[test]

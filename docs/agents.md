@@ -370,6 +370,19 @@ What the hosted agent adds, and what VoxCtrl does with it:
   it on every turn. It cannot override the agent's name, tools or safety
   rules, or how a reply fits being spoken or typed. Hermes keeps its own
   persona on its own machine; this box is for the hosted agent only.
+- **Skills.** Settings → AI Agent → **Skills** lists the skills you have
+  taught the hosted agent, each with its description, and marks the ones that
+  are turned off or were copied from the gallery; the count beside the title
+  is out of your plan's limit. **Edit** opens a skill's `SKILL.md` in a box
+  (the frontmatter between the `---` lines names it and says when to use it,
+  the rest is what the agent does); **New skill** opens a template. **Save
+  skill** sends it to the agent, which checks it and says why when it refuses
+  (a bad name, an unknown tool, over 16 KB); the next question can use it. A
+  save names the version you opened, so a skill changed on another device in
+  the meantime is refused rather than overwritten ("Reload and try again").
+  The agent keeps them per account (`/v1/skills`; through a server,
+  `/v1/agent/skills`), so VoxCtrl Keys shows the same list. Hermes keeps its
+  own skills on its own machine; this card is for the hosted agent only.
 - **Local actions.** Tick the targets the agent may use under **Targets … may
   use on this computer** (none are ticked at first). On each turn the agent is
   told their ids and labels, never what they run. When it wants one ("add that
@@ -604,6 +617,20 @@ A hosted agent's soul.md (1.0.23): `{"soul", "default", "updated_at",
 same shape; the agent checks the length (4,000 characters) and its refusal is
 passed on. The agent reads it on every turn, so the next turn uses it. Your
 server's own key only: the agent is yours. A Hermes agent has none: `502`.
+
+### `GET /v1/agent/skills`, `POST /v1/agent/skills`, `GET`/`PUT /v1/agent/skills/{id}`
+
+The skills the user taught the server's hosted agent (1.0.28), passed on to
+its `/v1/skills` API. `GET /v1/agent/skills` answers `{"skills": [{"id",
+"name", "description", "enabled", "version", "gallery_slug"?,
+"updated_at"?}], "limit"}` (`limit` is the plan's `skills_max`, or null).
+`GET /v1/agent/skills/{id}` answers `{"skill": {…}, "skill_md"}`. `POST
+/v1/agent/skills` with `{"skill_md"}` teaches a new one and `PUT
+/v1/agent/skills/{id}` with `{"skill_md", "expected_version"?}` saves new
+text; both answer the saved skill. The agent checks the `SKILL.md` (16 KB at
+most) and its refusal is passed on as `502` with its words: an invalid skill,
+a name already taken, the plan's limit, or a version changed since it was
+loaded. Your server's own key only. A Hermes agent has none: `502`.
 
 ### `DELETE /v1/agent/conversation`
 

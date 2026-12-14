@@ -1942,6 +1942,10 @@ keyboard. Before changing an endpoint, see
 | `DELETE /v1/agent/voice` | Yes | Back to the server's default voice |
 | `GET /v1/agent/soul` | Yes (server's own key) | A hosted agent's soul.md: `{"soul", "default", "updated_at", "max_chars"}` (see [AI agents](./agents.md#get-v1agentsoul-put-v1agentsoul)) |
 | `PUT /v1/agent/soul` | Yes (server's own key) | Replace it: `{"soul"}`; blank goes back to the default. The agent's next turn uses it |
+| `GET /v1/agent/skills` | Yes (server's own key) | The skills taught to a hosted agent: `{"skills", "limit"}` (see [AI agents](./agents.md#get-v1agentskills-post-v1agentskills-getput-v1agentskillsid)) |
+| `POST /v1/agent/skills` | Yes (server's own key) | Teach it a new one: `{"skill_md"}` |
+| `GET /v1/agent/skills/{id}` | Yes (server's own key) | One skill with its text: `{"skill", "skill_md"}` |
+| `PUT /v1/agent/skills/{id}` | Yes (server's own key) | Save its new text: `{"skill_md", "expected_version"?}` |
 | `GET /v1/usage` | Yes | What this key used this month and its limits: `{"limited": false}` for the server's own key |
 | `/admin/v1/keys…` | Admin token | Per-user keys: see [Per-user keys](#manage-keys) |
 | `GET /admin/v1/system` | Admin token | Live CPU, memory, GPU and queue load: see [Watching the load](#watching-the-load) |
