@@ -317,7 +317,7 @@ fn piper_items(cfg: &AppConfig, layout: &Layout) -> Vec<CleanupItem> {
 /// directory. One the user has moved to a folder of their own (`model_dir`)
 /// is left alone: that folder is theirs.
 fn tts_folder_items(cfg: &AppConfig, layout: &Layout) -> Vec<CleanupItem> {
-    let engines: [(&str, &str, &str, TtsEngine, bool); 7] = [
+    let engines: [(&str, &str, &str, TtsEngine, bool); 8] = [
         ("pocket-tts", "pocket-tts", "Pocket-TTS", TtsEngine::PocketTts, true),
         (
             "breeze-tts-2",
