@@ -26,7 +26,7 @@ pub mod reminders;
 mod sealed;
 pub mod speech;
 pub use clock::Clock;
-pub use hosted::{LocalTarget, Soul, Usage, UsageCounter, MAX_TOOL_OUTPUT_BYTES};
+pub use hosted::{LocalTarget, SkillInfo, SkillList, SkillText, Soul, Usage, UsageCounter, MAX_TOOL_OUTPUT_BYTES};
 pub use reminders::{Alarm, Reminder};
 pub use speech::{speakable, SentenceBuffer};
 
@@ -1113,6 +1113,64 @@ impl Agent {
         Soul::from_json(&answer).ok_or_else(|| format!("{} gave an answer without a soul.md.", self.name))
     }
 
+    /// The skills the user taught the agent (`GET /v1/skills`). Only a hosted
+    /// agent keeps them.
+    pub async fn skills(&self) -> std::result::Result<SkillList, String> {
+        let answer = self.skill_call(reqwest::Method::GET, "/v1/skills", None).await?;
+        SkillList::from_json(&answer).ok_or_else(|| format!("{} gave an answer without a skill list.", self.name))
+    }
+
+    /// One skill with its `SKILL.md` text (`GET /v1/skills/{id}`).
+    pub async fn skill(&self, id: &str) -> std::result::Result<SkillText, String> {
+        if !hosted::valid_skill_id(id) {
+            return Err("That is not a skill id.".into());
+        }
+        let answer = self.skill_call(reqwest::Method::GET, &format!("/v1/skills/{id}"), None).await?;
+        serde_json::from_value(answer).map_err(|_| format!("{} gave an answer without the skill's text.", self.name))
+    }
+
+    /// Save a skill: a new one (`POST /v1/skills`) when `id` is `None`,
+    /// otherwise its new text (`PUT /v1/skills/{id}`), refused by the agent
+    /// when it changed since `expected_version`. The agent's next turn uses it.
+    pub async fn save_skill(
+        &self,
+        id: Option<&str>,
+        skill_md: &str,
+        expected_version: Option<i64>,
+    ) -> std::result::Result<SkillInfo, String> {
+        let body = hosted::skill_body(skill_md, expected_version)?;
+        let answer = match id {
+            None => self.skill_call(reqwest::Method::POST, "/v1/skills", Some(&body)).await?,
+            Some(id) if hosted::valid_skill_id(id) => {
+                self.skill_call(reqwest::Method::PUT, &format!("/v1/skills/{id}"), Some(&body)).await?
+            }
+            Some(_) => return Err("That is not a skill id.".into()),
+        };
+        serde_json::from_value(answer).map_err(|_| format!("{} gave an answer without the saved skill.", self.name))
+    }
+
+    async fn skill_call(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> std::result::Result<Value, String> {
+        if self.kind != hosted::KIND {
+            return Err(format!("{} keeps no skills here: only the hosted VoxCtrl agent does.", self.name));
+        }
+        let (status, answer) = self.api(method, path, &[], body).await?;
+        if path == "/v1/skills" && (status == 404 || status == 405) {
+            return Err(format!("{} is too old to list your skills.", self.name));
+        }
+        if status == 404 {
+            return Err("That skill is gone: it may have been deleted on another device. Fetch the list again.".into());
+        }
+        if !(200..300).contains(&status) {
+            return Err(format!("{}: {}", self.name, error_message(&answer, status)));
+        }
+        Ok(answer)
+    }
+
     async fn control(&self, path: &str, body: Value) -> std::result::Result<(), ControlError> {
         let (status, answer) =
             self.api(reqwest::Method::POST, path, &[], Some(&body)).await.map_err(ControlError::Upstream)?;
@@ -1537,6 +1595,56 @@ impl RemoteAgent {
         Soul::from_json(&body).ok_or_else(|| "The VoxCtrl server gave an answer without a soul.md.".into())
     }
 
+    /// `GET /v1/agent/skills`: the skills the user taught the server's hosted agent.
+    pub async fn skills(&self) -> std::result::Result<SkillList, String> {
+        let body = self.skill_call(self.http.get(format!("{}/agent/skills", self.base))).await?;
+        SkillList::from_json(&body).ok_or_else(|| "The VoxCtrl server gave an answer without a skill list.".into())
+    }
+
+    /// `GET /v1/agent/skills/{id}`: one skill with its `SKILL.md` text.
+    pub async fn skill(&self, id: &str) -> std::result::Result<SkillText, String> {
+        if !hosted::valid_skill_id(id) {
+            return Err("That is not a skill id.".into());
+        }
+        let body = self.skill_call(self.http.get(format!("{}/agent/skills/{id}", self.base))).await?;
+        serde_json::from_value(body).map_err(|_| "The VoxCtrl server gave an answer without the skill's text.".into())
+    }
+
+    /// `POST /v1/agent/skills` (new) or `PUT /v1/agent/skills/{id}`: save it.
+    pub async fn save_skill(
+        &self,
+        id: Option<&str>,
+        skill_md: &str,
+        expected_version: Option<i64>,
+    ) -> std::result::Result<SkillInfo, String> {
+        let body = hosted::skill_body(skill_md, expected_version)?;
+        let request = match id {
+            None => self.http.post(format!("{}/agent/skills", self.base)),
+            Some(id) if hosted::valid_skill_id(id) => self.http.put(format!("{}/agent/skills/{id}", self.base)),
+            Some(_) => return Err("That is not a skill id.".into()),
+        };
+        let answer = self.skill_call(request.json(&body)).await?;
+        serde_json::from_value(answer).map_err(|_| "The VoxCtrl server gave an answer without the saved skill.".into())
+    }
+
+    async fn skill_call(&self, request: reqwest::RequestBuilder) -> std::result::Result<Value, String> {
+        let response = self
+            .with_key(request)
+            .timeout(CALL_TIMEOUT * 2)
+            .send()
+            .await
+            .map_err(|e| format!("The VoxCtrl server could not be reached ({}).", describe(&e)))?;
+        let status = response.status();
+        if status == reqwest::StatusCode::NOT_FOUND || status == reqwest::StatusCode::METHOD_NOT_ALLOWED {
+            return Err("This VoxCtrl server is too old to pass on your skills. Update it.".into());
+        }
+        let body = response.json::<Value>().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            return Err(error_message(&body, status.as_u16()));
+        }
+        Ok(body)
+    }
+
     pub async fn end_conversation(&self) -> std::result::Result<(), ControlError> {
         let response = self
             .with_key(self.http.delete(format!("{}/agent/conversation", self.base)))
@@ -1665,6 +1773,32 @@ impl AgentLink {
         match self {
             AgentLink::Direct(a) => a.save_soul(text, max_chars).await,
             AgentLink::Server(a) => a.save_soul(text, max_chars).await,
+        }
+    }
+
+    pub async fn skills(&self) -> std::result::Result<SkillList, String> {
+        match self {
+            AgentLink::Direct(a) => a.skills().await,
+            AgentLink::Server(a) => a.skills().await,
+        }
+    }
+
+    pub async fn skill(&self, id: &str) -> std::result::Result<SkillText, String> {
+        match self {
+            AgentLink::Direct(a) => a.skill(id).await,
+            AgentLink::Server(a) => a.skill(id).await,
+        }
+    }
+
+    pub async fn save_skill(
+        &self,
+        id: Option<&str>,
+        skill_md: &str,
+        expected_version: Option<i64>,
+    ) -> std::result::Result<SkillInfo, String> {
+        match self {
+            AgentLink::Direct(a) => a.save_skill(id, skill_md, expected_version).await,
+            AgentLink::Server(a) => a.save_skill(id, skill_md, expected_version).await,
         }
     }
 
@@ -1912,6 +2046,8 @@ pub mod testing {
         pub sessions: Mutex<Vec<usize>>,
         /// The soul.md saved through `PUT /v1/me/soul`; none is the default.
         pub soul: Mutex<Option<String>>,
+        /// The skills kept through `/v1/skills`: each one's info and `SKILL.md`.
+        pub skills: Mutex<Vec<(Value, String)>>,
     }
 
     /// The stand-in hosted agent's default soul.md.
@@ -2047,6 +2183,52 @@ pub mod testing {
                 }),
             )
             .route(
+                "/v1/skills",
+                get(|State(seen): State<Arc<Seen>>| async move {
+                    let skills: Vec<Value> = seen.skills.lock().unwrap().iter().map(|(s, _)| s.clone()).collect();
+                    Json(json!({"skills": skills, "limit": 20}))
+                })
+                .post(|State(seen): State<Arc<Seen>>, Json(body): Json<Value>| async move {
+                    let md = body["skill_md"].as_str().unwrap_or("").to_string();
+                    let Some(name) = skill_field(&md, "name") else {
+                        let refusal = json!({"error": {"message": "Invalid skill: no name.", "type": "bad_request"}});
+                        return (StatusCode::BAD_REQUEST, Json(refusal)).into_response();
+                    };
+                    let mut skills = seen.skills.lock().unwrap();
+                    let id = format!("00000000-0000-4000-8000-{:012}", skills.len() + 1);
+                    let info = json!({"id": id, "name": name, "description": skill_field(&md, "description"),
+                        "enabled": true, "version": 1, "updated_at": "2026-12-14T10:00:00Z"});
+                    skills.push((info.clone(), md));
+                    (StatusCode::CREATED, Json(info)).into_response()
+                }),
+            )
+            .route(
+                "/v1/skills/{id}",
+                get(|State(seen): State<Arc<Seen>>, Path(id): Path<String>| async move {
+                    let skills = seen.skills.lock().unwrap();
+                    match skills.iter().find(|(s, _)| s["id"] == id.as_str()) {
+                        Some((info, md)) => Json(json!({"skill": info, "skill_md": md})).into_response(),
+                        None => StatusCode::NOT_FOUND.into_response(),
+                    }
+                })
+                .put(|State(seen): State<Arc<Seen>>, Path(id): Path<String>, Json(body): Json<Value>| async move {
+                    let mut skills = seen.skills.lock().unwrap();
+                    let Some((info, md)) = skills.iter_mut().find(|(s, _)| s["id"] == id.as_str()) else {
+                        return StatusCode::NOT_FOUND.into_response();
+                    };
+                    if body.get("expected_version").is_some_and(|v| *v != info["version"]) {
+                        let refusal = json!({"error": {"message": "The skill changed since you loaded it. Reload and try again.",
+                            "type": "conflict"}});
+                        return (StatusCode::CONFLICT, Json(refusal)).into_response();
+                    }
+                    *md = body["skill_md"].as_str().unwrap_or("").to_string();
+                    info["name"] = json!(skill_field(md, "name"));
+                    info["description"] = json!(skill_field(md, "description"));
+                    info["version"] = json!(info["version"].as_i64().unwrap_or(1) + 1);
+                    Json(info.clone()).into_response()
+                }),
+            )
+            .route(
                 "/v1/runs",
                 post(|State(seen): State<Arc<Seen>>, headers: HeaderMap, Json(body): Json<Value>| async move {
                     if !authorized(&headers) {
@@ -2090,6 +2272,13 @@ pub mod testing {
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         (format!("http://{addr}"), seen)
+    }
+
+    /// A frontmatter field of a `SKILL.md`, read the simple way.
+    fn skill_field(md: &str, key: &str) -> Option<String> {
+        md.lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix(':').map(|v| v.trim().trim_matches('"').to_string()))
+            .filter(|v| !v.is_empty())
     }
 
     fn soul_answer(soul: Option<&str>) -> Value {
@@ -2755,6 +2944,41 @@ mod tests {
         let (url, _) = testing::fake_hermes(testing::SIMPLE_REPLY).await;
         let hermes = Agent::prepare(&config(&url)).await.unwrap();
         assert!(hermes.soul().await.unwrap_err().contains("only the hosted VoxCtrl agent"));
+    }
+
+    #[tokio::test]
+    async fn a_hosted_agent_lists_and_saves_the_users_skills() {
+        let (url, seen) = testing::fake_voxagent(testing::SIMPLE_REPLY).await;
+        let agent = Agent::prepare(&hosted(&url)).await.unwrap();
+        let list = agent.skills().await.unwrap();
+        assert!(list.skills.is_empty());
+        assert_eq!(list.limit, Some(20));
+
+        let md = "---\nname: standup\ndescription: Morning summary\n---\nSay my open tasks as three bullets.\n";
+        let made = agent.save_skill(None, md, None).await.unwrap();
+        assert_eq!(made.name, "standup");
+        assert_eq!(made.version, 1);
+        let list = agent.skills().await.unwrap();
+        assert_eq!(list.skills, vec![made.clone()]);
+
+        let text = agent.skill(&made.id).await.unwrap();
+        assert_eq!(text.skill_md, md);
+        let edited = md.replace("three bullets", "two bullets");
+        let saved = agent.save_skill(Some(&made.id), &edited, Some(text.skill.version)).await.unwrap();
+        assert_eq!(saved.version, 2);
+        assert_eq!(seen.skills.lock().unwrap()[0].1, edited);
+        // Saving over a version changed elsewhere is refused, with the agent's words.
+        let stale = agent.save_skill(Some(&made.id), md, Some(1)).await.unwrap_err();
+        assert!(stale.contains("changed since you loaded it"), "{stale}");
+        // An empty skill or a made-up id never leaves the computer.
+        assert!(agent.save_skill(None, " ", None).await.unwrap_err().contains("empty"));
+        assert!(agent.skill("../me/soul").await.unwrap_err().contains("not a skill id"));
+        let gone = agent.skill("00000000-0000-4000-8000-000000000099").await.unwrap_err();
+        assert!(gone.contains("gone"), "{gone}");
+
+        let (url, _) = testing::fake_hermes(testing::SIMPLE_REPLY).await;
+        let hermes = Agent::prepare(&config(&url)).await.unwrap();
+        assert!(hermes.skills().await.unwrap_err().contains("only the hosted VoxCtrl agent"));
     }
 
     #[cfg(feature = "sealed")]

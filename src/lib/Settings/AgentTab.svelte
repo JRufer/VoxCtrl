@@ -5,6 +5,7 @@
   import { untrack } from "svelte";
   import VxIcon from "../ui/VxIcon.svelte";
   import CustomSelect from "./CustomSelect.svelte";
+  import AgentSkills from "./AgentSkills.svelte";
   import type { OutputTarget } from "./routing-types";
 
   let { cfg = $bindable() } = $props<{ cfg: AppConfig }>();
@@ -618,6 +619,8 @@
         {/if}
       </div>
     </div>
+
+    <AgentSkills {cfg} {name} canLoad={!noServer} />
   {/if}
 
   <div class="vx-card">

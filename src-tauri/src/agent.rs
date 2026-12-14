@@ -924,6 +924,30 @@ pub async fn save_soul(
     service.link(cfg).await?.save_soul(text, max_chars).await
 }
 
+/// Settings → AI Agent → Skills: the skills the user taught the hosted agent.
+pub async fn skills(cfg: &voxctrl_config::AppConfig) -> Result<voxctrl_agent::SkillList, String> {
+    let service = AgentService::default();
+    service.link(cfg).await?.skills().await
+}
+
+/// One skill with its `SKILL.md` text, for the editor.
+pub async fn skill(cfg: &voxctrl_config::AppConfig, id: &str) -> Result<voxctrl_agent::SkillText, String> {
+    let service = AgentService::default();
+    service.link(cfg).await?.skill(id).await
+}
+
+/// Save a new skill (no `id`) or an edited one. The agent picks its skills
+/// on every turn, so the next question can use it.
+pub async fn save_skill(
+    cfg: &voxctrl_config::AppConfig,
+    id: Option<&str>,
+    skill_md: &str,
+    expected_version: Option<i64>,
+) -> Result<voxctrl_agent::SkillInfo, String> {
+    let service = AgentService::default();
+    service.link(cfg).await?.save_skill(id, skill_md, expected_version).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

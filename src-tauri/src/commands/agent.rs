@@ -46,6 +46,31 @@ pub async fn save_agent_soul(
     crate::agent::save_soul(&config, &text, max).await
 }
 
+/// Settings → AI Agent → Skills, for a hosted agent: the skills the user
+/// taught it, and the plan's limit.
+#[tauri::command]
+pub async fn agent_skills(config: voxctrl_config::AppConfig) -> Result<voxctrl_agent::SkillList, String> {
+    crate::agent::skills(&config).await
+}
+
+/// Settings → AI Agent → Skills → Edit: one skill's `SKILL.md` text.
+#[tauri::command]
+pub async fn agent_skill(config: voxctrl_config::AppConfig, id: String) -> Result<voxctrl_agent::SkillText, String> {
+    crate::agent::skill(&config, &id).await
+}
+
+/// Settings → AI Agent → Skills → Save: a new skill (no `id`) or an edited
+/// one, refused when it changed elsewhere since `expected_version`.
+#[tauri::command]
+pub async fn save_agent_skill(
+    config: voxctrl_config::AppConfig,
+    id: Option<String>,
+    skill_md: String,
+    expected_version: Option<i64>,
+) -> Result<voxctrl_agent::SkillInfo, String> {
+    crate::agent::save_skill(&config, id.as_deref(), &skill_md, expected_version).await
+}
+
 /// Stop the reply being spoken; asked twice, stop the agent's run.
 #[tauri::command]
 pub async fn agent_stop(state: State<'_, Arc<AppState>>) -> Result<(), String> {
