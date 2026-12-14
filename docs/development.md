@@ -282,9 +282,9 @@ A release candidate is a SemVer pre-release: `./scripts/bump_version.sh 1.0.0-rc
 - **AUR:** `pkgver` may not contain `-`, so the script leaves the PKGBUILDs at the last full release.
 - **Server compatibility:** an app at `1.0.0-rc.1` counts as older than `1.0.0` when compared with a server's `min_client` (see [clients.md](clients.md)).
 
-### Pocket-TTS / Breeze-TTS-2 / VoxCPM2 / Kitten TTS 2 / Reverb-TTS on the GPU
+### Pocket-TTS / Breeze-TTS-2 / VoxCPM2 / Kitten TTS 2 / Reverb-TTS / Qwen3-TTS on the GPU
 
-These five engines run through [audio.cpp](https://github.com/0xShug0/audio.cpp)'s
+These six engines run through [audio.cpp](https://github.com/0xShug0/audio.cpp)'s
 prebuilt `audiocpp_server` binary (Linux Vulkan release, pinned by
 `AUDIOCPP_RELEASE_VERSION` in `crates/voxctrl-tts/src/audiocpp.rs`), which already
 ships a Vulkan backend — no VoxCtrl build feature is needed. Toggling `gpu` in
@@ -302,7 +302,15 @@ ships the family, bump `AUDIOCPP_RELEASE_VERSION` and set
 `AUDIOCPP_RELEASE_HAS_REVERB` to `true` in `audiocpp.rs`; the managed runtime
 then runs it and the setting becomes optional.
 
-When bumping `AUDIOCPP_RELEASE_VERSION`, check the release still ships
+The **Qwen3-TTS check** workflow (`.github/workflows/qwen3-tts-check.yml`)
+runs Qwen3-TTS end to end on the CPU of a GitHub runner, inside an Ubuntu
+26.04 container because the runtime needs glibc 2.43: it installs the managed
+runtime, downloads the model and speaks with a built-in voice, a set language
+and a clip cloned with its transcript (`crates/voxctrl-tts/tests/qwen3_live.rs`),
+printing the real-time factor and the server's peak memory. It runs on pull
+requests that touch the engine or `audiocpp.rs`, and by hand.
+
+When bumping `AUDIOCPP_RELEASE_VERSION`, run the Qwen3-TTS check and check the release still ships
 `audio-<tag>-bin-ubuntu-x64-vulkan.tar.gz` and that each family VoxCtrl drives
 accepts the same `/v1/audio/speech` fields. Existing installs upgrade on their
 next audio.cpp model download (see the version marker in [tts.md](tts.md#overview)).

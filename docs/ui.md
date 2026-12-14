@@ -128,8 +128,9 @@ mode on or off. Full detail in [Your account and hosted mode](./account.md).
 
 - **HuggingFace access token** (in the **Hugging Face Downloads** card) — the single field for the token used by every gated model VoxCtrl can download (Pocket-TTS, Breeze-TTS-2, VoxCPM2); read-only, showing the value, when `HF_TOKEN` is exported. Writes `tts.hf_token`, the same field the setup wizard's voice step edits, so a token entered in either place shows up in the other.
 - Enable/disable toggle
-- Engine selector (eSpeak-NG / Piper / Pocket-TTS / Inflect-Micro-v2 / Breeze-TTS-2 / VoxCPM2 / Kitten TTS 2 / Reverb-TTS)
+- Engine selector (eSpeak-NG / Piper / Pocket-TTS / Inflect-Micro-v2 / Breeze-TTS-2 / VoxCPM2 / Kitten TTS 2 / Reverb-TTS / Qwen3-TTS)
 - Reverb-TTS: voice source (one of 16 built-in voices, labelled by language, or a cloned clip with its transcript), a language picker (automatic or one of seven), the CC BY-NC 4.0 notice, and the **audio.cpp server** path field. While the runtime has no `reverb` family the section says so and the Test button explains why it is off
+- Qwen3-TTS: a voice from the shared picker (a built-in clip or one of your own, with a note that a matching `.txt` transcript gives a closer copy), a language picker (automatic or one of ten), the Apache 2.0 note, and the model download
 - Kitten TTS 2: voice source (built-in voice or a cloned clip), a built-in voice picker that also accepts a typed name, the Stable/Expressive delivery preset, and the Stellon Labs license notice with its "Powered by Stellon Labs" attribution
 - Voice design speaker prompt inputs for Breeze-TTS-2 and VoxCPM2
 - Reference voice selector with download status per voice and support for custom `.wav` voice clips

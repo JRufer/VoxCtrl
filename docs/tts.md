@@ -6,8 +6,8 @@
 
 VoxCtrl includes a neural TTS engine for voice output. This is useful for reading back transcriptions, confirming commands, or building conversational voice interactions via the MCP server.
 
-Five of the neural engines — Pocket-TTS, Breeze-TTS-2, VoxCPM2, Kitten TTS 2
-and Reverb-TTS — run through [audio.cpp](https://github.com/0xShug0/audio.cpp), a ggml-based,
+Six of the neural engines — Pocket-TTS, Breeze-TTS-2, VoxCPM2, Kitten TTS 2,
+Reverb-TTS and Qwen3-TTS — run through [audio.cpp](https://github.com/0xShug0/audio.cpp), a ggml-based,
 Apache-2.0-licensed C++ inference engine with a Vulkan GPU backend. VoxCtrl
 downloads audio.cpp's prebuilt binaries (release `v0.9.4`, pinned as
 `AUDIOCPP_RELEASE_VERSION` in `audiocpp.rs`) — no C++ toolchain, no Python, and no proprietary
@@ -367,6 +367,45 @@ VoxCtrl runs it through audio.cpp's `reverb` family
 - **Limitations:** no streaming, and `tts.speed` has no effect (the model has
   its own pacing).
 
+### Qwen3-TTS (Neural, 10 Languages, Voice Cloning)
+
+[Qwen3-TTS 0.6B Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base) is
+Alibaba Qwen's 0.6B-parameter speech model (January 2026), with its own 12 Hz
+multi-codebook audio codec. VoxCtrl runs it through audio.cpp's `qwen3_tts`
+family on the managed runtime (`crates/voxctrl-tts/src/qwen3.rs`).
+
+- **Languages:** Chinese, English, Japanese, Korean, German, French, Russian,
+  Portuguese, Spanish and Italian. `tts.qwen3_tts.language` sets one (`zh`,
+  `en`, `ja`, `ko`, `de`, `fr`, `ru`, `pt`, `es`, `it`); empty lets the model
+  work it out from the text. Any voice speaks any of them. Qwen reads numbers
+  and the like itself, so VoxCtrl does not spell them out.
+- **Voices.** The Base model has no voices of its own: every voice is cloned
+  from a clip, picked in the shared picker (`tts.qwen3_tts.voice`): one of the
+  five built-in clips (Alba, Anna, Vera, Charles, Michael, from Kyutai's
+  `tts-voices`, fetched once) or a `.wav` in the shared voice folder
+  (`tts.qwen3_tts.voice_dir`).
+  - With a `<id>.txt` next to `<id>.wav` holding exactly what is said in it,
+    the clip is cloned in full (audio.cpp's in-context mode, the closest copy).
+  - Without one, VoxCtrl sends `x_vector_only_mode`, which takes only the
+    speaker's embedding from the clip. The built-in clips work this way.
+  - Qwen recommends a clip of about 3 to 10 seconds of one speaker.
+- **Model download:** `qwen3-tts-12hz-0.6b-base-q8_0.gguf`, 1.99 GB (generator
+  and codec in one file), from the ungated `audio-cpp/audio.cpp-gguf` mirror
+  into `~/.local/share/voxctrl/models/qwen3-tts/` (`tts.qwen3_tts.model_dir`).
+  No HuggingFace token needed. VoxCtrl starts audio.cpp on the file, not the
+  folder.
+- **Speed and memory:** see the "Qwen3-TTS check" numbers in
+  [development.md](development.md#what-is-verified). The whole reply is made
+  before playback starts (VoxCtrl does not use audio.cpp's streaming mode), so
+  on a CPU a long reply takes a while to begin.
+- **GPU acceleration** (`tts.qwen3_tts.gpu`, off by default): Vulkan, as for
+  the other audio.cpp engines. Not yet tried on a GPU with VoxCtrl.
+- **License:** Apache 2.0 for the weights; free for commercial use. Clone only
+  voices you have the right to use.
+- **Limitations:** `tts.speed` has no effect. Qwen's other checkpoints (1.7B
+  Base, CustomVoice with nine preset speakers and style instructions,
+  VoiceDesign) are not offered yet.
+
 ### Espeak-ng (Lightweight)
 If Piper is unavailable or no voice is downloaded, VoxCtrl can use `espeak-ng`. It is invoked as a subprocess with the text as an argument. Quality is lower but espeak-ng is always available as a system package.
 
@@ -374,13 +413,14 @@ If Piper is unavailable or no voice is downloaded, VoxCtrl can use `espeak-ng`. 
 
 ## GPU Acceleration
 
-Six engines can run on the GPU, each through its own mechanism:
+Seven engines can run on the GPU, each through its own mechanism:
 
 *   **Piper** (`tts.gpu`): appends the `--cuda` CLI flag to the spawned `piper`
     subprocess at runtime. Needs the app built with the `cuda` feature.
 *   **Pocket-TTS** (`tts.pocket_tts.gpu`), **Breeze-TTS-2**
     (`tts.breeze_tts_2.gpu`), **VoxCPM2** (`tts.vox_cpm_2.gpu`), and **Kitten
-    TTS 2** (`tts.kitten_tts_2.gpu`), and **Reverb-TTS** (`tts.reverb.gpu`): each starts its `audiocpp_server` with
+    TTS 2** (`tts.kitten_tts_2.gpu`), **Reverb-TTS** (`tts.reverb.gpu`) and
+    **Qwen3-TTS** (`tts.qwen3_tts.gpu`): each starts its `audiocpp_server` with
     `"backend": "vulkan"` instead of `"cpu"`. No special build feature is needed — audio.cpp's prebuilt Linux
     release already ships a Vulkan backend alongside CPU.
 
@@ -395,7 +435,7 @@ Inflect-Micro-v2 runs on ONNX Runtime's CPU provider. Inflect is small enough
 CUDA and DirectML providers, which VoxCtrl does not currently select.
 
 ### Requirements & Setup:
-1.  A Vulkan-capable GPU and drivers, for the four audio.cpp-backed engines
+1.  A Vulkan-capable GPU and drivers, for the audio.cpp-backed engines
     (or a CUDA-compatible NVIDIA GPU, for Piper's separate `cuda` feature).
 2.  Build with the feature for the engine you want:
     ```bash

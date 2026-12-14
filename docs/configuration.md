@@ -171,6 +171,14 @@ Full schema with defaults:
       "prewarm": false,
       "gpu": false
     },
+    "qwen3_tts": {
+      "voice": "alba",
+      "voice_dir": "",
+      "language": "",
+      "model_dir": "",
+      "prewarm": false,
+      "gpu": false
+    },
     "audiocpp_server": "",
     "memory_mode": "always_loaded",
     "idle_unload_secs": 900,
@@ -367,12 +375,12 @@ text) and the **user prompt** (the message itself). The user prompt must contain
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `enabled` | bool | `false` | Enable TTS subsystem |
-| `engine` | string | `"espeak"` | Synthesis engine: `"phonon"`, `"kitten_tts_2"`, `"reverb"`, `"breeze_tts_2"`, `"vox_cpm_2"`, `"piper"`, `"pocket_tts"`, `"inflect_micro"`, `"espeak"`, or `"server"`. `"server"` has the VoxCtrl server at `engine.remote_openai.endpoint` synthesize with its own engine and voice, and plays the result here; see [VoxCtrl server](./tts.md#voxctrl-server) |
+| `engine` | string | `"espeak"` | Synthesis engine: `"phonon"`, `"kitten_tts_2"`, `"reverb"`, `"qwen3_tts"`, `"breeze_tts_2"`, `"vox_cpm_2"`, `"piper"`, `"pocket_tts"`, `"inflect_micro"`, `"espeak"`, or `"server"`. `"server"` has the VoxCtrl server at `engine.remote_openai.endpoint` synthesize with its own engine and voice, and plays the result here; see [VoxCtrl server](./tts.md#voxctrl-server) |
 | `voice` | string | `"en-us-lessac-medium"` | Active Piper voice name (hyphen-delimited, e.g. `"en-us-ryan-high"`) |
 | `voice_dir` | string | `""` | Directory for Piper voice files; empty = `~/.local/share/voxctrl/piper-voices/`. Supports `~` expansion. |
 | `stop_key` | string[] | `["KEY_ESCAPE"]` | Keys that cancel current TTS playback |
 | `response_overlay` | bool | `true` | Show overlay indicator while TTS is speaking |
-| `speed` | float | `1.0` | Speech synthesis speed multiplier (0.5 – 2.0); not used by Pocket-TTS, Kitten TTS 2 or Reverb-TTS |
+| `speed` | float | `1.0` | Speech synthesis speed multiplier (0.5 – 2.0); not used by Pocket-TTS, Kitten TTS 2, Reverb-TTS or Qwen3-TTS |
 | `volume` | float | `1.0` | Playback volume of spoken output (0.0 – 1.5): `0.0` is silent, `1.0` the engine's own level, above `1.0` louder (the loudest engines may clip). Works with every engine, including `"server"`, since it is applied where the audio plays. Saving a change also applies it to speech already playing |
 | `gpu` | bool | `false` | Enable GPU acceleration (CUDA) for Piper |
 | `breeze_tts_2` | object | | Breeze-TTS-2 engine sub-configuration (see below) |
@@ -380,6 +388,7 @@ text) and the **user prompt** (the message itself). The user prompt must contain
 | `kitten_tts_2` | object | | Kitten TTS 2 engine sub-configuration (see below) |
 | `phonon` | object | | Phonon engine sub-configuration (see below) |
 | `reverb` | object | | Reverb-TTS engine sub-configuration (see below) |
+| `qwen3_tts` | object | | Qwen3-TTS engine sub-configuration (see below) |
 | `audiocpp_server` | string | `""` | Path to an `audiocpp_server` binary used by every audio.cpp engine instead of the one VoxCtrl manages. Reverb-TTS needs one built with the `reverb` family; see [tts.md](tts.md#reverb-tts-neural-7-languages-voice-cloning). Empty = managed |
 | `server_engine` | string | `""` | With `engine: "server"`: which of the server's engines to speak with, by id (e.g. `"kitten_tts_2"`). Empty means the server's default |
 | `server_voice` | string | `""` | With `engine: "server"`: a voice of that engine, or `"custom:<name>"` for one of this computer's own voice clips, which is uploaded to the server. Empty means the engine's default on the server |
@@ -456,6 +465,19 @@ text) and the **user prompt** (the message itself). The user prompt must contain
 | `voice_dir` | string | `""` | Directory holding custom `.wav` reference clips; empty = `~/.local/share/voxctrl/cloned-tts-voices/` |
 | `language` | string | `""` | `"en"`, `"de"`, `"fr"`, `"es"`, `"it"`, `"pl"` or `"pt"`; empty = the preset's own language (English for a clone) |
 | `model_dir` | string | `""` | Directory holding the GGUF model; empty = `~/.local/share/voxctrl/models/reverb-tts/` |
+| `prewarm` | bool | `false` | Pre-warm the model on startup for faster first synthesis (see [tts.md](tts.md#pre-warming)) |
+| `gpu` | bool | `false` | Enable Vulkan GPU acceleration |
+
+**`qwen3_tts` sub-object:**
+
+[Qwen3-TTS 0.6B Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base) is Alibaba Qwen's voice-cloning model for ten languages, under **Apache 2.0**. Every voice is cloned from a clip. See [tts.md](tts.md#qwen3-tts-neural-10-languages-voice-cloning).
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `voice` | string | `"alba"` | A built-in clip (`"alba"`, `"anna"`, `"vera"`, `"charles"`, `"michael"`) or the filename stem of a clip in `voice_dir`. A matching `<id>.txt` transcript gives a full clone; without one only the speaker's timbre is used |
+| `voice_dir` | string | `""` | Directory holding custom `.wav` reference clips; empty = `~/.local/share/voxctrl/cloned-tts-voices/` |
+| `language` | string | `""` | `"zh"`, `"en"`, `"ja"`, `"ko"`, `"de"`, `"fr"`, `"ru"`, `"pt"`, `"es"` or `"it"`; empty = worked out from the text |
+| `model_dir` | string | `""` | Directory holding the GGUF model; empty = `~/.local/share/voxctrl/models/qwen3-tts/` |
 | `prewarm` | bool | `false` | Pre-warm the model on startup for faster first synthesis (see [tts.md](tts.md#pre-warming)) |
 | `gpu` | bool | `false` | Enable Vulkan GPU acceleration |
 
