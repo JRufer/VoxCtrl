@@ -277,6 +277,17 @@ export interface ReverbConfig {
   gpu: boolean;
 }
 
+export interface Qwen3TtsConfig {
+  /** A voice from the shared picker: a built-in clip ("alba", ...) or a voice-folder clip id. */
+  voice: string;
+  voice_dir: string;
+  /** "zh", "en", "ja", "ko", "de", "fr", "ru", "pt", "es" or "it"; "" = from the text. */
+  language: string;
+  model_dir: string;
+  prewarm: boolean;
+  gpu: boolean;
+}
+
 export interface TtsConfig {
   enabled: boolean;
   /** "server" speaks on the VoxCtrl server set as the Remote Speech Engine. */
@@ -289,6 +300,7 @@ export interface TtsConfig {
     | "vox_cpm_2"
     | "kitten_tts_2"
     | "reverb"
+    | "qwen3_tts"
     | "phonon"
     | "server";
   /** With the "server" engine: which of the server's engines. "" = its default. */
@@ -314,6 +326,7 @@ export interface TtsConfig {
   vox_cpm_2: VoxCpm2Config;
   kitten_tts_2: KittenTts2Config;
   reverb: ReverbConfig;
+  qwen3_tts: Qwen3TtsConfig;
   phonon: PhononConfig;
   /**
    * An audiocpp_server binary to use instead of the one VoxCtrl manages.
@@ -483,6 +496,14 @@ const defaultConfig: AppConfig = {
       voice_mode: "preset",
       voice: "en_female_narrator",
       cloned_voice: "",
+      voice_dir: "",
+      language: "",
+      model_dir: "",
+      prewarm: false,
+      gpu: false,
+    },
+    qwen3_tts: {
+      voice: "alba",
       voice_dir: "",
       language: "",
       model_dir: "",

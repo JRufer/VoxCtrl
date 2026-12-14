@@ -193,6 +193,7 @@ fn engine_name(engine: &TtsEngine) -> &'static str {
         TtsEngine::VoxCpm2 => "VoxCPM2",
         TtsEngine::KittenTts2 => "Kitten TTS 2",
         TtsEngine::Reverb => "Reverb-TTS",
+        TtsEngine::Qwen3Tts => "Qwen3-TTS",
         TtsEngine::Phonon => "Phonon",
         TtsEngine::InflectMicro => "Inflect-Micro",
         TtsEngine::Server => "VoxCtrl server",
@@ -200,11 +201,17 @@ fn engine_name(engine: &TtsEngine) -> &'static str {
 }
 
 /// Engines that can speak with a reference clip. Kitten TTS 2 and Reverb also
-/// need the clip's transcript, which uploads carry as `<name>.txt`.
+/// need the clip's transcript, which uploads carry as `<name>.txt`; Qwen3-TTS
+/// uses one when it is there.
 fn clones(engine: &TtsEngine) -> bool {
     matches!(
         engine,
-        TtsEngine::PocketTts | TtsEngine::BreezeTts2 | TtsEngine::VoxCpm2 | TtsEngine::KittenTts2 | TtsEngine::Reverb
+        TtsEngine::PocketTts
+            | TtsEngine::BreezeTts2
+            | TtsEngine::VoxCpm2
+            | TtsEngine::KittenTts2
+            | TtsEngine::Reverb
+            | TtsEngine::Qwen3Tts
     )
 }
 
@@ -227,6 +234,8 @@ fn builtin_voices(config: &TtsConfig, engine: &TtsEngine) -> Vec<String> {
             .collect(),
         TtsEngine::KittenTts2 => voxctrl_tts::KITTEN_TTS_2_VOICES.iter().map(|v| v.to_string()).collect(),
         TtsEngine::Reverb => voxctrl_tts::REVERB_VOICES.iter().map(|v| v.to_string()).collect(),
+        // Five fixed reference clips, fetched once when first used.
+        TtsEngine::Qwen3Tts => voxctrl_tts::QWEN3_TTS_VOICES.iter().map(|v| v.to_string()).collect(),
         // A fixed list of small files from one pinned catalog, fetched when
         // first used, so offering them all lets no client choose a download.
         TtsEngine::Phonon => std::iter::once(voxctrl_tts::phonon::PHONON_DEFAULT_VOICE.to_string())
@@ -297,6 +306,10 @@ fn plan(base: &TtsConfig, offered: &[TtsEngine], request: &SpeechRequest) -> Res
                 config.reverb.cloned_voice = custom.to_string();
                 config.reverb.voice_dir = folder;
             }
+            TtsEngine::Qwen3Tts => {
+                config.qwen3_tts.voice = custom.to_string();
+                config.qwen3_tts.voice_dir = folder;
+            }
             _ => unreachable!("clones() covers exactly these engines"),
         }
         return Ok(config);
@@ -325,6 +338,7 @@ fn plan(base: &TtsConfig, offered: &[TtsEngine], request: &SpeechRequest) -> Res
             config.reverb.voice_mode = "preset".into();
             config.reverb.voice = voice.to_string();
         }
+        TtsEngine::Qwen3Tts => config.qwen3_tts.voice = voice.to_string(),
         TtsEngine::Phonon => config.phonon.voice = voice.to_string(),
         _ => {}
     }
@@ -408,6 +422,7 @@ pub fn configured_voice(config: &TtsConfig) -> Option<String> {
         TtsEngine::PocketTts => named(&config.pocket_tts.voice),
         TtsEngine::KittenTts2 => named(&config.kitten_tts_2.voice),
         TtsEngine::Reverb => named(&config.reverb.voice),
+        TtsEngine::Qwen3Tts => named(&config.qwen3_tts.voice),
         TtsEngine::Phonon => named(&config.phonon.voice),
         _ => None,
     }
@@ -463,6 +478,27 @@ mod tests {
         assert_eq!(cloned.reverb.voice_mode, "clone");
         assert_eq!(cloned.reverb.cloned_voice, "Rick");
         assert_eq!(cloned.reverb.voice_dir, mine.path().to_string_lossy());
+    }
+
+    #[test]
+    fn qwen3_tts_offers_the_built_in_clips_and_clones_uploads() {
+        let config = TtsConfig { engine: TtsEngine::Qwen3Tts, ..Default::default() };
+        let offered = vec![TtsEngine::Qwen3Tts];
+        let qwen = offer(&config, &TtsEngine::Qwen3Tts);
+        assert_eq!(qwen.id, "qwen3_tts");
+        assert_eq!(qwen.name, "Qwen3-TTS");
+        assert_eq!(qwen.voices, ["alba", "anna", "vera", "charles", "michael"]);
+        assert_eq!(qwen.default_voice.as_deref(), Some("alba"));
+        assert!(qwen.custom_voices);
+        let planned = plan(&config, &offered, &request(Some("qwen3_tts"), Some("charles"), None)).unwrap();
+        assert_eq!(planned.qwen3_tts.voice, "charles");
+
+        let mine = tempfile::tempdir().unwrap();
+        std::fs::write(mine.path().join("Rick.wav"), b"RIFF").unwrap();
+        let cloned =
+            plan(&config, &offered, &request(Some("qwen3_tts"), Some("custom:Rick"), Some(mine.path()))).unwrap();
+        assert_eq!(cloned.qwen3_tts.voice, "Rick");
+        assert_eq!(cloned.qwen3_tts.voice_dir, mine.path().to_string_lossy());
     }
 
     #[test]

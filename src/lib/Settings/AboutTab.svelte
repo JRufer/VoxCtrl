@@ -111,6 +111,7 @@
           <div class="credit-item"><a href="https://huggingface.co/BreezeBlue/Breeze-TTS-2" target="_blank" rel="noreferrer">Breeze-TTS-2 (BreezeBlue)</a><span class="vx-pill warn">Non-Commercial License</span></div>
           <div class="credit-item"><a href="https://huggingface.co/KittenML/kitten-tts-2" target="_blank" rel="noreferrer">Kitten TTS 2 (KittenML) — Powered by Stellon Labs</a><span class="vx-pill warn">Stellon Labs Community License</span></div>
           <div class="credit-item"><a href="https://huggingface.co/software-mansion/Reverb-TTS" target="_blank" rel="noreferrer">Reverb-TTS (Software Mansion), with Higgs Audio v2 codec</a><span class="vx-pill warn">CC BY-NC 4.0</span></div>
+          <div class="credit-item"><a href="https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base" target="_blank" rel="noreferrer">Qwen3-TTS 0.6B Base (Alibaba Qwen)</a><span class="vx-pill cyan">Apache 2.0</span></div>
         </div>
       </div>
 

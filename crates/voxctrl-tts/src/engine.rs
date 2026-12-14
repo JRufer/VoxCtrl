@@ -18,6 +18,7 @@ use crate::inflect::{ensure_inflect_micro_loaded, speak_inflect_micro};
 use crate::kitten::{ensure_kitten_tts_2_loaded, speak_kitten_tts_2};
 use crate::phonon::{ensure_phonon_loaded, speak_phonon, PhononModel};
 use crate::pocket::{ensure_pocket_tts_loaded, speak_pocket_tts};
+use crate::qwen3::{ensure_qwen3_tts_loaded, speak_qwen3_tts};
 use crate::reverb::{ensure_reverb_loaded, speak_reverb};
 use crate::voxcpm::{ensure_vox_cpm_2_loaded, speak_vox_cpm_2};
 
@@ -144,6 +145,7 @@ fn prewarm_enabled(config: &TtsConfig) -> bool {
         TtsEngine::VoxCpm2 => config.vox_cpm_2.prewarm,
         TtsEngine::KittenTts2 => config.kitten_tts_2.prewarm,
         TtsEngine::Reverb => config.reverb.prewarm,
+        TtsEngine::Qwen3Tts => config.qwen3_tts.prewarm,
         TtsEngine::Phonon => config.phonon.prewarm,
         _ => false,
     }
@@ -169,6 +171,7 @@ fn load_selected_engine(
             Some(ensure_kitten_tts_2_loaded(config, audiocpp_session))
         }
         TtsEngine::Reverb if audiocpp_session.is_none() => Some(ensure_reverb_loaded(config, audiocpp_session)),
+        TtsEngine::Qwen3Tts if audiocpp_session.is_none() => Some(ensure_qwen3_tts_loaded(config, audiocpp_session)),
         _ => None,
     }
 }
@@ -475,6 +478,15 @@ impl TtsEngineWorker {
                                 generation,
                             ),
                             TtsEngine::Reverb => speak_reverb(
+                                &current_config,
+                                &utterance,
+                                &mut audiocpp_session,
+                                &self.on_playback_start,
+                                &sink,
+                                &self.generation,
+                                generation,
+                            ),
+                            TtsEngine::Qwen3Tts => speak_qwen3_tts(
                                 &current_config,
                                 &utterance,
                                 &mut audiocpp_session,

@@ -168,7 +168,7 @@ describe("wizard tables", () => {
 
   test("TTS engine ids match the TtsConfig engine union", () => {
     expect(TTS_ENGINES.map((t) => t.id).sort()).toEqual(
-      ["breeze_tts_2", "espeak", "inflect_micro", "kitten_tts_2", "piper", "pocket_tts", "vox_cpm_2"].sort(),
+      ["breeze_tts_2", "espeak", "inflect_micro", "kitten_tts_2", "piper", "pocket_tts", "qwen3_tts", "vox_cpm_2"].sort(),
     );
   });
 

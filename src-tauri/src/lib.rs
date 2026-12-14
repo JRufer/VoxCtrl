@@ -793,6 +793,8 @@ pub fn run() {
             download_reverb,
             list_reverb_voices,
             list_reverb_languages,
+            check_qwen3_tts_ready,
+            download_qwen3_tts,
             check_pocket_tts_ready,
             download_pocket_tts,
             list_pocket_tts_voices,

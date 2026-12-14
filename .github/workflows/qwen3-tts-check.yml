@@ -1,0 +1,41 @@
+name: Qwen3-TTS check
+
+# Qwen3-TTS end to end on a real CPU: installs VoxCtrl's pinned audio.cpp
+# runtime, downloads the 0.6B Base model from Hugging Face, speaks with a
+# built-in voice, a set language and a fully cloned clip, and reports how fast
+# (crates/voxctrl-tts/tests/qwen3_live.rs). audio.cpp's runtime needs glibc
+# 2.43, which the runner's own Ubuntu lacks, so the job runs in Ubuntu 26.04.
+# Run it by hand after changing the engine or bumping audio.cpp; it also runs
+# on pull requests that touch them.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - crates/voxctrl-tts/src/qwen3.rs
+      - crates/voxctrl-tts/src/audiocpp.rs
+      - crates/voxctrl-tts/tests/qwen3_live.rs
+      - .github/workflows/qwen3-tts-check.yml
+
+concurrency:
+  group: qwen3-tts-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  qwen3:
+    name: Qwen3-TTS speaks
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    timeout-minutes: 45
+    steps:
+      - name: Install system packages
+        run: |
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends \
+            ca-certificates curl git build-essential pkg-config libssl-dev libvulkan1 libgomp1
+      - uses: actions/checkout@v4
+      # Keep the version the same as ci.yml (see the note there).
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - name: CPU
+        run: nproc && grep -m1 'model name' /proc/cpuinfo && free -m
+      - name: Download, speak, check
+        run: cargo test -p voxctrl-tts --no-default-features --release --test qwen3_live -- --ignored --nocapture

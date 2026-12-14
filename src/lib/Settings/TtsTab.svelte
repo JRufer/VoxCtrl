@@ -34,6 +34,8 @@
       ? { backend: "vulkan", on: cfg.tts.kitten_tts_2.gpu }
       : cfg.tts.engine === "reverb"
       ? { backend: "vulkan", on: cfg.tts.reverb.gpu }
+      : cfg.tts.engine === "qwen3_tts"
+      ? { backend: "vulkan", on: cfg.tts.qwen3_tts.gpu }
       : null,
   );
   function setTtsGpu(v: boolean) {
@@ -43,6 +45,7 @@
     else if (cfg.tts.engine === "vox_cpm_2") cfg.tts.vox_cpm_2.gpu = v;
     else if (cfg.tts.engine === "kitten_tts_2") cfg.tts.kitten_tts_2.gpu = v;
     else if (cfg.tts.engine === "reverb") cfg.tts.reverb.gpu = v;
+    else if (cfg.tts.engine === "qwen3_tts") cfg.tts.qwen3_tts.gpu = v;
     markDirty();
   }
 
@@ -217,6 +220,9 @@
     } else if (cfg.tts.engine === "reverb") {
       engineName = "Reverb";
       voice = null;
+    } else if (cfg.tts.engine === "qwen3_tts") {
+      engineName = "Qwen3-TTS";
+      voice = null;
     } else if (cfg.tts.engine === "phonon") {
       engineName = "Phonon";
       voice = null;
@@ -294,6 +300,11 @@
       if (!reverbRuntimeOk) return "Set an audio.cpp server that has Reverb-TTS first.";
       if (reverbCloneNeedsClip()) return "Pick a voice clip to clone first.";
     }
+    if (cfg.tts.engine === "qwen3_tts") {
+      if (qwenChecking) return "Checking local model files...";
+      if (qwenDownloading) return "Downloading the model...";
+      if (!qwenReady) return "Download the model first.";
+    }
     return null;
   }
 
@@ -320,6 +331,9 @@
     if (cfg.tts.engine === "reverb") {
       return !reverbRuntimeOk || reverbChecking || reverbDownloading || !reverbReady || reverbCloneNeedsClip();
     }
+    if (cfg.tts.engine === "qwen3_tts") {
+      return qwenChecking || qwenDownloading || !qwenReady;
+    }
     if (cfg.tts.engine === "inflect_micro") {
       return inflectChecking || inflectDownloading || !inflectReady || !inflectAvailable;
     }
@@ -339,6 +353,7 @@
     if (cfg.tts.engine === "breeze_tts_2") return cfg.tts.breeze_tts_2.voice_dir || "";
     if (cfg.tts.engine === "kitten_tts_2") return cfg.tts.kitten_tts_2.voice_dir || "";
     if (cfg.tts.engine === "reverb") return cfg.tts.reverb.voice_dir || "";
+    if (cfg.tts.engine === "qwen3_tts") return cfg.tts.qwen3_tts.voice_dir || "";
     return cfg.tts.pocket_tts.voice_dir || "";
   }
 
@@ -375,6 +390,12 @@
       (!cfg.tts.reverb.cloned_voice || !pocketTtsVoices.some(v => v.id === cfg.tts.reverb.cloned_voice))
     ) {
       cfg.tts.reverb.cloned_voice = firstVoice;
+      changed = true;
+    }
+
+    // Qwen3-TTS: every voice is a clip from the shared picker.
+    if (cfg.tts.qwen3_tts && (!cfg.tts.qwen3_tts.voice || !pocketTtsVoices.some(v => v.id === cfg.tts.qwen3_tts.voice))) {
+      cfg.tts.qwen3_tts.voice = firstVoice;
       changed = true;
     }
 
@@ -454,7 +475,7 @@
   // ── Model memory ───────────────────────────────────────────────────────────
   //
   // Only the neural engines (Pocket-TTS, Breeze-TTS-2, VoxCPM2, Kitten TTS 2,
-  // Reverb-TTS, Inflect-Micro-v2) keep weights resident; Piper and eSpeak shell out to a
+  // Reverb-TTS, Qwen3-TTS, Inflect-Micro-v2) keep weights resident; Piper and eSpeak shell out to a
   // process per utterance and hold nothing between them.
 
   const memoryModeOptions = [
@@ -486,6 +507,7 @@
     { value: "phonon", label: "Phonon (neural, fast, English, 65 MB)" },
     { value: "kitten_tts_2", label: "Kitten TTS 2 (neural, multilingual, voice cloning)" },
     { value: "reverb", label: "Reverb-TTS (neural, 7 languages, voice cloning, fast)" },
+    { value: "qwen3_tts", label: "Qwen3-TTS (neural, 10 languages, voice cloning, 2 GB)" },
     { value: "vox_cpm_2", label: "VoxCPM2 (neural, voice cloning & design)" },
     { value: "breeze_tts_2", label: "Breeze-TTS-2 (neural, voice design)" },
     { value: "pocket_tts", label: "Pocket-TTS (neural, voice cloning)" },
@@ -955,6 +977,45 @@
     }
   }
 
+  // ── Qwen3-TTS ──────────────────────────────────────────────────────────────
+
+  let qwenReady = $state(false);
+  let qwenChecking = $state(false);
+  let qwenDownloading = $state(false);
+
+  const qwenLanguageOptions = [
+    { value: "", label: "Automatic (from the text)" },
+    ...Object.entries({
+      en: "English", zh: "Chinese", ja: "Japanese", ko: "Korean", de: "German",
+      fr: "French", ru: "Russian", pt: "Portuguese", es: "Spanish", it: "Italian",
+    }).map(([value, label]) => ({ value, label })),
+  ];
+
+  async function checkQwenReady() {
+    qwenChecking = true;
+    try {
+      qwenReady = await invoke<boolean>("check_qwen3_tts_ready", { modelDir: cfg.tts.qwen3_tts.model_dir });
+    } catch (e) {
+      console.error("check_qwen3_tts_ready:", e);
+      qwenReady = false;
+    } finally {
+      qwenChecking = false;
+    }
+  }
+
+  async function downloadQwen3Tts() {
+    if (qwenDownloading) return;
+    qwenDownloading = true;
+    try {
+      await invoke("download_qwen3_tts", { modelDir: cfg.tts.qwen3_tts.model_dir, hfToken: cfg.tts.hf_token });
+      qwenReady = true;
+    } catch (e) {
+      alert(`Failed to download Qwen3-TTS assets: ${e}`);
+    } finally {
+      qwenDownloading = false;
+    }
+  }
+
   // ── Breeze-TTS-2 ───────────────────────────────────────────────────────────
 
   let breezeReady = $state(false);
@@ -1215,6 +1276,10 @@
         await loadReverbVoices();
         await checkReverbReady();
         await loadPocketTtsVoices();
+      } else if (cfg.tts.engine === "qwen3_tts") {
+        qwenReady = false;
+        await checkQwenReady();
+        await loadPocketTtsVoices();
       } else if (cfg.tts.engine === "pocket_tts") {
         pocketTtsReady = false;
         await loadPocketTtsVoices();
@@ -1279,6 +1344,10 @@
     if (cfg.tts.engine === "reverb") {
       loadReverbVoices();
       checkReverbReady();
+    }
+
+    if (cfg.tts.engine === "qwen3_tts") {
+      checkQwenReady();
     }
 
     if (cfg.tts.engine === "pocket_tts") {
@@ -1714,6 +1783,99 @@
   </div>
   {/if}
 
+  <!-- ── Qwen3-TTS section ──────────────────────────────────────────────── -->
+  {#if cfg.tts.engine === "qwen3_tts"}
+  <div class="field-group">
+    <h3>Qwen3-TTS Voice</h3>
+
+    <div class="vx-banner cyan">
+      <VxIcon name="bolt" size={16} />
+      <div class="banner-copy">
+        <strong>Qwen3-TTS 0.6B — 10 languages, voice cloning</strong>
+        <p>
+          Alibaba Qwen's speech model, run through audio.cpp with optional Vulkan acceleration. Every voice is
+          cloned from a short clip. Licensed under <strong>Apache 2.0</strong>. Clone only voices you have the
+          right to use.
+        </p>
+      </div>
+    </div>
+
+    <label class="field col">
+      <span class="field-title">Voice</span>
+      <CustomSelect
+        bind:value={cfg.tts.qwen3_tts.voice}
+        options={pocketTtsVoiceOptions}
+        defaultToFirst={true}
+        onchange={markDirty}
+      />
+    </label>
+    <p class="hint">
+      Add your own: a 3–10 second <code>.wav</code> of one speaker in the voice folder. A
+      <code>.txt</code> file of the same name holding exactly what is said in it (e.g.
+      <code>me.txt</code> next to <code>me.wav</code>) gives a much closer copy; without one, only the
+      speaker's timbre is used.
+    </p>
+
+    <div class="field">
+      <span>Shared Voice Folder (leave blank for default)</span>
+      <input
+        type="text"
+        bind:value={cfg.tts.qwen3_tts.voice_dir}
+        onchange={() => { markDirty(); validatePocketTtsVoiceDir(cfg.tts.qwen3_tts.voice_dir); }}
+      />
+    </div>
+    <p class="hint">Default directory: <code>~/.local/share/voxctrl/cloned-tts-voices/</code></p>
+
+    <label class="field col">
+      <span class="field-title">Language</span>
+      <CustomSelect bind:value={cfg.tts.qwen3_tts.language} options={qwenLanguageOptions} onchange={markDirty} />
+    </label>
+    <p class="hint">Any voice can speak any of the ten languages. Write the text in the language you pick.</p>
+
+    <div class="vx-model-bar">
+      {#if qwenChecking}
+        <span class="model-state muted"><span class="vx-spinner" aria-hidden="true"></span> Checking local model files…</span>
+      {:else if qwenDownloading}
+        <span class="model-state accent"><span class="vx-spinner" aria-hidden="true"></span> Downloading the Qwen3-TTS model from HuggingFace (2.0 GB)…</span>
+      {:else}
+        <span class="model-state" class:good={qwenReady} class:bad={!qwenReady}>
+          <VxIcon name={qwenReady ? "check" : "alert"} size={15} />
+          {qwenReady ? "Model weights downloaded and ready" : "Model files missing"}
+        </span>
+        <button
+          type="button"
+          class={qwenReady ? "vx-btn vx-sm" : "vx-btn vx-primary vx-sm"}
+          onclick={downloadQwen3Tts}
+          disabled={qwenReady || qwenDownloading}
+        >
+          {#if qwenReady}
+            Downloaded
+          {:else}
+            <VxIcon name="download" size={14} /> Download
+          {/if}
+        </button>
+      {/if}
+    </div>
+    <p class="hint">
+      On the CPU it is a little faster than real time on a recent four-core machine, and the whole reply is
+      made before it starts playing. A GPU (Vulkan) helps a lot. Needs glibc 2.43 or newer, like every
+      audio.cpp engine.
+    </p>
+
+    <div class="field">
+      <span>Model directory (leave blank for default)</span>
+      <input type="text" bind:value={cfg.tts.qwen3_tts.model_dir} onchange={markDirty} />
+    </div>
+    <p class="hint">Default directory: <code>~/.local/share/voxctrl/models/qwen3-tts/</code></p>
+
+    <label class="field">
+      <span>Pre-warm on startup</span>
+      <input type="checkbox" bind:checked={cfg.tts.qwen3_tts.prewarm} onchange={markDirty} />
+    </label>
+    <p class="hint">Loads the model at startup so the first reply doesn't pay the load cost.</p>
+  </div>
+  {/if}
+
   <!-- ── Reverb-TTS section ─────────────────────────────────────────────── -->
   {#if cfg.tts.engine === "reverb"}
   <div class="field-group">
@@ -1854,7 +2016,7 @@
       />
     </div>
     <p class="hint">
-      Used by every audio.cpp engine (Pocket-TTS, Breeze-TTS-2, VoxCPM2, Kitten TTS 2, Reverb-TTS)
+      Used by every audio.cpp engine (Pocket-TTS, Breeze-TTS-2, VoxCPM2, Kitten TTS 2, Reverb-TTS, Qwen3-TTS)
       while it is set.
     </p>
 

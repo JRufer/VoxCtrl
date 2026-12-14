@@ -9,12 +9,13 @@
 //! - [`piper`]    — Piper voice catalogue, path resolution, binary/voice download
 //! - [`audiocpp`] — shared audio.cpp runtime: binary management, GGUF asset
 //!   download, subprocess synthesis (Pocket-TTS, Breeze-TTS-2, VoxCPM2,
-//!   Kitten TTS 2, Reverb-TTS)
+//!   Kitten TTS 2, Reverb-TTS, Qwen3-TTS)
 //! - [`pocket`]   — Pocket-TTS voice catalogue + audio.cpp synthesis
 //! - [`breeze`]   — Breeze-TTS-2 asset management + audio.cpp synthesis
 //! - [`voxcpm`]   — VoxCPM2 asset management + audio.cpp synthesis
 //! - [`kitten`]   — Kitten TTS 2 asset management + audio.cpp synthesis
 //! - [`reverb`]   — Reverb-TTS asset management + audio.cpp synthesis
+//! - [`qwen3`]    — Qwen3-TTS asset management + audio.cpp synthesis
 //! - [`phonon`]   — Phonon (Gradium), in-process through the `ptts` crate
 //! - [`inflect`]  — Inflect-Micro-v2 (ONNX VITS) phoneme frontend + synthesis
 //! - [`engine`]   — utterance queue, worker thread, Piper/eSpeak synthesis
@@ -40,6 +41,7 @@ pub mod kitten;
 pub mod phonon;
 mod piper;
 mod pocket;
+pub mod qwen3;
 pub mod remote;
 pub mod reverb;
 pub mod synth;
@@ -75,6 +77,10 @@ pub use pocket::{
     cloned_tts_voices_dir, download_pocket_tts_assets, is_pocket_tts_ready, pocket_tts_voice,
     pocket_tts_voice_catalogue, PocketTtsVoiceInfo, PocketTtsVoiceOption, POCKET_TTS_VOICES,
 };
+pub use qwen3::{
+    download_qwen3_tts_assets, is_qwen3_tts_ready, qwen3_tts_model_dir, QWEN3_TTS_DOWNLOAD_BYTES, QWEN3_TTS_LANGUAGES,
+    QWEN3_TTS_LICENSE_NOTE, QWEN3_TTS_VOICES,
+};
 pub use reverb::{
     download_reverb_assets, is_reverb_downloaded, is_reverb_ready, reverb_model_dir, reverb_runtime_supported,
     REVERB_LANGUAGES, REVERB_LICENSE_NOTE, REVERB_VOICES,
@@ -98,7 +104,12 @@ pub async fn update_audiocpp_runtime_if_outdated(config: &voxctrl_config::TtsCon
     use voxctrl_config::TtsEngine;
     let uses_audiocpp = matches!(
         config.engine,
-        TtsEngine::PocketTts | TtsEngine::BreezeTts2 | TtsEngine::VoxCpm2 | TtsEngine::KittenTts2 | TtsEngine::Reverb
+        TtsEngine::PocketTts
+            | TtsEngine::BreezeTts2
+            | TtsEngine::VoxCpm2
+            | TtsEngine::KittenTts2
+            | TtsEngine::Reverb
+            | TtsEngine::Qwen3Tts
     );
     if !uses_audiocpp || audiocpp::audiocpp_runtime() != audiocpp::AudioCppRuntime::Outdated {
         return Ok(false);

@@ -158,6 +158,7 @@ fn custom_voice_dirs(cfg: &AppConfig, layout: &Layout) -> Vec<PathBuf> {
         &cfg.tts.vox_cpm_2.voice_dir,
         &cfg.tts.kitten_tts_2.voice_dir,
         &cfg.tts.reverb.voice_dir,
+        &cfg.tts.qwen3_tts.voice_dir,
     ] {
         let configured = configured.trim();
         if !configured.is_empty() {
@@ -334,6 +335,7 @@ fn tts_folder_items(cfg: &AppConfig, layout: &Layout) -> Vec<CleanupItem> {
             cfg.tts.kitten_tts_2.model_dir.trim().is_empty(),
         ),
         ("reverb-tts", "reverb-tts", "Reverb-TTS", TtsEngine::Reverb, cfg.tts.reverb.model_dir.trim().is_empty()),
+        ("qwen3-tts", "qwen3-tts", "Qwen3-TTS", TtsEngine::Qwen3Tts, cfg.tts.qwen3_tts.model_dir.trim().is_empty()),
         ("phonon", "phonon-31m-en", "Phonon", TtsEngine::Phonon, cfg.tts.phonon.model_dir.trim().is_empty()),
         (
             "inflect-micro",
@@ -683,6 +685,22 @@ mod tests {
         cfg.tts.engine = TtsEngine::Piper;
         let other = plan(&cfg, &[], FallbackChoice::None, &fx.layout);
         assert!(item(&other, "reverb-tts").removable());
+    }
+
+    #[test]
+    fn qwen3_tts_is_listed_and_kept_only_while_selected() {
+        let fx = fixture();
+        write(&fx.layout.models().join("qwen3-tts/qwen3-tts-12hz-0.6b-base-q8_0.gguf"), 990);
+        let mut cfg = AppConfig::default();
+        cfg.tts.enabled = true;
+        cfg.tts.engine = TtsEngine::Qwen3Tts;
+        let selected = plan(&cfg, &[], FallbackChoice::None, &fx.layout);
+        let qwen = item(&selected, "qwen3-tts");
+        assert_eq!(qwen.bytes, 990);
+        assert_eq!(qwen.kept_because.as_deref(), Some("Selected text-to-speech engine"));
+        cfg.tts.engine = TtsEngine::Piper;
+        let other = plan(&cfg, &[], FallbackChoice::None, &fx.layout);
+        assert!(item(&other, "qwen3-tts").removable());
     }
 
     #[test]
