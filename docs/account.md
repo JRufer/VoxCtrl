@@ -116,6 +116,10 @@ service repository, `voxops`' public listener):
 | `PUT /account/v1/me/reply-voice` `{voice}` | `{reply_voice}`: `""` (the model's own), a Phonon voice name, or `custom:<id>` |
 | `POST /account/v1/me/password` `{current, new}` | `{changed: true}`; other sessions end |
 | `POST /account/v1/logout` | `{}` |
+| `PUT /account/v1/me/remote/pc` `{targets: [{name, description}]}` | Remote agent commands on: this computer takes commands for these targets |
+| `DELETE /account/v1/me/remote/pc` | Remote agent commands off |
+| `GET /account/v1/me/remote/pc/commands?wait=25` | `{commands: [{id, target, text, from}]}`; `409` = send the targets again |
+| `POST /account/v1/me/remote/pc/commands/{id}/result` `{ok, output}` | `{}`; the outcome goes back to the phone |
 
 - `account` is `{username, name, email, plan, status, subscriber,
   agent_name, reply_voice, voice_cloning}`, where `status` is `active` or
@@ -127,6 +131,6 @@ service repository, `voxops`' public listener):
 - Errors are `{"error": {"message"}}`, and VoxCtrl shows the message as is.
   `401` with a session token means signed out.
 
-The code is `src-tauri/src/account.rs` (HTTP calls, session file, commands)
+The code is `src-tauri/src/account.rs` (HTTP calls, session file, commands; remote agent commands in `src-tauri/src/remote_commands.rs`)
 and `crates/voxctrl-config/src/account.rs`, which holds what hosted mode
 changes and how it is undone, with tests.

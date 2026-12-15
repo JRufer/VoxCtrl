@@ -171,6 +171,7 @@ slides up under the overlay, in every style, built in or custom
 | `approval` | "HERMES ASKS TO RUN", what it is for, the exact command, and "Say yes to approve or no to deny" | Amber |
 | `reply` | The reply, "Your next words go to Hermes", and a line that drains over the reply window | Green |
 | `done` | A reply kept on screen (**Keep the reply on screen**) until the next dictation | Blue |
+| `remote` | "FROM YOUR PHONE", the text your phone's agent sent to one of this computer's targets, and the outcome ([Remote agent commands](./agents.md#remote-agent-commands)) | Blue |
 | `error` | What went wrong and what to fix | Red |
 
 The card replaces the SYSTEM RESPONDING pill while it is up, since it already

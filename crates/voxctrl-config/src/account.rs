@@ -125,7 +125,7 @@ impl HostedBackup {
     /// Put these settings back. What the user changed in hosted mode that it
     /// doesn't manage (agent replies, targets, the TTS voice choice on the
     /// service) is kept only where it has a home outside hosted mode: the
-    /// agent's reply settings and allowed targets carry over.
+    /// agent's reply settings, allowed targets and remote agent commands carry over.
     pub fn restore(&self, cfg: &mut AppConfig) {
         let in_hosted = cfg.agent.clone();
         cfg.engine.backend = self.backend.clone();
@@ -144,6 +144,7 @@ impl HostedBackup {
         cfg.agent.speak_replies = in_hosted.speak_replies;
         cfg.agent.keep_card_pinned = in_hosted.keep_card_pinned;
         cfg.agent.local_targets = in_hosted.local_targets;
+        cfg.agent.remote_commands = in_hosted.remote_commands;
         cfg.openai.enabled = self.openai_enabled;
         cfg.openai.on_server = self.openai_on_server;
     }
@@ -284,8 +285,10 @@ mod tests {
 
         // Changes made in hosted mode to what it doesn't manage survive.
         cfg.agent.speak_replies = !before.agent.speak_replies;
+        cfg.agent.remote_commands = true;
         cfg.audio.gain = 1.7;
         backup.restore(&mut cfg);
+        assert!(cfg.agent.remote_commands, "remote agent commands are kept");
         assert_eq!(cfg.engine, before.engine);
         assert_eq!(cfg.tts.engine, before.tts.engine);
         assert_eq!(cfg.tts.phonon.voice, before.tts.phonon.voice);

@@ -54,6 +54,10 @@ pub struct AgentConfig {
     /// text to (local actions), each only after you say yes. The agent is
     /// told their ids and labels, never what they run. Empty = none.
     pub local_targets: Vec<String>,
+    /// Remote agent commands: while signed in to a VoxCtrl account, let the
+    /// account's phone (VoxCtrl Keys) have its agent use `local_targets` on
+    /// this computer, as if asked here. Off by default.
+    pub remote_commands: bool,
     /// Accept a hosted agent's development test attestation, which proves
     /// nothing about what the service runs (direct connection only). Off, a
     /// hosted agent that needs sealed sessions is refused until VoxCtrl can
@@ -79,6 +83,7 @@ impl Default for AgentConfig {
             speak_replies: true,
             keep_card_pinned: false,
             local_targets: Vec::new(),
+            remote_commands: false,
             allow_test_attestation: false,
         }
     }

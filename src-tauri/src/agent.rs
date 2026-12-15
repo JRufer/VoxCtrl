@@ -38,7 +38,8 @@ const CARD_CHARS: usize = 600;
 pub struct AgentCard {
     /// `sent`, `working`, `replying`, `approval`, `reply` (the reply window
     /// is open), `done` (a pinned reply), `typing` (text for the cursor is
-    /// arriving), `typed` (it was typed) or `error`.
+    /// arriving), `typed` (it was typed), `copied`, `remote` (the phone ran
+    /// one of this computer's targets) or `error`.
     pub phase: &'static str,
     /// The agent's name.
     pub agent: String,
@@ -445,7 +446,7 @@ async fn answer_approval(state: &AppState, approve: bool, why: &str) {
 
 /// The targets on this computer a hosted agent may ask to use: the allowed
 /// ones that exist, by id and label. What they run stays here.
-async fn offered_targets(state: &AppState, cfg: &voxctrl_config::AgentConfig) -> Vec<LocalTarget> {
+pub(crate) async fn offered_targets(state: &AppState, cfg: &voxctrl_config::AgentConfig) -> Vec<LocalTarget> {
     if cfg.local_targets.is_empty() {
         return Vec::new();
     }
@@ -482,6 +483,51 @@ async fn run_local_action(state: &AppState, link: &AgentLink, action: &PendingLo
             format!("{output} The agent was not told: {e}")
         }
     }
+}
+
+/// Remote agent commands: the agent on the account's phone asked, and the user
+/// said yes there, to send `text` to `target` here. Runs it exactly as a local
+/// action would (only a target the agent may use on this computer), shows a
+/// "From your phone" card unless the overlay is busy with this computer's own
+/// agent, and returns whether it worked and what to tell the phone.
+pub async fn run_for_phone(state: &Arc<AppState>, target: &str, text: &str, from: &str) -> (bool, String) {
+    let cfg = state.config.lock().await.data.agent.clone();
+    let (ok, output) = if !cfg.remote_commands {
+        (false, "Remote agent commands are turned off on the PC.".to_string())
+    } else if !cfg.local_targets.iter().any(|t| t == target) {
+        (false, format!("The target '{target}' is not one the agent may use on the PC."))
+    } else {
+        let result = state.router.deliver_direct(target, text).await;
+        match (result.success, result.error) {
+            (true, _) => (true, format!("Sent to {target} on the PC.")),
+            (false, error) => (false, error.unwrap_or_else(|| format!("{target} did not take the text."))),
+        }
+    };
+    // Whether it worked and where, never the words.
+    tracing::info!("Agent: command from the phone on '{target}' {}", if ok { "done" } else { "failed" });
+    if ok {
+        let label = if from.trim().is_empty() { "your phone".to_string() } else { from.trim().to_string() };
+        record(state, &format!("{target} · from {label}"), text);
+    }
+    if !state.agent.card_active() {
+        let name =
+            WakeWords::named(&state.agent.lock().name.clone().unwrap_or_else(|| cfg.name.clone())).name().to_string();
+        let mut shown = card("remote", &name, text);
+        shown.detail = if ok { format!("Sent to {target}") } else { output.clone() };
+        let shown_for = Duration::from_secs(u64::from(cfg.reply_window_secs.clamp(5, 15)));
+        let state = state.clone();
+        // The phone is waiting for the outcome: the card times out on its own.
+        tauri::async_runtime::spawn(async move {
+            let turn = state.agent.turn();
+            state.agent.set_card(Some(shown.clone()));
+            tokio::time::sleep(shown_for).await;
+            let still = state.agent.lock().card.as_ref().is_some_and(|c| c.phase == "remote" && c.text == shown.text);
+            if still && state.agent.turn() == turn {
+                state.agent.set_card(None);
+            }
+        });
+    }
+    (ok, output)
 }
 
 async fn fail(state: &AppState, speak_replies: bool, name: &str, message: &str, turn: u64) {

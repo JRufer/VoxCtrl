@@ -139,6 +139,12 @@ fn save_session(s: &Session) -> Result<(), String> {
     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
+/// The account server and this computer's session token, while signed in
+/// (for remote agent commands).
+pub(crate) fn session_credentials() -> Option<(String, String)> {
+    load_session().map(|s| (s.server, s.token))
+}
+
 fn delete_session() {
     let _ = std::fs::remove_file(session_path());
 }

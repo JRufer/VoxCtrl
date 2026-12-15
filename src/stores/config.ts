@@ -56,6 +56,8 @@ export interface AgentConfig {
   keep_card_pinned: boolean;
   /** Output target ids a hosted agent may ask to use, each after a yes. */
   local_targets: string[];
+  /** Signed in: the account's phone may use local_targets on this computer. */
+  remote_commands: boolean;
   /** Accept a hosted agent's development test attestation (development servers only). */
   allow_test_attestation: boolean;
 }
@@ -538,6 +540,7 @@ const defaultConfig: AppConfig = {
     speak_replies: true,
     keep_card_pinned: false,
     local_targets: [],
+    remote_commands: false,
     allow_test_attestation: false,
   },
   account: {

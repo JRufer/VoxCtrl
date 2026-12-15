@@ -25,6 +25,7 @@ mod mint_shortcuts;
 mod model_cleanup;
 mod pipeline;
 mod reminders;
+mod remote_commands;
 mod remote_monitor;
 pub mod render_env;
 mod services;
@@ -699,6 +700,7 @@ pub fn run() {
             agent::spawn_other_turns_sync(app_state.clone());
             reminders::spawn(app_state.clone());
             account::spawn_renewal(app.handle().clone());
+            remote_commands::spawn(app_state.clone());
 
             // A VoxCtrl server isolates this client's voice by the id its
             // sample was uploaded under, so every transcription names it.
@@ -847,6 +849,7 @@ pub fn run() {
             set_hotkeys_inhibited,
             add_custom_voice,
             account::account_status,
+            remote_commands::remote_commands_status,
             account::account_sign_in,
             account::account_sign_out,
             account::account_set_hosted,

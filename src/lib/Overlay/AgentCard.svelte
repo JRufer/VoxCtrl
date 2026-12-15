@@ -1,6 +1,6 @@
 <script module lang="ts">
   export interface AgentCardState {
-    phase: "sent" | "working" | "replying" | "approval" | "reply" | "done" | "typing" | "typed" | "copied" | "error";
+    phase: "sent" | "working" | "replying" | "approval" | "reply" | "done" | "typing" | "typed" | "copied" | "remote" | "error";
     agent: string;
     text: string;
     detail: string;
@@ -37,6 +37,8 @@
         return `TYPED FROM ${name}`;
       case "copied":
         return `COPIED FROM ${name}`;
+      case "remote":
+        return "FROM YOUR PHONE";
       default:
         return name;
     }
@@ -84,6 +86,8 @@
     <div class="foot">Typed at the cursor. Say <strong>"Hey {card.agent}, …"</strong> to ask again.</div>
   {:else if card.phase === "copied"}
     <div class="foot">On the clipboard, ready to paste.</div>
+  {:else if card.phase === "remote" && card.detail}
+    <div class="foot">{card.detail}</div>
   {/if}
 
   {#if card.phase === "reply"}
