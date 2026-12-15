@@ -46,7 +46,8 @@ is on, VoxCtrl:
 - speaks agent replies **on this computer** with Phonon (`tts.engine =
   "phonon"`), in the reply voice kept with your account, so no reply audio
   crosses the network. The model (about 65 MB) downloads by itself in the
-  background; until it is here, the service's speech server speaks;
+  background; until it is here, the service's speech server speaks. You can
+  pick another engine instead (see [Your own TTS engine](#your-own-tts-engine));
 - talks to the hosted agent directly with a short-lived token from your
   account (`agent.kind = "voxagent"`). The token is renewed in the background
   about every 6 hours, and lasts 7 days;
@@ -59,12 +60,21 @@ Settings then shows only what you decide on this computer:
 |---|---|
 | Audio input, hotkeys, output commands, visual feedback | **Engine** (models, backends, the remote server) |
 | Post-processing: S1-mini cleanup (runs here), text cleanup, dictionary, snippets | **OpenAI API** |
-| Text-to-speech: on or off, speed, volume, the reply voice, **Make a voice from a recording**, playback, pronunciation | TTS engine choice, model folder, model memory, Hugging Face token |
+| Text-to-speech: on or off, **engine**, speed, volume, the reply voice, **Make a voice from a recording**, playback, pronunciation; with an engine of your own, its GPU switch and model memory | Phonon's model folder, Hugging Face token |
 | AI agent: on or off, **name you say**, replies, what to say, targets it may use, usage | Agent type, address, key, "Use the VoxCtrl server", test attestation |
 | General: start-up, updates | Setup wizard, MCP server |
 
 **Your agent's name** is saved to your account, so VoxCtrl Keys on your phone
 answers to the same name. Change it under Settings → AI Agent.
+
+**Your own TTS engine.** Hosted mode starts with Phonon, but the Engine
+picker under Text-to-Speech stays. Pick any engine installed on this computer
+(Kitten TTS 2, Piper, Qwen3-TTS, …) and it speaks replies, with its own voices
+and settings, while dictation and the agent keep using the service. VoxCtrl
+remembers the choice (`account.own_tts_engine`): renewals don't switch you back
+to Phonon, and turning hosted mode off or signing out keeps the engine you
+picked. Pick Phonon again to speak in your account's voice; **VoxCtrl server**
+has the service speak.
 
 **Your reply voice** is saved to your account too, so VoxCtrl Keys speaks in
 the same voice. Pick it under Text-to-Speech → Voice: the model's own, one of

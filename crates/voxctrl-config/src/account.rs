@@ -27,6 +27,10 @@ pub struct AccountConfig {
     /// In hosted mode, transcribe on this computer (Parakeet) while the
     /// service can't be reached. Off by default: it downloads a model.
     pub offline_fallback: bool,
+    /// In hosted mode, speak with the engine picked under Text-to-Speech
+    /// (Kitten, Piper, …) instead of the account's Phonon reply voice. Set
+    /// when the user picks another engine there; picking Phonon clears it.
+    pub own_tts_engine: bool,
 }
 
 impl AccountConfig {
@@ -126,7 +130,10 @@ impl HostedBackup {
         let in_hosted = cfg.agent.clone();
         cfg.engine.backend = self.backend.clone();
         cfg.engine.remote_openai = self.remote_openai.clone();
-        cfg.tts.engine = self.tts_engine.clone();
+        // An engine the user picked themselves in hosted mode stays.
+        if !cfg.account.own_tts_engine {
+            cfg.tts.engine = self.tts_engine.clone();
+        }
         cfg.tts.server_engine = self.tts_server_engine.clone();
         cfg.tts.server_voice = self.tts_server_voice.clone();
         if let Some(v) = &self.tts_phonon_voice {
@@ -153,7 +160,8 @@ fn speech_endpoint(url: &str) -> String {
 }
 
 /// Point dictation and the agent at the service, and speak replies on this
-/// computer (Phonon) in the account's reply voice. Keeps what hosted mode
+/// computer (Phonon) in the account's reply voice, unless the user picked
+/// their own TTS engine (`account.own_tts_engine`). Keeps what hosted mode
 /// doesn't manage (language, timeouts, reply settings, targets). `offline_fallback` picks Parakeet on this
 /// computer while the service is unreachable.
 pub fn apply_hosted(cfg: &mut AppConfig, creds: &HostedCredentials, offline_fallback: bool) {
@@ -170,7 +178,11 @@ pub fn apply_hosted(cfg: &mut AppConfig, creds: &HostedCredentials, offline_fall
     }
     // Replies are spoken on this computer, so no reply audio crosses the
     // network. Until the model has downloaded, the service's server speaks.
-    cfg.tts.engine = TtsEngine::Phonon;
+    // The user may pick another engine on this computer instead.
+    if !cfg.account.own_tts_engine {
+        cfg.tts.engine = TtsEngine::Phonon;
+    }
+    // The account's voice is Phonon's voice, whichever engine speaks.
     let voice = creds.reply_voice.trim();
     cfg.tts.phonon.voice = if voice.is_empty() { "default".into() } else { voice.to_string() };
     if let Some(a) = &creds.agent {
@@ -298,6 +310,29 @@ mod tests {
         assert_eq!(cfg.engine.backend, AppConfig::default().engine.backend);
         assert_eq!(cfg.agent.kind, "voxagent");
         assert!(hosted_applied(&cfg, &only_agent));
+    }
+
+    #[test]
+    fn own_tts_engine_is_kept() {
+        let mut cfg = AppConfig::default();
+        cfg.tts.engine = TtsEngine::Piper;
+        let backup = HostedBackup::of(&cfg);
+        apply_hosted(&mut cfg, &creds(), false);
+        assert_eq!(cfg.tts.engine, TtsEngine::Phonon);
+
+        // The user picks Kitten in hosted mode: renewals leave it alone.
+        cfg.tts.engine = TtsEngine::KittenTts2;
+        cfg.account.own_tts_engine = true;
+        apply_hosted(&mut cfg, &creds(), false);
+        assert_eq!(cfg.tts.engine, TtsEngine::KittenTts2, "the user's engine stays");
+        assert_eq!(cfg.tts.phonon.voice, "custom:Gv0ice", "the account voice is still Phonon's");
+        assert_eq!(cfg.engine.backend, BackendChoice::RemoteOpenAi, "dictation still on the service");
+        assert!(hosted_applied(&cfg, &creds()));
+
+        // Leaving hosted mode keeps the engine they picked.
+        backup.restore(&mut cfg);
+        assert_eq!(cfg.tts.engine, TtsEngine::KittenTts2);
+        assert_eq!(cfg.tts.phonon.voice, AppConfig::default().tts.phonon.voice);
     }
 
     #[test]

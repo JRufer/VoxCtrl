@@ -34,7 +34,7 @@ const account = {
 
 function cfgWith(hosted: boolean): AppConfig {
   const c = structuredClone(get(config));
-  c.account = { server: "", username: hosted ? "ada" : "", hosted_mode: hosted, offline_fallback: false };
+  c.account = { server: "", username: hosted ? "ada" : "", hosted_mode: hosted, offline_fallback: false, own_tts_engine: false };
   return c;
 }
 

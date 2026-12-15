@@ -622,6 +622,9 @@
 
   // ── Hosted mode: the account's server speaks; voices can still be added ──
   const managed = $derived(!!cfg.account?.hosted_mode);
+  // In hosted mode the user may still pick an engine on this computer; then
+  // its own settings (GPU, model memory) are theirs to change too.
+  const ownEngine = $derived(managed && cfg.tts.engine !== "phonon");
   let addingVoice = $state(false);
   let newVoicePath = $state("");
   let newVoiceName = $state("");
@@ -1241,6 +1244,9 @@
   }
 
   async function onEngineChanged() {
+    // Hosted mode: any engine but Phonon is the user's own choice, which the
+    // account's settings then leave alone; Phonon speaks in the account voice.
+    if (managed && cfg.account) cfg.account.own_tts_engine = cfg.tts.engine !== "phonon";
     markDirty();
     engineSwitching = true;
     try {
@@ -1431,13 +1437,23 @@
       <span>Enable TTS</span>
       <input type="checkbox" bind:checked={cfg.tts.enabled} onchange={markDirty} />
     </label>
-    {#if !managed}
     <label class="field">
       <span>Engine</span>
       <CustomSelect bind:value={cfg.tts.engine} options={engineOptions} onchange={onEngineChanged} />
     </label>
+    {#if managed}
+      <p class="hint" data-testid="hosted-engine-hint">
+        {#if cfg.tts.engine === "phonon"}
+          Phonon speaks replies on this computer in the voice kept with your account.
+        {:else if cfg.tts.engine === "server"}
+          The VoxCtrl service makes the speech and it is played here.
+        {:else}
+          This engine runs on this computer. Dictation and the agent still use the VoxCtrl service. Pick
+          Phonon again to speak in your account's voice.
+        {/if}
+      </p>
     {/if}
-    {#if ttsGpu && !managed}
+    {#if ttsGpu && (!managed || ownEngine)}
       <GpuToggle
         backend={ttsGpu.backend}
         on={ttsGpu.on}
@@ -2633,7 +2649,7 @@
   {/if}
 
   <!-- ── Model memory section ───────────────────────────────────────────── -->
-  {#if !managed}
+  {#if !managed || ownEngine}
   <div class="field-group">
     <h3>Model Memory</h3>
     <label class="field col">

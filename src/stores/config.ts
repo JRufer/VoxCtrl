@@ -27,6 +27,8 @@ export interface AccountConfig {
   hosted_mode: boolean;
   /** In hosted mode, transcribe on this computer while the service is unreachable. */
   offline_fallback: boolean;
+  /** In hosted mode, speak with the engine picked under Text-to-Speech instead of the account's Phonon voice. */
+  own_tts_engine: boolean;
 }
 
 /** Voice conversations with an AI agent ("Hey Carl, …"; "Hey Vox, …" with no name). */
@@ -543,6 +545,7 @@ const defaultConfig: AppConfig = {
     username: "",
     hosted_mode: false,
     offline_fallback: false,
+    own_tts_engine: false,
   },
 };
 
