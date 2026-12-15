@@ -178,6 +178,7 @@ ordinary message. Typing a variant needs the server, when you use one, to be
 | Setting | Default | |
 |---|---|---|
 | Agent commands | Off | Nothing is sent to an agent until this is on |
+| Remote agent commands | Off | Shown while signed in to a VoxCtrl account. Lets your phone's agent use this computer's targets: see [below](#remote-agent-commands) |
 | Use the VoxCtrl server | On | Turns go through the server under **Engine**. Off = this computer talks to the agent itself, with the address and key entered here |
 | Agent address, Agent key, Name you say, Longest turn | | Direct connection only. With a server, these are the server's |
 | Speak replies | On | Reads the reply with your text-to-speech voice, a sentence at a time as it arrives. Needs Text-to-Speech on |
@@ -235,7 +236,8 @@ asks loses them.
   "speak_replies": true,
   "keep_card_pinned": false,
   "kind": "hermes",
-  "local_targets": []
+  "local_targets": [],
+  "remote_commands": false
 }
 ```
 
@@ -423,6 +425,41 @@ What the hosted agent adds, and what VoxCtrl does with it:
   releases your account's data key to it over HPKE, and only that session can
   read your history and memories. **Test connection** shows **Connected,
   end-to-end encrypted**.
+
+### Remote agent commands
+
+Signed in to the same VoxCtrl account on this computer and on your phone
+(VoxCtrl Keys), the agent you talk to on the phone can use this computer's
+targets: "Hey Carl, add buy milk to my journal" said into the phone adds it to
+the journal here, as if you had said it at this computer (1.0.34).
+
+- **Turn it on** under Settings → AI Agent → Connection → **Remote agent
+  commands** (shown only while signed in; off at first), and on the phone with
+  **Run commands on my PC**. Both have to be on.
+- **What the phone can use** is exactly the targets ticked under **Targets …
+  may use on this computer**, by id and label; what they run never leaves this
+  computer. Only output commands go to the computer: plain dictation on the
+  phone is typed on the phone, and the phone's agent answers everything else
+  itself.
+- **You approve on the phone.** Its usual approval prompt shows the target and
+  the exact text; only on your yes is it sent here. This computer then checks
+  again that the switch is on and the target is still ticked, runs it the way
+  a local action runs, and tells the phone how it went. The reply is spoken on
+  the phone; here the overlay shows a **From your phone** card with the text
+  and the outcome (unless this computer's own agent card is up), and History
+  keeps it as "journal · from Pixel 9".
+- **Several computers** signed in with the switch on: the one that was in touch
+  with the service most recently gets the command. With none connected, the
+  phone says "Your PC isn't connected".
+- **How it travels.** This computer keeps one request open to the account
+  server (`/account/v1/me/remote/pc/commands`, every 25 s) and tells it which
+  targets it offers. The command passes through the account server in memory
+  only, over HTTPS: unlike agent turns it is not end-to-end encrypted, and it
+  is never stored or logged. Only with an account: a VoxCtrl server you run
+  yourself doesn't do this.
+
+The switch shows whether the phone can reach this computer, or what is wrong
+(signed out, the account server can't be reached).
 
 ### Keys
 

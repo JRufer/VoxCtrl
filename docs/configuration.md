@@ -573,6 +573,7 @@ Voice conversations with an AI agent. See [Talking to an AI agent](./agents.md).
   "keep_card_pinned": false,
   "kind": "hermes",
   "local_targets": [],
+  "remote_commands": false,
   "allow_test_attestation": false
 }
 ```
@@ -595,6 +596,7 @@ Voice conversations with an AI agent. See [Talking to an AI agent](./agents.md).
 | `kind` | string | `"hermes"` | Which agent's API: `hermes`, or `voxagent` for the hosted VoxCtrl agent. Direct connection only; with `on_server` the server's `[agent] kind` decides. |
 | `allow_test_attestation` | bool | `false` | Trust a hosted agent's development test attestation, which proves nothing about what it runs. Direct connection only; development servers only. See [agents.md](agents.md#attestation). |
 | `local_targets` | string[] | `[]` | Ids of output targets a hosted agent may ask to send text to, each only after you say yes. The agent sees their ids and labels, never what they run. See [agents.md](agents.md#the-hosted-voxctrl-agent). |
+| `remote_commands` | bool | `false` | While signed in to a VoxCtrl account, let the account's phone (VoxCtrl Keys) have its agent use the `local_targets` on this computer, each approved on the phone (1.0.34). See [agents.md](agents.md#remote-agent-commands). |
 
 ### `account` section
 

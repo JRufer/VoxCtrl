@@ -269,3 +269,39 @@ describe("AI Agent skills", () => {
     expect(invoke).not.toHaveBeenCalledWith("agent_skills", expect.anything());
   });
 });
+
+/// Remote agent commands: the switch under Connection, only while signed in.
+describe("Remote agent commands", () => {
+  beforeEach(() => {
+    invoke.mockReset();
+    invoke.mockImplementation(async (cmd: string) =>
+      cmd === "remote_commands_status" ? { state: "connected", targets: 2, message: null } : [],
+    );
+  });
+
+  test("hidden while signed out", () => {
+    render(AgentTab, { cfg: agentCfg({}) });
+    expect(screen.queryByTestId("agent-remote-commands")).toBeNull();
+  });
+
+  test("signed in: off at first, and turning it on saves it", async () => {
+    const cfg = agentCfg({});
+    cfg.account = { ...cfg.account, username: "josh" };
+    render(AgentTab, { cfg });
+    const box = screen.getByTestId("agent-remote-commands") as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    await fireEvent.click(box);
+    expect(get(config).agent.remote_commands).toBe(true);
+  });
+
+  test("on: says whether the phone can reach this computer, and asks for targets", async () => {
+    const cfg = agentCfg({ remote_commands: true, local_targets: [] });
+    cfg.account = { ...cfg.account, username: "josh" };
+    const { container } = render(AgentTab, { cfg });
+    await vi.waitFor(() =>
+      expect(screen.getByTestId("agent-remote-hint").textContent).toContain("Your phone can reach this computer (2 targets)"),
+    );
+    expect(container.textContent).toContain("No targets are ticked yet");
+    expect(container.textContent).toContain("Targets Vox may use on this computer");
+  });
+});

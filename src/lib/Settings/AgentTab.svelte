@@ -2,6 +2,7 @@
   import type { AppConfig } from "../../stores/config";
   import { config, configDirty } from "../../stores/config";
   import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
   import { untrack } from "svelte";
   import VxIcon from "../ui/VxIcon.svelte";
   import CustomSelect from "./CustomSelect.svelte";
@@ -50,6 +51,25 @@
   let usageError = $state<string | null>(null);
   let loadingUsage = $state(false);
   let targets = $state<OutputTarget[]>([]);
+
+  /** Remote agent commands: whether the account's phone can reach this computer. */
+  interface RemoteStatus {
+    state: "off" | "connected" | "problem";
+    targets: number;
+    message: string | null;
+  }
+  let remote = $state<RemoteStatus | null>(null);
+  const signedIn = $derived(!!cfg.account?.username);
+  $effect(() => {
+    const load = () =>
+      invoke<RemoteStatus>("remote_commands_status")
+        .then((s) => (remote = s))
+        .catch(() => (remote = null));
+    load();
+    let stop: (() => void) | undefined;
+    listen("remote-commands-changed", load).then((u) => (stop = u));
+    return () => stop?.();
+  });
 
   /** Local actions and the usage meter belong to a hosted agent; through a
    * server, the server's agent decides, so both are offered there too. */
@@ -220,7 +240,7 @@
   }
 
   function toggle(
-    key: "enabled" | "on_server" | "speak_replies" | "keep_card_pinned" | "allow_test_attestation",
+    key: "enabled" | "on_server" | "speak_replies" | "keep_card_pinned" | "allow_test_attestation" | "remote_commands",
   ) {
     return (e: Event) => {
       cfg.agent[key] = (e.currentTarget as HTMLInputElement).checked;
@@ -268,6 +288,33 @@
         </div>
         <input type="checkbox" checked={cfg.agent.enabled} onchange={toggle("enabled")} data-testid="agent-enabled" />
       </label>
+
+      {#if signedIn}
+        <label class="vx-row">
+          <div class="vx-row-copy">
+            <span class="vx-row-label">Remote agent commands</span>
+            <span class="vx-row-hint" data-testid="agent-remote-hint">
+              Let {name} on your phone (VoxCtrl Keys, signed in to this account) use the targets ticked under
+              <strong>Targets {name} may use on this computer</strong>, as if you had asked here. You approve each one on
+              the phone, and a "From your phone" card shows here when it runs.
+              {#if cfg.agent.remote_commands && remote?.state === "connected"}
+                Your phone can reach this computer ({remote.targets === 1 ? "1 target" : `${remote.targets} targets`}).
+              {:else if cfg.agent.remote_commands && remote?.state === "problem" && remote.message}
+                {remote.message}
+              {/if}
+            </span>
+          </div>
+          <input
+            type="checkbox"
+            checked={cfg.agent.remote_commands}
+            onchange={toggle("remote_commands")}
+            data-testid="agent-remote-commands"
+          />
+        </label>
+        {#if cfg.agent.remote_commands && (cfg.agent.local_targets ?? []).length === 0}
+          <span class="hint">No targets are ticked yet, so your phone has nothing to use here. Tick some below.</span>
+        {/if}
+      {/if}
 
       {#if !managed}
       <label class="vx-row">
@@ -399,12 +446,13 @@
     </div>
   </div>
 
-  {#if hosted}
+  {#if hosted || (signedIn && cfg.agent.remote_commands)}
     <div class="vx-card">
       <div class="vx-card-head">
         <h3 class="vx-card-title"><VxIcon name="shield" size={14} /> Hosted agent</h3>
       </div>
       <div class="vx-card-body padded">
+        {#if hosted}
         <div class="vx-row" style="padding-top: 0;">
           <div class="vx-row-copy">
             <span class="vx-row-label">Usage this month</span>
@@ -424,6 +472,7 @@
             {#if loadingUsage}<span class="vx-spinner"></span>{:else}<VxIcon name="refresh" size={14} />{/if} Check usage
           </button>
         </div>
+        {/if}
 
         <div class="vx-row-copy targets-head">
           <span class="vx-row-label">Targets {name} may use on this computer</span>
