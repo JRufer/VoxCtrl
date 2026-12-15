@@ -1149,6 +1149,23 @@ impl Agent {
         serde_json::from_value(answer).map_err(|_| format!("{} gave an answer without the saved skill.", self.name))
     }
 
+    /// Delete a skill and its history (`DELETE /v1/skills/{id}`). One
+    /// already deleted elsewhere (404) is what was wanted.
+    pub async fn delete_skill(&self, id: &str) -> std::result::Result<(), String> {
+        if !hosted::valid_skill_id(id) {
+            return Err("That is not a skill id.".into());
+        }
+        if self.kind != hosted::KIND {
+            return Err(format!("{} keeps no skills here: only the hosted VoxCtrl agent does.", self.name));
+        }
+        let (status, answer) = self.api(reqwest::Method::DELETE, &format!("/v1/skills/{id}"), &[], None).await?;
+        match status {
+            200..=299 | 404 => Ok(()),
+            405 => Err(format!("{} is too old to delete skills.", self.name)),
+            _ => Err(format!("{}: {}", self.name, error_message(&answer, status))),
+        }
+    }
+
     async fn skill_call(
         &self,
         method: reqwest::Method,
@@ -1627,6 +1644,28 @@ impl RemoteAgent {
         serde_json::from_value(answer).map_err(|_| "The VoxCtrl server gave an answer without the saved skill.".into())
     }
 
+    /// `DELETE /v1/agent/skills/{id}` (1.0.30): delete it for good.
+    pub async fn delete_skill(&self, id: &str) -> std::result::Result<(), String> {
+        if !hosted::valid_skill_id(id) {
+            return Err("That is not a skill id.".into());
+        }
+        let response = self
+            .with_key(self.http.delete(format!("{}/agent/skills/{id}", self.base)))
+            .timeout(CALL_TIMEOUT * 2)
+            .send()
+            .await
+            .map_err(|e| format!("The VoxCtrl server could not be reached ({}).", describe(&e)))?;
+        let status = response.status();
+        if status == reqwest::StatusCode::NOT_FOUND || status == reqwest::StatusCode::METHOD_NOT_ALLOWED {
+            return Err("This VoxCtrl server can't delete skills yet. Update it.".into());
+        }
+        if !status.is_success() {
+            let body = response.json::<Value>().await.unwrap_or(Value::Null);
+            return Err(error_message(&body, status.as_u16()));
+        }
+        Ok(())
+    }
+
     async fn skill_call(&self, request: reqwest::RequestBuilder) -> std::result::Result<Value, String> {
         let response = self
             .with_key(request)
@@ -1799,6 +1838,13 @@ impl AgentLink {
         match self {
             AgentLink::Direct(a) => a.save_skill(id, skill_md, expected_version).await,
             AgentLink::Server(a) => a.save_skill(id, skill_md, expected_version).await,
+        }
+    }
+
+    pub async fn delete_skill(&self, id: &str) -> std::result::Result<(), String> {
+        match self {
+            AgentLink::Direct(a) => a.delete_skill(id).await,
+            AgentLink::Server(a) => a.delete_skill(id).await,
         }
     }
 
@@ -2226,6 +2272,12 @@ pub mod testing {
                     info["description"] = json!(skill_field(md, "description"));
                     info["version"] = json!(info["version"].as_i64().unwrap_or(1) + 1);
                     Json(info.clone()).into_response()
+                })
+                .delete(|State(seen): State<Arc<Seen>>, Path(id): Path<String>| async move {
+                    let mut skills = seen.skills.lock().unwrap();
+                    let before = skills.len();
+                    skills.retain(|(s, _)| s["id"] != id.as_str());
+                    if skills.len() == before { StatusCode::NOT_FOUND } else { StatusCode::NO_CONTENT }
                 }),
             )
             .route(
@@ -2975,6 +3027,12 @@ mod tests {
         assert!(agent.skill("../me/soul").await.unwrap_err().contains("not a skill id"));
         let gone = agent.skill("00000000-0000-4000-8000-000000000099").await.unwrap_err();
         assert!(gone.contains("gone"), "{gone}");
+
+        // Deleted for good; deleting one already gone is fine; a made-up id never leaves.
+        agent.delete_skill(&made.id).await.unwrap();
+        assert!(seen.skills.lock().unwrap().is_empty());
+        agent.delete_skill(&made.id).await.unwrap();
+        assert!(agent.delete_skill("../me/soul").await.unwrap_err().contains("not a skill id"));
 
         let (url, _) = testing::fake_hermes(testing::SIMPLE_REPLY).await;
         let hermes = Agent::prepare(&config(&url)).await.unwrap();

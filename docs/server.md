@@ -1946,6 +1946,7 @@ keyboard. Before changing an endpoint, see
 | `POST /v1/agent/skills` | Yes (server's own key) | Teach it a new one: `{"skill_md"}` |
 | `GET /v1/agent/skills/{id}` | Yes (server's own key) | One skill with its text: `{"skill", "skill_md"}` |
 | `PUT /v1/agent/skills/{id}` | Yes (server's own key) | Save its new text: `{"skill_md", "expected_version"?}` |
+| `DELETE /v1/agent/skills/{id}` | Yes (server's own key) | Delete it and its history: `204`, also when already gone (1.0.30) |
 | `GET /v1/usage` | Yes | What this key used this month and its limits: `{"limited": false}` for the server's own key |
 | `/admin/v1/keys…` | Admin token | Per-user keys: see [Per-user keys](#manage-keys) |
 | `GET /admin/v1/system` | Admin token | Live CPU, memory, GPU and queue load: see [Watching the load](#watching-the-load) |

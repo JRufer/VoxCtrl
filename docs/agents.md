@@ -384,7 +384,10 @@ What the hosted agent adds, and what VoxCtrl does with it:
   when it refuses (a bad name, an unknown tool, over 16 KB); the next
   question can use it. A save names the version you opened, so a skill
   changed on another device in the meantime is refused rather than
-  overwritten ("Reload and try again": press **Fetch again**). The agent
+  overwritten ("Reload and try again": press **Fetch again**). **Delete
+  skill** (shown while nothing is changed) asks "Delete <name>?" first;
+  **Delete** removes the skill and its earlier versions for good, on your
+  phone too, and **Keep it** backs out (1.0.30). The agent
   keeps them per account (`/v1/skills`; through a server,
   `/v1/agent/skills`), so VoxCtrl Keys shows the same list. Hermes keeps its
   own skills on its own machine; this card is for the hosted agent only.
@@ -636,6 +639,9 @@ text; both answer the saved skill. The agent checks the `SKILL.md` (16 KB at
 most) and its refusal is passed on as `502` with its words: an invalid skill,
 a name already taken, the plan's limit, or a version changed since it was
 loaded. Your server's own key only. A Hermes agent has none: `502`.
+
+`DELETE /v1/agent/skills/{id}` (1.0.30) deletes one and its history: `204`,
+also when it was already gone.
 
 ### `DELETE /v1/agent/conversation`
 

@@ -57,6 +57,9 @@ Write what the agent should do, step by step, in plain words.
   let draft = $state("");
   let opening = $state(false);
   let saving = $state(false);
+  /** Delete skill was pressed: ask before it is gone for good. */
+  let confirmingDelete = $state(false);
+  let deleting = $state(false);
 
   const isNew = $derived(open !== null && open.id === null);
   const changed = $derived(open !== null && (isNew || draft !== open.original));
@@ -106,6 +109,7 @@ Write what the agent should do, step by step, in plain words.
 
   /** Fill the box with one skill's SKILL.md. */
   async function pickSkill(id: string) {
+    confirmingDelete = false;
     selected = id;
     opening = true;
     error = null;
@@ -123,6 +127,7 @@ Write what the agent should do, step by step, in plain words.
   }
 
   function startNew() {
+    confirmingDelete = false;
     before = selected;
     selected = NEW;
     open = { id: null, version: null, original: NEW_SKILL };
@@ -168,6 +173,28 @@ Write what the agent should do, step by step, in plain words.
       error = e.toString();
     } finally {
       saving = false;
+    }
+  }
+
+  /** Delete the picked skill and its history, once confirmed. */
+  async function deleteSkill() {
+    if (!open?.id || changed || !current) return;
+    const gone = current.name;
+    deleting = true;
+    error = null;
+    note = null;
+    try {
+      await invoke("delete_agent_skill", { config: cfg, id: open.id });
+      confirmingDelete = false;
+      open = null;
+      draft = "";
+      selected = "";
+      await load();
+      note = `Deleted ${gone}. ${name} won't use it any more.`;
+    } catch (e: any) {
+      error = e.toString();
+    } finally {
+      deleting = false;
     }
   }
 
@@ -235,8 +262,11 @@ Write what the agent should do, step by step, in plain words.
         class="full mono skill-text"
         rows="14"
         bind:value={draft}
-        oninput={() => (note = null)}
-        disabled={saving || opening}
+        oninput={() => {
+          note = null;
+          confirmingDelete = false;
+        }}
+        disabled={saving || opening || deleting}
         spellcheck="true"
         aria-label={isNew ? "New skill" : `Skill ${current?.name ?? ""}`}
         data-testid="agent-skill-text"
@@ -260,12 +290,49 @@ Write what the agent should do, step by step, in plain words.
             {#if saving}<span class="vx-spinner"></span>{:else}<VxIcon name="upload" size={14} />{/if} Save skill
           </button>
         {:else}
-          <button type="button" class="vx-btn" onclick={() => load()} disabled={loading || !canLoad}>
+          {#if open?.id && current && !confirmingDelete}
+            <button
+              type="button"
+              class="vx-btn"
+              onclick={() => {
+                confirmingDelete = true;
+                note = null;
+              }}
+              disabled={loading || opening || deleting}
+              data-testid="agent-skill-delete"
+            >
+              <VxIcon name="trash" size={14} /> Delete skill
+            </button>
+          {/if}
+          <button type="button" class="vx-btn" onclick={() => load()} disabled={loading || !canLoad || deleting}>
             {#if loading}<span class="vx-spinner"></span>{:else}<VxIcon name="refresh" size={14} />{/if} Fetch again
           </button>
         {/if}
       </span>
     </div>
+
+    {#if confirmingDelete && current && !changed}
+      <div class="vx-banner warn confirm" role="alertdialog" aria-label="Delete {current.name}?">
+        <span>
+          Delete <strong>{current.name}</strong>? {name} forgets this skill and its earlier versions, here and on your
+          phone. This can't be undone.
+        </span>
+        <span class="buttons">
+          <button type="button" class="vx-btn" onclick={() => (confirmingDelete = false)} disabled={deleting}>
+            Keep it
+          </button>
+          <button
+            type="button"
+            class="vx-btn vx-danger"
+            onclick={deleteSkill}
+            disabled={deleting}
+            data-testid="agent-skill-delete-confirm"
+          >
+            {#if deleting}<span class="vx-spinner"></span>{:else}<VxIcon name="trash" size={14} />{/if} Delete
+          </button>
+        </span>
+      </div>
+    {/if}
 
     {#if error}
       <span class="hint bad-text" role="alert">{error}</span>
@@ -274,7 +341,7 @@ Write what the agent should do, step by step, in plain words.
     {:else if changed}
       <span class="hint">Not saved yet. Press <strong>Save skill</strong> to send it to {name}; save or discard it before picking another skill.</span>
     {:else if atLimit}
-      <span class="hint">You have reached your plan's limit of skills. Edit one of them instead.</span>
+      <span class="hint">You have reached your plan's limit of skills. Edit or delete one of them instead.</span>
     {/if}
   </div>
 </div>
@@ -342,5 +409,13 @@ Write what the agent should do, step by step, in plain words.
   }
   .bad-text {
     color: var(--vx-bad, #e5484d);
+  }
+  .confirm {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 8px;
   }
 </style>
