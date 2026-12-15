@@ -127,6 +127,8 @@ pub struct FieldAccess {
     pub type_text: bool,
     /// Can read the field and replace text in it after a yes (VoxCtrl Keys).
     pub rewrite: bool,
+    /// Can put text on the device's clipboard for the user to paste (this app).
+    pub copy: bool,
 }
 
 /// Starts a reply that is text for the user's field, not speech.
@@ -135,12 +137,14 @@ pub const TYPE_MARKER: &str = "[[type]]";
 pub const REWRITE_MARKER: &str = "[[rewrite]]";
 /// As [`REWRITE_MARKER`], for only the text the agent last put in the field.
 pub const REWRITE_LAST_MARKER: &str = "[[rewrite last]]";
+/// Starts a reply that is text for the clipboard, not speech and not typed.
+pub const COPY_MARKER: &str = "[[copy]]";
 
 impl FieldAccess {
-    /// From the `field_access` names a client sends: `type`, `rewrite`.
+    /// From the `field_access` names a client sends: `type`, `rewrite`, `copy`.
     pub fn from_names<S: AsRef<str>>(names: &[S]) -> Self {
         let has = |n: &str| names.iter().any(|x| x.as_ref().trim().eq_ignore_ascii_case(n));
-        Self { type_text: has("type"), rewrite: has("rewrite") }
+        Self { type_text: has("type"), rewrite: has("rewrite"), copy: has("copy") }
     }
 
     /// The names to send for this access.
@@ -152,24 +156,43 @@ impl FieldAccess {
         if self.rewrite {
             names.push("rewrite");
         }
+        if self.copy {
+            names.push("copy");
+        }
         names
     }
 
     /// What the agent is told about the field on an ordinary (spoken) turn.
     pub fn instructions(&self) -> Option<String> {
-        if !self.type_text {
+        if !self.type_text && !self.copy {
             return None;
         }
-        let mut text = format!(
-            "VoxCtrl can also put text into the text field the user is writing in on this device (a message, \
-             note, email or document). When they ask you to write, draft, type, compose or put something there, \
-             never say you cannot: start your reply with {TYPE_MARKER} and follow it with only the text to put \
-             in, with no greeting, explanation or quotation marks; VoxCtrl types it for them at the cursor and \
-             does not speak it. When the field's text is shown below the request and they ask you to finish, \
-             continue or add to it, write only what goes at the cursor so it reads on naturally. Use \
-             {TYPE_MARKER} only when they want text in their field; otherwise answer as usual."
-        );
-        if self.rewrite {
+        let mut text = String::new();
+        if self.type_text {
+            text.push_str(&format!(
+                "VoxCtrl can also put text into the text field the user is writing in on this device (a message, \
+                 note, email or document, or wherever their cursor is). When they ask you to write, draft, type, \
+                 paste, enter, compose or put something there, or to write it out, never say you cannot: start \
+                 your reply with {TYPE_MARKER} and follow it with only the text to put in, with no greeting, \
+                 explanation or quotation marks; VoxCtrl types or pastes it for them at the cursor and does not \
+                 speak it. When the field's text is shown below the request and they ask you to finish, continue \
+                 or add to it, write only what goes at the cursor so it reads on naturally. Use {TYPE_MARKER} \
+                 only when they want text in their field; otherwise answer as usual."
+            ));
+        }
+        if self.copy {
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(&format!(
+                "VoxCtrl can also put text on this device's clipboard. When they ask you to copy something, or to \
+                 put it on their clipboard so they can paste it themselves, never say you cannot: start your reply \
+                 with {COPY_MARKER} and follow it with only the text to copy, with no greeting, explanation or \
+                 quotation marks; VoxCtrl puts it on the clipboard and does not speak or type it. \"copy that\" \
+                 means your last answer. Use {COPY_MARKER} only when they want text on the clipboard."
+            ));
+        }
+        if self.rewrite && self.type_text {
             text.push_str(&format!(
                 " When they ask you to change, rewrite, shorten, fix or reword text that is already in their \
                  field, you have not been given it yet: reply with exactly {REWRITE_MARKER} to work on everything \
@@ -217,6 +240,8 @@ pub enum Marked {
     Plain,
     /// Text to type at the cursor: the reply after [`TYPE_MARKER`].
     Type(String),
+    /// Text to put on the clipboard: the reply after [`COPY_MARKER`].
+    Copy(String),
     /// Send the field's text and ask again; `last` is only what the agent typed last.
     Rewrite { last: bool },
 }
@@ -230,7 +255,7 @@ pub enum MarkerState {
     Marked,
 }
 
-const MARKERS: [&str; 3] = [TYPE_MARKER, REWRITE_LAST_MARKER, REWRITE_MARKER];
+const MARKERS: [&str; 4] = [TYPE_MARKER, COPY_MARKER, REWRITE_LAST_MARKER, REWRITE_MARKER];
 
 /// See [`MarkerState`]. A marker counts only at the very start of the reply.
 pub fn marker_state(prefix: &str) -> MarkerState {
@@ -253,6 +278,9 @@ pub fn marked(reply: &str) -> Marked {
     let lower = start.to_ascii_lowercase();
     if lower.starts_with(TYPE_MARKER) {
         return Marked::Type(start[TYPE_MARKER.len()..].trim().to_string());
+    }
+    if lower.starts_with(COPY_MARKER) {
+        return Marked::Copy(start[COPY_MARKER.len()..].trim().to_string());
     }
     if lower.starts_with(REWRITE_LAST_MARKER) {
         return Marked::Rewrite { last: true };
@@ -670,7 +698,8 @@ impl Agent {
             // Turns may ask for a reply to type or a rewrite (VoxCtrl 1.0.3).
             "deliver": ["speak", "type", "rewrite"],
             // Turns may say what the device can do with the text field (1.0.4).
-            "field_access": ["type", "rewrite"],
+            // `copy` from 1.0.32.
+            "field_access": ["type", "rewrite", "copy"],
             // Turns may carry local actions and the usage meter (1.0.9).
             "local_actions": self.kind == hosted::KIND,
             "usage": self.kind == hosted::KIND,
@@ -2732,7 +2761,7 @@ mod tests {
     async fn a_device_that_can_type_tells_the_agent_on_spoken_turns_only() {
         let (url, seen) = testing::fake_hermes(testing::SIMPLE_REPLY).await;
         let agent = Arc::new(Agent::prepare(&config(&url)).await.unwrap());
-        let both = FieldAccess { type_text: true, rewrite: true };
+        let both = FieldAccess { type_text: true, rewrite: true, copy: false };
         collect(agent.start_turn_with("write Sam a reply".into(), false, Deliver::Speak, both, None)).await;
         collect(agent.start_turn_with("type it".into(), false, Deliver::Type, both, None)).await;
         collect(agent.start_turn("plain".into(), false)).await;
@@ -2744,17 +2773,25 @@ mod tests {
             turn_instructions("Vox", DEFAULT_INSTRUCTIONS, Some(TYPE_INSTRUCTIONS))
         );
         assert_eq!(sans_clock(&runs[2]["instructions"]), turn_instructions("Vox", DEFAULT_INSTRUCTIONS, None));
-        let typing_only = FieldAccess { type_text: true, rewrite: false }.instructions().unwrap();
+        let typing_only = FieldAccess { type_text: true, rewrite: false, copy: false }.instructions().unwrap();
         assert!(typing_only.contains(TYPE_MARKER) && !typing_only.contains(REWRITE_MARKER));
+        assert!(typing_only.contains("paste") && !typing_only.contains(COPY_MARKER));
+        let desktop = FieldAccess { type_text: true, rewrite: false, copy: true };
+        let told = desktop.instructions().unwrap();
+        assert!(told.contains(TYPE_MARKER) && told.contains(COPY_MARKER) && !told.contains(REWRITE_MARKER));
+        let copy_only = FieldAccess { copy: true, ..FieldAccess::default() }.instructions().unwrap();
+        assert!(copy_only.contains(COPY_MARKER) && !copy_only.contains(TYPE_MARKER));
         assert_eq!(FieldAccess::default().instructions(), None);
         assert_eq!(FieldAccess::from_names(&["type", "REWRITE", "x"]), both);
+        assert_eq!(FieldAccess::from_names(&["type", " Copy"]), desktop);
+        assert_eq!(desktop.names(), vec!["type", "copy"]);
     }
 
     #[tokio::test]
     async fn the_fields_text_goes_with_a_request_so_the_agent_can_finish_it() {
         let (url, seen) = testing::fake_hermes(testing::SIMPLE_REPLY).await;
         let agent = Arc::new(Agent::prepare(&config(&url)).await.unwrap());
-        let access = FieldAccess { type_text: true, rewrite: true };
+        let access = FieldAccess { type_text: true, rewrite: true, copy: false };
         let at_end = FieldContext { text: "Dear Sam, the server is".into(), cursor: 99 };
         collect(agent.start_turn_with("finish this for me".into(), false, Deliver::Speak, access, Some(at_end))).await;
         let middle = FieldContext { text: "Hi café friends".into(), cursor: 7 };
@@ -2780,6 +2817,7 @@ mod tests {
         assert_eq!(marked("  [[TYPE]]\nHi Sam"), Marked::Type("Hi Sam".into()));
         assert_eq!(marked("[[rewrite]]"), Marked::Rewrite { last: false });
         assert_eq!(marked("[[rewrite last]]"), Marked::Rewrite { last: true });
+        assert_eq!(marked("[[copy]] ssh josh@build-box"), Marked::Copy("ssh josh@build-box".into()));
         assert_eq!(marked("Sure, I wrote [[type]] below"), Marked::Plain);
         assert_eq!(marked("It is 8 p.m."), Marked::Plain);
 
@@ -2789,6 +2827,8 @@ mod tests {
         assert_eq!(marker_state("[[rewrite"), MarkerState::Undecided);
         assert_eq!(marker_state("[[type]] Hi"), MarkerState::Marked);
         assert_eq!(marker_state("[[rewrite]]"), MarkerState::Marked);
+        assert_eq!(marker_state("[[co"), MarkerState::Undecided);
+        assert_eq!(marker_state("[[copy]] hi"), MarkerState::Marked);
         assert_eq!(marker_state("It"), MarkerState::Plain);
         assert_eq!(marker_state("[note]"), MarkerState::Plain);
     }

@@ -149,6 +149,19 @@ typed last), and the keyboard sends the text. A custom `agent.instructions`
 replaces only the default speaking instructions; this part is always added,
 and so is the sentence that tells the agent its name.
 
+The agent is also told that "paste", "enter" and "write it out" mean the same
+as "type": the text goes in at the cursor, which VoxCtrl does by pasting it as
+it does a dictation.
+
+**Copying to the clipboard (1.0.32).** Every spoken turn from this app also
+tells the agent it can put text on your clipboard, so "copy that to my
+clipboard" or "put the ssh command on my clipboard" works: the agent starts
+its reply with `[[copy]]`, and VoxCtrl puts the rest on the clipboard instead
+of speaking or typing it, and leaves it there for you to paste where you like.
+The overlay shows **COPIED FROM HERMES** for the reply-window time. Through a
+VoxCtrl server, the server needs to be 1.0.32 or newer for the agent to be told;
+an older one leaves it out.
+
 Afterwards the overlay shows **TYPED FROM HERMES** for the reply-window time,
 and dictation types as usual. The rules live in
 `crates/voxctrl-routing/src/field_command.rs`, with the same cases as
@@ -465,6 +478,7 @@ type `not_enabled`.
 
 ```json
 {"available": true, "kind": "hermes", "name": "Hermes", "deliver": ["speak", "type", "rewrite"],
+ "field_access": ["type", "rewrite", "copy"],
  "conversation": {"active": true, "idle_seconds": 42, "ends_after_idle_seconds": 1800}}
 ```
 
@@ -523,10 +537,11 @@ The turn stays in the shared conversation, so "that" still means the last
 answer. History records only `input`, never the field.
 
 From 1.0.4 a spoken turn can also say what the device can do with the field,
-`"field_access": ["type", "rewrite"]`. The agent's instructions for that turn
-then say so (`FieldAccess::instructions` in `voxctrl-agent`): a request for
-text in the field is answered with a reply that starts `[[type]]`, followed by
-only the text; a request to change text already there, with exactly
+`"field_access": ["type", "rewrite"]`, and from 1.0.32 `copy`. The agent's
+instructions for that turn then say so (`FieldAccess::instructions` in
+`voxctrl-agent`): a request for text in the field is answered with a reply that
+starts `[[type]]`, followed by only the text; a request to copy something to
+the clipboard, with a reply that starts `[[copy]]`, followed by only the text; a request to change text already there, with exactly
 `[[rewrite]]` or `[[rewrite last]]`, after which the client sends a `rewrite`
 turn with the field. The markers come back in the events like any reply; the
 client reads them (`marker_state`, `marked`) and does not speak them.

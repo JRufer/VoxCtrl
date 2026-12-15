@@ -289,6 +289,15 @@ where
     }
 }
 
+/// Put `text` on the clipboard and leave it there for the user to paste
+/// ("copy that to my clipboard"). Unlike a dictation's paste, nothing is
+/// pressed and the clipboard is not put back: replacing it is what was asked.
+pub async fn copy_text(text: &str) -> Result<()> {
+    let t = text.to_string();
+    blocking_with_timeout("setting the clipboard", SET_TIMEOUT, move || voxctrl_clipboard::set_text(&t)).await??;
+    Ok(())
+}
+
 /// Back up the clipboard, put the text on it, press the paste shortcut, wait
 /// for the application to take it, and put the clipboard back.
 async fn paste_text(text: &str) -> Result<()> {
