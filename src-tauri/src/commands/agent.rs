@@ -71,6 +71,13 @@ pub async fn save_agent_skill(
     crate::agent::save_skill(&config, id.as_deref(), &skill_md, expected_version).await
 }
 
+/// Settings → AI Agent → Skills → Delete skill, once the user has confirmed:
+/// the skill and its history are gone for good.
+#[tauri::command]
+pub async fn delete_agent_skill(config: voxctrl_config::AppConfig, id: String) -> Result<(), String> {
+    crate::agent::delete_skill(&config, &id).await
+}
+
 /// Stop the reply being spoken; asked twice, stop the agent's run.
 #[tauri::command]
 pub async fn agent_stop(state: State<'_, Arc<AppState>>) -> Result<(), String> {

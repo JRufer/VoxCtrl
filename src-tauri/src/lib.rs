@@ -738,6 +738,7 @@ pub fn run() {
             agent_skills,
             agent_skill,
             save_agent_skill,
+            delete_agent_skill,
             agent_stop,
             agent_end,
             check_server_tts,

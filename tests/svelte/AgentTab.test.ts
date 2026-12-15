@@ -141,6 +141,10 @@ describe("AI Agent skills", () => {
         text[made.id] = args.skillMd;
         return made;
       }
+      if (cmd === "delete_agent_skill") {
+        skills = skills.filter((s) => s.id !== args.id);
+        return null;
+      }
       if (cmd === "agent_soul") return { text: "", is_default: true, updated_at: null, max_chars: 4000 };
       return [];
     });
@@ -206,6 +210,36 @@ describe("AI Agent skills", () => {
     await fireEvent.click(screen.getByText("Discard"));
     await vi.waitFor(async () => expect((await box()).value).toBe(text[standup.id]));
     expect(trigger().textContent).toContain("standup");
+  });
+
+  test("Delete skill asks first, then deletes the picked skill and shows the next", async () => {
+    render(AgentTab, { cfg: hostedCfg() });
+    await box();
+    await fireEvent.click(screen.getByTestId("agent-skill-delete"));
+    expect(invoke).not.toHaveBeenCalledWith("delete_agent_skill", expect.anything());
+    expect(screen.getByRole("alertdialog").textContent).toContain("Delete standup?");
+
+    // Keep it backs out.
+    await fireEvent.click(screen.getByText("Keep it"));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+
+    await fireEvent.click(screen.getByTestId("agent-skill-delete"));
+    await fireEvent.click(screen.getByTestId("agent-skill-delete-confirm"));
+    expect(invoke).toHaveBeenCalledWith("delete_agent_skill", expect.objectContaining({ id: standup.id }));
+    expect(await screen.findByText(/Deleted standup\. Carl won't use it any more\./)).toBeTruthy();
+    await vi.waitFor(async () => expect((await box()).value).toBe(text[groceries.id]));
+    expect(trigger().textContent).toContain("groceries");
+  });
+
+  test("Delete skill is not offered while an edit or a new skill is unsaved", async () => {
+    render(AgentTab, { cfg: hostedCfg() });
+    const area = await box();
+    await fireEvent.input(area, { target: { value: "changed" } });
+    expect(screen.queryByTestId("agent-skill-delete")).toBeNull();
+    await fireEvent.click(screen.getByText("Discard"));
+    expect(screen.getByTestId("agent-skill-delete")).toBeTruthy();
+    await fireEvent.click(screen.getByTestId("agent-skill-new"));
+    expect(screen.queryByTestId("agent-skill-delete")).toBeNull();
   });
 
   test("the agent's refusal is shown and the edit is kept", async () => {

@@ -26,6 +26,7 @@
 //! | `POST /v1/agent/skills` | key | Teach it a new skill (`{"skill_md": "..."}`) |
 //! | `GET /v1/agent/skills/{id}` | key | One skill with its `SKILL.md` text |
 //! | `PUT /v1/agent/skills/{id}` | key | Save its new text (`{"skill_md": "...", "expected_version": n}`) |
+//! | `DELETE /v1/agent/skills/{id}` | key | Delete it and its history (204; one already gone counts as deleted) |
 //! | `GET /v1/usage` | key | What this key has used this month, and its limits |
 //! | `GET /admin/v1/keys` | admin token | Every per-user key, with its usage |
 //! | `POST /admin/v1/keys` | admin token | Make a per-user key; the answer holds it, once |
@@ -197,7 +198,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/agent/reminders", get(agent_reminders))
         .route("/v1/agent/soul", get(agent_soul).put(save_agent_soul))
         .route("/v1/agent/skills", get(agent_skills).post(create_agent_skill))
-        .route("/v1/agent/skills/{id}", get(agent_skill).put(save_agent_skill))
+        .route("/v1/agent/skills/{id}", get(agent_skill).put(save_agent_skill).delete(delete_agent_skill))
         .route("/v1/agent/conversation", axum::routing::delete(agent_end_conversation))
         .route("/v1/agent/history", get(agent_history))
         .route("/v1/agent/voice", get(agent_voice_status).put(share_agent_voice).delete(unshare_agent_voice))
@@ -1677,6 +1678,16 @@ async fn create_agent_skill(
     Ok(Json(json!(skill)))
 }
 
+/// Delete a skill and its history, for good.
+async fn delete_agent_skill(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let agent = agent_of(&state)?;
+    agent.delete_skill(&id).await.map_err(ApiError::upstream)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Save a skill's new text; the agent's next turn uses it.
 async fn save_agent_skill(
     State(state): State<Arc<AppState>>,
@@ -3147,6 +3158,15 @@ mod tests {
             .unwrap();
         assert_eq!(stale.status(), StatusCode::BAD_GATEWAY);
         assert!(body_json(stale).await["error"]["message"].as_str().unwrap().contains("changed since"));
+        // Deleted through the server, for good.
+        let delete = Request::builder()
+            .method("DELETE")
+            .uri(format!("/v1/agent/skills/{id}"))
+            .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(app.clone().oneshot(delete).await.unwrap().status(), StatusCode::NO_CONTENT);
+        assert!(seen.skills.lock().unwrap().is_empty());
         // Without the server's own key, nothing reaches the agent.
         let anonymous = Request::builder().uri("/v1/agent/skills").body(Body::empty()).unwrap();
         assert_eq!(app.oneshot(anonymous).await.unwrap().status(), StatusCode::UNAUTHORIZED);

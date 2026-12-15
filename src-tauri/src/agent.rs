@@ -948,6 +948,12 @@ pub async fn save_skill(
     service.link(cfg).await?.save_skill(id, skill_md, expected_version).await
 }
 
+/// Delete a skill for good (Settings → AI Agent → Skills → Delete skill).
+pub async fn delete_skill(cfg: &voxctrl_config::AppConfig, id: &str) -> Result<(), String> {
+    let service = AgentService::default();
+    service.link(cfg).await?.delete_skill(id).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
