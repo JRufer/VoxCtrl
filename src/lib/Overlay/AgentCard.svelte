@@ -1,6 +1,6 @@
 <script module lang="ts">
   export interface AgentCardState {
-    phase: "sent" | "working" | "replying" | "approval" | "reply" | "done" | "typing" | "typed" | "error";
+    phase: "sent" | "working" | "replying" | "approval" | "rewrite" | "reply" | "done" | "typing" | "typed" | "error";
     agent: string;
     text: string;
     detail: string;
@@ -11,7 +11,7 @@
 <script lang="ts">
   /**
    * The AI agent's card: what was sent, what the agent is doing, its reply as
-   * it streams, an approval it is waiting on, and the reply window.
+   * it streams, an approval or a rewrite it is waiting on, and the reply window.
    *
    * Overlay.svelte draws it under whichever overlay style is selected, built
    * in or custom, so every style gets it without changes of its own. A custom
@@ -29,6 +29,8 @@
         return `${name} IS WORKING`;
       case "approval":
         return `${name} ASKS TO RUN`;
+      case "rewrite":
+        return `REWRITE FROM ${name}`;
       case "error":
         return `${name} · PROBLEM`;
       case "typing":
@@ -52,7 +54,7 @@
   <div class="head">
     {#if card.phase === "sent" || card.phase === "working" || card.phase === "typing"}
       <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-    {:else if card.phase === "approval"}
+    {:else if card.phase === "approval" || card.phase === "rewrite"}
       <span class="mark" aria-hidden="true">?</span>
     {:else if card.phase === "error"}
       <span class="mark" aria-hidden="true">!</span>
@@ -74,6 +76,9 @@
       <div class="command">{card.text}</div>
     {/if}
     <div class="foot">Say <strong>yes</strong> to approve or <strong>no</strong> to deny. Silence is a no.</div>
+  {:else if card.phase === "rewrite"}
+    <div class="text" bind:this={body}>{card.text}</div>
+    <div class="foot">Say <strong>yes</strong> to put it in your text, or <strong>no</strong> to keep yours.</div>
   {:else if card.text}
     <div class="text" bind:this={body}>{card.text}</div>
   {/if}
@@ -130,7 +135,8 @@
     transform: translateY(0);
   }
 
-  .agent-card.approval {
+  .agent-card.approval,
+  .agent-card.rewrite {
     --ac-accent: #fbbf24;
     --ac-soft: rgba(251, 191, 36, 0.6);
     color: #fef3c7;

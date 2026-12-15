@@ -18,6 +18,7 @@ decisions behind it, is in the
 
 - [What to say](#what-to-say)
 - [The agent's name](#the-agents-name)
+- [The text field](#the-text-field)
 - [In the app](#in-the-app)
 - [How it fits together](#how-it-fits-together)
 - [Set up Hermes](#set-up-hermes)
@@ -142,21 +143,55 @@ server.
 that this app can type at your cursor, so "write Sam a reply saying I'm
 running late" works too: the agent starts its reply with `[[type]]`, and
 VoxCtrl types the rest instead of speaking it. Nothing is spoken until the
-reply's first characters show which kind it is. VoxCtrl Keys also tells it
-that it can rewrite the field; the agent then answers a request to change the
-field's text with `[[rewrite]]` (everything) or `[[rewrite last]]` (what it
-typed last), and the keyboard sends the text. A custom `agent.instructions`
+reply's first characters show which kind it is. When the app can read the
+field you are in ([The text field](#the-text-field)), the turn also carries
+its text and cursor, and tells the agent it can rewrite the field; the agent
+then answers a request to change the field's text with `[[rewrite]]`
+(everything) or `[[rewrite last]]` (what it typed last), and VoxCtrl sends
+the text. VoxCtrl Keys does the same on the phone. A custom `agent.instructions`
 replaces only the default speaking instructions; this part is always added,
 and so is the sentence that tells the agent its name.
 
 Afterwards the overlay shows **TYPED FROM HERMES** for the reply-window time,
 and dictation types as usual. The rules live in
 `crates/voxctrl-routing/src/field_command.rs`, with the same cases as
-VoxCtrl Keys. On the phone you can also have the agent **rewrite the text in
-the field** ("make it more formal"), read out for a yes first; this app cannot
-read another app's text field, so here such a request goes to the agent as an
-ordinary message. Typing a variant needs the server, when you use one, to be
-1.0.3 or newer.
+VoxCtrl Keys. You can also have the agent **rewrite the text in the field**
+("make it more formal", "turn this into an image prompt"): its rewrite is read
+out and shown as **REWRITE FROM HERMES**, and goes into the field only when
+you say **yes** ("no", or silence for 20 seconds, keeps your text). Typing a
+variant needs the server, when you use one, to be 1.0.3 or newer.
+
+## The text field
+
+On Linux the app reads the text field you are in through the desktop's
+accessibility bus (AT-SPI), the same way a screen reader does, on X11 and
+Wayland alike. It looks for the focused editable field in the active window
+when a turn starts and sends its text and cursor with what you said. Nothing
+is typed or copied to read it. A rewrite you said yes to is put in by
+selecting the text it replaces and pasting over it, as dictation does, so the
+app can undo it; an app that will not take a selection has its text set
+directly. If the field's text changed since it was read, or it lost the
+focus, the rewrite is not put in and the card says so.
+
+- **Accessibility is switched on** for your session when the agent first
+  needs the field (`org.a11y.Status.IsEnabled`), since apps only share their
+  fields while it is on. Qt (KDE) and GTK 4 apps follow at once; GTK 3 apps,
+  Firefox, and Chromium- or Electron-based apps (Chrome, VS Code, Slack) at
+  their next start. Chromium-based apps that still show nothing can be started
+  with `--force-renderer-accessibility`.
+- **Never read**: password fields, and fields in apps that do not expose
+  their text (terminals, most games, some custom-drawn apps). Then the agent
+  is not told about any field and is not offered the rewrite, and asking for a
+  rewrite says that the field could not be read.
+- **Windows** cannot read fields yet: the agent can type at the cursor there,
+  but not see or rewrite what is in the field.
+- To see what the app would read, run
+  `cargo run -p voxctrl-inject --example field_probe` and click into a field
+  within three seconds; add `-- "new text"` to also replace it.
+
+Verified against GTK 3 single-line and multi-line fields on X11 (Xvfb), read
+and replace. Not yet tried on KDE Plasma, Wayland, Firefox, Chromium or
+Electron apps.
 
 ## In the app
 
@@ -446,11 +481,12 @@ connect to the production service rather than trust it blindly.
   other devices' History can show them; see `GET /v1/agent/history`.
 - On this computer a turn is kept only if History is on, under History's own
   rules (in memory by default, encrypted if kept between restarts).
-- From VoxCtrl Keys, the text already in the field you are in goes with what
+- From VoxCtrl Keys and this app, the text already in the field you are in goes with what
   you say to the agent (so it can finish or rewrite it), never from a password
   field. It is part of that turn only and is not kept in the turn history:
-  History shows what was said, not the field. This app cannot read another
-  app's field and sends none.
+  History shows what was said, not the field. This app does the same on Linux
+  ([The text field](#the-text-field)); the app's log has only the field's
+  length.
 - Hermes keeps its own transcript of the conversation, as it does for any chat.
   Ending the conversation in VoxCtrl does not delete Hermes's copy.
 
@@ -664,3 +700,8 @@ ones:
 - **`does not offer the Runs API`.** Hermes is too old. Run `hermes update`.
 - **`is busy with other runs`.** Hermes's `max_concurrent_runs` is reached.
 - **`took longer than 300 seconds`.** Raise `agent.timeout_secs`.
+- **The agent says it cannot see any text in your field.** VoxCtrl could not
+  read it: see [The text field](#the-text-field). Restart the app you are
+  typing in once after the first agent turn, so it picks up accessibility,
+  then check with the `field_probe` example. The app's log says
+  `Agent: focused field not readable` or `read, N characters` on every turn.

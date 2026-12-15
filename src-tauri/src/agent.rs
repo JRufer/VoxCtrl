@@ -15,8 +15,10 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::Emitter;
 use voxctrl_agent::{
-    Agent, AgentLink, Deliver, FieldAccess, LocalTarget, Marked, MarkerState, RemoteAgent, SentenceBuffer, TurnEvent,
+    Agent, AgentLink, Deliver, FieldAccess, FieldContext, LocalTarget, Marked, MarkerState, RemoteAgent,
+    SentenceBuffer, TurnEvent,
 };
+use voxctrl_inject::FocusedField;
 use voxctrl_routing::{
     parse_agent_command, parse_field_command, parse_field_command_after_wake_word, parse_yes_no, AgentCommand,
     FieldCommand, OutputTarget, WakeWords,
@@ -27,6 +29,9 @@ use crate::state::AppState;
 /// How long an approval waits for a spoken yes or no once it has been read
 /// out. Silence is a no.
 const APPROVAL_WAIT: Duration = Duration::from_secs(20);
+/// What is said after a rewrite has been read out, and again when the answer
+/// was neither yes nor no. The same words as VoxCtrl Keys.
+const SAY_YES_TO_USE_IT: &str = "Say yes to put it in your text, or no to keep yours.";
 /// How long an error stays on the overlay.
 const ERROR_SHOWN: Duration = Duration::from_secs(8);
 /// The overlay card keeps at most this much of a reply; the rest is spoken.
@@ -64,9 +69,19 @@ pub enum Action {
         request: String,
         new_conversation: bool,
     },
+    /// "Make it more formal": send the focused field's text (or only what
+    /// the agent typed last, unless `whole`) to be rewritten.
+    Rewrite {
+        request: String,
+        whole: bool,
+    },
     Approve(bool),
     /// Something other than yes or no was said while an approval waits.
     ApprovalUnclear,
+    /// Yes or no to a rewrite waiting to go into the field.
+    AnswerRewrite(bool),
+    /// Something other than yes or no was said while a rewrite waits.
+    RewriteUnclear,
     Stop,
     End,
 }
@@ -87,6 +102,27 @@ struct PendingLocalAction {
     text: String,
 }
 
+/// A rewrite read out and waiting for a yes before it goes into the field.
+struct PendingRewrite {
+    field: FocusedField,
+    /// What it replaces; the whole field when `None`.
+    target: Option<String>,
+    text: String,
+}
+
+/// The field a rewrite turn is for, and what in it the rewrite replaces.
+struct Rewriting {
+    field: FocusedField,
+    target: Option<String>,
+}
+
+/// A rewrite the agent asked for (`[[rewrite]]`), with the field as it was then.
+struct AskedRewrite {
+    request: String,
+    whole: bool,
+    field: Option<FocusedField>,
+}
+
 #[derive(Default)]
 struct Inner {
     /// The connection in use and the settings it was built from.
@@ -101,6 +137,11 @@ struct Inner {
     reply_open: bool,
     /// The agent's last reply (or the last text typed for it), for "type that".
     last_reply: Option<String>,
+    /// What the agent last put into a field: "make it shorter" means this.
+    last_typed: Option<String>,
+    pending_rewrite: Option<PendingRewrite>,
+    /// The agent answered `[[rewrite]]`: the rewrite turn to send next.
+    asked_rewrite: Option<AskedRewrite>,
     card: Option<AgentCard>,
     stops: u8,
 }
@@ -188,6 +229,12 @@ impl AgentService {
                 return Some(Action::Approve(yes));
             }
         }
+        if inner.pending_rewrite.is_some() {
+            if let Some(yes) = parse_yes_no(transcript) {
+                return Some(Action::AnswerRewrite(yes));
+            }
+        }
+        let typed = inner.last_typed.is_some();
         // "Hey Carl, type that": the last reply, at the cursor.
         if parse_field_command_after_wake_word(transcript, &wake).is_some() {
             return Some(Action::TypeLast);
@@ -197,8 +244,10 @@ impl AgentService {
             // "Hey Carl, stop" belongs to the agent only while it has the floor.
             Some(AgentCommand::Stop) => (inner.card.is_some() || speaking).then_some(Action::Stop),
             Some(AgentCommand::End) => Some(Action::End),
-            Some(AgentCommand::Send { text, new_conversation }) => Some(for_agent(text, new_conversation, &name)),
-            Some(AgentCommand::Reply { text }) => Some(for_agent(text, false, &name)),
+            Some(AgentCommand::Send { text, new_conversation }) => {
+                Some(for_agent(text, new_conversation, &name, typed))
+            }
+            Some(AgentCommand::Reply { text }) => Some(for_agent(text, false, &name, typed)),
             None => {
                 // No wake phrase at all: inside the reply window that is a reply.
                 let plain = voxctrl_routing::after_wake_word(transcript, &wake).is_none();
@@ -206,8 +255,10 @@ impl AgentService {
                     None
                 } else if inner.approval.is_some() {
                     Some(Action::ApprovalUnclear)
+                } else if inner.pending_rewrite.is_some() {
+                    Some(Action::RewriteUnclear)
                 } else if inner.reply_open {
-                    Some(for_agent(transcript.trim().to_string(), false, &name))
+                    Some(for_agent(transcript.trim().to_string(), false, &name, typed))
                 } else {
                     None
                 }
@@ -272,15 +323,26 @@ fn agent_key_dir() -> std::path::PathBuf {
     dirs::data_local_dir().unwrap_or_else(|| std::path::PathBuf::from(".")).join("voxctrl").join("agent")
 }
 
-/// A message for the agent, unless it asks for text at the cursor ("type
-/// that", "type a shorter version"). This app cannot read the focused field,
-/// so rewrites of it are not recognised here: VoxCtrl Keys has them.
-fn for_agent(text: String, new_conversation: bool, name: &str) -> Action {
-    match parse_field_command(&text, name, false, false) {
+/// A message for the agent, unless it asks for text in the field ("type
+/// that", "type a shorter version", "make it more formal"). `typed`: the
+/// agent has put text in a field, which "it" can mean. Rewrites need the
+/// field read, which only Linux can do (docs/agents.md, "The text field").
+fn for_agent(text: String, new_conversation: bool, name: &str, typed: bool) -> Action {
+    match parse_field_command(&text, name, typed, CAN_READ_FIELDS) {
         Some(FieldCommand::TypeLast) => Action::TypeLast,
         Some(FieldCommand::Type { request }) => Action::Type { request, new_conversation },
-        _ => Action::Send { text, new_conversation },
+        Some(FieldCommand::Rewrite { request, whole }) => Action::Rewrite { request, whole },
+        None => Action::Send { text, new_conversation },
     }
+}
+
+/// Whether this platform can read the focused text field at all.
+const CAN_READ_FIELDS: bool = cfg!(target_os = "linux");
+
+/// What a turn sends of the focused field ("finish this for me" continues
+/// it): nothing when it is empty.
+fn field_context(field: Option<&FocusedField>) -> Option<FieldContext> {
+    field.filter(|f| !f.text.trim().is_empty()).map(|f| FieldContext { text: f.text.clone(), cursor: f.cursor })
 }
 
 /// The agent's text as it goes into a field: no surrounding blank lines or
@@ -357,9 +419,19 @@ async fn speech_finished(state: &AppState, turn: u64) -> bool {
 pub fn act(state: Arc<AppState>, rt: &tokio::runtime::Handle, action: Action) {
     rt.spawn(async move {
         match action {
-            Action::Send { text, new_conversation } => run_turn(state, text, new_conversation, Deliver::Speak).await,
+            Action::Send { text, new_conversation } => converse(state, text, new_conversation, Deliver::Speak).await,
             Action::Type { request, new_conversation } => {
-                run_turn(state, request, new_conversation, Deliver::Type).await
+                converse(state, request, new_conversation, Deliver::Type).await
+            }
+            Action::Rewrite { request, whole } => {
+                let field = voxctrl_inject::read_focused_field().await;
+                rewrite_field(state, request, whole, field).await
+            }
+            Action::AnswerRewrite(yes) => answer_rewrite(&state, yes).await,
+            Action::RewriteUnclear => {
+                let cfg = state.config.lock().await.data.agent.clone();
+                let name = state.agent.lock().name.clone().unwrap_or(cfg.name);
+                speak(&state, cfg.speak_replies, &name, SAY_YES_TO_USE_IT).await;
             }
             Action::TypeLast => type_last(&state).await,
             Action::Approve(yes) => answer_approval(&state, yes, "").await,
@@ -402,6 +474,7 @@ pub async fn end(state: &AppState) {
         inner.reply_open = false;
         inner.approval = None;
         inner.local_action = None;
+        inner.pending_rewrite = None;
         inner.run_id = None;
         inner.link.as_ref().map(|(_, l)| l.clone())
     };
@@ -506,8 +579,18 @@ async fn type_for_agent(state: &AppState, cfg: &voxctrl_config::AgentConfig, nam
         return fail(state, cfg.speak_replies, name, &message, turn).await;
     }
     record(state, &format!("{name} · typed"), &text);
-    state.agent.lock().last_reply = Some(text.clone());
-    let mut typed = card("typed", name, &text);
+    show_typed(state, cfg, name, &text, turn).await;
+}
+
+/// `text` is now in the field: keep it for "type that" and "make it
+/// shorter", and show it on the card for the reply-window time.
+async fn show_typed(state: &AppState, cfg: &voxctrl_config::AgentConfig, name: &str, text: &str, turn: u64) {
+    {
+        let mut inner = state.agent.lock();
+        inner.last_reply = Some(text.to_string());
+        inner.last_typed = Some(text.to_string());
+    }
+    let mut typed = card("typed", name, text);
     typed.reply_window_secs = cfg.reply_window_secs.max(3);
     state.agent.set_card(Some(typed));
     tokio::time::sleep(Duration::from_secs(u64::from(cfg.reply_window_secs.max(3)))).await;
@@ -538,8 +621,27 @@ async fn type_last(state: &AppState) {
     }
 }
 
-async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool, deliver: Deliver) {
+/// Send `text` to the agent and follow the turn to its end, then the rewrite
+/// turn the agent asked for, if it answered `[[rewrite]]`.
+async fn converse(state: Arc<AppState>, text: String, new_conversation: bool, deliver: Deliver) {
+    run_turn(state.clone(), text, new_conversation, deliver, None).await;
+    let asked = state.agent.lock().asked_rewrite.take();
+    if let Some(AskedRewrite { request, whole, field }) = asked {
+        rewrite_field(state, request, whole, field).await;
+    }
+}
+
+/// Send `text` to the agent and follow the turn to its end. `rewriting` is
+/// the field a [`Deliver::Rewrite`] turn's answer is for.
+async fn run_turn(
+    state: Arc<AppState>,
+    text: String,
+    new_conversation: bool,
+    deliver: Deliver,
+    rewriting: Option<Rewriting>,
+) {
     let typing = deliver == Deliver::Type;
+    let spoken = deliver == Deliver::Speak;
     let cfg = state.config.lock().await.data.clone();
     let agent_cfg = cfg.agent.clone();
     // A new turn takes the floor from whatever the last one was still saying.
@@ -550,6 +652,8 @@ async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool, de
         inner.reply_open = false;
         inner.approval = None;
         inner.local_action = None;
+        inner.pending_rewrite = None;
+        inner.asked_rewrite = None;
         inner.run_id = None;
         inner.stops = 0;
         inner.turn
@@ -564,17 +668,31 @@ async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool, de
     let name = link.name().to_string();
     let started = Instant::now();
     let said_chars = text.chars().count();
+    let said = text.clone();
     record(&state, &format!("You → {name}"), &text);
 
-    // This app can type at the cursor but cannot read another app's field, so
-    // the agent may answer "write Sam a reply" with text to type, never ask
-    // for the field to rewrite it.
-    let access = FieldAccess { type_text: true, rewrite: false };
+    // What is in the focused field goes along, so "finish this for me" or
+    // "turn this into an image prompt" can work on it, and a spoken turn tells
+    // the agent it may type at the cursor or ask for the field to rewrite it.
+    // A rewrite turn already carries the field. Read through accessibility
+    // (docs/agents.md, "The text field"); a field that cannot be read sends
+    // nothing, and the agent is not offered the rewrite.
+    let field = match deliver {
+        Deliver::Rewrite { .. } => None,
+        _ => voxctrl_inject::read_focused_field().await,
+    };
+    // Lengths only, never the words.
+    tracing::info!(
+        "Agent: focused field {}",
+        field.as_ref().map_or("not readable".to_string(), |f| format!("read, {} characters", f.text.chars().count()))
+    );
+    let access = if spoken { FieldAccess { type_text: true, rewrite: field.is_some() } } else { FieldAccess::default() };
+    let context = field_context(field.as_ref());
     let targets = offered_targets(&state, &agent_cfg).await;
-    let mut events = link.start_turn_offering(text, new_conversation, deliver, access, None, targets);
+    let mut events = link.start_turn_offering(text, new_conversation, deliver, access, context, targets);
     // A spoken turn's reply may turn out to be text for the cursor: nothing is
     // spoken until its first characters say which.
-    let mut decided = typing;
+    let mut decided = !spoken;
     let mut marked_reply = false;
     let mut sentences = SentenceBuffer::default();
     let mut shown = String::new();
@@ -700,16 +818,28 @@ async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool, de
                 if typing {
                     return type_for_agent(&state, &agent_cfg, &name, &text, turn).await;
                 }
-                match voxctrl_agent::marked(&text) {
-                    Marked::Type(body) => return type_for_agent(&state, &agent_cfg, &name, &body, turn).await,
-                    Marked::Rewrite { .. } => {
-                        let message = format!(
-                            "{name} wants the text in your field to rewrite it, which this app cannot read. \
-                             VoxCtrl Keys can rewrite text in a field."
-                        );
-                        return fail(&state, agent_cfg.speak_replies, &name, &message, turn).await;
+                if let Some(rewriting) = rewriting {
+                    if streamed {
+                        if let Some(rest) = sentences.finish() {
+                            speak(&state, agent_cfg.speak_replies, &name, &rest).await;
+                        }
+                    } else {
+                        speak(&state, agent_cfg.speak_replies, &name, &voxctrl_agent::speakable(&text)).await;
                     }
-                    Marked::Plain => {}
+                    return offer_rewrite(state, &agent_cfg, &name, rewriting, &text, turn).await;
+                }
+                match voxctrl_agent::marked(&text) {
+                    Marked::Type(body) if spoken => {
+                        return type_for_agent(&state, &agent_cfg, &name, &body, turn).await
+                    }
+                    Marked::Rewrite { last } if spoken => {
+                        // The agent asked for the field: read it again, as it is now.
+                        let now = voxctrl_inject::read_focused_field().await;
+                        // [`converse`] sends it, once this turn has ended.
+                        state.agent.lock().asked_rewrite = Some(AskedRewrite { request: said, whole: !last, field: now });
+                        return;
+                    }
+                    _ => {}
                 }
                 state.agent.lock().last_reply = Some(text.clone());
                 if streamed && !decided {
@@ -727,6 +857,98 @@ async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool, de
                 reply_window(&state, &agent_cfg, &name, &text, turn).await;
                 return;
             }
+        }
+    }
+}
+
+/// Ask the agent to rewrite the focused `field` (or only what it typed there
+/// last, unless `whole`) as `request` says. The answer is read out and goes
+/// in only after a yes.
+async fn rewrite_field(state: Arc<AppState>, request: String, whole: bool, field: Option<FocusedField>) {
+    let cfg = state.config.lock().await.data.agent.clone();
+    let (turn, name, last_typed) = {
+        let inner = state.agent.lock();
+        (inner.turn, inner.name.clone().unwrap_or_else(|| cfg.name.clone()), inner.last_typed.clone())
+    };
+    let Some(field) = field else {
+        let message = if CAN_READ_FIELDS {
+            "VoxCtrl could not read the text field you are in. Click into it and ask again; if it still \
+             cannot, that app does not share its text with accessibility tools (see the agent help)."
+        } else {
+            "This computer cannot read the text field you are in, so the agent cannot rewrite it."
+        };
+        return fail(&state, cfg.speak_replies, &name, message, turn).await;
+    };
+    if field.text.trim().is_empty() {
+        let message = "The text field is empty: there is nothing to rewrite.";
+        return fail(&state, cfg.speak_replies, &name, message, turn).await;
+    }
+    let target = voxctrl_inject::rewrite_target(&field.text, last_typed.as_deref(), whole);
+    let deliver = Deliver::Rewrite {
+        target: target.clone().unwrap_or_else(|| field.text.clone()),
+        field: field.text.clone(),
+    };
+    run_turn(state, request, false, deliver, Some(Rewriting { field, target })).await;
+}
+
+/// The agent's rewrite has been read out: show it and wait for a yes before
+/// it replaces the text. Silence keeps the text as it was.
+async fn offer_rewrite(
+    state: Arc<AppState>,
+    cfg: &voxctrl_config::AgentConfig,
+    name: &str,
+    rewriting: Rewriting,
+    reply: &str,
+    turn: u64,
+) {
+    let text = typeable(reply);
+    if text.is_empty() {
+        return fail(&state, cfg.speak_replies, name, &format!("{name} sent nothing to type."), turn).await;
+    }
+    state.agent.lock().pending_rewrite =
+        Some(PendingRewrite { field: rewriting.field, target: rewriting.target, text: text.clone() });
+    state.agent.set_card(Some(card("rewrite", name, &text)));
+    speak(&state, cfg.speak_replies, name, SAY_YES_TO_USE_IT).await;
+    if !speech_finished(&state, turn).await {
+        return;
+    }
+    let deadline = Instant::now() + APPROVAL_WAIT;
+    while Instant::now() < deadline || state.is_recording() || state.is_processing() {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        if state.agent.turn() != turn || state.agent.lock().pending_rewrite.is_none() {
+            return;
+        }
+    }
+    let dropped = state.agent.lock().pending_rewrite.take().is_some();
+    if dropped && state.agent.turn() == turn {
+        state.agent.set_card(None);
+    }
+}
+
+/// Yes puts the waiting rewrite into the field; no keeps the field as it was
+/// and opens the reply window to ask for something else.
+async fn answer_rewrite(state: &AppState, yes: bool) {
+    let cfg = state.config.lock().await.data.agent.clone();
+    let (pending, turn, name) = {
+        let mut inner = state.agent.lock();
+        (inner.pending_rewrite.take(), inner.turn, inner.name.clone().unwrap_or_else(|| cfg.name.clone()))
+    };
+    let Some(pending) = pending else { return };
+    stop_speech(state).await;
+    if !yes {
+        speak(state, cfg.speak_replies, &name, "Kept your text.").await;
+        state.agent.set_card(Some(card("replying", &name, &pending.text)));
+        return reply_window(state, &cfg, &name, &pending.text, turn).await;
+    }
+    match voxctrl_inject::replace_in_field(&pending.field, pending.target.as_deref(), &pending.text).await {
+        Ok(()) => {
+            tracing::info!("Agent: rewrite put in the field ({} characters)", pending.text.chars().count());
+            record(state, &format!("{name} · rewrote"), &pending.text);
+            show_typed(state, &cfg, &name, &pending.text, turn).await;
+        }
+        Err(e) => {
+            let message = format!("The rewrite was not put in: {e:#}.");
+            fail(state, cfg.speak_replies, &name, &message, turn).await;
         }
     }
 }
@@ -1052,10 +1274,37 @@ mod tests {
             service.intercept(&hermes, false, "type just the engine names", &t),
             Some(Action::Type { request: "type just the engine names".into(), new_conversation: false })
         );
-        // This app cannot read the field, so a rewrite is an ordinary message.
+        // Where the field can be read, a rewrite asks for it; elsewhere it is
+        // an ordinary message.
+        let rewrite = service.intercept(&hermes, false, "Rewrite my text to sound formal", &t);
+        if CAN_READ_FIELDS {
+            assert!(matches!(rewrite, Some(Action::Rewrite { whole: true, .. })), "{rewrite:?}");
+        } else {
+            assert_eq!(rewrite, send("Rewrite my text to sound formal"));
+        }
+    }
+
+    #[test]
+    fn a_waiting_rewrite_takes_yes_or_no_and_nothing_else() {
+        let service = AgentService::default();
+        let (hermes, t) = (named("Hermes"), notes());
+        service.lock().pending_rewrite = Some(PendingRewrite {
+            field: FocusedField::detached("A cat on a mat.", 15),
+            target: None,
+            text: "A painting of a cat on a mat.".into(),
+        });
+        assert_eq!(service.intercept(&hermes, false, "Yes.", &t), Some(Action::AnswerRewrite(true)));
+        assert_eq!(service.intercept(&hermes, false, "No.", &t), Some(Action::AnswerRewrite(false)));
+        assert_eq!(service.intercept(&hermes, false, "the weather is nice", &t), Some(Action::RewriteUnclear));
+    }
+
+    #[test]
+    fn a_turn_sends_the_field_only_when_it_has_text() {
+        assert_eq!(field_context(None), None);
+        assert_eq!(field_context(Some(&FocusedField::detached("  ", 0))), None);
         assert_eq!(
-            service.intercept(&hermes, false, "Rewrite my text to sound formal", &t),
-            send("Rewrite my text to sound formal")
+            field_context(Some(&FocusedField::detached("Dear Sam,", 9))),
+            Some(FieldContext { text: "Dear Sam,".into(), cursor: 9 })
         );
     }
 

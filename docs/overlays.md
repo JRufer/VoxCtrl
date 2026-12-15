@@ -169,6 +169,9 @@ slides up under the overlay, in every style, built in or custom
 | `working` | "HERMES IS WORKING" and the tool in use | Blue |
 | `replying` | The reply as it streams in, newest words kept in view | Blue |
 | `approval` | "HERMES ASKS TO RUN", what it is for, the exact command, and "Say yes to approve or no to deny" | Amber |
+| `rewrite` | "REWRITE FROM HERMES", the agent's rewrite of your text field, and "Say yes to put it in your text, or no to keep yours" | Amber |
+| `typing` | "HERMES IS WRITING" and text for the cursor as it arrives | Blue |
+| `typed` | "TYPED FROM HERMES" and what was typed or put in the field | Blue |
 | `reply` | The reply, "Your next words go to Hermes", and a line that drains over the reply window | Green |
 | `done` | A reply kept on screen (**Keep the reply on screen**) until the next dictation | Blue |
 | `error` | What went wrong and what to fix | Red |

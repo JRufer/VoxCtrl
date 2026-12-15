@@ -23,6 +23,8 @@ pub use voxctrl_winput::Shortcut;
 mod keys_linux;
 #[cfg(target_os = "linux")]
 mod portal_keys;
+#[cfg(target_os = "linux")]
+mod field_linux;
 
 /// Send the paste shortcut through the RemoteDesktop portal. Exposed so the
 /// portal flow can be exercised against a stand-in portal in tests.
@@ -137,6 +139,99 @@ pub async fn focused_app() -> Option<String> {
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         None
+    }
+}
+
+// ── The focused text field ────────────────────────────────────────────────────
+
+/// The text field that had keyboard focus when it was read: everything in
+/// it and where the cursor was, in characters. Read with
+/// [`read_focused_field`]; a rewrite goes back in with [`replace_in_field`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FocusedField {
+    pub text: String,
+    pub cursor: usize,
+    #[cfg(target_os = "linux")]
+    handle: field_linux::Handle,
+}
+
+impl FocusedField {
+    /// A field with this text that belongs to no app, for tests: putting a
+    /// rewrite into it always fails.
+    #[doc(hidden)]
+    pub fn detached(text: &str, cursor: usize) -> Self {
+        Self {
+            text: text.to_string(),
+            cursor,
+            #[cfg(target_os = "linux")]
+            handle: field_linux::Handle::detached(),
+        }
+    }
+}
+
+/// Switch on what [`read_focused_field`] needs, ahead of the first read: on
+/// Linux, the session's accessibility, which apps such as Firefox and
+/// Chromium only look at when they start.
+pub async fn prepare_field_reading() {
+    #[cfg(target_os = "linux")]
+    field_linux::enable().await;
+}
+
+/// The focused text field, through the desktop's accessibility bus (AT-SPI
+/// on Linux). `None` when no editable field has focus, it is a password
+/// field, the app does not expose it, or this platform cannot read fields.
+/// Nothing is typed or copied to read it.
+pub async fn read_focused_field() -> Option<FocusedField> {
+    #[cfg(target_os = "linux")]
+    {
+        let read = tokio::time::timeout(Duration::from_secs(3), field_linux::read()).await.ok().flatten();
+        read.map(|(text, cursor, handle)| FocusedField { text, cursor, handle })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+/// Where `target` sits in `field`, as character offsets (start inclusive, end
+/// exclusive); the whole field when `target` is `None`. The last match wins:
+/// what the agent typed most recently is nearest the end. `None` when the
+/// target is not there (the user edited it). VoxCtrl Keys has the same rule
+/// (`FieldText.rangeOf`).
+pub fn range_of(field: &str, target: Option<&str>) -> Option<(usize, usize)> {
+    let Some(target) = target else { return Some((0, field.chars().count())) };
+    if target.is_empty() {
+        return None;
+    }
+    let at = field.rfind(target)?;
+    let start = field[..at].chars().count();
+    Some((start, start + target.chars().count()))
+}
+
+/// What a rewrite works on: `last_typed` while it is still in `field` and the
+/// whole field was not asked for; otherwise (`None`) all of it. As
+/// `FieldText.rewriteTarget` in VoxCtrl Keys.
+pub fn rewrite_target(field: &str, last_typed: Option<&str>, whole: bool) -> Option<String> {
+    match last_typed {
+        Some(last) if !whole && !last.trim().is_empty() && field.contains(last) => Some(last.to_string()),
+        _ => None,
+    }
+}
+
+/// Put `with` in place of `target` (the whole field when `None`) in `field`,
+/// which must still have the focus and still hold the text it was read with.
+pub async fn replace_in_field(field: &FocusedField, target: Option<&str>, with: &str) -> Result<()> {
+    let Some((start, end)) = range_of(&field.text, target) else {
+        anyhow::bail!("the text changed since");
+    };
+    #[cfg(target_os = "linux")]
+    {
+        field_linux::replace(&field.handle, &field.text, start, end, with).await
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (start, end, with);
+        anyhow::bail!("this platform cannot change a text field's contents")
     }
 }
 
@@ -544,6 +639,19 @@ pub fn show_lasting_notification(summary: &str, body: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rewrite_replaces_the_last_match_or_the_whole_field() {
+        assert_eq!(range_of("Hi café friends", None), Some((0, 15)));
+        assert_eq!(range_of("one two one", Some("one")), Some((8, 11)));
+        assert_eq!(range_of("café, café", Some("café")), Some((6, 10)));
+        assert_eq!(range_of("edited", Some("gone")), None);
+        assert_eq!(range_of("text", Some("")), None);
+        assert_eq!(rewrite_target("Dear Sam, see you", Some("see you"), false).as_deref(), Some("see you"));
+        assert_eq!(rewrite_target("Dear Sam, see you", Some("see you"), true), None);
+        assert_eq!(rewrite_target("Dear Sam", Some("see you"), false), None);
+        assert_eq!(rewrite_target("Dear Sam", None, false), None);
+    }
 
     fn flag() -> (std::sync::Arc<AtomicBool>, impl Fn() -> bool) {
         let held = std::sync::Arc::new(AtomicBool::new(false));

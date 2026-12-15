@@ -125,7 +125,8 @@ already used it. Keep everything the request does not ask you to change.";
 pub struct FieldAccess {
     /// Can type text at the cursor (VoxCtrl Keys, this app).
     pub type_text: bool,
-    /// Can read the field and replace text in it after a yes (VoxCtrl Keys).
+    /// Can read the field and replace text in it after a yes (VoxCtrl Keys,
+    /// and this app on Linux where accessibility shows it the field).
     pub rewrite: bool,
 }
 
