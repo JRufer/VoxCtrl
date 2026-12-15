@@ -34,7 +34,7 @@
   }
 
   function addRow(app = "") {
-    rules = [...rules, { app, styling: "casual" }];
+    rules = [...rules, { app, styling: "semi-formal" }];
     changed();
   }
 

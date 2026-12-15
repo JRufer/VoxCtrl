@@ -29,6 +29,26 @@ pub const S1_MINI_SYSTEM_PROMPT: &str =
 /// Default styling if not specified.
 pub const DEFAULT_STYLING: &str = "semi-formal";
 
+/// The stylings S1-mini was trained on (its model card, "Styling"):
+/// - `casual`: everything lowercase, apostrophes stripped, final period
+///   usually left off (texting style).
+/// - `semi-casual`: the speaker's phrasing; "I" capitalised, sentence starts
+///   lowercase, final period usually left off.
+/// - `semi-formal`: standard written English, full capitals and punctuation.
+/// - `formal`: as semi-formal, with contractions expanded.
+pub const STYLINGS: [&str; 4] = ["casual", "semi-casual", "semi-formal", "formal"];
+
+/// `styling` if S1-mini was trained on it, otherwise [`DEFAULT_STYLING`].
+///
+/// The model card warns that a value outside the trained set can make it
+/// hallucinate or garble the text. Earlier versions offered "verbatim" and
+/// "concise", which it never learned, so a config holding them gets the
+/// default instead.
+pub fn trained_styling(styling: &str) -> &'static str {
+    let wanted = styling.trim();
+    STYLINGS.iter().copied().find(|s| s.eq_ignore_ascii_case(wanted)).unwrap_or(DEFAULT_STYLING)
+}
+
 pub fn s1_mini_dir(custom_dir: Option<&str>) -> PathBuf {
     match custom_dir {
         Some(dir) if !dir.trim().is_empty() => crate::util::expand_tilde(dir),
@@ -147,7 +167,7 @@ impl S1MiniEngine {
 
     /// Construct prompt according to S1-mini chat template.
     pub fn build_prompt(text: &str, styling: &str) -> String {
-        let style = if styling.is_empty() { DEFAULT_STYLING } else { styling };
+        let style = trained_styling(styling);
 
         format!(
             "<|im_start|>system\n{}\n<|im_end|>\n<|im_start|>user\n[Styling: {}] [Structure: prose] [Context: general]\n{}\n<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
@@ -331,7 +351,7 @@ fn clean_via_sidecar(text: &str, styling: &str, custom_dir: Option<&str>, gpu: b
         "clean",
         serde_json::json!({
             "raw_text": text,
-            "styling": styling,
+            "styling": trained_styling(styling),
             "model_path": model_path.to_string_lossy(),
             "gpu": gpu,
         }),
@@ -521,6 +541,18 @@ mod tests {
         assert!(prompt.contains("[Styling: semi-formal]"));
         assert!(prompt.contains("VoxCtrl is a great app."));
         assert!(prompt.contains("<think>\n\n</think>"));
+    }
+
+    #[test]
+    fn only_trained_stylings_reach_the_model() {
+        for s in STYLINGS {
+            assert_eq!(trained_styling(s), s);
+        }
+        assert_eq!(trained_styling(" Casual "), "casual");
+        assert_eq!(trained_styling("verbatim"), DEFAULT_STYLING);
+        assert_eq!(trained_styling("concise"), DEFAULT_STYLING);
+        assert_eq!(trained_styling(""), DEFAULT_STYLING);
+        assert!(S1MiniEngine::build_prompt("hi", "concise").contains("[Styling: semi-formal]"));
     }
 
     #[test]

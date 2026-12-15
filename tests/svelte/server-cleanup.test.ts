@@ -117,6 +117,20 @@ describe("Features tab: cleanup on the server", () => {
     expect(screen.getByText("Cleanup styling")).toBeTruthy();
   });
 
+  test("says what each styling does, so Casual's lowercase is no surprise", async () => {
+    const cfg = config({ cleanupOnServer: true, s1Enabled: true });
+    cfg.engine.s1_mini.styling = "casual";
+    render(FeaturesTab, { cfg });
+    expect(await screen.findByText(/Texting style: everything in lowercase/)).toBeTruthy();
+  });
+
+  test("an old untrained styling is described as the default it is cleaned as", async () => {
+    const cfg = config({ cleanupOnServer: true, s1Enabled: true });
+    cfg.engine.s1_mini.styling = "concise";
+    render(FeaturesTab, { cfg });
+    expect(await screen.findByText(/Capital letters, full stops and question marks/)).toBeTruthy();
+  });
+
   test("switching cleanup on does not download the model when the server does the work", async () => {
     const cfg = config({ cleanupOnServer: true, s1Enabled: false });
     render(FeaturesTab, { cfg });
