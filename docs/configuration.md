@@ -608,6 +608,7 @@ Account; see [account.md](account.md). The session token is not here: it is in
 | `username` | string | `""` | Who is signed in; empty when signed out. Shown only. |
 | `hosted_mode` | bool | `false` | Dictation, speech and the agent run on the VoxCtrl service. Changed through Settings → Account, which also writes the `engine`, `tts`, `agent` and `openai` keys it manages and puts them back when it is turned off. Editing this key by hand changes nothing else. |
 | `offline_fallback` | bool | `false` | In hosted mode, transcribe with Parakeet on this computer while the service can't be reached (sets `engine.remote_openai.fallback`). |
+| `own_tts_engine` | bool | `false` | In hosted mode, speak with the `tts.engine` picked under Settings → Text-to-Speech instead of the account's Phonon voice; hosted mode then leaves `tts.engine` alone, also when it is turned off. Set by picking an engine other than Phonon there; picking Phonon clears it (1.0.33). |
 
 
 ---

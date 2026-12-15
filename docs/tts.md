@@ -125,7 +125,8 @@ glibc requirement beyond the app's own.
   in a voice the account service made from your recording through Gradium's
   API; its file is downloaded from the account to `voices/custom/<id>.safetensors`
   in the model folder. Hosted mode uses Phonon for replies and picks the voice
-  from the account (see [Account](account.md#hosted-mode)). While the model is
+  from the account (see [Account](account.md#hosted-mode)), unless you pick
+  another engine there (`account.own_tts_engine`). While the model is
   not downloaded yet and a VoxCtrl server is set up, that server speaks instead.
 - **Threads.** `tts.phonon.threads`, 0 for automatic (two). Two measured faster
   than four on a four-core machine, and leave the rest of the CPU to dictation.

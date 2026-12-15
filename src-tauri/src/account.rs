@@ -323,7 +323,8 @@ fn spawn_prepare_voice(app: tauri::AppHandle) {
 
 async fn prepare_voice(app: &tauri::AppHandle) -> Result<(), String> {
     let cfg = current_config(app).await;
-    if !cfg.account.hosted_mode {
+    // Another engine picked under Text-to-Speech speaks: no Phonon download.
+    if !cfg.account.hosted_mode || cfg.tts.engine != voxctrl_config::TtsEngine::Phonon {
         return Ok(());
     }
     let model_dir = cfg.tts.phonon.model_dir.clone();
