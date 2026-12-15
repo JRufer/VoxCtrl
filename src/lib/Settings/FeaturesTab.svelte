@@ -21,13 +21,22 @@
     cfg.engine.s1_mini.app_styles = [];
   }
 
+  // The four stylings S1-mini was trained on (s1_mini::STYLINGS); anything
+  // else is cleaned as semi-formal.
   const STYLE_OPTIONS = [
     { value: "semi-formal", label: "Semi-formal (Default)" },
-    { value: "casual", label: "Casual" },
     { value: "formal", label: "Formal" },
-    { value: "verbatim", label: "Verbatim" },
-    { value: "concise", label: "Concise" },
+    { value: "semi-casual", label: "Semi-casual" },
+    { value: "casual", label: "Casual" },
   ];
+
+  const STYLE_HINTS: Record<string, string> = {
+    "semi-formal": "Capital letters, full stops and question marks, as in a written message.",
+    formal: "Like semi-formal, with contractions written out (\"I am\", \"cannot\").",
+    "semi-casual": "Your own phrasing: \"I\" is capitalised but sentences start in lowercase and the last full stop is usually left off.",
+    casual: "Texting style: everything in lowercase, no apostrophes, and the last full stop usually left off.",
+  };
+  let styleHint = $derived(STYLE_HINTS[cfg.engine?.s1_mini?.styling] ?? STYLE_HINTS["semi-formal"]);
 
   function markDirty() {
     config.set(cfg);
@@ -212,6 +221,7 @@
             onchange={markDirty}
           />
         </label>
+        <p class="hint">{styleHint}</p>
 
         <AppStylesEditor
           bind:rules={cfg.engine.s1_mini.app_styles}

@@ -2037,11 +2037,11 @@ JSON in, JSON out.
 | Field | Required | Meaning |
 |---|---|---|
 | `text` | Yes | The transcript to clean, at most 20,000 characters |
-| `styling` | No | `semi-formal` (default), `casual`, `formal`, `verbatim` or `concise` |
+| `styling` | No | `semi-formal` (default), `formal`, `semi-casual` or `casual` ([what each does](./speech-recognition.md#configuration--controls)). Any other value is cleaned as `semi-formal` |
 
 ```bash
 curl -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
-     -d '{"text": "um so lets meet at three tomorrow", "styling": "casual"}' \
+     -d '{"text": "um so lets meet at three tomorrow", "styling": "semi-formal"}' \
      http://server:8787/v1/cleanup
 # something like: {"text":"Let's meet at 3 tomorrow."}
 ```
