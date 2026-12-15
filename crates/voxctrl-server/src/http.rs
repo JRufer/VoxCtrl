@@ -3260,7 +3260,7 @@ mod tests {
             .unwrap();
         let status = body_json(app.clone().oneshot(status).await.unwrap()).await;
         assert_eq!(status["deliver"], json!(["speak", "type", "rewrite"]));
-        assert_eq!(status["field_access"], json!(["type", "rewrite"]));
+        assert_eq!(status["field_access"], json!(["type", "rewrite", "copy"]));
 
         let finish =
             r#"{"input": "finish this", "field_access": ["type"], "field": {"text": "Dear Sam,", "cursor": 9}}"#;

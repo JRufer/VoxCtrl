@@ -516,6 +516,28 @@ async fn type_for_agent(state: &AppState, cfg: &voxctrl_config::AgentConfig, nam
     }
 }
 
+/// Put `text` on the clipboard for the user to paste, and show it on the card
+/// for the reply-window time, as [`type_for_agent`] does for typed text.
+async fn copy_for_agent(state: &AppState, cfg: &voxctrl_config::AgentConfig, name: &str, text: &str, turn: u64) {
+    let text = typeable(text);
+    if text.is_empty() {
+        return fail(state, cfg.speak_replies, name, &format!("{name} sent nothing to copy."), turn).await;
+    }
+    if let Err(e) = voxctrl_inject::copy_text(&text).await {
+        let message = format!("The text could not be put on the clipboard: {e:#}");
+        return fail(state, cfg.speak_replies, name, &message, turn).await;
+    }
+    record(state, &format!("{name} · copied"), &text);
+    state.agent.lock().last_reply = Some(text.clone());
+    let mut copied = card("copied", name, &text);
+    copied.reply_window_secs = cfg.reply_window_secs.max(3);
+    state.agent.set_card(Some(copied));
+    tokio::time::sleep(Duration::from_secs(u64::from(cfg.reply_window_secs.max(3)))).await;
+    if state.agent.turn() == turn {
+        state.agent.set_card(None);
+    }
+}
+
 /// "Type that": the last reply, at the cursor, without asking the agent again.
 async fn type_last(state: &AppState) {
     let cfg = state.config.lock().await.data.agent.clone();
@@ -566,10 +588,11 @@ async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool, de
     let said_chars = text.chars().count();
     record(&state, &format!("You → {name}"), &text);
 
-    // This app can type at the cursor but cannot read another app's field, so
-    // the agent may answer "write Sam a reply" with text to type, never ask
+    // This app can type at the cursor and put text on the clipboard, but
+    // cannot read another app's field, so the agent may answer "write Sam a
+    // reply" with text to type or "copy that" with text to copy, never ask
     // for the field to rewrite it.
-    let access = FieldAccess { type_text: true, rewrite: false };
+    let access = FieldAccess { type_text: true, rewrite: false, copy: true };
     let targets = offered_targets(&state, &agent_cfg).await;
     let mut events = link.start_turn_offering(text, new_conversation, deliver, access, None, targets);
     // A spoken turn's reply may turn out to be text for the cursor: nothing is
@@ -622,7 +645,7 @@ async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool, de
                 if typing || marked_reply {
                     // Text for the cursor is shown as it arrives, never spoken.
                     let body = match voxctrl_agent::marked(&shown) {
-                        Marked::Type(rest) => rest,
+                        Marked::Type(rest) | Marked::Copy(rest) => rest,
                         _ if marked_reply => String::new(),
                         _ => shown.clone(),
                     };
@@ -702,6 +725,7 @@ async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool, de
                 }
                 match voxctrl_agent::marked(&text) {
                     Marked::Type(body) => return type_for_agent(&state, &agent_cfg, &name, &body, turn).await,
+                    Marked::Copy(body) => return copy_for_agent(&state, &agent_cfg, &name, &body, turn).await,
                     Marked::Rewrite { .. } => {
                         let message = format!(
                             "{name} wants the text in your field to rewrite it, which this app cannot read. \

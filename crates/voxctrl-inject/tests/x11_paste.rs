@@ -325,3 +325,23 @@ async fn a_clipboard_manager_taking_over_the_text_does_not_stop_the_restore() {
         "the clipboard was left holding the dictation"
     );
 }
+
+#[tokio::test]
+async fn copied_text_stays_on_the_clipboard_and_nothing_is_pasted() {
+    let _g = LOCK.lock().await;
+    let Some(_x) = Xvfb::start() else {
+        eprintln!("Xvfb not available; skipping");
+        return;
+    };
+    let _user = voxctrl_clipboard::set_text("what the user had copied").unwrap();
+    let app = spawn_app("firefox");
+
+    voxctrl_inject::copy_text("ssh josh@build-box").await.unwrap();
+
+    // Another application asking for the clipboard gets the copied text, and
+    // keeps getting it: unlike a dictation, the old clipboard is not put back.
+    assert_eq!(clipboard_text_now().as_deref(), Some("ssh josh@build-box"));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(clipboard_text_now().as_deref(), Some("ssh josh@build-box"));
+    assert!(app.pasted.lock().unwrap().is_none(), "copying must not press paste");
+}
