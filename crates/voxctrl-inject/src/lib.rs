@@ -20,11 +20,11 @@ use tracing::{debug, warn};
 pub use voxctrl_winput::Shortcut;
 
 #[cfg(target_os = "linux")]
+mod field_linux;
+#[cfg(target_os = "linux")]
 mod keys_linux;
 #[cfg(target_os = "linux")]
 mod portal_keys;
-#[cfg(target_os = "linux")]
-mod field_linux;
 
 /// Send the paste shortcut through the RemoteDesktop portal. Exposed so the
 /// portal flow can be exercised against a stand-in portal in tests.

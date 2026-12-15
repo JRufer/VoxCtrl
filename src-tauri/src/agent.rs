@@ -686,7 +686,8 @@ async fn run_turn(
         "Agent: focused field {}",
         field.as_ref().map_or("not readable".to_string(), |f| format!("read, {} characters", f.text.chars().count()))
     );
-    let access = if spoken { FieldAccess { type_text: true, rewrite: field.is_some() } } else { FieldAccess::default() };
+    let access =
+        if spoken { FieldAccess { type_text: true, rewrite: field.is_some() } } else { FieldAccess::default() };
     let context = field_context(field.as_ref());
     let targets = offered_targets(&state, &agent_cfg).await;
     let mut events = link.start_turn_offering(text, new_conversation, deliver, access, context, targets);
@@ -836,7 +837,8 @@ async fn run_turn(
                         // The agent asked for the field: read it again, as it is now.
                         let now = voxctrl_inject::read_focused_field().await;
                         // [`converse`] sends it, once this turn has ended.
-                        state.agent.lock().asked_rewrite = Some(AskedRewrite { request: said, whole: !last, field: now });
+                        state.agent.lock().asked_rewrite =
+                            Some(AskedRewrite { request: said, whole: !last, field: now });
                         return;
                     }
                     _ => {}
@@ -884,10 +886,8 @@ async fn rewrite_field(state: Arc<AppState>, request: String, whole: bool, field
         return fail(&state, cfg.speak_replies, &name, message, turn).await;
     }
     let target = voxctrl_inject::rewrite_target(&field.text, last_typed.as_deref(), whole);
-    let deliver = Deliver::Rewrite {
-        target: target.clone().unwrap_or_else(|| field.text.clone()),
-        field: field.text.clone(),
-    };
+    let deliver =
+        Deliver::Rewrite { target: target.clone().unwrap_or_else(|| field.text.clone()), field: field.text.clone() };
     run_turn(state, request, false, deliver, Some(Rewriting { field, target })).await;
 }
 

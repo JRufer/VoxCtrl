@@ -15,9 +15,9 @@ use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use tracing::debug;
-use zbus5 as zbus;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 use zbus::Connection;
+use zbus5 as zbus;
 
 const REGISTRY: &str = "org.a11y.atspi.Registry";
 const ROOT: &str = "/org/a11y/atspi/accessible/root";
@@ -100,9 +100,10 @@ async fn timed<T>(call: impl std::future::Future<Output = zbus::Result<T>>) -> R
 
 async fn a11y_bus() -> Result<Connection> {
     let session = Connection::session().await?;
-    let reply = timed(session.call_method(Some("org.a11y.Bus"), "/org/a11y/bus", Some("org.a11y.Bus"), "GetAddress", &()))
-        .await
-        .context("no accessibility bus")?;
+    let reply =
+        timed(session.call_method(Some("org.a11y.Bus"), "/org/a11y/bus", Some("org.a11y.Bus"), "GetAddress", &()))
+            .await
+            .context("no accessibility bus")?;
     let address: String = reply.body().deserialize()?;
     Ok(zbus::connection::Builder::address(address.as_str())?.build().await?)
 }
@@ -263,8 +264,14 @@ pub async fn replace(obj: &Handle, expected: &str, start: usize, end: usize, wit
         call::<_, bool>(&conn, obj, EDITABLE_TEXT, "SetTextContents", &(with,)).await?
     } else {
         call::<_, bool>(&conn, obj, EDITABLE_TEXT, "DeleteText", &(from, to)).await?
-            && call::<_, bool>(&conn, obj, EDITABLE_TEXT, "InsertText", &(from, with, i32::try_from(with.chars().count())?))
-                .await?
+            && call::<_, bool>(
+                &conn,
+                obj,
+                EDITABLE_TEXT,
+                "InsertText",
+                &(from, with, i32::try_from(with.chars().count())?),
+            )
+            .await?
     };
     if !done {
         bail!("the app did not let the text be changed");
