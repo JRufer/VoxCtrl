@@ -46,7 +46,7 @@ describe("AppStylesEditor", () => {
     invokeMock.mockResolvedValue("Slack");
     const { state, onchange } = renderBound([]);
     await fireEvent.click(screen.getByRole("button", { name: /Detect app/ }));
-    await vi.waitFor(() => expect(state.rules).toEqual([{ app: "Slack", styling: "casual" }]));
+    await vi.waitFor(() => expect(state.rules).toEqual([{ app: "Slack", styling: "semi-formal" }]));
     expect(invokeMock).toHaveBeenCalledWith("detect_focused_app", { delayMs: 3000 });
     expect(onchange).toHaveBeenCalled();
     expect(screen.getByRole("status").textContent).toContain("Slack");
@@ -98,7 +98,7 @@ describe("AppStylesEditor", () => {
     await fireEvent.click(screen.getByRole("button", { name: /Add app/ }));
     expect(state.rules).toHaveLength(2);
     await fireEvent.click(screen.getAllByRole("button", { name: "Remove rule" })[0]);
-    expect(state.rules).toEqual([{ app: "", styling: "casual" }]);
+    expect(state.rules).toEqual([{ app: "", styling: "semi-formal" }]);
     expect(onchange).toHaveBeenCalledTimes(2);
   });
 });
