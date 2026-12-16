@@ -69,9 +69,11 @@ trigger for the checklist below.
 
 The words that make a dictation an agent command (the wake phrase, "Hey
 Carl"), which requests put the agent's words in the text field ("type that"),
-the recognition prompt's opening and the sentence that tells the agent its
-name are one crate, `crates/voxctrl-commands`, which VoxCtrl Keys builds for
-Android from a pinned commit of this repository
+the recognition prompt's opening, the sentence that tells the agent its
+name and when a lone "send" ends a hands-free part are one crate,
+`crates/voxctrl-commands`, with the hands-free audio rules in
+`crates/voxctrl-segments`, both of which VoxCtrl Keys builds
+for Android from a pinned commit of this repository
 ([Voice commands](./voice-commands.md)). What is spoken of a reply still
 exists twice: `crates/voxctrl-agent/src/speech.rs` here and `Speakable.kt` in
 VoxCtrl Keys, with the same test cases; so do the reply markers

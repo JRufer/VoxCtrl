@@ -1,0 +1,719 @@
+# Hands-free mode corpus (docs/voice-commands.md "Hands-free mode").
+#
+# Each line is a part's final transcript, as if gates 1 and 2 had already
+# passed: the audio found a lone island and the on-device model heard "send".
+# N  never a send: "send" belongs to the sentence. Zero may return Send.
+# S  an intended send: should return Send with the text after the tab.
+# A part that follows carried text is written "carried || transcript".
+#
+# The Keys JNI test (voxctrl-keys core HandsFreeTest) runs this file too.
+
+# --- Hanging on the word before: pronouns and auxiliaries ---
+N	I'll send
+N	I'll send.
+N	I will send
+N	We'll send
+N	They'll send
+N	She'll send
+N	He'll send
+N	You'll send
+N	It'll send
+N	I'd send
+N	We'd send
+N	I can send
+N	I could send
+N	I should send
+N	I would send
+N	I might send
+N	I may send
+N	I must send
+N	We should send
+N	We could send
+N	They should send
+N	You should send
+N	You could send
+N	Did you send
+N	Did you send?
+N	Did you send it? Did you send
+N	Can you send
+N	Could you send
+N	Would you send
+N	Will you send
+N	Should you send
+N	Do you send
+N	When do you send
+N	Did they send
+N	Did we send
+N	Did he send
+N	Did she send
+N	Did it send
+N	Did it send?
+N	Does it send
+N	Will it send
+N	Would it send
+N	Could it send
+N	Can it send
+N	Should it send
+N	Will this send
+N	Did that send
+N	Does that send
+N	Did Sarah send
+N	Will Bob send
+N	Can Mike send
+N	Should Jenny send
+N	Did the email send
+N	Did my message send
+N	Can the server send
+N	Will the app send
+N	Does the form send
+N	Should the team send
+N	I don't send
+N	Don't send
+N	Do not send
+N	Never send
+N	Please don't send
+N	We didn't send
+N	They won't send
+N	He can't send
+N	I couldn't send
+N	You shouldn't send
+N	I wouldn't send
+N	It doesn't send
+N	I'm going to send
+N	I am going to send
+N	I'm gonna send
+N	I wanna send
+N	I want to send
+N	I need to send
+N	We need to send
+N	You need to send
+N	I have to send
+N	I've got to send
+N	I gotta send
+N	I forgot to send
+N	Remember to send
+N	Don't forget to send
+N	Make sure to send
+N	Be sure to send
+N	Feel free to send
+N	Ready to send
+N	Time to send
+N	Is it ok to send
+N	I tried to send
+N	I meant to send
+N	Try to send
+N	It's okay to send
+N	I'd like to send
+N	Would you like to send
+N	Let me send
+N	Let us send
+N	Let's send
+N	Lets send
+N	Let them send
+N	Let him send
+N	Let her send
+N	Help me send
+N	Help us send
+N	Make them send
+N	Have him send
+N	Have her send
+N	Have them send
+N	Go send
+N	Come send
+N	Please send
+N	Kindly send
+N	Just send
+N	Also send
+N	And send
+N	And then send
+N	Then send
+N	Or send
+N	But send
+N	So send
+N	Plus send
+N	Can someone send
+N	Someone send
+N	Somebody send
+N	Anyone send
+N	Everyone send
+N	Nobody send
+N	Who will send
+N	Who can send
+N	Who should send
+N	What should I send
+N	What do I send
+N	What did you send
+N	What time should we send
+N	When should we send
+N	When will they send
+N	Where do I send
+N	Where should I send
+N	Why did you send
+N	Why would you send
+N	How do I send
+N	How do you send
+N	How did you send
+N	Which one should I send
+N	Whether to send
+N	I still send
+N	I already send
+N	I always send
+N	I usually send
+N	I often send
+N	I sometimes send
+N	I probably send
+N	We definitely send
+N	I really send
+N	I actually send
+N	I finally send
+N	I just send
+N	I only send
+N	I even send
+N	I never send
+N	We automatically send
+N	I accidentally send
+N	They immediately send
+N	I'll quickly send
+N	I'll now send
+N	I'll soon send
+N	I'll later send
+N	Do you ever send
+N	You can also send
+N	We both send
+N	They all send
+N	You either send
+N	I'm about to send
+N	I'll send. I'll send
+
+# --- Hanging on a preposition, article or possessive ---
+N	the send
+N	a send
+N	the big send
+N	for the send
+N	with send
+N	click on send
+N	go to send
+N	scroll down to send
+N	from send
+N	by send
+N	via send
+N	instead of send
+N	as send
+N	like send
+N	than send
+N	my send
+N	your send
+N	our send
+N	their send
+N	its send
+N	his send
+N	some send
+N	any send
+N	every send
+N	each send
+N	no send
+N	auto send
+N	re send
+
+# --- Talking about the word ---
+N	Press the button that says send
+N	The button says send
+N	It says send
+N	It said send
+N	Then it says send
+N	Type the word send
+N	Write the word send
+N	Spell send
+N	How do you spell send
+N	The word is send
+N	The word send
+N	The verb send
+N	Hit send
+N	Then hit send
+N	Just hit send
+N	Press send
+N	Then press send
+N	Click send
+N	Then click send
+N	Tap send
+N	Then tap send
+N	Select send
+N	Choose send
+N	Hit the send
+N	Tap the blue send
+N	Press the green send
+N	A button called send
+N	A button named send
+N	The label reads send
+N	It reads send
+N	The menu option send
+N	The icon send
+N	The key labelled send
+N	Translate send
+N	What does send
+N	He shouted send
+N	She whispered send
+N	They yelled send
+N	The command is send
+N	The command send
+N	In capital letters send
+N	Lowercase send
+N	All caps send
+N	Quote send
+N	He said "send"
+N	It says "Send"
+N	The button reads "send."
+N	The button reads: send
+N	He said: send
+N	Type: send
+N	The title is "Send
+N	A sign that says send
+N	What's the word for send
+N	Another word for send
+N	The French word for send
+N	Synonyms for send
+
+# --- A condition or an instruction to someone else ---
+N	When you're ready, send
+N	When you're ready send
+N	When you're done, send
+N	If it looks good, send
+N	If it looks good send
+N	If it looks good. Send
+N	If you agree, send
+N	If you can, send
+N	Once it's signed, send
+N	Once you're done send
+N	Once it's approved. Send
+N	After lunch, send
+N	Before five send
+N	Unless it's urgent, send
+N	As soon as you can, send
+N	As soon as it's ready send
+N	Whenever you want, send
+N	Until then, send
+N	While you're at it send
+N	Since you're up, send
+N	Because it's late, send
+N	Though it's late, send
+N	When it's finished. Send.
+N	If anything changes. Send.
+N	Okay, send
+N	Ok, send
+N	Alright, send
+N	Yes, send
+N	No, send
+N	Fine, send
+N	Sure, send
+N	Done, send
+N	Bob, send
+N	Hey Carl, send
+N	Everything is ready, send
+N	Read it over, send
+N	Check the numbers, send
+N	Sign it; send
+N	Fill it in: send
+N	Fill it in - send
+N	Wait for it — send
+N	I'll... send
+N	I'll… send
+N	Tell him I'll… send
+N	Tell him I'll... send
+N	The plan is... send
+N	And then... send
+
+# --- Carried text from earlier parts ---
+N	Tell him I'll || send
+N	Tell him I'll || send.
+N	I think we should || send
+N	Can you || send
+N	Did you || send
+N	Make sure you || send
+N	Please || send
+N	The button says || send
+N	Press the button that says || send
+N	Hit || send
+N	When you're ready, || send
+N	If it looks good || send
+N	Let me || send
+N	Don't || send
+N	I'll be there at six. Send. || 
+N	Book the table. Send || 
+N	I can't wait. Then || send
+N	We're out of milk so || send
+N	It's raining and || send
+N	Remember to || send
+N	Who's going to || send
+
+# --- Recogniser output for real phrases where "send" is a verb ---
+N	what time should we send
+N	so what should i send
+N	did u send
+N	can u send
+N	pls send
+N	plz send
+N	ill send
+N	im gonna send
+N	dont send
+N	didnt send
+N	cant send
+N	wont send
+N	u should send
+N	lets send
+N	we'll send
+N	you guys should send
+N	the kids will send
+N	my mom will send
+N	your boss should send
+N	the bank didn't send
+N	amazon didn't send
+N	they never send
+N	he always forgets to send
+N	she's going to send
+N	we're about to send
+N	they're going to send
+N	you're supposed to send
+N	I was going to send
+N	I was about to send
+N	were you able to send
+N	were you going to send
+N	was it hard to send
+N	is it safe to send
+N	is it too late to send
+N	it's better to send
+N	it's cheaper to send
+N	it takes forever to send
+N	how much does it cost to send
+N	how long does it take to send
+N	what's the best way to send
+N	the fastest way to send
+N	is there a way to send
+N	there's no way to send
+N	I don't know how to send
+N	I can't figure out how to send
+N	I wonder if I should send
+N	not sure if I should send
+N	not sure whether to send
+N	I'm thinking about whether to send
+N	I'm not sure I should send
+N	I hope they send
+N	I hope you send
+N	I wish they would send
+N	I asked them to send
+N	I told him to send
+N	she asked me to send
+N	they want us to send
+N	we expect them to send
+N	you promised to send
+N	he offered to send
+N	they agreed to send
+N	I decided not to send
+N	I chose not to send
+N	I'd rather not send
+N	I'd rather you didn't send
+N	maybe we shouldn't send
+N	maybe don't send
+N	maybe just send
+N	maybe they'll send
+N	hopefully they'll send
+N	hopefully it'll send
+N	surely they'll send
+N	I'm sure they'll send
+N	I bet they'll send
+N	I doubt they'll send
+N	I don't think they'll send
+N	I think I'll send
+N	I guess I'll send
+N	I suppose we could send
+N	we might as well send
+N	we may as well send
+N	you may want to send
+N	you might want to send
+N	you'll want to send
+N	you'll need to send
+N	you'll have to send
+N	we'll have to send
+N	I'll have to send
+N	I'll try to send
+N	I'll remember to send
+N	I'll make sure to send
+N	I'll be sure to send
+N	I'll get around to send
+N	could you please send
+N	would you please send
+N	can you please send
+N	will you please send
+N	can you just send
+N	could you also send
+N	could you maybe send
+N	would you mind if I send
+N	do you mind if I send
+N	is it okay if I send
+N	is it alright if we send
+N	what if we send
+N	what if I send
+N	what happens if I send
+N	what happens when you send
+N	what do you mean send
+N	what does it mean to send
+N	why not send
+N	why don't you send
+N	why don't we send
+N	how about we send
+N	how about I send
+N	shall I send
+N	shall we send
+N	should I send
+N	should we send
+N	must we send
+N	do we have to send
+N	do I need to send
+N	does he want to send
+N	have you tried to send
+N	have they decided to send
+N	has anyone tried to send
+N	had I known I'd send
+N	the people who send
+N	the ones that send
+N	those who send
+N	anyone who wants to send
+N	whoever wants to send
+N	everyone has to send
+N	nobody wants to send
+N	the guy who forgot to send
+N	the last thing I want to do is send
+N	all you have to do is send
+N	the only thing left is to send
+N	one more thing and then send
+N	first proofread and then send
+N	double check and send
+N	sign it and send
+N	scan it and send
+N	write it up and send
+N	print it or send
+N	either call or send
+N	call them or send
+N	reply all or send
+N	save it as a draft but don't send
+N	draft it but don't send
+N	it's done but don't send
+N	write it but wait to send
+N	he wouldn't let me send
+N	the app won't let me send
+N	it won't let me send
+N	it didn't let us send
+N	they made me send
+N	she had me send
+N	he had us send
+N	I watched him send
+N	I saw her send
+N	I heard them send
+N	they let him send
+N	you let me send
+
+# --- Intended sends ---
+S	Book the table for eight. Send.	Book the table for eight.
+S	Hey Carl, what's the weather? Send	Hey Carl, what's the weather?
+S	Hey Carl, what's the weather. Send.	Hey Carl, what's the weather.
+S	On my way. Send.	On my way.
+S	on my way send	on my way
+S	Running ten minutes late. Send	Running ten minutes late.
+S	Sounds good. Send.	Sounds good.
+S	Sounds good send	Sounds good
+S	See you at six. Send.	See you at six.
+S	Meet at 6. Send	Meet at 6.
+S	Thank you. Send.	Thank you.
+S	Thanks! Send.	Thanks!
+S	Thank you so much. Send.	Thank you so much.
+S	Love you. Send.	Love you.
+S	Miss you. Send.	Miss you.
+S	See you tomorrow. Send.	See you tomorrow.
+S	Can't wait to see you. Send.	Can't wait to see you.
+S	How are you? Send.	How are you?
+S	Call me. Send.	Call me.
+S	Text me when you land. Send.	Text me when you land.
+S	Just do it. Send.	Just do it.
+S	I'll do it. Send.	I'll do it.
+S	Got it, thanks. Send.	Got it, thanks.
+S	Yes. Send.	Yes.
+S	No problem. Send.	No problem.
+S	Happy birthday! Send!	Happy birthday!
+S	Pick up milk on the way home. Send.	Pick up milk on the way home.
+S	The meeting moved to three. Send.	The meeting moved to three.
+S	Dinner's ready. Send	Dinner's ready.
+S	I'm outside. Send.	I'm outside.
+S	We're here. Send.	We're here.
+S	Hey Carl, add eggs to my shopping list. Send.	Hey Carl, add eggs to my shopping list.
+S	Hey Carl, what's on my calendar tomorrow? Send.	Hey Carl, what's on my calendar tomorrow?
+S	Vox Control, tell Carl to remind me at five. Send.	Vox Control, tell Carl to remind me at five.
+S	Let me know. Send.	Let me know.
+S	Let me know what you think. Send.	Let me know what you think.
+S	Please call the office. Send.	Please call the office.
+S	Did you get my email? Send.	Did you get my email?
+S	Did it arrive? Send.	Did it arrive?
+S	Where are you? Send.	Where are you?
+S	What time is dinner? Send.	What time is dinner?
+S	Running late || Be there at six. Send.	Running late Be there at six.
+S	Running late. || Be there at six. Send.	Running late. Be there at six.
+S	The report is attached || Let me know if anything is missing. Send.	The report is attached Let me know if anything is missing.
+S	Good morning team send	Good morning team
+S	Thanks Mark. Send.	Thanks Mark.
+S	Talk to you later. Send.	Talk to you later.
+S	It's in the top drawer. Send.	It's in the top drawer.
+S	I agree with that. Send.	I agree with that.
+S	Leaving now! Send	Leaving now!
+S	I'll be home by nine. Send.	I'll be home by nine.
+
+# --- Second pass: more ordinary uses (kept apart so additions are easy to see) ---
+N	The email failed to send
+N	Messages that fail to send
+N	Wait before you send
+N	Let me know before you send
+N	Think twice before you send
+N	Proofread before you hit send
+N	Is this ready to send
+N	The file is too large to send
+N	There's nothing left to send
+N	Packages we send
+N	The things you send
+N	Every email they send
+N	The money Mom will send
+N	Whatever you send
+N	I don't care what you send
+N	Anything you want to send
+N	It was a god send
+N	Copy and paste and send
+N	Read receipts on send
+N	Hold to send
+N	Swipe to send
+N	Enter to send
+N	Ctrl Enter send
+N	Shift enter send
+N	Gmail has undo send
+N	Undo send
+N	Use schedule send
+N	Schedule send
+N	Use delayed send
+N	Instant send
+N	Mass send
+N	Bulk send
+N	Run a test send
+N	Ready, set, send
+N	On three, send
+N	Three, two, one, send
+N	The past tense of send
+N	Opposite of send
+N	Rhymes with send
+N	Rhymes with friend and send
+N	Bend, lend, send
+N	I said send
+N	Did I say send
+N	Should I say send
+N	Not now, send
+N	not now send
+N	Pretty please send
+N	I beg you send
+N	Tell them to send
+N	Have Bob send
+N	Let Sarah send
+N	Let the team send
+N	Have the team send
+N	Make sure Bob doesn't send
+N	Tell Bob not to send
+N	Bob will send
+N	Bob, send
+N	You send
+N	Do send
+N	Yes do send
+N	Yes please send
+N	Yes, send
+N	Yes send
+N	ok send
+N	sure send
+N	Go ahead and send
+N	Go ahead send
+N	Feel free send
+N	Hurry up and send
+N	Don't you dare send
+N	How dare you send
+N	I'd better send
+N	You'd better send
+N	We had better send
+N	I'd rather send
+N	Rather than send
+N	Easier said than send
+N	Click here to send
+N	Tap here and send
+N	Right next to send
+N	Next to the send
+N	Who's next to send
+N	Send, send
+N	Send send
+N	Hey Carl send
+N	Hey Carl, send
+N	Hi Mom send
+N	Okay Carl send
+N	The thing is that send
+N	the ones which send
+N	the person who will send
+N	before I forget to send
+N	in case you need to send
+N	so that we can send
+N	so they can send
+N	in order to send
+N	it's up to you to send
+N	it's your turn to send
+N	it's my job to send
+N	whose turn is it to send
+N	it's the button you press to send
+N	look for the paper plane icon to send
+N	the arrow means send
+N	the arrow is send
+N	that icon is send
+N	the right one is send
+N	I always forget which one is send
+N	I can never remember if it's send
+N	The second button is "Send".
+N	Button two is labelled “send”
+N	Tap the button with the word send
+N	Swipe up, then send
+N	Then you just send
+N	After that you send
+N	Next you send
+N	First you write it then you send
+N	You write it and then you send
+N	You type your message and send
+N	Type your message and then send
+N	All right, now send
+N	And now send
+N	Now send
+N	Then now send
+N	OK now send
+N	Can you now send
+N	The money will arrive after you send
+N	Where is the send
+N	The parcel is ready to go once you send
+N	Here's the address to send
+N	Tell me what to send
+N	Let me check before I send
+N	We're waiting for him to send
+N	It keeps failing to send
+N	My phone won't send
+N	Message failed. Tap to retry or send
+N	Hold the mic button and say send
+N	You just say send
+N	Then it'll send
+N	Because I'll send
+N	I promise I'll send
+N	Okay I'll send
+N	Sure I'll send
+N	Remind me to send
+N	Mom said to send
+N	It's too late to send
+S	Sorry for the delay. Send.	Sorry for the delay.
+S	Running late, be there in 10. Send.	Running late, be there in 10.
+S	Do you want pizza or tacos? Send.	Do you want pizza or tacos?
+S	Can you call me back? Send.	Can you call me back?
+S	I love you send	I love you
+S	Did it go through? Send.	Did it go through?
+S	I'll send it. Send.	I'll send it.

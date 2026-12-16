@@ -8077,6 +8077,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxctrl-segments"
+version = "1.0.0"
+
+[[package]]
 name = "voxctrl-server"
 version = "1.0.34"
 dependencies = [
