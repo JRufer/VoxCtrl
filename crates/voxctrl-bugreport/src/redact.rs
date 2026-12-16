@@ -83,6 +83,7 @@ pub const CONFIG_HANDLING: &[(&str, Handling)] = &[
     ("ui.overlay_position", Safe),
     ("ui.overlay_monitor", Safe),
     ("features.paste_shortcut", Safe),
+    ("features.hands_free_phrases", FreeText),
     ("features.custom_vocabulary", FreeText),
     ("features.snippets", FreeText),
     ("openai.mode", Safe),

@@ -178,6 +178,9 @@ build reads exactly like a fix that failed.
 
 To build a branch without cutting a release, run the **Release** workflow
 manually with **publish** off; the AppImage lands in the run's Artifacts.
+A push to `develop` does the same by itself: every bundle is built and kept in
+the run's Artifacts for 14 days, and no release is made or changed. Work is
+merged to `develop` to test it, then from `develop` to `master` to release.
 
 ### Debugging a bug that only reproduces in a packaged build
 

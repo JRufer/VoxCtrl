@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, develop]
   # Every pull request, whatever it targets — deliberately unfiltered.
   #
   # This used to be `branches: [master]`, which meant a pull request based on

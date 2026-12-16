@@ -37,6 +37,63 @@ const SEND_WORDS: &[&str] = &[
     "over", "on", "for", "the", "a", "my", "please", "can", "could", "would", "you", "just", "hey", "ok", "okay",
     "and", "let", "know", "have", "get",
 ];
+/// Hands-free mode (`segment_end`): words that, said last before a lone
+/// "send", leave the sentence hanging, so the "send" is part of it: "I'll …
+/// send", "please send", "did you send", "to send". Prepositions, articles,
+/// possessives, auxiliaries and modals, subject pronouns, conjunctions,
+/// negations, the adverbs that sit between a subject and its verb, copulas
+/// ("if it's send"), names of send features ("undo send", "schedule send")
+/// and "send" itself ("send send"). Folded, with straight apostrophes.
+pub(crate) const DANGLING_WORDS: &str = "\
+    to for of with at by from in into on onto about via per than like as re auto \
+    the a an my your his our their some any every each no whose \
+    do does did don't doesn't didn't dont doesnt didnt will would shall should can could may might must won't \
+    wouldn't shan't shouldn't can't cannot couldn't mustn't mightn't wont wouldnt shouldnt cant couldnt mustnt \
+    is are was were am be been being isn't aren't wasn't weren't have has had haven't hasn't hadn't gonna wanna \
+    gotta need needs want wants let lets let's go goes going come help try please kindly ought used \
+    i we they he she who i'll we'll you'll they'll he'll she'll it'll that'll who'll ill youll theyll i'd we'd \
+    you'd they'd he'd she'd id youd theyd i'm we're you're they're im youre theyre someone somebody anyone \
+    anybody everyone everybody nobody people \
+    and or nor but plus so then if unless because cause cuz until till before after once while when whenever \
+    where what which why how whether \
+    not never just also still already always usually often sometimes probably maybe definitely really actually \
+    finally only even ever both either all quickly immediately automatically accidentally should've could've \
+    would've \
+    it's its that's thats what's whats there's theres here's heres he's she's who's where's which's \
+    undo unsend resend schedule scheduled delayed instant quick mass bulk ahead free dare dares dared \
+    send";
+
+/// Words after which "you" or "me" end a finished thought ("thank you", "see
+/// you", "call me"): any other word before them leaves "you"/"me" as the
+/// subject of the "send" ("did you send", "let me send").
+pub(crate) const YOU_ENDERS: &str = "\
+    thank thanks love miss see bless meet are were for with to about of from call text tell \
+    told ask asked show showed email ping message remind give gave trust hear";
+
+/// Words that take "you" or "me" as a subject of a bare verb right after them:
+/// "let me send", "help us send", "make him send". [`YOU_ENDERS`] wins only
+/// for "you"; "me"/"us"/"him"/"her"/"them" after these dangle.
+pub(crate) const BARE_VERB_CAUSERS: &str = "\
+    let lets help helps helped make makes made have has had watch watches watched saw see sees hear hears heard \
+    notice noticed feel felt";
+
+/// Auxiliaries that, said just before a subject, turn "send" into the verb of
+/// a question: "did it send", "will Sarah send", "should this send".
+pub(crate) const QUESTION_AUXILIARIES: &str = "\
+    do does did will would shall should can could may might must don't doesn't didn't won't wouldn't can't \
+    couldn't shouldn't let lets let's";
+
+/// Words a sentence uses to talk about the word "send" rather than to give
+/// it: "the button that says send", "type the word send", "hit send". One of
+/// these in the four words before a lone "send" means it is typed.
+pub(crate) const QUOTING_WORDS: &str = "\
+    say says said saying type types typed typing write writes wrote written writing word words called named \
+    button buttons hit hits hitting press presses pressed pressing click clicks clicked clicking tap taps tapped \
+    tapping label labeled labelled reads read spell spells spelled spelt quote quotes quoted icon key select \
+    selected choose chose option menu verb noun mean means meant pronounce pronounced translate translated shout \
+    shouted yell yelled whisper whispered titled command letters spelling lowercase uppercase caps enter ctrl \
+    shift";
+
 /// The [`SEND_WORDS`] that on their own say "this is for the agent".
 const VERB_WORDS: &[&str] = &["send", "tell", "ask", "message", "ping", "forward"];
 const REPLY_WORDS: &[&str] = &["reply", "respond", "answer", "back"];

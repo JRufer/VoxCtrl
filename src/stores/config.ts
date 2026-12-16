@@ -189,6 +189,12 @@ export interface FeaturesConfig {
   early_command_detection: boolean;
   paste_instead_of_typing: boolean;
   paste_shortcut: string;
+  /** Hands-free mode: a lone "send" mid-recording delivers what was said so far. */
+  hands_free: boolean;
+  /** The end phrases (only "send" is offered for now). */
+  hands_free_phrases: string[];
+  /** A hands-free recording stops after this many seconds without speech. */
+  hands_free_idle_secs: number;
 }
 
 export interface OpenAiConfig {
@@ -427,6 +433,9 @@ const defaultConfig: AppConfig = {
     early_command_detection: true,
     paste_instead_of_typing: true,
     paste_shortcut: "auto",
+    hands_free: false,
+    hands_free_phrases: ["send"],
+    hands_free_idle_secs: 180,
   },
   openai: {
     enabled: false,

@@ -4,10 +4,14 @@ name: Release
 # current app version (read from src-tauri/tauri.conf.json). Bump the version
 # there to start a fresh release; pushes at the same version refresh it.
 # Can also be triggered manually with an explicit tag to (re-)build.
+#
+# A push to develop builds every bundle too, for testing before master, but
+# publishes nothing: download them from the run's Artifacts (kept 14 days).
 on:
   push:
     branches:
       - master
+      - develop
   workflow_dispatch:
     inputs:
       tag:
@@ -685,7 +689,9 @@ jobs:
           name: artifacts-${{ matrix.name }}
           path: upload/*
           if-no-files-found: error
-          retention-days: 1
+          # A develop build is downloaded by hand to test, so it is kept
+          # longer; elsewhere the publish job picks it up straight away.
+          retention-days: ${{ github.ref == 'refs/heads/develop' && 14 || 1 }}
 
 # ── AUR smoke test ────────────────────────────────────────────────────────────
   # Packages this run's WebGPU .deb exactly as the AUR's voxctrl-bin will once
@@ -736,9 +742,12 @@ jobs:
     # fix for one used to mean merging to master and cutting a release first,
     # which made it far too easy to end up testing a build that predated the
     # fix and reading the result as the fix having failed.
+    #
+    # A push to develop never publishes: its bundles stay in the run's Artifacts.
     if: >-
       always() && contains(needs.build.result, 'success')
       && (github.event_name != 'workflow_dispatch' || inputs.publish)
+      && github.ref != 'refs/heads/develop'
 
     steps:
       # Needed to read the app version for the default tag name.

@@ -12,6 +12,12 @@
   let { cfg = $bindable() } = $props<{ cfg?: AppConfig }>();
 
   let activeCfg = $derived(cfg ?? $config);
+  // Hands-free mode hears "send" on this computer only, so it needs an
+  // on-device engine: the selected one, or the speech server's fallback.
+  const handsFreeEngine = $derived(
+    activeCfg.engine.backend !== "remote-openai" ||
+      (activeCfg.engine.remote_openai.fallback ?? "none") !== "none",
+  );
   /** The wake phrase: "Hey" and the agent's name while the agent is on, else "Hey Vox". */
   const wake = $derived(
     "Hey " + ((activeCfg?.agent?.enabled && activeCfg.agent.name?.trim()) || "Vox"),
@@ -211,6 +217,25 @@
           </div>
           <input type="checkbox" bind:checked={activeCfg.features.early_command_detection} onchange={markDirty} />
         </label>
+
+        <label class="vx-row">
+          <div class="vx-row-copy">
+            <span class="vx-row-label">Keep listening after “send” <span class="beta-tag">Beta</span></span>
+            <span class="vx-row-hint">
+              {#if handsFreeEngine}
+                With a toggle or double-tap shortcut, say “send” on its own after a finished sentence, then pause: what you said so far is delivered and the microphone stays on. “Send” inside a sentence (“I'll send it”, “hit send”) is typed as usual. Hold shortcuts aren't affected. The check for “send” runs on this computer.
+              {:else}
+                Needs an on-device speech engine, because “send” is only listened for on this computer. Choose a fallback engine for your speech server under Engine.
+              {/if}
+            </span>
+          </div>
+          <input
+            type="checkbox"
+            bind:checked={activeCfg.features.hands_free}
+            disabled={!handsFreeEngine}
+            onchange={markDirty}
+          />
+        </label>
       </div>
     </div>
   {/if}
@@ -318,6 +343,18 @@
 {/if}
 
 <style>
+  .beta-tag {
+    margin-left: 6px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 0.72em;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    vertical-align: middle;
+    color: var(--vx-cyan-0);
+    border: 1px solid currentColor;
+  }
+
   .targets-section {
     padding-bottom: 24px;
   }
