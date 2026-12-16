@@ -88,6 +88,9 @@ pub struct AppState {
     pub overlay_enabled: Arc<AtomicBool>,
     /// True while MCP server is actively recording/listening to the microphone
     pub mcp_recording: Arc<AtomicBool>,
+    /// Hands-free mode: what the audio and delivery threads share about
+    /// the recording under way (`crate::hands_free`).
+    pub hands_free: Arc<crate::hands_free::Shared>,
     /// The command-executed overlay pill that should currently be showing, if
     /// any. Set by `services::register_command_trigger_target` and read by
     /// `tray::spawn_status_ticker`'s overlay-visibility decision — see that

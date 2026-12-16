@@ -366,6 +366,14 @@ Press again ──► STOP RECORDING
 ```
 For longer dictations where holding a key would be tiring.
 
+With **Keep listening after "send"** on (Settings → Commands), `toggle` and
+`double_tap` recordings are hands-free: saying "send" on its own after a
+finished sentence delivers what was said so far, and the recording carries on
+([Voice commands](voice-commands.md#hands-free-mode-send)). `hold` and
+`double_tap_hold` never are. Text typed while a key is held ends the hold on
+KDE (the hold gate above waits for the key to come up), so a held recording
+can't keep listening while its text is typed.
+
 ### `double_tap`
 ```
 Tap, tap ──► START RECORDING

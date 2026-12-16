@@ -30,6 +30,28 @@ pub struct FeaturesConfig {
     /// terminal on GNOME.
     #[serde(default = "default_paste_shortcut")]
     pub paste_shortcut: String,
+    /// Hands-free mode (Settings → Commands, "Keep listening after \"send\""):
+    /// during a toggle or double-tap recording, saying "send" on its own
+    /// after a finished thought delivers what was said so far and keeps
+    /// listening. Hold gestures are never hands-free. See
+    /// docs/voice-commands.md "Hands-free mode".
+    #[serde(default)]
+    pub hands_free: bool,
+    /// The words that end a hands-free part. Each is one or two words that
+    /// pass `voxctrl_commands::EndPhrases::check`; invalid ones are ignored.
+    #[serde(default = "default_hands_free_phrases")]
+    pub hands_free_phrases: Vec<String>,
+    /// A hands-free recording stops after this many seconds without speech.
+    #[serde(default = "default_hands_free_idle_secs")]
+    pub hands_free_idle_secs: u32,
+}
+
+fn default_hands_free_phrases() -> Vec<String> {
+    vec!["send".into()]
+}
+
+fn default_hands_free_idle_secs() -> u32 {
+    180
 }
 
 fn default_paste_shortcut() -> String {
@@ -56,6 +78,9 @@ impl Default for FeaturesConfig {
             early_command_detection: true,
             paste_instead_of_typing: true,
             paste_shortcut: "auto".into(),
+            hands_free: false,
+            hands_free_phrases: default_hands_free_phrases(),
+            hands_free_idle_secs: default_hands_free_idle_secs(),
         }
     }
 }

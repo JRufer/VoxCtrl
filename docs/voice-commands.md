@@ -50,18 +50,31 @@ follow the command words, so "Vox Control, notes I emailed Carl" is a note.
 
 ## Hands-free mode: "send"
 
-With **Keep listening after "send"** on, a tap or toggle recording doesn't end
-when you've finished a message: say "send" on its own after a finished
-thought and what you said so far is delivered, while the microphone stays on.
-Hold gestures are not hands-free (on the desktop, KDE ends a held recording on
-any keystroke; on Keys, holding the pill means "for the agent until I lift").
-Issue #191.
+With **Keep listening after "send"** on (Settings → Commands, beta; off by
+default), a tap or toggle recording doesn't end when you've finished a
+message: say "send" on its own after a finished thought, then pause, and what
+you said so far is delivered while the microphone stays on. Hold gestures are
+not hands-free (on the desktop, KDE ends a held recording on any keystroke; on
+Keys, holding the pill means "for the agent until I lift"). Issue #191.
+
+On the desktop that means `toggle` and `double_tap` shortcuts, and recordings
+started from the settings window or over D-Bus without a binding; not MCP's
+`transcribe_voice`, which waits for one result. While a part waits out the
+quiet after "send", the overlay's command pill says **Send**; speaking again
+then cancels it. A part that is sent goes on exactly as a whole dictation
+would: the agent's wake phrase, output commands, cleanup, delivery and
+History all see it. The recording stops with the shortcut as usual, or after
+`hands_free_idle_secs` (default 3 minutes) without speech, and what was said
+since the last "send" is then delivered without needing one.
 
 **No extra audio leaves the device.** Listening for "send" happens on the
 device: the loudness of the recording finds the pauses, and the on-device
 speech model transcribes only the short island of speech between two of them
 (about a second). Each part of the recording is then transcribed where
-dictation already goes, once.
+dictation already goes, once. On the desktop the island goes to the selected
+engine if it is local, or to the speech server's offline fallback; with a
+server and no fallback the setting is unavailable. The island request
+(`InferenceRequest::island`) is refused a route to the server.
 
 **When "send" counts.** All six gates, in order. A false send types half a
 sentence; a missed one costs nothing (the words go with the next "send" or

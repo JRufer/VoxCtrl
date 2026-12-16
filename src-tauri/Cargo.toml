@@ -28,6 +28,8 @@ sha2                   = { workspace = true }
 # Internal crates
 voxctrl-config    = { workspace = true }
 voxctrl-routing   = { workspace = true }
+voxctrl-commands  = { workspace = true }
+voxctrl-segments  = { workspace = true }
 voxctrl-hotkeys   = { workspace = true }
 # `noisereduce` compiles RNNoise in, so the Audio tab's noise-suppression
 # toggle has something to switch on.

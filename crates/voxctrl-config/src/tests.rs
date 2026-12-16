@@ -686,6 +686,19 @@ fn early_command_detection_defaults_on_for_older_configs() {
 }
 
 #[test]
+fn hands_free_defaults_off_for_older_configs() {
+    use super::FeaturesConfig;
+    let features: FeaturesConfig = serde_json::from_str(
+        r#"{"remove_fillers": true, "custom_vocabulary": [], "spoken_punctuation": true,
+            "auto_format_lists": true, "snippets": {}}"#,
+    )
+    .unwrap();
+    assert!(!features.hands_free);
+    assert_eq!(features.hands_free_phrases, ["send"]);
+    assert_eq!(features.hands_free_idle_secs, 180);
+}
+
+#[test]
 fn paste_instead_of_typing_defaults_on_for_older_configs() {
     use super::FeaturesConfig;
     let features: FeaturesConfig = serde_json::from_str(

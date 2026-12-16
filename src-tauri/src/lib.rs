@@ -17,6 +17,7 @@ mod agent;
 mod bug_report;
 mod commands;
 mod custom_overlays;
+mod hands_free;
 mod history;
 mod host_env;
 mod installer;
@@ -393,6 +394,7 @@ pub fn run() {
         speaking: Arc::new(AtomicBool::new(false)),
         overlay_enabled: Arc::new(AtomicBool::new(cfg_data.ui.show_overlay)),
         mcp_recording: Arc::new(AtomicBool::new(false)),
+        hands_free: Arc::new(crate::hands_free::Shared::default()),
         command_overlay: Arc::new(std::sync::Mutex::new(None)),
         released_at: Arc::new(std::sync::Mutex::new(None)),
         hotkeys_inhibited: Arc::new(AtomicBool::new(false)),
