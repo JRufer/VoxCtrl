@@ -717,3 +717,16 @@ S	Can you call me back? Send.	Can you call me back?
 S	I love you send	I love you
 S	Did it go through? Send.	Did it go through?
 S	I'll send it. Send.	I'll send it.
+
+# --- Reported 2026-12-15: a request word in the sentence before ---
+# A quoting word only counts in the sentence "send" itself is in.
+S	what? write to my notes. send.	what? write to my notes.
+S	Write to my notes. Send.	Write to my notes.
+S	Hey Carl, write to my notes. Send.	Hey Carl, write to my notes.
+S	Hey Carl, type this up for me. Send.	Hey Carl, type this up for me.
+S	Read me my last email. Send.	Read me my last email.
+S	Say hi to Mom for me. Send	Say hi to Mom for me.
+N	Write to my notes, send
+N	Write to my notes: send
+N	Then write. Type send
+N	Click the button. It says send

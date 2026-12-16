@@ -237,6 +237,12 @@ pub fn end_part(carried: &str, transcript: &str, phrases: &EndPhrases) -> PartEn
     let Some(len) = phrases.ending(&ws) else {
         return carry();
     };
+    // Only the end phrase, with nothing carried: a "send" said again after
+    // one that already went (or with nothing to send). It is the command,
+    // never text, and there is nothing to deliver.
+    if ws.len() == len {
+        return PartEnd::Carry { carry: String::new() };
+    }
     let (before, said) = ws.split_at(ws.len() - len);
     // The end phrase came from this part, not from text already carried.
     if said[0].at < full.len() - transcript.trim().len() {
@@ -292,8 +298,11 @@ fn finished(text_before: &str, before: &[Word<'_>]) -> bool {
     if sentence.iter().take(2).any(|w| is_in(&w.bare, CONDITION_OPENERS)) {
         return false;
     }
-    // Gate 5: not talking about the word.
-    let window = &before[before.len().saturating_sub(QUOTING_WINDOW)..];
+    // Gate 5: not talking about the word. Only the sentence "send" is in
+    // counts: in "Write to my notes. Send." the "write" is the request's,
+    // and the full stop already ended it.
+    let own_sentence = before.iter().rposition(|w| ends_sentence(w.raw)).map_or(0, |i| i + 1);
+    let window = &before[before.len().saturating_sub(QUOTING_WINDOW).max(own_sentence)..];
     if window.iter().any(|w| is_in(&w.bare, QUOTING_WORDS)) {
         return false;
     }
@@ -497,5 +506,15 @@ mod tests {
         assert!(!finished_before_end("Did you"));
         assert!(!finished_before_end(""));
         assert!(!finished_before_end("the button says"));
+    }
+
+    #[test]
+    fn a_repeated_send_with_nothing_carried_is_dropped() {
+        let p = EndPhrases::default();
+        // Said again after a part already went: nothing to type, no "send" left over.
+        assert_eq!(end_part("", "send.", &p), PartEnd::Carry { carry: String::new() });
+        assert_eq!(end_part("", "Send", &p), PartEnd::Carry { carry: String::new() });
+        // After carried text it stays carried, as before ("Tell him I'll || send").
+        assert_eq!(end_part("Tell him I'll", "send", &p), PartEnd::Carry { carry: "Tell him I'll send".into() });
     }
 }
