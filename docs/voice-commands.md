@@ -84,9 +84,9 @@ when the recording stops), so every rule leans towards missing.
 |---|---|---|
 | 1 | A stretch of speech 0.2 to 1 s long, with at least 0.35 s of quiet before it and 0.7 s after it, and speech before it in the same part. Speech sooner than 0.7 s after it means it was mid-sentence | `voxctrl-segments` (`Segmenter`) |
 | 2 | The island's on-device transcript is exactly an end phrase (default only "send"). No fuzzy match: "sent", "sand", "spend" and "cent" are real words | `voxctrl-commands` (`EndPhrases::is_island`) |
-| 3 | At least one word before it since the last send | `end_part` |
+| 3 | At least one word before it since the last send. A "send" said again on its own, with nothing waiting, is dropped rather than typed | `end_part` |
 | 4 | The words before it are a finished thought: not ending on a preposition, article, auxiliary or modal, subject pronoun, conjunction, negation, "please" and the like ("I'll", "to", "did you", "let me", "did it", "will Sarah", "can the server", "now"); and not a condition ("when you're ready, send", "If it looks good. Send"), a hesitation ("I'll… send") or a phrase joined by a comma or colon ("okay, send") | `end_part` |
-| 5 | Not talking about the word: no quoting or naming word in the four words before it ("says", "type", "word", "button", "hit", "press", "click", "tap", "called", …), and no quotation marks around it | `end_part` |
+| 5 | Not talking about the word: no quoting or naming word in the four words before it, within its own sentence ("says", "type", "word", "button", "hit", "press", "click", "tap", "called", …), and no quotation marks around it | `end_part` |
 | 6 | The part's own full transcript (after any text carried from earlier parts) ends with the phrase, and gates 3 to 5 hold on it. Otherwise the text is carried to the next part and nothing is delivered | `end_part` |
 
 `tests/hands_free_corpus.txt` in `voxctrl-commands` holds the cases: over 500

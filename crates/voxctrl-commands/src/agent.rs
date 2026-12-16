@@ -85,7 +85,7 @@ pub(crate) const QUESTION_AUXILIARIES: &str = "\
 
 /// Words a sentence uses to talk about the word "send" rather than to give
 /// it: "the button that says send", "type the word send", "hit send". One of
-/// these in the four words before a lone "send" means it is typed.
+/// these in the four words before a lone "send", in its own sentence, means it is typed.
 pub(crate) const QUOTING_WORDS: &str = "\
     say says said saying type types typed typing write writes wrote written writing word words called named \
     button buttons hit hits hitting press presses pressed pressing click clicks clicked clicking tap taps tapped \
