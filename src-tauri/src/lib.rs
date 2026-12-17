@@ -431,6 +431,8 @@ pub fn run() {
     });
     // The wake phrases ("Hey Carl" for an agent called Carl) before the first
     // dictation, so early command detection and the speech prompt have them.
+    // The agent is for subscribers: whether this computer is signed in as one.
+    account::load_access();
     app_state.agent.refresh_wake_words(&cfg_data.agent);
 
     // Bring history up to the saved settings off the main thread: loading a
@@ -745,6 +747,8 @@ pub fn run() {
             agent_skill,
             save_agent_skill,
             delete_agent_skill,
+            export_agent,
+            import_agent,
             agent_stop,
             agent_end,
             check_server_tts,

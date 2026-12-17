@@ -29,6 +29,8 @@
 //! | `GET /v1/agent/skills/{id}` | key | One skill with its `SKILL.md` text |
 //! | `PUT /v1/agent/skills/{id}` | key | Save its new text (`{"skill_md": "...", "expected_version": n}`) |
 //! | `DELETE /v1/agent/skills/{id}` | key | Delete it and its history (204; one already gone counts as deleted) |
+//! | `POST /v1/agent/export` | key | Everything the server's hosted agent keeps for the user (its `POST /v1/me/export`) |
+//! | `POST /v1/agent/import` | key | Restore an export into it (its `POST /v1/me/import`); answers what came back |
 //! | `GET /v1/usage` | key | What this key has used this month, and its limits |
 //! | `GET /admin/v1/keys` | admin token | Every per-user key, with its usage |
 //! | `POST /admin/v1/keys` | admin token | Make a per-user key; the answer holds it, once |
@@ -202,6 +204,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/agent/memory", get(agent_memory).put(save_agent_memory))
         .route("/v1/agent/skills", get(agent_skills).post(create_agent_skill))
         .route("/v1/agent/skills/{id}", get(agent_skill).put(save_agent_skill).delete(delete_agent_skill))
+        .route("/v1/agent/export", post(agent_export))
+        .route("/v1/agent/import", post(agent_import))
         .route("/v1/agent/conversation", axum::routing::delete(agent_end_conversation))
         .route("/v1/agent/history", get(agent_history))
         .route("/v1/agent/voice", get(agent_voice_status).put(share_agent_voice).delete(unshare_agent_voice))
@@ -1725,6 +1729,26 @@ async fn save_agent_skill(
     Ok(Json(json!(skill)))
 }
 
+/// Everything the server's hosted agent keeps for the owner, to save as a file.
+async fn agent_export(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, ApiError> {
+    let agent = agent_of(&state)?;
+    let export = agent.export_all().await.map_err(ApiError::upstream)?;
+    Ok(Json(export))
+}
+
+/// Restore an export into it. Adds, never deletes; the agent's report is passed on.
+async fn agent_import(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let agent = agent_of(&state)?;
+    if !voxctrl_agent::hosted::is_export(&body) {
+        return Err(ApiError::bad_request("That is not an agent export. Choose a file made by Export all."));
+    }
+    let report = agent.import_all(&body.to_string()).await.map_err(ApiError::upstream)?;
+    Ok(Json(report.to_json()))
+}
+
 /// The agent turns run from other clients since this client last asked, for
 /// its History. Each is handed to a client once.
 async fn agent_history(
@@ -3224,6 +3248,33 @@ mod tests {
         assert!(seen.skills.lock().unwrap().is_empty());
         // Without the server's own key, nothing reaches the agent.
         let anonymous = Request::builder().uri("/v1/agent/skills").body(Body::empty()).unwrap();
+        assert_eq!(app.oneshot(anonymous).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn a_hosted_agents_export_and_import_pass_through() {
+        let (app, seen) = app_with_hosted_agent().await;
+        let post = |uri: &str, body: Option<serde_json::Value>| {
+            Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))
+                .unwrap()
+        };
+        *seen.soul.lock().unwrap() = Some("Be a lighthouse keeper.".into());
+        let export = body_json(app.clone().oneshot(post("/v1/agent/export", None)).await.unwrap()).await;
+        assert_eq!(export["format"], "voxagent-export-v2");
+        assert_eq!(export["soul"], "Be a lighthouse keeper.");
+        let report = body_json(app.clone().oneshot(post("/v1/agent/import", Some(export))).await.unwrap()).await;
+        assert_eq!(report["imported"]["soul"], true);
+        assert!(seen.imports.lock().unwrap()[0].get("conversations").is_none());
+        // Not an export: refused here, nothing reaches the agent.
+        let res = app.clone().oneshot(post("/v1/agent/import", Some(json!({"soul": "x"})))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(seen.imports.lock().unwrap().len(), 1);
+        let anonymous = Request::builder().method("POST").uri("/v1/agent/export").body(Body::empty()).unwrap();
         assert_eq!(app.oneshot(anonymous).await.unwrap().status(), StatusCode::UNAUTHORIZED);
     }
 

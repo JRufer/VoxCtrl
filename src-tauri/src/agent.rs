@@ -149,7 +149,7 @@ impl AgentService {
     /// name its server gave it, else the one set, else "Vox"), and "Vox
     /// Control". With the agent off, "Hey Vox" and "Vox Control".
     pub fn wake_words(&self, cfg: &voxctrl_config::AgentConfig) -> WakeWords {
-        if !cfg.enabled {
+        if !in_use(cfg) {
             return WakeWords::default();
         }
         // Through a server, the server's name for its agent once it has been
@@ -179,7 +179,7 @@ impl AgentService {
         targets: &[OutputTarget],
     ) -> Option<Action> {
         let wake = self.refresh_wake_words(cfg);
-        if !cfg.enabled || transcript.trim().is_empty() {
+        if !in_use(cfg) || transcript.trim().is_empty() {
             return None;
         }
         let inner = self.lock();
@@ -219,6 +219,9 @@ impl AgentService {
     /// The connection for these settings, built on first use and again when
     /// the settings change. The error is in words for the person.
     pub(crate) async fn link(&self, cfg: &voxctrl_config::AppConfig) -> Result<AgentLink, String> {
+        if !unlocked() {
+            return Err(LOCKED.to_string());
+        }
         let server = &cfg.engine.remote_openai;
         let key = if cfg.agent.on_server {
             format!("server|{}|{:?}|{:?}", server.endpoint, server.api_key, server.tls_fingerprint)
@@ -265,6 +268,22 @@ impl AgentService {
         inner.link = Some((key, link.clone()));
         Ok(link)
     }
+}
+
+/// What the agent says, and Settings shows, while it is locked.
+pub const LOCKED: &str = "The Vox AI Agent is for VoxCtrl subscribers. Sign in under Settings → Account to use it.";
+
+/// The AI Agent is for subscribers: signed out, or with a paused account,
+/// nothing reaches any agent (hosted, Hermes or a server's) and its wake
+/// phrase is not listened for. See docs/agents.md, "Who can use the agent".
+fn unlocked() -> bool {
+    // Unit tests here sign in to nothing: they test the agent itself.
+    cfg!(test) || crate::account::agent_unlocked()
+}
+
+/// The agent is switched on and may be used.
+fn in_use(cfg: &voxctrl_config::AgentConfig) -> bool {
+    cfg.enabled && unlocked()
 }
 
 /// Where this computer keeps its device key for a hosted agent's sealed
@@ -492,7 +511,9 @@ async fn run_local_action(state: &AppState, link: &AgentLink, action: &PendingLo
 /// agent, and returns whether it worked and what to tell the phone.
 pub async fn run_for_phone(state: &Arc<AppState>, target: &str, text: &str, from: &str) -> (bool, String) {
     let cfg = state.config.lock().await.data.agent.clone();
-    let (ok, output) = if !cfg.remote_commands {
+    let (ok, output) = if !unlocked() {
+        (false, LOCKED.to_string())
+    } else if !cfg.remote_commands {
         (false, "Remote agent commands are turned off on the PC.".to_string())
     } else if !cfg.local_targets.iter().any(|t| t == target) {
         (false, format!("The target '{target}' is not one the agent may use on the PC."))
@@ -873,7 +894,7 @@ pub fn spawn_other_turns_sync(state: Arc<AppState>) {
             tokio::time::sleep(wait).await;
             wait = OTHER_TURNS_EVERY;
             let cfg = state.config.lock().await.data.clone();
-            if !cfg.agent.enabled || !cfg.agent.on_server || cfg.engine.remote_openai.endpoint.trim().is_empty() {
+            if !in_use(&cfg.agent) || !cfg.agent.on_server || cfg.engine.remote_openai.endpoint.trim().is_empty() {
                 continue;
             }
             // A server that is down or has no agent is the Settings page's to
@@ -971,13 +992,13 @@ pub async fn check(cfg: &voxctrl_config::AppConfig) -> AgentCheck {
     }
 }
 
-/// Settings → AI Agent → Usage: the hosted agent's plan, used and left.
+/// Settings → Vox AI Agent → Usage: the hosted agent's plan, used and left.
 pub async fn usage(cfg: &voxctrl_config::AppConfig) -> Result<voxctrl_agent::Usage, String> {
     let service = AgentService::default();
     service.link(cfg).await?.usage().await
 }
 
-/// Settings → AI Agent → soul.md: the one the hosted agent uses now.
+/// Settings → Vox AI Agent → soul.md: the one the hosted agent uses now.
 pub async fn soul(cfg: &voxctrl_config::AppConfig) -> Result<voxctrl_agent::Soul, String> {
     let service = AgentService::default();
     service.link(cfg).await?.soul().await
@@ -994,7 +1015,7 @@ pub async fn save_soul(
     service.link(cfg).await?.save_soul(text, max_chars).await
 }
 
-/// Settings → AI Agent → Memory: the memory file the hosted agent keeps.
+/// Settings → Vox AI Agent → Memory: the memory file the hosted agent keeps.
 pub async fn memory(cfg: &voxctrl_config::AppConfig) -> Result<voxctrl_agent::MemoryFile, String> {
     let service = AgentService::default();
     service.link(cfg).await?.memory().await
@@ -1011,7 +1032,7 @@ pub async fn save_memory(
     service.link(cfg).await?.save_memory(text, max_chars).await
 }
 
-/// Settings → AI Agent → Skills: the skills the user taught the hosted agent.
+/// Settings → Vox AI Agent → Skills: the skills the user taught the hosted agent.
 pub async fn skills(cfg: &voxctrl_config::AppConfig) -> Result<voxctrl_agent::SkillList, String> {
     let service = AgentService::default();
     service.link(cfg).await?.skills().await
@@ -1035,10 +1056,31 @@ pub async fn save_skill(
     service.link(cfg).await?.save_skill(id, skill_md, expected_version).await
 }
 
-/// Delete a skill for good (Settings → AI Agent → Skills → Delete skill).
+/// Delete a skill for good (Settings → Vox AI Agent → Skills → Delete skill).
 pub async fn delete_skill(cfg: &voxctrl_config::AppConfig, id: &str) -> Result<(), String> {
     let service = AgentService::default();
     service.link(cfg).await?.delete_skill(id).await
+}
+
+/// Settings → AI Agent → Export all: everything the hosted agent keeps for
+/// the user, written as pretty JSON to `path`. Answers the path written.
+pub async fn export_all(cfg: &voxctrl_config::AppConfig, path: &std::path::Path) -> Result<String, String> {
+    let service = AgentService::default();
+    let export = service.link(cfg).await?.export_all().await?;
+    let text = serde_json::to_string_pretty(&export).map_err(|e| format!("Could not write the export ({e})."))?;
+    std::fs::write(path, text).map_err(|e| format!("Could not save {} ({e}).", path.display()))?;
+    Ok(path.display().to_string())
+}
+
+/// Settings → AI Agent → Import: restore an export file into the hosted
+/// agent. It adds and never deletes.
+pub async fn import_all(
+    cfg: &voxctrl_config::AppConfig,
+    path: &std::path::Path,
+) -> Result<voxctrl_agent::ImportReport, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("Could not read {} ({e}).", path.display()))?;
+    let service = AgentService::default();
+    service.link(cfg).await?.import_all(&text).await
 }
 
 #[cfg(test)]

@@ -8,9 +8,10 @@
   import CustomSelect from "./CustomSelect.svelte";
   import AgentSkills from "./AgentSkills.svelte";
   import AgentMemory from "./AgentMemory.svelte";
+  import AgentBackup from "./AgentBackup.svelte";
   import type { OutputTarget } from "./routing-types";
 
-  let { cfg = $bindable() } = $props<{ cfg: AppConfig }>();
+  let { cfg = $bindable(), onOpenAccount } = $props<{ cfg: AppConfig; onOpenAccount?: () => void }>();
   function markDirty() {
     config.set(cfg);
     configDirty.set(true);
@@ -61,6 +62,27 @@
   }
   let remote = $state<RemoteStatus | null>(null);
   const signedIn = $derived(!!cfg.account?.username);
+
+  /** The AI Agent is for subscribers: signed in to a VoxCtrl account that is
+   * one. Until the account says so, everything on this page is off (the app
+   * refuses agent turns too). */
+  interface AccountAccess {
+    signed_in: boolean;
+    account: { subscriber: boolean; status: string } | null;
+  }
+  let access = $state<AccountAccess | null>(null);
+  const locked = $derived(!(access?.signed_in && access.account?.subscriber));
+  const paused = $derived(!!access?.signed_in && !access.account?.subscriber);
+  $effect(() => {
+    const load = () =>
+      invoke<AccountAccess>("account_status", { refresh: false })
+        .then((s) => (access = s ?? null))
+        .catch(() => (access = null));
+    load();
+    let stop: (() => void) | undefined;
+    listen("account-changed", load).then((u) => (stop = u));
+    return () => stop?.();
+  });
   $effect(() => {
     const load = () =>
       invoke<RemoteStatus>("remote_commands_status")
@@ -158,6 +180,9 @@
     max_chars: number;
   }
 
+  /** Bumped after an import, to fetch the skills again. */
+  let skillsGeneration = $state(0);
+
   /** soul.md: kept by the hosted agent, one per account, read on every turn. */
   let soul = $state<Soul | null>(null);
   let soulDraft = $state("");
@@ -222,7 +247,7 @@
 
   $effect(() => {
     soulSource;
-    if (hosted && !noServer) untrack(() => loadSoul(true));
+    if (hosted && !noServer && !locked) untrack(() => loadSoul(true));
   });
 
   const ttsOff = $derived(cfg.agent.speak_replies && !cfg.tts.enabled);
@@ -255,7 +280,7 @@
   <div class="vx-page-head">
     <div>
       <span class="vx-eyebrow">// voice &amp; ai · agent</span>
-      <h2 class="vx-page-title">AI Agent</h2>
+      <h2 class="vx-page-title">Vox AI Agent</h2>
       <p class="vx-page-sub">
         Talk to your agent by voice. Say <strong>“Hey {name}”</strong> and your message; the reply is spoken and shown
         on the overlay, never typed.
@@ -263,6 +288,23 @@
     </div>
   </div>
 
+  {#if locked}
+    <div class="vx-banner warn" role="status" data-testid="agent-locked">
+      <VxIcon name="lock" size={15} />
+      <span>
+        {#if paused}
+          Your VoxCtrl account is paused, so the Vox AI Agent is off. It comes back when your subscription is active again.
+        {:else}
+          The Vox AI Agent is part of a VoxCtrl subscription. Sign in to your VoxCtrl account to use it.
+        {/if}
+      </span>
+      {#if onOpenAccount}
+        <button type="button" class="vx-btn" onclick={onOpenAccount} data-testid="agent-open-account">Account</button>
+      {/if}
+    </div>
+  {/if}
+
+  <fieldset class="agent-body" disabled={locked} inert={locked} aria-disabled={locked} data-testid="agent-body">
   <div class="vx-card">
     <div class="vx-card-head">
       <h3 class="vx-card-title"><VxIcon name="send" size={14} /> Connection</h3>
@@ -670,9 +712,24 @@
       </div>
     </div>
 
-    <AgentSkills {cfg} {name} canLoad={!noServer} />
+    {#key skillsGeneration}
+      <AgentSkills {cfg} {name} canLoad={!noServer && !locked} />
+    {/key}
 
-    <AgentMemory {cfg} {name} canLoad={!noServer} />
+    {#key skillsGeneration}
+      <AgentMemory {cfg} {name} canLoad={!noServer && !locked} />
+    {/key}
+
+    <AgentBackup
+      {cfg}
+      {name}
+      canLoad={!noServer && !locked}
+      onImported={() => {
+        // An import can change the soul.md, the memory and the skills: show them as they are now.
+        if (!soulChanged) loadSoul(false);
+        skillsGeneration += 1;
+      }}
+    />
   {/if}
 
   <div class="vx-card">
@@ -744,9 +801,24 @@
       </span>
     </div>
   </div>
+  </fieldset>
 </section>
 
 <style>
+  .agent-body {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+    display: contents;
+  }
+  /* Locked: shown, so a subscriber can see what they would get, but dimmed
+     and out of reach (the fieldset is disabled and inert). */
+  .agent-body[disabled] > :global(*) {
+    opacity: 0.5;
+    pointer-events: none;
+    user-select: none;
+  }
   .soul-text {
     resize: vertical;
     min-height: 160px;

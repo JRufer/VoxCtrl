@@ -22,7 +22,9 @@ for you. Otherwise type the address you were given.
 **Settings → Account** shows who you are signed in as and whether you are a
 **subscriber**. During the beta every approved tester is one. A tester whose
 access is paused sees **Access paused** and keeps using VoxCtrl with their own
-settings.
+settings. The **Vox AI Agent** is for subscribers only: signed out or paused,
+Settings → Vox AI Agent is locked and nothing is sent to any agent (see
+[Who can use the agent](./agents.md#who-can-use-the-agent)).
 
 - Your password goes to the account server once, over HTTPS, and is never
   stored on this computer. VoxCtrl refuses to send it to a plain `http://`
@@ -65,7 +67,7 @@ Settings then shows only what you decide on this computer:
 | General: start-up, updates | Setup wizard, MCP server |
 
 **Your agent's name** is saved to your account, so VoxCtrl Keys on your phone
-answers to the same name. Change it under Settings → AI Agent.
+answers to the same name. Change it under Settings → Vox AI Agent.
 
 **Your own TTS engine.** Hosted mode starts with Phonon, but the Engine
 picker under Text-to-Speech stays. Pick any engine installed on this computer
