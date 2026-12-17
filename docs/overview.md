@@ -79,6 +79,7 @@ VoxCtrl exposes a Model Context Protocol server so LLM agents (Claude Desktop, C
 - Trigger voice recording and receive the transcription
 - Queue TTS playback
 - Query live recording/speaking status
+- Follow what the agent says aloud (`wait_for_speech`, opt-in), for example to animate a talking face on a separate display; on Linux this is also offered on an observe-only socket that can't record or speak
 
 ### DBus Service (Linux)
 Exposes `ai.voxctrl.Dictation` on the session bus for shell scripts and desktop integrations to start/stop recording and receive text output as signals.

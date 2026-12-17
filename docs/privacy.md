@@ -243,6 +243,10 @@ written down, so the history is built to leave as little behind as possible:
 - **Not over MCP, unless you allow it.** MCP clients can only read history
   if you turn on *Let MCP clients read recent dictations*. Until then the
   `get_recent_transcripts` tool isn't even offered.
+- **The agent's spoken replies, too.** MCP clients can only follow what the
+  agent says aloud (`wait_for_speech`) if you turn on *Share what the agent
+  says* under Settings → General → MCP. It's off by default, shares only the
+  agent's replies, and never writes them to the log.
 
 **What this can't protect against.** A program already running under your
 account, with your permissions, can read VoxCtrl's memory, and can ask your

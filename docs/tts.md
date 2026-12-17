@@ -786,6 +786,21 @@ impl TtsEngineHandle {
 
 The handle is `Clone` — multiple callers can hold a copy and enqueue utterances concurrently.
 
+### Playback callbacks
+
+`TtsEngineWorker::start` takes three callbacks. `on_playback_start` is an
+`UtteranceCallback` (`Fn(&Utterance)`): it is called when the utterance actually
+starts playing, not when it is queued, with the utterance as it was queued
+(before snippet expansion and vocabulary fixes, which only change how it is
+pronounced). `on_playback_end` (`Fn()`) is called when it finishes or is
+stopped, and `on_error` with a message when it fails. The warm-up utterance
+(`source_label: "prewarm"`) triggers none of them.
+
+The app uses the start and end callbacks to drive the speaking indicator and,
+when Settings → General → MCP → *Share what the agent says* is on, to feed
+the agent's replies (utterances whose `source_label` is the agent's name) to
+MCP's `wait_for_speech` tool. See [MCP → `wait_for_speech`](mcp_documentation.md#wait_for_speech).
+
 ---
 
 ## Pocket-TTS / Breeze-TTS-2 / VoxCPM2 / Kitten TTS 2 Architecture
