@@ -337,7 +337,7 @@ Returns at once with any events after `after`; otherwise waits up to
 `timeout_seconds` and returns an empty list. The answer is JSON text:
 
 ```json
-{"events": [{"seq": 41, "kind": "start", "text": "It is 72 and sunny.", "source": "Vox"},
+{"events": [{"seq": 41, "kind": "start", "text": "It is 72 and sunny.", "source": "Vox", "duration_seconds": 1.84},
             {"seq": 42, "kind": "end", "text": "", "source": ""}],
  "next": 42, "missed": false}
 ```
@@ -345,9 +345,16 @@ Returns at once with any events after `after`; otherwise waits up to
 - `start` is sent when an utterance **starts playing**, not when it is queued,
   so a display stays in step with the audio. An agent reply is spoken a
   sentence at a time, so each sentence is its own `start`.
+- `duration_seconds` is how long that sentence will play for, at the speed
+  it is played. It is sent only by engines that synthesize the whole sentence
+  before playing it (Qwen3-TTS, Reverb, Pocket-TTS, Kitten TTS 2,
+  Breeze-TTS-2, VoxCPM2, Piper, Remote Speech Engine). Streaming engines
+  (Phonon, Inflect-Micro, eSpeak-NG) leave it out.
 - `end` is sent when it finishes or is stopped.
 - `text` is what was queued (before snippet expansion), with control
   characters removed and at most 2,000 characters. `source` is the agent's name.
+- The events follow an open, engine-neutral format modelled on the Web Speech
+  API, which any program can produce or read: see [Speech events](speech-events.md).
 - The last 32 events are kept. `missed` is true when some after `after` were
   dropped because the client fell behind.
 

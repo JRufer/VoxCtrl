@@ -101,10 +101,10 @@ Waits for the agent to start or finish saying something aloud and returns the te
 
 Response (the `text` is JSON):
 ```json
-{"content": [{"type": "text", "text": "{\"events\":[{\"seq\":41,\"kind\":\"start\",\"text\":\"It is 72 and sunny.\",\"source\":\"Vox\"}],\"next\":41,\"missed\":false}"}]}
+{"content": [{"type": "text", "text": "{\"events\":[{\"seq\":41,\"kind\":\"start\",\"text\":\"It is 72 and sunny.\",\"source\":\"Vox\",\"duration_seconds\":1.84}],\"next\":41,\"missed\":false}"}]}
 ```
 
-Pass `next` back as `after` to keep following along. Use the observe-only socket for this: a client there can't open the microphone. Details in [MCP → `wait_for_speech`](mcp_documentation.md#wait_for_speech).
+Pass `next` back as `after` to keep following along. Use the observe-only socket for this: a client there can't open the microphone. Each `start` carries `duration_seconds` when the engine knows the sentence's length ahead of time. Details in [MCP → `wait_for_speech`](mcp_documentation.md#wait_for_speech); the event format is described engine-neutrally in [Speech events](speech-events.md).
 
 ### Enabling the MCP Server
 

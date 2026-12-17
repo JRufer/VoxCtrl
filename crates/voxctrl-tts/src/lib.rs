@@ -85,7 +85,9 @@ pub use reverb::{
     download_reverb_assets, is_reverb_downloaded, is_reverb_ready, reverb_model_dir, reverb_runtime_supported,
     REVERB_LANGUAGES, REVERB_LICENSE_NOTE, REVERB_VOICES,
 };
-pub use utterance::{ErrorCallback, PlaybackCallback, Utterance, UtteranceCallback};
+pub use utterance::{
+    playing_time, ErrorCallback, PlaybackCallback, PlaybackStartCallback, Utterance, UtteranceCallback,
+};
 pub use voxcpm::is_vox_cpm_2_ready as is_vox_cpm_2_downloaded;
 pub use voxcpm::{download_vox_cpm_2_assets, is_vox_cpm_2_ready, vox_cpm_2_model_dir};
 

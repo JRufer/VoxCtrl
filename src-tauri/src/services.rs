@@ -299,9 +299,9 @@ pub fn start_tts_worker(
         cfg.tts.clone(),
         tts_server_link(cfg),
         cfg.features.custom_vocabulary.clone(),
-        Some(Arc::new(move |utterance: &voxctrl_tts::Utterance| {
+        Some(Arc::new(move |utterance: &voxctrl_tts::Utterance, length: Option<std::time::Duration>| {
             state_start.set_speaking(true);
-            state_start.speech_started(utterance);
+            state_start.speech_started(utterance, length);
             let _ = app_start.emit("tts-playback-start", ());
         })),
         Some(Arc::new(move || {

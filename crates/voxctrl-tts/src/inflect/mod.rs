@@ -550,7 +550,7 @@ pub(crate) fn speak_inflect_micro(
     config: &voxctrl_config::TtsConfig,
     u: &crate::engine::Utterance,
     model: &mut Option<model::InflectModel>,
-    on_playback_start: &Option<crate::engine::PlaybackCallback>,
+    on_playback_start: &Option<crate::engine::PlaybackStartCallback>,
     sink: &rodio::Sink,
     generation_counter: &std::sync::Arc<std::sync::atomic::AtomicU32>,
     generation: u32,
@@ -594,8 +594,9 @@ pub(crate) fn speak_inflect_micro(
 
         if !callback_fired {
             callback_fired = true;
+            // Synthesized a chunk at a time: the length isn't known yet.
             if let Some(ref cb) = on_playback_start {
-                cb();
+                cb(None);
             }
         }
 
@@ -645,7 +646,7 @@ pub(crate) fn speak_inflect_micro(
     _config: &voxctrl_config::TtsConfig,
     _u: &crate::engine::Utterance,
     _model: &mut Option<()>,
-    _on_playback_start: &Option<crate::engine::PlaybackCallback>,
+    _on_playback_start: &Option<crate::engine::PlaybackStartCallback>,
     _sink: &rodio::Sink,
     _generation_counter: &std::sync::Arc<std::sync::atomic::AtomicU32>,
     _generation: u32,

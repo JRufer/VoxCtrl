@@ -1105,16 +1105,16 @@ fn speech_feed_carries_only_the_agent_and_only_when_on() {
     let other = Utterance { text: "Read aloud.".into(), voice: None, source_label: None };
     let prewarm = Utterance { text: " ".into(), voice: None, source_label: Some("prewarm".into()) };
 
-    state.speech_started(&agent);
+    state.speech_started(&agent, None);
     state.speech_ended();
     assert_eq!(state.speech_feed.last_seq(), 0, "the feed is off by default");
 
     state.set_speech_feed_on(true);
-    state.speech_started(&other);
-    state.speech_started(&prewarm);
+    state.speech_started(&other, None);
+    state.speech_started(&prewarm, None);
     assert_eq!(state.speech_feed.last_seq(), 0, "only the agent's speech is mirrored");
 
-    state.speech_started(&agent);
+    state.speech_started(&agent, Some(std::time::Duration::from_millis(1500)));
     state.speech_ended();
     let batch = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -1124,5 +1124,6 @@ fn speech_feed_carries_only_the_agent_and_only_when_on() {
     assert_eq!(batch.events.len(), 2);
     assert_eq!(batch.events[0].text, "It is sunny.");
     assert_eq!(batch.events[0].source, "Vox");
+    assert_eq!(batch.events[0].duration_seconds, Some(1.5));
     assert_eq!(batch.events[1].kind, voxctrl_mcp::SpeechKind::End);
 }

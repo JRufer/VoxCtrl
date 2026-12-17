@@ -36,7 +36,9 @@ type InflectModelSlot = Option<()>;
 
 // ── Utterance queue ───────────────────────────────────────────────────────────
 
-pub use crate::utterance::{ErrorCallback, PlaybackCallback, Utterance, UtteranceCallback};
+pub use crate::utterance::{
+    playing_time, ErrorCallback, PlaybackCallback, PlaybackStartCallback, Utterance, UtteranceCallback,
+};
 
 #[derive(Debug, Clone)]
 pub enum TtsCommand {
@@ -356,10 +358,11 @@ impl TtsEngineWorker {
 
                     // The start callback hears the utterance as it was queued:
                     // what follows only changes how it is pronounced.
-                    let on_playback_start: Option<PlaybackCallback> = self.on_playback_start.as_ref().map(|cb| {
+                    let on_playback_start: Option<PlaybackStartCallback> = self.on_playback_start.as_ref().map(|cb| {
                         let cb = cb.clone();
                         let queued = utterance.clone();
-                        Arc::new(move || cb(&queued)) as PlaybackCallback
+                        Arc::new(move |length: Option<std::time::Duration>| cb(&queued, length))
+                            as PlaybackStartCallback
                     });
 
                     if !is_prewarm {
@@ -580,13 +583,13 @@ impl TtsEngineWorker {
         &self,
         u: &Utterance,
         sink: &rodio::Sink,
-        on_playback_start: &Option<PlaybackCallback>,
+        on_playback_start: &Option<PlaybackStartCallback>,
     ) -> Result<()> {
         let (raw, sample_rate) = crate::synth::synth_piper(&self.config, u)?;
 
         if u.source_label.as_deref() != Some("prewarm") {
             if let Some(ref cb) = on_playback_start {
-                cb();
+                cb(Some(playing_time(raw_audio_length(raw.len(), sample_rate), sink.speed())));
             }
         }
 
@@ -598,7 +601,7 @@ impl TtsEngineWorker {
         &self,
         config: &TtsConfig,
         u: &Utterance,
-        on_playback_start: &Option<PlaybackCallback>,
+        on_playback_start: &Option<PlaybackStartCallback>,
     ) -> Result<()> {
         if voxctrl_config::find_in_path("espeak-ng").is_none() {
             anyhow::bail!(
@@ -608,9 +611,10 @@ impl TtsEngineWorker {
             );
         }
 
+        // eSpeak plays to its own output as it goes: no length ahead of time.
         if u.source_label.as_deref() != Some("prewarm") {
             if let Some(ref cb) = on_playback_start {
-                cb();
+                cb(None);
             }
         }
 
@@ -671,7 +675,7 @@ fn sync_own_voices(server: &crate::remote::ServerLink, force: bool) -> Result<()
 fn speak_on_server(
     server: Option<&crate::remote::ServerLink>,
     u: &Utterance,
-    on_playback_start: &Option<PlaybackCallback>,
+    on_playback_start: &Option<PlaybackStartCallback>,
     sink: &rodio::Sink,
     generation_counter: &Arc<AtomicU32>,
     generation: u32,
@@ -707,10 +711,7 @@ fn speak_on_server(
         debug!("Gave up on server speech that was stopped before it arrived");
         return Ok(());
     };
-    if let Some(ref cb) = on_playback_start {
-        cb();
-    }
-    crate::audiocpp::play_wav_bytes(sink, audio)
+    crate::audiocpp::play_wav_bytes(sink, audio, on_playback_start)
 }
 
 // ── Audio playback ────────────────────────────────────────────────────────────
@@ -719,6 +720,11 @@ fn speak_on_server(
 /// and 200 its maximum.
 fn espeak_amplitude(volume: f32) -> u32 {
     (volume * 100.0).round().clamp(0.0, 200.0) as u32
+}
+
+/// How long `bytes` of 16-bit mono audio at `sample_rate` lasts.
+fn raw_audio_length(bytes: usize, sample_rate: u32) -> std::time::Duration {
+    std::time::Duration::from_secs_f64((bytes / 2) as f64 / f64::from(sample_rate.max(1)))
 }
 
 fn play_raw_audio(sink: &rodio::Sink, raw: &[u8], sample_rate: u32) -> Result<()> {
@@ -741,6 +747,13 @@ mod tests {
     // Pocket-TTS's frame-by-frame streaming loop (which only checks the counter
     // between frames) kept appending new audio — and `Sink::append()` resets the
     // sink's `stopped` flag, so playback silently resumed after the "stop".
+
+    #[test]
+    fn raw_audio_length_counts_16_bit_samples() {
+        assert_eq!(raw_audio_length(44_100, 22_050), std::time::Duration::from_secs(1));
+        assert_eq!(raw_audio_length(0, 22_050), std::time::Duration::ZERO);
+        assert_eq!(raw_audio_length(4, 0), std::time::Duration::from_secs(2));
+    }
 
     #[test]
     fn espeak_amplitude_follows_the_volume() {

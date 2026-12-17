@@ -878,8 +878,18 @@ impl AudioCppSession {
 /// Decodes WAV bytes audio.cpp's server returned and queues them onto
 /// `sink`, blocking until playback ends.
 #[cfg(feature = "playback")]
-pub fn play_wav_bytes(sink: &rodio::Sink, bytes: Vec<u8>) -> Result<()> {
+/// Plays a WAV file on `sink`, calling `on_start` with how long it will play
+/// for as it starts.
+pub fn play_wav_bytes(
+    sink: &rodio::Sink,
+    bytes: Vec<u8>,
+    on_start: &Option<crate::utterance::PlaybackStartCallback>,
+) -> Result<()> {
+    use rodio::Source;
     let source = rodio::Decoder::new(std::io::Cursor::new(bytes)).context("decode audio.cpp response")?;
+    if let Some(cb) = on_start {
+        cb(source.total_duration().map(|length| crate::utterance::playing_time(length, sink.speed())));
+    }
     sink.append(source);
     sink.sleep_until_end();
     Ok(())
@@ -888,6 +898,40 @@ pub fn play_wav_bytes(sink: &rodio::Sink, bytes: Vec<u8>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A 16-bit PCM WAV of `frames` silent frames.
+    #[cfg(feature = "playback")]
+    fn silent_wav(sample_rate: u32, channels: u16, frames: u32) -> Vec<u8> {
+        let data_len = frames * u32::from(channels) * 2;
+        let mut w = Vec::new();
+        w.extend_from_slice(b"RIFF");
+        w.extend_from_slice(&(36 + data_len).to_le_bytes());
+        w.extend_from_slice(b"WAVEfmt ");
+        w.extend_from_slice(&16u32.to_le_bytes());
+        w.extend_from_slice(&1u16.to_le_bytes());
+        w.extend_from_slice(&channels.to_le_bytes());
+        w.extend_from_slice(&sample_rate.to_le_bytes());
+        w.extend_from_slice(&(sample_rate * u32::from(channels) * 2).to_le_bytes());
+        w.extend_from_slice(&(channels * 2).to_le_bytes());
+        w.extend_from_slice(&16u16.to_le_bytes());
+        w.extend_from_slice(b"data");
+        w.extend_from_slice(&data_len.to_le_bytes());
+        w.resize(w.len() + data_len as usize, 0);
+        w
+    }
+
+    /// The length `play_wav_bytes` reports comes from the decoder: check it
+    /// is the clip's real length, mono or stereo.
+    #[cfg(feature = "playback")]
+    #[test]
+    fn a_wav_clip_knows_its_length() {
+        use rodio::Source;
+        for channels in [1, 2] {
+            let wav = silent_wav(24_000, channels, 36_000);
+            let source = rodio::Decoder::new(std::io::Cursor::new(wav)).unwrap();
+            assert_eq!(source.total_duration(), Some(std::time::Duration::from_millis(1500)), "{channels} channel(s)");
+        }
+    }
 
     #[cfg(unix)]
     #[test]

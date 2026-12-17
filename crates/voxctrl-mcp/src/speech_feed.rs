@@ -39,6 +39,12 @@ pub struct SpeechEvent {
     pub text: String,
     /// Who is speaking: the agent's name. Empty for `end`.
     pub source: String,
+    /// How long the audio of a `start` will play for, in seconds, at the
+    /// speed it plays at. Left out when the engine doesn't know ahead of time
+    /// (engines that stream) and on `end`. Seconds, like `elapsedTime` in
+    /// the Web Speech API's `SpeechSynthesisEvent`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_seconds: Option<f64>,
 }
 
 /// One `wait_for_speech` answer.
@@ -72,17 +78,19 @@ impl SpeechFeed {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// An utterance started playing.
-    pub fn started(&self, text: &str, source: &str) {
-        self.push(SpeechKind::Start, clean(text), clean(source));
+    /// An utterance started playing, lasting `duration` when that is known.
+    pub fn started(&self, text: &str, source: &str, duration: Option<Duration>) {
+        // To the millisecond: finer than any client can use.
+        let seconds = duration.map(|d| (d.as_secs_f64() * 1000.0).round() / 1000.0);
+        self.push(SpeechKind::Start, clean(text), clean(source), seconds);
     }
 
     /// The utterance that was playing ended.
     pub fn ended(&self) {
-        self.push(SpeechKind::End, String::new(), String::new());
+        self.push(SpeechKind::End, String::new(), String::new(), None);
     }
 
-    fn push(&self, kind: SpeechKind, text: String, source: String) {
+    fn push(&self, kind: SpeechKind, text: String, source: String, duration_seconds: Option<f64>) {
         {
             let mut inner = self.lock();
             inner.last_seq += 1;
@@ -90,7 +98,7 @@ impl SpeechFeed {
             if inner.events.len() == CAPACITY {
                 inner.events.pop_front();
             }
-            inner.events.push_back(SpeechEvent { seq, kind, text, source });
+            inner.events.push_back(SpeechEvent { seq, kind, text, source, duration_seconds });
         }
         self.notify.notify_waiters();
     }
@@ -157,7 +165,7 @@ mod tests {
     #[test]
     fn hands_out_events_after_the_given_number() {
         let feed = SpeechFeed::new();
-        feed.started("Hello there.", "Vox");
+        feed.started("Hello there.", "Vox", None);
         feed.ended();
         let batch = rt().block_on(feed.wait(Some(0), Duration::from_millis(10)));
         assert_eq!(batch.events.len(), 2);
@@ -174,9 +182,22 @@ mod tests {
     }
 
     #[test]
+    fn a_known_length_is_sent_in_seconds_and_an_unknown_one_left_out() {
+        let feed = SpeechFeed::new();
+        feed.started("Timed.", "Vox", Some(Duration::from_micros(2_345_678)));
+        feed.started("Streamed.", "Vox", None);
+        feed.ended();
+        let batch = rt().block_on(feed.wait(Some(0), Duration::from_millis(10)));
+        let json = serde_json::to_value(&batch.events).unwrap();
+        assert_eq!(json[0]["duration_seconds"], serde_json::json!(2.346));
+        assert!(json[1].get("duration_seconds").is_none());
+        assert!(json[2].get("duration_seconds").is_none());
+    }
+
+    #[test]
     fn nothing_new_returns_empty_after_the_timeout() {
         let feed = SpeechFeed::new();
-        feed.started("Old news.", "Vox");
+        feed.started("Old news.", "Vox", None);
         let batch = rt().block_on(feed.wait(Some(1), Duration::from_millis(20)));
         assert!(batch.events.is_empty());
         assert_eq!(batch.next, 1);
@@ -185,13 +206,13 @@ mod tests {
     #[test]
     fn without_after_only_new_events_are_returned() {
         let feed = std::sync::Arc::new(SpeechFeed::new());
-        feed.started("Before the call.", "Vox");
+        feed.started("Before the call.", "Vox", None);
         let rt = rt();
         let batch = rt.block_on(async {
             let f = feed.clone();
             let pusher = tokio::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(20)).await;
-                f.started("During the call.", "Vox");
+                f.started("During the call.", "Vox", None);
             });
             let batch = feed.wait(None, Duration::from_secs(5)).await;
             pusher.await.unwrap();
@@ -205,7 +226,7 @@ mod tests {
     fn a_client_that_fell_behind_is_told() {
         let feed = SpeechFeed::new();
         for i in 0..(CAPACITY + 5) {
-            feed.started(&format!("Sentence {i}."), "Vox");
+            feed.started(&format!("Sentence {i}."), "Vox", None);
         }
         let batch = rt().block_on(feed.wait(Some(1), Duration::from_millis(10)));
         assert!(batch.missed);
@@ -217,8 +238,8 @@ mod tests {
     fn text_is_cleaned_and_capped() {
         let feed = SpeechFeed::new();
         let long = "a".repeat(MAX_TEXT_CHARS + 100);
-        feed.started("line one\nline\u{7} two", "Vox\u{1b}");
-        feed.started(&long, "Vox");
+        feed.started("line one\nline\u{7} two", "Vox\u{1b}", None);
+        feed.started(&long, "Vox", None);
         let batch = rt().block_on(feed.wait(Some(0), Duration::from_millis(10)));
         assert_eq!(batch.events[0].text, "line one line two");
         assert_eq!(batch.events[0].source, "Vox");
