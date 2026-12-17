@@ -78,6 +78,24 @@ pub async fn delete_agent_skill(config: voxctrl_config::AppConfig, id: String) -
     crate::agent::delete_skill(&config, &id).await
 }
 
+/// Settings → AI Agent → Back up your agent → Export all: save everything
+/// the hosted agent keeps (soul.md, memory, skills, to-dos, settings,
+/// conversations) to the file the user picked.
+#[tauri::command]
+pub async fn export_agent(config: voxctrl_config::AppConfig, path: String) -> Result<String, String> {
+    crate::agent::export_all(&config, std::path::Path::new(&path)).await
+}
+
+/// Settings → AI Agent → Back up your agent → Import: restore an export
+/// file. Adds what is missing; never deletes.
+#[tauri::command]
+pub async fn import_agent(
+    config: voxctrl_config::AppConfig,
+    path: String,
+) -> Result<voxctrl_agent::ImportReport, String> {
+    crate::agent::import_all(&config, std::path::Path::new(&path)).await
+}
+
 /// Stop the reply being spoken; asked twice, stop the agent's run.
 #[tauri::command]
 pub async fn agent_stop(state: State<'_, Arc<AppState>>) -> Result<(), String> {

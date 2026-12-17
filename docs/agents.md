@@ -437,6 +437,22 @@ What the hosted agent adds, and what VoxCtrl does with it:
   keeps them per account (`/v1/skills`; through a server,
   `/v1/agent/skills`), so VoxCtrl Keys shows the same list. Hermes keeps its
   own skills on its own machine; this card is for the hosted agent only.
+- **Back up your agent.** Under Skills, **Export all…** saves everything
+  the hosted agent keeps for you to one JSON file you pick: soul.md, memory,
+  skills (full `SKILL.md` and whether each is on), to-dos, settings and past
+  conversations (`POST /v1/me/export`, format `voxagent-export-v2`; through a
+  server, `POST /v1/agent/export`). **Import…** sends such a file back
+  (`POST /v1/me/import`; through a server, `POST /v1/agent/import`), into
+  this account or another, to rebuild the agent (1.0.37). Import only adds:
+  memories and to-dos already there are not doubled, a skill with the same
+  name gets the file's text as a new version (its old text stays in its
+  history), and soul.md and settings are replaced when the file has them.
+  Conversations are left out of what is sent (the agent does not restore
+  them, and they would make it too large: the agent takes 1 MB). The card
+  then says what came back and lists anything left out, with the agent's
+  reason. A file that is not an export is refused before anything is sent.
+  VoxCtrl Keys has the same card. Hermes keeps its own data on its own
+  machine; this card is for the hosted agent only.
 - **Local actions.** Tick the targets the agent may use under **Targets … may
   use on this computer** (none are ticked at first). On each turn the agent is
   told their ids and labels, never what they run. When it wants one ("add that
@@ -725,6 +741,18 @@ loaded. Your server's own key only. A Hermes agent has none: `502`.
 
 `DELETE /v1/agent/skills/{id}` (1.0.30) deletes one and its history: `204`,
 also when it was already gone.
+
+### `POST /v1/agent/export`, `POST /v1/agent/import`
+
+Everything the server's hosted agent keeps for the user, and restoring it
+(1.0.37), passed on to its `POST /v1/me/export` and `POST /v1/me/import`.
+Export answers the agent's export as is (`{"format": "voxagent-export-v2",
+"soul", "memories", "tasks", "skills", "settings", "conversations", …}`).
+Import takes such an export (conversations may be left out, and should be:
+the agent takes at most 1 MB) and answers `{"imported": {"soul", "settings",
+"memory", "memories", "tasks", "skills_added", "skills_updated"},
+"skipped": ["…"]}`; a body that is not an export is `400` and never reaches
+the agent. Your server's own key only. A Hermes agent has none: `502`.
 
 ### `DELETE /v1/agent/conversation`
 
