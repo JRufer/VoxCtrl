@@ -794,8 +794,14 @@ utterance actually starts playing, not when it is queued, with the utterance as
 it was queued (before snippet expansion and vocabulary fixes, which only change
 how it is pronounced) and how long it will play for at the current speed.
 Engines that synthesize the whole utterance first pass the length (the
-audio.cpp engines and the Remote Speech Engine through `play_wav_bytes`, which
-reads it from the WAV, and Piper from its sample count). Phonon, Inflect-Micro
+audio.cpp engines and the Remote Speech Engine through `play_wav_bytes`, and
+Piper from its sample count). `play_wav_bytes` also skips silence at the start
+of the clip, keeping 80 ms before the voice. The voice starts at the first 30 ms
+that stay above about -40 dBFS, so a faint breath or a click doesn't count:
+models such as Qwen3-TTS sometimes open a sentence with a long pause, which
+delayed the voice and left a display paced from `start` running ahead of it.
+The length it passes runs from there to the voice's last sound, so trailing
+silence (which still plays) isn't counted. Phonon, Inflect-Micro
 and eSpeak-NG stream, so they pass `None`. Inside the crate each engine gets a
 `PlaybackStartCallback` (`Fn(Option<Duration>)`) with the utterance already
 bound. `on_playback_end` (`Fn()`) is called when it finishes or is
@@ -857,7 +863,8 @@ User speaks → transcription → speak_text IPC
                                     │
                  response body is the synthesized WAV, in memory
                                     │
-              audiocpp::play_wav_bytes(): rodio::Decoder(Cursor)
+              audiocpp::play_wav_bytes(): rodio::Decoder(Cursor),
+              leading silence skipped, voice length to on_start
                                     │
                            Sink::sleep_until_end()
 ```
