@@ -437,6 +437,20 @@ What the hosted agent adds, and what VoxCtrl does with it:
   keeps them per account (`/v1/skills`; through a server,
   `/v1/agent/skills`), so VoxCtrl Keys shows the same list. Hermes keeps its
   own skills on its own machine; this card is for the hosted agent only.
+- **Memory.** The hosted agent keeps a memory file for you: facts you tell
+  it to keep ("remember our home is Huntsville, Alabama", "my birthday is
+  3 May"), saved as one line each under headings such as Places and
+  Important dates. It reads the whole file with every question (from agent
+  rules v10; before, it only saw the saved facts that looked relevant to the
+  question), so a saved home is where you are even when your time zone names
+  another city, and an important date in the next week is mentioned. Settings
+  → Vox AI Agent → **Memory**, under Skills, shows the file; edit it and press
+  **Save memory** (**Discard** puts the saved one back). Up to 6,000
+  characters. One per account (`GET`/`PUT /v1/me/memory`; through a server,
+  `/v1/agent/memory`), so VoxCtrl Keys shows the same one. Your open tasks
+  are the agent's to-do list and are sent with every question as before.
+  Hermes keeps its own memory on its own machine; this box is for the hosted
+  agent only.
 - **Back up your agent.** Under Skills, **Export all…** saves everything
   the hosted agent keeps for you to one JSON file you pick: soul.md, memory,
   skills (full `SKILL.md` and whether each is on), to-dos, settings and past
@@ -741,6 +755,15 @@ loaded. Your server's own key only. A Hermes agent has none: `502`.
 
 `DELETE /v1/agent/skills/{id}` (1.0.30) deletes one and its history: `204`,
 also when it was already gone.
+
+### `GET /v1/agent/memory`, `PUT /v1/agent/memory`
+
+A hosted agent's memory file (1.0.38): `{"memory", "updated_at",
+"max_chars"}`, `memory` being the Markdown text (empty when nothing is saved)
+and `updated_at` null until it is first saved. `PUT` with `{"memory": "..."}`
+replaces it (blank empties it) and answers the same shape; the agent checks the
+length (6,000 characters) and its refusal is passed on. The agent reads it on
+every turn. Your server's own key only. A Hermes agent has none: `502`.
 
 ### `POST /v1/agent/export`, `POST /v1/agent/import`
 

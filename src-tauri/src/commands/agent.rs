@@ -46,6 +46,25 @@ pub async fn save_agent_soul(
     crate::agent::save_soul(&config, &text, max).await
 }
 
+/// Settings → Vox AI Agent → Memory, for a hosted agent: the facts it keeps (the
+/// user's memory file), to fill the editor.
+#[tauri::command]
+pub async fn agent_memory(config: voxctrl_config::AppConfig) -> Result<voxctrl_agent::MemoryFile, String> {
+    crate::agent::memory(&config).await
+}
+
+/// Settings → Vox AI Agent → Memory → Save: replace the memory file; the next
+/// question to the agent uses it.
+#[tauri::command]
+pub async fn save_agent_memory(
+    config: voxctrl_config::AppConfig,
+    text: String,
+    max_chars: Option<usize>,
+) -> Result<voxctrl_agent::MemoryFile, String> {
+    let max = max_chars.unwrap_or(voxctrl_agent::hosted::DEFAULT_MAX_MEMORY_CHARS);
+    crate::agent::save_memory(&config, &text, max).await
+}
+
 /// Settings → Vox AI Agent → Skills, for a hosted agent: the skills the user
 /// taught it, and the plan's limit.
 #[tauri::command]

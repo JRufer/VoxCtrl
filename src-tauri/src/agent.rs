@@ -1015,6 +1015,23 @@ pub async fn save_soul(
     service.link(cfg).await?.save_soul(text, max_chars).await
 }
 
+/// Settings → Vox AI Agent → Memory: the memory file the hosted agent keeps.
+pub async fn memory(cfg: &voxctrl_config::AppConfig) -> Result<voxctrl_agent::MemoryFile, String> {
+    let service = AgentService::default();
+    service.link(cfg).await?.memory().await
+}
+
+/// Save the edited memory file. The agent reads all of it on every turn, so
+/// the next question uses it.
+pub async fn save_memory(
+    cfg: &voxctrl_config::AppConfig,
+    text: &str,
+    max_chars: usize,
+) -> Result<voxctrl_agent::MemoryFile, String> {
+    let service = AgentService::default();
+    service.link(cfg).await?.save_memory(text, max_chars).await
+}
+
 /// Settings → Vox AI Agent → Skills: the skills the user taught the hosted agent.
 pub async fn skills(cfg: &voxctrl_config::AppConfig) -> Result<voxctrl_agent::SkillList, String> {
     let service = AgentService::default();

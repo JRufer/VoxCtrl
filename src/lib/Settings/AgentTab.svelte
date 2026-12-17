@@ -7,6 +7,7 @@
   import VxIcon from "../ui/VxIcon.svelte";
   import CustomSelect from "./CustomSelect.svelte";
   import AgentSkills from "./AgentSkills.svelte";
+  import AgentMemory from "./AgentMemory.svelte";
   import AgentBackup from "./AgentBackup.svelte";
   import type { OutputTarget } from "./routing-types";
 
@@ -715,12 +716,16 @@
       <AgentSkills {cfg} {name} canLoad={!noServer && !locked} />
     {/key}
 
+    {#key skillsGeneration}
+      <AgentMemory {cfg} {name} canLoad={!noServer && !locked} />
+    {/key}
+
     <AgentBackup
       {cfg}
       {name}
       canLoad={!noServer && !locked}
       onImported={() => {
-        // An import can change the soul.md and the skills: show them as they are now.
+        // An import can change the soul.md, the memory and the skills: show them as they are now.
         if (!soulChanged) loadSoul(false);
         skillsGeneration += 1;
       }}

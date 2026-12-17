@@ -741,6 +741,8 @@ pub fn run() {
             agent_usage,
             agent_soul,
             save_agent_soul,
+            agent_memory,
+            save_agent_memory,
             agent_skills,
             agent_skill,
             save_agent_skill,

@@ -160,6 +160,56 @@ impl Soul {
     }
 }
 
+/// Longest memory file a hosted agent takes when its answer does not say.
+pub const DEFAULT_MAX_MEMORY_CHARS: usize = 6000;
+
+/// The user's memory file on a hosted agent (`GET/PUT /v1/me/memory`): the
+/// facts they told it to keep (about them, places, important dates). One per
+/// account, shared by all their devices; the agent sees all of it on every
+/// turn and adds to it when told something worth keeping.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryFile {
+    /// The Markdown text; empty when nothing is saved.
+    pub text: String,
+    /// When it was last saved (RFC 3339); `None` when never.
+    pub updated_at: Option<String>,
+    /// The longest text the agent takes, in characters.
+    pub max_chars: usize,
+}
+
+impl MemoryFile {
+    /// Read the agent's answer; `None` when it holds no memory file.
+    pub fn from_json(body: &Value) -> Option<Self> {
+        Some(Self {
+            text: body.get("memory")?.as_str()?.to_string(),
+            updated_at: body.get("updated_at").and_then(Value::as_str).map(str::to_string),
+            max_chars: body
+                .get("max_chars")
+                .and_then(Value::as_u64)
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(DEFAULT_MAX_MEMORY_CHARS),
+        })
+    }
+
+    /// The same shape the agent answers with, for a VoxCtrl server to pass on.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "memory": self.text,
+            "updated_at": self.updated_at,
+            "max_chars": self.max_chars,
+        })
+    }
+}
+
+/// The body of `PUT /v1/me/memory`, refused here when the text is too long.
+pub fn memory_body(text: &str, max_chars: usize) -> Result<Value, String> {
+    let n = text.trim().chars().count();
+    if n > max_chars {
+        return Err(format!("The memory file is {n} characters; the most is {max_chars}."));
+    }
+    Ok(json!({ "memory": text }))
+}
+
 /// The body of `PUT /v1/me/soul`, refused here when the text is too long so
 /// the user hears why without a round trip.
 pub fn soul_body(text: &str, max_chars: usize) -> Result<Value, String> {
@@ -386,6 +436,20 @@ mod tests {
         let soul = Soul::from_json(&json!({"soul": "x"})).unwrap();
         assert_eq!(soul.max_chars, DEFAULT_MAX_SOUL_CHARS);
         assert!(Soul::from_json(&json!({"error": "nope"})).is_none());
+    }
+
+    #[test]
+    fn a_memory_file_reads_from_the_agent_and_back() {
+        let body =
+            json!({"memory": "## Places\n- Home: Huntsville", "updated_at": "2026-12-17T10:00:00Z", "max_chars": 6000});
+        let m = MemoryFile::from_json(&body).unwrap();
+        assert_eq!(m.text, "## Places\n- Home: Huntsville");
+        assert_eq!(m.to_json(), body);
+        let m = MemoryFile::from_json(&json!({"memory": "", "updated_at": null})).unwrap();
+        assert_eq!((m.max_chars, m.updated_at), (DEFAULT_MAX_MEMORY_CHARS, None));
+        assert!(MemoryFile::from_json(&json!({"soul": "x"})).is_none());
+        assert_eq!(memory_body("hi", 10).unwrap(), json!({"memory": "hi"}));
+        assert!(memory_body(&"x".repeat(11), 10).unwrap_err().contains("11 characters; the most is 10"));
     }
 
     #[test]

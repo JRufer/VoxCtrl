@@ -27,7 +27,8 @@ mod sealed;
 pub mod speech;
 pub use clock::Clock;
 pub use hosted::{
-    ImportReport, LocalTarget, SkillInfo, SkillList, SkillText, Soul, Usage, UsageCounter, MAX_TOOL_OUTPUT_BYTES,
+    ImportReport, LocalTarget, MemoryFile, SkillInfo, SkillList, SkillText, Soul, Usage, UsageCounter,
+    MAX_TOOL_OUTPUT_BYTES,
 };
 pub use reminders::{Alarm, Reminder};
 pub use speech::{speakable, SentenceBuffer};
@@ -1144,6 +1145,36 @@ impl Agent {
         Soul::from_json(&answer).ok_or_else(|| format!("{} gave an answer without a soul.md.", self.name))
     }
 
+    /// The user's memory file (`GET /v1/me/memory`). Only a hosted agent keeps one.
+    pub async fn memory(&self) -> std::result::Result<MemoryFile, String> {
+        self.memory_call(reqwest::Method::GET, None).await
+    }
+
+    /// Replace the user's memory file (`PUT /v1/me/memory`); blank text empties
+    /// it. The agent's next turn uses it.
+    pub async fn save_memory(&self, text: &str, max_chars: usize) -> std::result::Result<MemoryFile, String> {
+        let body = hosted::memory_body(text, max_chars)?;
+        self.memory_call(reqwest::Method::PUT, Some(&body)).await
+    }
+
+    async fn memory_call(
+        &self,
+        method: reqwest::Method,
+        body: Option<&Value>,
+    ) -> std::result::Result<MemoryFile, String> {
+        if self.kind != hosted::KIND {
+            return Err(format!("{} keeps no memory file here: only the hosted VoxCtrl agent does.", self.name));
+        }
+        let (status, answer) = self.api(method, "/v1/me/memory", &[], body).await?;
+        if status == 404 || status == 405 {
+            return Err(format!("{} is too old to keep a memory file.", self.name));
+        }
+        if !(200..300).contains(&status) {
+            return Err(format!("{}: {}", self.name, error_message(&answer, status)));
+        }
+        MemoryFile::from_json(&answer).ok_or_else(|| format!("{} gave an answer without a memory file.", self.name))
+    }
+
     /// The skills the user taught the agent (`GET /v1/skills`). Only a hosted
     /// agent keeps them.
     pub async fn skills(&self) -> std::result::Result<SkillList, String> {
@@ -1682,6 +1713,35 @@ impl RemoteAgent {
         Soul::from_json(&body).ok_or_else(|| "The VoxCtrl server gave an answer without a soul.md.".into())
     }
 
+    /// `GET /v1/agent/memory`: the memory file of the server's hosted agent.
+    pub async fn memory(&self) -> std::result::Result<MemoryFile, String> {
+        self.memory_call(self.http.get(format!("{}/agent/memory", self.base))).await
+    }
+
+    /// `PUT /v1/agent/memory`: replace it; the agent's next turn uses it.
+    pub async fn save_memory(&self, text: &str, max_chars: usize) -> std::result::Result<MemoryFile, String> {
+        let body = hosted::memory_body(text, max_chars)?;
+        self.memory_call(self.http.put(format!("{}/agent/memory", self.base)).json(&body)).await
+    }
+
+    async fn memory_call(&self, request: reqwest::RequestBuilder) -> std::result::Result<MemoryFile, String> {
+        let response = self
+            .with_key(request)
+            .timeout(CALL_TIMEOUT * 2)
+            .send()
+            .await
+            .map_err(|e| format!("The VoxCtrl server could not be reached ({}).", describe(&e)))?;
+        let status = response.status();
+        if status == reqwest::StatusCode::NOT_FOUND || status == reqwest::StatusCode::METHOD_NOT_ALLOWED {
+            return Err("This VoxCtrl server is too old to pass on the agent's memory file. Update it.".into());
+        }
+        let body = response.json::<Value>().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            return Err(error_message(&body, status.as_u16()));
+        }
+        MemoryFile::from_json(&body).ok_or_else(|| "The VoxCtrl server gave an answer without a memory file.".into())
+    }
+
     /// `GET /v1/agent/skills`: the skills the user taught the server's hosted agent.
     pub async fn skills(&self) -> std::result::Result<SkillList, String> {
         let body = self.skill_call(self.http.get(format!("{}/agent/skills", self.base))).await?;
@@ -1917,6 +1977,20 @@ impl AgentLink {
         match self {
             AgentLink::Direct(a) => a.save_soul(text, max_chars).await,
             AgentLink::Server(a) => a.save_soul(text, max_chars).await,
+        }
+    }
+
+    pub async fn memory(&self) -> std::result::Result<MemoryFile, String> {
+        match self {
+            AgentLink::Direct(a) => a.memory().await,
+            AgentLink::Server(a) => a.memory().await,
+        }
+    }
+
+    pub async fn save_memory(&self, text: &str, max_chars: usize) -> std::result::Result<MemoryFile, String> {
+        match self {
+            AgentLink::Direct(a) => a.save_memory(text, max_chars).await,
+            AgentLink::Server(a) => a.save_memory(text, max_chars).await,
         }
     }
 
@@ -2211,6 +2285,8 @@ pub mod testing {
         pub sessions: Mutex<Vec<usize>>,
         /// The soul.md saved through `PUT /v1/me/soul`; none is the default.
         pub soul: Mutex<Option<String>>,
+        /// The memory file saved through `PUT /v1/me/memory`.
+        pub memory: Mutex<String>,
         /// The skills kept through `/v1/skills`: each one's info and `SKILL.md`.
         pub skills: Mutex<Vec<(Value, String)>>,
         /// Bodies sent to `POST /v1/me/import`.
@@ -2375,6 +2451,18 @@ pub mod testing {
                     let soul = (!text.is_empty()).then_some(text);
                     *seen.soul.lock().unwrap() = soul.clone();
                     Json(soul_answer(soul.as_deref()))
+                }),
+            )
+            .route(
+                "/v1/me/memory",
+                get(|State(seen): State<Arc<Seen>>| async move {
+                    let text = seen.memory.lock().unwrap().clone();
+                    Json(json!({"memory": text, "updated_at": null, "max_chars": 6000}))
+                })
+                .put(|State(seen): State<Arc<Seen>>, Json(body): Json<Value>| async move {
+                    let text = body["memory"].as_str().unwrap_or("").trim().to_string();
+                    *seen.memory.lock().unwrap() = text.clone();
+                    Json(json!({"memory": text, "updated_at": "2026-12-17T10:00:00Z", "max_chars": 6000}))
                 }),
             )
             .route(
@@ -3156,6 +3244,26 @@ mod tests {
         let (url, _) = testing::fake_hermes(testing::SIMPLE_REPLY).await;
         let hermes = Agent::prepare(&config(&url)).await.unwrap();
         assert!(hermes.soul().await.unwrap_err().contains("only the hosted VoxCtrl agent"));
+    }
+
+    #[tokio::test]
+    async fn a_hosted_agent_keeps_the_users_memory_file_and_hermes_has_none_here() {
+        let (url, seen) = testing::fake_voxagent(testing::SIMPLE_REPLY).await;
+        let agent = Agent::prepare(&hosted(&url)).await.unwrap();
+        let m = agent.memory().await.unwrap();
+        assert_eq!((m.text.as_str(), m.max_chars), ("", 6000));
+        let text = "# Memory\n\n## Places\n- Home: Huntsville, Alabama";
+        let saved = agent.save_memory(text, m.max_chars).await.unwrap();
+        assert_eq!(saved.text, text);
+        assert!(saved.updated_at.is_some());
+        assert_eq!(seen.memory.lock().unwrap().as_str(), text);
+        // Too long never leaves the computer.
+        assert!(agent.save_memory(&"x".repeat(41), 40).await.unwrap_err().contains("41 characters"));
+        assert_eq!(seen.memory.lock().unwrap().as_str(), text);
+
+        let (url, _) = testing::fake_hermes(testing::SIMPLE_REPLY).await;
+        let hermes = Agent::prepare(&config(&url)).await.unwrap();
+        assert!(hermes.memory().await.unwrap_err().contains("only the hosted VoxCtrl agent"));
     }
 
     #[tokio::test]
