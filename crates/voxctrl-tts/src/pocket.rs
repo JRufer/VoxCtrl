@@ -49,7 +49,9 @@ pub fn cloned_tts_voices_dir() -> PathBuf {
     dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join("voxctrl").join("cloned-tts-voices")
 }
 
-fn resolve_cloned_tts_voices_dir(voice_dir: &str) -> PathBuf {
+/// The cloned voices folder an engine set to `voice_dir` reads: the default
+/// when it is blank.
+pub fn resolve_cloned_tts_voices_dir(voice_dir: &str) -> PathBuf {
     if voice_dir.is_empty() {
         cloned_tts_voices_dir()
     } else {
