@@ -50,7 +50,7 @@ mode on or off. Full detail in [Your account and hosted mode](./account.md).
 - Hosted mode (subscribers): **Use the VoxCtrl service** and **Dictate on
   this computer when offline**
 - In hosted mode the Engine and OpenAI API tabs are not listed, and the TTS,
-  AI Agent and General tabs show only what is decided on this computer
+  Vox AI Agent and General tabs show only what is decided on this computer
 
 ### General Tab
 

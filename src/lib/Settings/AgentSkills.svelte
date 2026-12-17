@@ -15,7 +15,7 @@ Write what the agent should do, step by step, in plain words.
   import VxIcon from "../ui/VxIcon.svelte";
   import CustomSelect from "./CustomSelect.svelte";
 
-  /** Settings → AI Agent → Skills: the skills the user taught the hosted agent,
+  /** Settings → Vox AI Agent → Skills: the skills the user taught the hosted agent,
    * kept with their account. Pick one from the list to edit it, or start a new
    * one, and save it back. The same layout as VoxCtrl Keys. */
   let { cfg, name, canLoad } = $props<{ cfg: AppConfig; name: string; canLoad: boolean }>();
