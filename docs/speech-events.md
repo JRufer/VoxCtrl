@@ -62,6 +62,8 @@ speakers that know where each word falls.
 
 - Send `start` when the sound begins, not when it is queued or synthesized.
   A display paced from `start` drifts if the event arrives early.
+  Audio that opens with silence counts as early too: skip the silence, or send
+  `start` when it is over.
 - Send `duration_seconds` only when you know the length, and give it at the
   speed you play at: for audio lasting *L* seconds played at speed *s*,
   send *L* / *s*. Engines that stream should leave it out rather than guess.
@@ -73,6 +75,10 @@ speakers that know where each word falls.
 |---|---|
 | Qwen3-TTS, Reverb, Pocket-TTS, Kitten TTS 2, Breeze-TTS-2, VoxCPM2, Piper, Remote Speech Engine | Sent: the whole sentence is synthesized before it plays |
 | Phonon, Inflect-Micro, eSpeak-NG | Left out: these stream, so the length isn't known until they finish |
+
+Every engine in the first row but Piper also has the silence before the voice
+skipped (all but the last 80 ms or so), so `start` and `duration_seconds` match
+what is heard.
 
 The feed is off by default, carries only the agent's replies, and is offered
 on the observe-only socket. See [MCP → `wait_for_speech`](mcp_documentation.md#wait_for_speech)
