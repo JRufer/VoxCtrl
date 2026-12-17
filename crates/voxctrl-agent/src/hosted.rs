@@ -170,6 +170,98 @@ pub fn soul_body(text: &str, max_chars: usize) -> Result<Value, String> {
     Ok(json!({ "soul": text }))
 }
 
+/// Largest body a hosted agent takes on `POST /v1/me/import`.
+pub const MAX_IMPORT_BYTES: usize = 1024 * 1024;
+
+/// What `POST /v1/me/import` restored, and why it left anything out (each
+/// reason is a sentence for the person).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportReport {
+    #[serde(default)]
+    pub soul: bool,
+    #[serde(default)]
+    pub settings: bool,
+    #[serde(default)]
+    pub memory: bool,
+    #[serde(default)]
+    pub memories: u64,
+    #[serde(default)]
+    pub tasks: u64,
+    #[serde(default)]
+    pub skills_added: u64,
+    #[serde(default)]
+    pub skills_updated: u64,
+    #[serde(default)]
+    pub skipped: Vec<String>,
+}
+
+impl ImportReport {
+    /// Read the agent's answer; `None` when it is not an import report.
+    pub fn from_json(body: &Value) -> Option<Self> {
+        let imported = body.get("imported")?.as_object()?;
+        let flag = |k: &str| imported.get(k).and_then(Value::as_bool).unwrap_or(false);
+        let count = |k: &str| imported.get(k).and_then(Value::as_u64).unwrap_or(0);
+        Some(Self {
+            soul: flag("soul"),
+            settings: flag("settings"),
+            memory: flag("memory"),
+            memories: count("memories"),
+            tasks: count("tasks"),
+            skills_added: count("skills_added"),
+            skills_updated: count("skills_updated"),
+            skipped: body
+                .get("skipped")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .unwrap_or_default(),
+        })
+    }
+
+    /// The same shape the agent answers with, for a VoxCtrl server to pass on.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "imported": {
+                "soul": self.soul,
+                "settings": self.settings,
+                "memory": self.memory,
+                "memories": self.memories,
+                "tasks": self.tasks,
+                "skills_added": self.skills_added,
+                "skills_updated": self.skills_updated,
+            },
+            "skipped": self.skipped,
+        })
+    }
+}
+
+/// Whether `body` is an agent export (`POST /v1/me/export`).
+pub fn is_export(body: &Value) -> bool {
+    body.get("format").and_then(Value::as_str).is_some_and(|f| f.starts_with("voxagent-export-"))
+}
+
+/// The body of `POST /v1/me/import` from an export file's text: the export
+/// without its conversations, which the agent does not restore and which
+/// would make the body too large. Refused here when it is not an export.
+pub fn import_body(file_text: &str) -> Result<Value, String> {
+    let not_export = "That file is not an agent export. Choose a file made by Export all.";
+    let mut body: Value = serde_json::from_str(file_text).map_err(|_| not_export.to_string())?;
+    if !is_export(&body) {
+        return Err(not_export.into());
+    }
+    if let Some(o) = body.as_object_mut() {
+        o.remove("conversations");
+    }
+    let n = serde_json::to_vec(&body).map(|v| v.len()).unwrap_or(usize::MAX);
+    if n > MAX_IMPORT_BYTES {
+        return Err(format!(
+            "That export is {} KB without its conversations; the agent takes at most {} KB.",
+            n / 1024,
+            MAX_IMPORT_BYTES / 1024
+        ));
+    }
+    Ok(body)
+}
+
 /// Longest `SKILL.md` a hosted agent takes, in bytes.
 pub const MAX_SKILL_BYTES: usize = 16 * 1024;
 
@@ -391,5 +483,30 @@ mod tests {
         let mut hermes = Check::default();
         read_capabilities(&json!({"platform": "hermes-agent", "privacy_mode": "dev"}), "Hermes", false, &mut hermes);
         assert_eq!((hermes.problem, hermes.warning), (None, None));
+    }
+
+    #[test]
+    fn an_import_leaves_out_conversations_and_refuses_other_files() {
+        let file =
+            r#"{"format":"voxagent-export-v2","soul":"Be brief.","conversations":[{"session_id":"s"}],"skills":[]}"#;
+        let body = import_body(file).unwrap();
+        assert_eq!(body["soul"], "Be brief.");
+        assert!(body.get("conversations").is_none());
+        assert!(import_body("{\"soul\":\"x\"}").unwrap_err().contains("not an agent export"));
+        assert!(import_body("not json").unwrap_err().contains("not an agent export"));
+        let big = format!(r#"{{"format":"voxagent-export-v2","soul":"{}"}}"#, "x".repeat(MAX_IMPORT_BYTES));
+        assert!(import_body(&big).unwrap_err().contains("at most 1024 KB"));
+    }
+
+    #[test]
+    fn an_import_report_reads_and_writes_the_agents_shape() {
+        let body = json!({"imported": {"soul": true, "memories": 2, "tasks": 1, "skills_added": 3,
+                          "skills_updated": 1, "settings": false}, "skipped": ["Skill x: bad."]});
+        let r = ImportReport::from_json(&body).unwrap();
+        assert!(r.soul && !r.settings && !r.memory);
+        assert_eq!((r.memories, r.tasks, r.skills_added, r.skills_updated), (2, 1, 3, 1));
+        assert_eq!(r.skipped, vec!["Skill x: bad.".to_string()]);
+        assert_eq!(ImportReport::from_json(&r.to_json()), Some(r));
+        assert!(ImportReport::from_json(&json!({"error": {}})).is_none());
     }
 }

@@ -26,7 +26,9 @@ pub mod reminders;
 mod sealed;
 pub mod speech;
 pub use clock::Clock;
-pub use hosted::{LocalTarget, SkillInfo, SkillList, SkillText, Soul, Usage, UsageCounter, MAX_TOOL_OUTPUT_BYTES};
+pub use hosted::{
+    ImportReport, LocalTarget, SkillInfo, SkillList, SkillText, Soul, Usage, UsageCounter, MAX_TOOL_OUTPUT_BYTES,
+};
 pub use reminders::{Alarm, Reminder};
 pub use speech::{speakable, SentenceBuffer};
 
@@ -1195,6 +1197,45 @@ impl Agent {
         }
     }
 
+    /// Everything the hosted agent keeps for the user (`POST /v1/me/export`):
+    /// soul.md, memories, to-dos, skills, settings and conversations, as the
+    /// JSON to save in a file.
+    pub async fn export_all(&self) -> std::result::Result<Value, String> {
+        if self.kind != hosted::KIND {
+            return Err(format!("{} has nothing to export here: only the hosted VoxCtrl agent keeps it.", self.name));
+        }
+        let (status, answer) = self.api(reqwest::Method::POST, "/v1/me/export", &[], None).await?;
+        if status == 404 || status == 405 {
+            return Err(format!("{} is too old to export.", self.name));
+        }
+        if !(200..300).contains(&status) {
+            return Err(format!("{}: {}", self.name, error_message(&answer, status)));
+        }
+        if !hosted::is_export(&answer) {
+            return Err(format!("{} gave an answer that is not an export.", self.name));
+        }
+        Ok(answer)
+    }
+
+    /// Restore an export file's text into the user's hosted agent (`POST
+    /// /v1/me/import`). It adds and never deletes; the report says what came
+    /// back and what was left out.
+    pub async fn import_all(&self, file_text: &str) -> std::result::Result<ImportReport, String> {
+        if self.kind != hosted::KIND {
+            return Err(format!("{} can't import here: only the hosted VoxCtrl agent can.", self.name));
+        }
+        let body = hosted::import_body(file_text)?;
+        let (status, answer) = self.api(reqwest::Method::POST, "/v1/me/import", &[], Some(&body)).await?;
+        if status == 404 || status == 405 {
+            return Err(format!("{} is too old to import. Update it first.", self.name));
+        }
+        if !(200..300).contains(&status) {
+            return Err(format!("{}: {}", self.name, error_message(&answer, status)));
+        }
+        ImportReport::from_json(&answer)
+            .ok_or_else(|| format!("{} gave an answer without an import report.", self.name))
+    }
+
     async fn skill_call(
         &self,
         method: reqwest::Method,
@@ -1695,6 +1736,41 @@ impl RemoteAgent {
         Ok(())
     }
 
+    /// `POST /v1/agent/export`: everything the server's hosted agent keeps for the user.
+    pub async fn export_all(&self) -> std::result::Result<Value, String> {
+        let body = self.backup_call(self.http.post(format!("{}/agent/export", self.base))).await?;
+        if !hosted::is_export(&body) {
+            return Err("The VoxCtrl server gave an answer that is not an export.".into());
+        }
+        Ok(body)
+    }
+
+    /// `POST /v1/agent/import`: restore an export file into the server's hosted agent.
+    pub async fn import_all(&self, file_text: &str) -> std::result::Result<ImportReport, String> {
+        let body = hosted::import_body(file_text)?;
+        let answer = self.backup_call(self.http.post(format!("{}/agent/import", self.base)).json(&body)).await?;
+        ImportReport::from_json(&answer)
+            .ok_or_else(|| "The VoxCtrl server gave an answer without an import report.".into())
+    }
+
+    async fn backup_call(&self, request: reqwest::RequestBuilder) -> std::result::Result<Value, String> {
+        let response = self
+            .with_key(request)
+            .timeout(CALL_TIMEOUT * 4)
+            .send()
+            .await
+            .map_err(|e| format!("The VoxCtrl server could not be reached ({}).", describe(&e)))?;
+        let status = response.status();
+        if status == reqwest::StatusCode::NOT_FOUND || status == reqwest::StatusCode::METHOD_NOT_ALLOWED {
+            return Err("This VoxCtrl server is too old to export or import the agent. Update it.".into());
+        }
+        let body = response.json::<Value>().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            return Err(error_message(&body, status.as_u16()));
+        }
+        Ok(body)
+    }
+
     async fn skill_call(&self, request: reqwest::RequestBuilder) -> std::result::Result<Value, String> {
         let response = self
             .with_key(request)
@@ -1874,6 +1950,20 @@ impl AgentLink {
         match self {
             AgentLink::Direct(a) => a.delete_skill(id).await,
             AgentLink::Server(a) => a.delete_skill(id).await,
+        }
+    }
+
+    pub async fn export_all(&self) -> std::result::Result<Value, String> {
+        match self {
+            AgentLink::Direct(a) => a.export_all().await,
+            AgentLink::Server(a) => a.export_all().await,
+        }
+    }
+
+    pub async fn import_all(&self, file_text: &str) -> std::result::Result<ImportReport, String> {
+        match self {
+            AgentLink::Direct(a) => a.import_all(file_text).await,
+            AgentLink::Server(a) => a.import_all(file_text).await,
         }
     }
 
@@ -2123,6 +2213,8 @@ pub mod testing {
         pub soul: Mutex<Option<String>>,
         /// The skills kept through `/v1/skills`: each one's info and `SKILL.md`.
         pub skills: Mutex<Vec<(Value, String)>>,
+        /// Bodies sent to `POST /v1/me/import`.
+        pub imports: Mutex<Vec<Value>>,
     }
 
     /// The stand-in hosted agent's default soul.md.
@@ -2242,6 +2334,34 @@ pub mod testing {
                          "created_from": "timer"},
                         {"id": "t3", "title": "Buy milk", "status": "open", "created_from": "chat"}]}))
                     .into_response()
+                }),
+            )
+            .route(
+                "/v1/me/export",
+                post(|State(seen): State<Arc<Seen>>| async move {
+                    let soul = seen.soul.lock().unwrap().clone();
+                    let skills: Vec<Value> = seen
+                        .skills
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .map(|(info, md)| json!({"name": info["name"], "enabled": info["enabled"], "skill_md": md}))
+                        .collect();
+                    Json(json!({"format": "voxagent-export-v2", "soul": soul, "memories": [], "tasks": [],
+                                "skills": skills, "conversations": [{"session_id": "s1", "messages": []}]}))
+                }),
+            )
+            .route(
+                "/v1/me/import",
+                post(|State(seen): State<Arc<Seen>>, Json(body): Json<Value>| async move {
+                    seen.imports.lock().unwrap().push(body.clone());
+                    if let Some(s) = body["soul"].as_str() {
+                        *seen.soul.lock().unwrap() = Some(s.to_string());
+                    }
+                    let n = body["skills"].as_array().map_or(0, Vec::len);
+                    Json(json!({"imported": {"soul": body["soul"].is_string(), "settings": false,
+                                             "memories": 0, "tasks": 0, "skills_added": n, "skills_updated": 0},
+                                "skipped": ["Skill broken: the skill has no instructions after the frontmatter."]}))
                 }),
             )
             .route(
@@ -3036,6 +3156,38 @@ mod tests {
         let (url, _) = testing::fake_hermes(testing::SIMPLE_REPLY).await;
         let hermes = Agent::prepare(&config(&url)).await.unwrap();
         assert!(hermes.soul().await.unwrap_err().contains("only the hosted VoxCtrl agent"));
+    }
+
+    #[tokio::test]
+    async fn a_hosted_agent_exports_everything_and_imports_it_back() {
+        let (url, seen) = testing::fake_voxagent(testing::SIMPLE_REPLY).await;
+        let agent = Agent::prepare(&hosted(&url)).await.unwrap();
+        agent.save_soul("Talk like a ship's captain.", 4000).await.unwrap();
+        let md = "---\nname: standup\ndescription: Morning summary\n---\nSay my open tasks.\n";
+        agent.save_skill(None, md, None).await.unwrap();
+
+        let export = agent.export_all().await.unwrap();
+        assert_eq!(export["format"], "voxagent-export-v2");
+        assert_eq!(export["soul"], "Talk like a ship's captain.");
+        assert_eq!(export["skills"][0]["skill_md"], md);
+        assert_eq!(export["conversations"].as_array().unwrap().len(), 1);
+
+        // The file goes back without its conversations; the report is read.
+        let report = agent.import_all(&serde_json::to_string_pretty(&export).unwrap()).await.unwrap();
+        assert!(report.soul);
+        assert_eq!(report.skills_added, 1);
+        assert_eq!(report.skipped.len(), 1);
+        let sent = seen.imports.lock().unwrap()[0].clone();
+        assert!(sent.get("conversations").is_none());
+        assert_eq!(sent["skills"][0]["skill_md"], md);
+        // Something that is not an export never leaves the computer.
+        assert!(agent.import_all("{\"hello\": 1}").await.unwrap_err().contains("not an agent export"));
+        assert_eq!(seen.imports.lock().unwrap().len(), 1);
+
+        let (url, _) = testing::fake_hermes(testing::SIMPLE_REPLY).await;
+        let hermes = Agent::prepare(&config(&url)).await.unwrap();
+        assert!(hermes.export_all().await.unwrap_err().contains("only the hosted VoxCtrl agent"));
+        assert!(hermes.import_all("{}").await.unwrap_err().contains("only the hosted VoxCtrl agent"));
     }
 
     #[tokio::test]

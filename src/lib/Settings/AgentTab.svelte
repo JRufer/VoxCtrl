@@ -7,6 +7,7 @@
   import VxIcon from "../ui/VxIcon.svelte";
   import CustomSelect from "./CustomSelect.svelte";
   import AgentSkills from "./AgentSkills.svelte";
+  import AgentBackup from "./AgentBackup.svelte";
   import type { OutputTarget } from "./routing-types";
 
   let { cfg = $bindable() } = $props<{ cfg: AppConfig }>();
@@ -156,6 +157,9 @@
     updated_at: string | null;
     max_chars: number;
   }
+
+  /** Bumped after an import, to fetch the skills again. */
+  let skillsGeneration = $state(0);
 
   /** soul.md: kept by the hosted agent, one per account, read on every turn. */
   let soul = $state<Soul | null>(null);
@@ -669,7 +673,20 @@
       </div>
     </div>
 
-    <AgentSkills {cfg} {name} canLoad={!noServer} />
+    {#key skillsGeneration}
+      <AgentSkills {cfg} {name} canLoad={!noServer} />
+    {/key}
+
+    <AgentBackup
+      {cfg}
+      {name}
+      canLoad={!noServer}
+      onImported={() => {
+        // An import can change the soul.md and the skills: show them as they are now.
+        if (!soulChanged) loadSoul(false);
+        skillsGeneration += 1;
+      }}
+    />
   {/if}
 
   <div class="vx-card">

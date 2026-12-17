@@ -1024,6 +1024,27 @@ pub async fn delete_skill(cfg: &voxctrl_config::AppConfig, id: &str) -> Result<(
     service.link(cfg).await?.delete_skill(id).await
 }
 
+/// Settings → AI Agent → Export all: everything the hosted agent keeps for
+/// the user, written as pretty JSON to `path`. Answers the path written.
+pub async fn export_all(cfg: &voxctrl_config::AppConfig, path: &std::path::Path) -> Result<String, String> {
+    let service = AgentService::default();
+    let export = service.link(cfg).await?.export_all().await?;
+    let text = serde_json::to_string_pretty(&export).map_err(|e| format!("Could not write the export ({e})."))?;
+    std::fs::write(path, text).map_err(|e| format!("Could not save {} ({e}).", path.display()))?;
+    Ok(path.display().to_string())
+}
+
+/// Settings → AI Agent → Import: restore an export file into the hosted
+/// agent. It adds and never deletes.
+pub async fn import_all(
+    cfg: &voxctrl_config::AppConfig,
+    path: &std::path::Path,
+) -> Result<voxctrl_agent::ImportReport, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("Could not read {} ({e}).", path.display()))?;
+    let service = AgentService::default();
+    service.link(cfg).await?.import_all(&text).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
