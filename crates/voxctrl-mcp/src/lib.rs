@@ -497,7 +497,7 @@ fn get_tool_list(default_record_timeout: f64, history_access: bool, speech_feed:
     if speech_feed {
         list["tools"].as_array_mut().expect("tools is an array").push(json!({
             "name": "wait_for_speech",
-            "description": "Waits for VoxCtrl to start or finish saying something aloud, and returns what it is saying. Read-only: it changes nothing. Only available because the user turned on the speech feed in VoxCtrl's settings; it covers what the user's AI agent says. Meant for displays that show or animate the spoken text.\n\nHOW IT WORKS:\n  Returns at once with any events after `after`; otherwise waits up to timeout_seconds for one and returns an empty list if none came. Call it again with `after` set to the returned `next` to keep following along.\n\nPARAMETERS:\n  after (number, optional): The `next` value from the previous call. Omit it on the first call to get only what is said from now on.\n  timeout_seconds (number, optional): How long to wait for something to happen, 1–60. Default 25.\n\nRETURN VALUE:\n  JSON {events, next, missed}. Each event is {seq, kind, text, source}: kind \"start\" when an utterance starts playing (text is what is being said, source the agent's name), \"end\" when it finishes or is stopped. `missed` is true when events were dropped because you fell behind.",
+            "description": "Waits for VoxCtrl to start or finish saying something aloud, and returns what it is saying. Read-only: it changes nothing. Only available because the user turned on the speech feed in VoxCtrl's settings; it covers what the user's AI agent says. Meant for displays that show or animate the spoken text.\n\nHOW IT WORKS:\n  Returns at once with any events after `after`; otherwise waits up to timeout_seconds for one and returns an empty list if none came. Call it again with `after` set to the returned `next` to keep following along.\n\nPARAMETERS:\n  after (number, optional): The `next` value from the previous call. Omit it on the first call to get only what is said from now on.\n  timeout_seconds (number, optional): How long to wait for something to happen, 1–60. Default 25.\n\nRETURN VALUE:\n  JSON {events, next, missed}. Each event is {seq, kind, text, source, duration_seconds?}: kind \"start\" when an utterance starts playing (text is what is being said, source the agent's name, duration_seconds how long it will play for when the engine knows), \"end\" when it finishes or is stopped. Ignore fields you don't recognise. `missed` is true when events were dropped because you fell behind.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -796,7 +796,7 @@ mod tests {
     fn the_speech_feed_returns_what_was_said() {
         let app = FakeApp::with_speech();
         assert!(tool_names(&app).contains(&"wait_for_speech".to_string()));
-        app.speech.as_ref().unwrap().started("It is sunny.", "Vox");
+        app.speech.as_ref().unwrap().started("It is sunny.", "Vox", None);
         let text = text_of(
             block_on(dispatch_on(&call("wait_for_speech", json!({"after": 0})), &app, ToolSet::Observe)).unwrap(),
         );

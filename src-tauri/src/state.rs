@@ -377,12 +377,13 @@ impl AppState {
     /// An utterance started playing. Only the agent's replies go to the speech
     /// feed (they carry the agent's name as their source), and only while the
     /// user has it turned on.
-    pub fn speech_started(&self, utterance: &voxctrl_tts::Utterance) {
+    /// `length` is how long it will play for, when the engine knows.
+    pub fn speech_started(&self, utterance: &voxctrl_tts::Utterance, length: Option<std::time::Duration>) {
         if !self.is_speech_feed_on() {
             return;
         }
         if let Some(agent) = utterance.source_label.as_deref().filter(|s| !s.is_empty() && *s != "prewarm") {
-            self.speech_feed.started(&utterance.text, agent);
+            self.speech_feed.started(&utterance.text, agent, length);
         }
     }
 

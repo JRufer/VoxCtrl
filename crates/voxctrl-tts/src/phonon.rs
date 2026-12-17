@@ -310,7 +310,7 @@ pub(crate) fn speak_phonon(
     config: &TtsConfig,
     u: &crate::utterance::Utterance,
     slot: &mut Option<PhononModel>,
-    on_playback_start: &Option<crate::utterance::PlaybackCallback>,
+    on_playback_start: &Option<crate::utterance::PlaybackStartCallback>,
     sink: &rodio::Sink,
     generation_counter: &std::sync::Arc<std::sync::atomic::AtomicU32>,
     generation: u32,
@@ -335,8 +335,9 @@ pub(crate) fn speak_phonon(
         }
         if !started {
             started = true;
+            // Streamed: the length isn't known until the last piece.
             if let Some(ref cb) = on_playback_start {
-                cb();
+                cb(None);
             }
         }
         sink.append(rodio::buffer::SamplesBuffer::new(1, PHONON_SAMPLE_RATE, pcm));
@@ -374,7 +375,7 @@ pub(crate) fn speak_phonon(
     _config: &TtsConfig,
     _u: &crate::utterance::Utterance,
     _slot: &mut Option<PhononModel>,
-    _on_playback_start: &Option<crate::utterance::PlaybackCallback>,
+    _on_playback_start: &Option<crate::utterance::PlaybackStartCallback>,
     _sink: &rodio::Sink,
     _generation_counter: &std::sync::Arc<std::sync::atomic::AtomicU32>,
     _generation: u32,

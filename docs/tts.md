@@ -789,17 +789,25 @@ The handle is `Clone` — multiple callers can hold a copy and enqueue utterance
 ### Playback callbacks
 
 `TtsEngineWorker::start` takes three callbacks. `on_playback_start` is an
-`UtteranceCallback` (`Fn(&Utterance)`): it is called when the utterance actually
-starts playing, not when it is queued, with the utterance as it was queued
-(before snippet expansion and vocabulary fixes, which only change how it is
-pronounced). `on_playback_end` (`Fn()`) is called when it finishes or is
+`UtteranceCallback` (`Fn(&Utterance, Option<Duration>)`): it is called when the
+utterance actually starts playing, not when it is queued, with the utterance as
+it was queued (before snippet expansion and vocabulary fixes, which only change
+how it is pronounced) and how long it will play for at the current speed.
+Engines that synthesize the whole utterance first pass the length (the
+audio.cpp engines and the Remote Speech Engine through `play_wav_bytes`, which
+reads it from the WAV, and Piper from its sample count). Phonon, Inflect-Micro
+and eSpeak-NG stream, so they pass `None`. Inside the crate each engine gets a
+`PlaybackStartCallback` (`Fn(Option<Duration>)`) with the utterance already
+bound. `on_playback_end` (`Fn()`) is called when it finishes or is
 stopped, and `on_error` with a message when it fails. The warm-up utterance
 (`source_label: "prewarm"`) triggers none of them.
 
 The app uses the start and end callbacks to drive the speaking indicator and,
 when Settings → General → MCP → *Share what the agent says* is on, to feed
 the agent's replies (utterances whose `source_label` is the agent's name) to
-MCP's `wait_for_speech` tool. See [MCP → `wait_for_speech`](mcp_documentation.md#wait_for_speech).
+MCP's `wait_for_speech` tool, length included as `duration_seconds`. See
+[MCP → `wait_for_speech`](mcp_documentation.md#wait_for_speech) and the
+[Speech events](speech-events.md) format.
 
 ---
 
