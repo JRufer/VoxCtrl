@@ -168,7 +168,8 @@
     </div>
   </div>
 
-  {#if !cfg.account?.hosted_mode}
+  <!-- Shown in hosted mode too: the MCP server runs on this computer and
+       nothing about it is managed by the account. -->
   <div class="vx-card">
     <div class="vx-card-head">
       <h3 class="vx-card-title"><VxIcon name="route" size={14} /> MCP Server</h3>
@@ -236,7 +237,6 @@
       </div>
     </div>
   </div>
-  {/if}
 </section>
 
 <style>
