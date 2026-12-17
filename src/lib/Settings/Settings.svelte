@@ -59,9 +59,9 @@
     {
       label: "Voice & AI",
       items: [
-        { id: "tts", label: "Text-to-Speech", icon: "volume" },
-        { id: "openai", label: "OpenAI API", icon: "bot" },
         { id: "agent", label: "Vox AI Agent", icon: "send" },
+        { id: "openai", label: "OpenAI API", icon: "bot" },
+        { id: "tts", label: "Text-to-Speech", icon: "volume" },
       ],
     },
     {
