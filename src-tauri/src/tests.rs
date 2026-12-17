@@ -77,6 +77,8 @@ fn make_test_state() -> AppState {
         speaking: Arc::new(AtomicBool::new(false)),
         overlay_enabled: Arc::new(AtomicBool::new(true)),
         mcp_recording: Arc::new(AtomicBool::new(false)),
+        speech_feed: Arc::new(voxctrl_mcp::SpeechFeed::new()),
+        speech_feed_on: Arc::new(AtomicBool::new(false)),
         command_overlay: Arc::new(std::sync::Mutex::new(None)),
         released_at: Arc::new(std::sync::Mutex::new(None)),
         hotkeys_inhibited: Arc::new(AtomicBool::new(false)),
@@ -1090,4 +1092,37 @@ fn a_local_engine_ignores_the_remote_servers_state() {
     let cfg = voxctrl_config::AppConfig::default();
     assert_eq!(live_text_capable_with(&cfg, true), live_text_capable_with(&cfg, false));
     assert!(live_text_capable_with(&cfg, true), "the default tiny model can do live text");
+}
+
+/// The speech feed is off until the user turns it on, and then carries only
+/// what the agent says: not text read aloud from History, by `speak_text` or
+/// by a `speak` target, and not the warm-up utterance.
+#[test]
+fn speech_feed_carries_only_the_agent_and_only_when_on() {
+    use voxctrl_tts::Utterance;
+    let state = make_test_state();
+    let agent = Utterance { text: "It is sunny.".into(), voice: None, source_label: Some("Vox".into()) };
+    let other = Utterance { text: "Read aloud.".into(), voice: None, source_label: None };
+    let prewarm = Utterance { text: " ".into(), voice: None, source_label: Some("prewarm".into()) };
+
+    state.speech_started(&agent);
+    state.speech_ended();
+    assert_eq!(state.speech_feed.last_seq(), 0, "the feed is off by default");
+
+    state.set_speech_feed_on(true);
+    state.speech_started(&other);
+    state.speech_started(&prewarm);
+    assert_eq!(state.speech_feed.last_seq(), 0, "only the agent's speech is mirrored");
+
+    state.speech_started(&agent);
+    state.speech_ended();
+    let batch = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(state.speech_feed.wait(Some(0), std::time::Duration::from_millis(10)));
+    assert_eq!(batch.events.len(), 2);
+    assert_eq!(batch.events[0].text, "It is sunny.");
+    assert_eq!(batch.events[0].source, "Vox");
+    assert_eq!(batch.events[1].kind, voxctrl_mcp::SpeechKind::End);
 }

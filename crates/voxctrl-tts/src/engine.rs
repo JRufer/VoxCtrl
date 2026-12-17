@@ -36,7 +36,7 @@ type InflectModelSlot = Option<()>;
 
 // ── Utterance queue ───────────────────────────────────────────────────────────
 
-pub use crate::utterance::{ErrorCallback, PlaybackCallback, Utterance};
+pub use crate::utterance::{ErrorCallback, PlaybackCallback, Utterance, UtteranceCallback};
 
 #[derive(Debug, Clone)]
 pub enum TtsCommand {
@@ -186,7 +186,7 @@ pub struct TtsEngineWorker {
     rx: Receiver<TtsCommand>,
     generation: Arc<AtomicU32>,
     model_loaded: Arc<AtomicBool>,
-    on_playback_start: Option<PlaybackCallback>,
+    on_playback_start: Option<UtteranceCallback>,
     on_playback_end: Option<PlaybackCallback>,
     on_error: Option<ErrorCallback>,
 }
@@ -196,7 +196,7 @@ impl TtsEngineWorker {
         config: TtsConfig,
         server: Option<crate::remote::ServerLink>,
         custom_vocabulary: Vec<String>,
-        on_playback_start: Option<PlaybackCallback>,
+        on_playback_start: Option<UtteranceCallback>,
         on_playback_end: Option<PlaybackCallback>,
         on_error: Option<ErrorCallback>,
     ) -> TtsEngineHandle {
@@ -354,6 +354,14 @@ impl TtsEngineWorker {
 
                     let is_prewarm = utterance.source_label.as_deref() == Some("prewarm");
 
+                    // The start callback hears the utterance as it was queued:
+                    // what follows only changes how it is pronounced.
+                    let on_playback_start: Option<PlaybackCallback> = self.on_playback_start.as_ref().map(|cb| {
+                        let cb = cb.clone();
+                        let queued = utterance.clone();
+                        Arc::new(move || cb(&queued)) as PlaybackCallback
+                    });
+
                     if !is_prewarm {
                         let mut snips = current_config.snippets.clone();
                         // Guarantee explicit subword phonetic boundaries so Pocket-TTS
@@ -398,13 +406,13 @@ impl TtsEngineWorker {
                     // library cannot be resolved, so this path is reachable.
                     let result =
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match current_config.engine {
-                            TtsEngine::Piper => self.speak_piper(&utterance, &sink),
-                            TtsEngine::Espeak => self.speak_espeak(&current_config, &utterance),
+                            TtsEngine::Piper => self.speak_piper(&utterance, &sink, &on_playback_start),
+                            TtsEngine::Espeak => self.speak_espeak(&current_config, &utterance, &on_playback_start),
                             TtsEngine::PocketTts => speak_pocket_tts(
                                 &current_config,
                                 &utterance,
                                 &mut audiocpp_session,
-                                &self.on_playback_start,
+                                &on_playback_start,
                                 &sink,
                                 &self.generation,
                                 generation,
@@ -413,7 +421,7 @@ impl TtsEngineWorker {
                                 &current_config,
                                 &utterance,
                                 &mut inflect_model,
-                                &self.on_playback_start,
+                                &on_playback_start,
                                 &sink,
                                 &self.generation,
                                 generation,
@@ -422,7 +430,7 @@ impl TtsEngineWorker {
                                 &current_config,
                                 &utterance,
                                 &mut audiocpp_session,
-                                &self.on_playback_start,
+                                &on_playback_start,
                                 &sink,
                                 &self.generation,
                                 generation,
@@ -431,7 +439,7 @@ impl TtsEngineWorker {
                                 &current_config,
                                 &utterance,
                                 &mut audiocpp_session,
-                                &self.on_playback_start,
+                                &on_playback_start,
                                 &sink,
                                 &self.generation,
                                 generation,
@@ -439,7 +447,7 @@ impl TtsEngineWorker {
                             TtsEngine::Server => speak_on_server(
                                 current_server.as_ref(),
                                 &utterance,
-                                &self.on_playback_start,
+                                &on_playback_start,
                                 &sink,
                                 &self.generation,
                                 generation,
@@ -448,7 +456,7 @@ impl TtsEngineWorker {
                                 &current_config,
                                 &utterance,
                                 &mut audiocpp_session,
-                                &self.on_playback_start,
+                                &on_playback_start,
                                 &sink,
                                 &self.generation,
                                 generation,
@@ -462,7 +470,7 @@ impl TtsEngineWorker {
                                 speak_on_server(
                                     current_server.as_ref(),
                                     &utterance,
-                                    &self.on_playback_start,
+                                    &on_playback_start,
                                     &sink,
                                     &self.generation,
                                     generation,
@@ -472,7 +480,7 @@ impl TtsEngineWorker {
                                 &current_config,
                                 &utterance,
                                 &mut phonon_model,
-                                &self.on_playback_start,
+                                &on_playback_start,
                                 &sink,
                                 &self.generation,
                                 generation,
@@ -481,7 +489,7 @@ impl TtsEngineWorker {
                                 &current_config,
                                 &utterance,
                                 &mut audiocpp_session,
-                                &self.on_playback_start,
+                                &on_playback_start,
                                 &sink,
                                 &self.generation,
                                 generation,
@@ -490,7 +498,7 @@ impl TtsEngineWorker {
                                 &current_config,
                                 &utterance,
                                 &mut audiocpp_session,
-                                &self.on_playback_start,
+                                &on_playback_start,
                                 &sink,
                                 &self.generation,
                                 generation,
@@ -568,11 +576,16 @@ impl TtsEngineWorker {
         }
     }
 
-    fn speak_piper(&self, u: &Utterance, sink: &rodio::Sink) -> Result<()> {
+    fn speak_piper(
+        &self,
+        u: &Utterance,
+        sink: &rodio::Sink,
+        on_playback_start: &Option<PlaybackCallback>,
+    ) -> Result<()> {
         let (raw, sample_rate) = crate::synth::synth_piper(&self.config, u)?;
 
         if u.source_label.as_deref() != Some("prewarm") {
-            if let Some(ref cb) = self.on_playback_start {
+            if let Some(ref cb) = on_playback_start {
                 cb();
             }
         }
@@ -581,7 +594,12 @@ impl TtsEngineWorker {
         Ok(())
     }
 
-    fn speak_espeak(&self, config: &TtsConfig, u: &Utterance) -> Result<()> {
+    fn speak_espeak(
+        &self,
+        config: &TtsConfig,
+        u: &Utterance,
+        on_playback_start: &Option<PlaybackCallback>,
+    ) -> Result<()> {
         if voxctrl_config::find_in_path("espeak-ng").is_none() {
             anyhow::bail!(
                 "espeak-ng is not installed on this system. Install it with your \
@@ -591,7 +609,7 @@ impl TtsEngineWorker {
         }
 
         if u.source_label.as_deref() != Some("prewarm") {
-            if let Some(ref cb) = self.on_playback_start {
+            if let Some(ref cb) = on_playback_start {
                 cb();
             }
         }

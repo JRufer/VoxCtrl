@@ -7,6 +7,14 @@
 //!   - set_target(target_id?) → label, or the list of targets
 //!   - get_recent_transcripts(limit?, query?) → [{at, target, text}], listed
 //!     only when the user allowed MCP access to history
+//!   - wait_for_speech(after?, timeout_seconds?) → {events, next, missed},
+//!     listed only when the user turned on the speech feed
+//!
+//! On Linux a second, observe-only socket offers just `get_status` and
+//! `wait_for_speech`, for clients that only need to watch (see [`ToolSet`]).
+
+pub mod speech_feed;
+pub use speech_feed::{SpeechBatch, SpeechEvent, SpeechFeed, SpeechKind};
 
 #[cfg(not(target_os = "windows"))]
 use std::path::PathBuf;
@@ -53,9 +61,46 @@ pub fn socket_path() -> PathBuf {
 
 #[cfg(not(target_os = "windows"))]
 fn runtime_socket_path(runtime_dir: Option<PathBuf>) -> PathBuf {
-    match runtime_dir {
-        Some(dir) if dir.is_absolute() && dir.is_dir() => dir.join("voxctrl-mcp.sock"),
-        _ => PathBuf::from(LEGACY_SOCKET_PATH),
+    private_runtime_dir(runtime_dir)
+        .map_or_else(|| PathBuf::from(LEGACY_SOCKET_PATH), |dir| dir.join("voxctrl-mcp.sock"))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn private_runtime_dir(runtime_dir: Option<PathBuf>) -> Option<PathBuf> {
+    runtime_dir.filter(|dir| dir.is_absolute() && dir.is_dir())
+}
+
+/// Where the observe-only socket lives (Linux): `voxctrl-mcp-observe.sock` in
+/// the private runtime folder. `None` without one: unlike the main socket it
+/// has no `/tmp` fallback, since it is new and nothing depends on finding it
+/// there, and a name in the shared `/tmp` could be taken by another account.
+#[cfg(not(target_os = "windows"))]
+pub fn observe_socket_path() -> Option<PathBuf> {
+    observe_socket_path_in(std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn observe_socket_path_in(runtime_dir: Option<PathBuf>) -> Option<PathBuf> {
+    private_runtime_dir(runtime_dir).map(|dir| dir.join("voxctrl-mcp-observe.sock"))
+}
+
+/// Which tools a connection may use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolSet {
+    /// Everything: the main socket.
+    Full,
+    /// Only tools that watch and change nothing (`get_status`,
+    /// `wait_for_speech`): the observe-only socket. A client there can't
+    /// turn on the microphone, speak, or pick where dictation goes.
+    Observe,
+}
+
+impl ToolSet {
+    fn allows(self, tool: &str) -> bool {
+        match self {
+            ToolSet::Full => true,
+            ToolSet::Observe => matches!(tool, "get_status" | "wait_for_speech"),
+        }
     }
 }
 
@@ -147,6 +192,20 @@ pub trait McpCallbacks: Send + Sync + 'static {
     /// default in the tool schema. Read per call so a change in Settings
     /// applies without restarting the server.
     fn default_record_timeout(&self) -> impl std::future::Future<Output = f64> + Send;
+
+    /// What VoxCtrl speaks after event `after` (or from now on when `None`),
+    /// waiting up to `timeout` for something to happen. `None` when the user
+    /// hasn't turned the speech feed on (Settings → General → MCP), which is
+    /// the default; the tool is then not even listed.
+    fn wait_for_speech(
+        &self,
+        after: Option<u64>,
+        timeout: std::time::Duration,
+    ) -> impl std::future::Future<Output = Option<SpeechBatch>> + Send;
+
+    /// Whether the speech feed is on, so `tools/list` can leave
+    /// `wait_for_speech` out when it isn't.
+    fn speech_feed_enabled(&self) -> impl std::future::Future<Output = bool> + Send;
 }
 
 // ── Server ────────────────────────────────────────────────────────────────────
@@ -190,25 +249,46 @@ fn link_legacy_path(real: &std::path::Path, legacy: &std::path::Path) {
 
 #[cfg(target_os = "linux")]
 async fn run_unix_server<C: McpCallbacks>(callbacks: Arc<C>) -> Result<()> {
-    use tokio::net::UnixListener;
+    let main = bind_private_socket(&socket_path())?;
+    link_legacy_path(&socket_path(), std::path::Path::new(LEGACY_SOCKET_PATH));
 
-    let path = socket_path();
-    if path.exists() {
-        let _ = std::fs::remove_file(&path);
+    match observe_socket_path() {
+        Some(path) => match bind_private_socket(&path) {
+            Ok(listener) => {
+                let cb = callbacks.clone();
+                tokio::spawn(accept_loop(listener, cb, ToolSet::Observe));
+            }
+            Err(e) => warn!("Could not open the observe-only MCP socket {}: {e}", path.display()),
+        },
+        None => warn!("No private runtime folder ($XDG_RUNTIME_DIR); the observe-only MCP socket is off"),
     }
-    let listener = UnixListener::bind(&path)?;
+
+    accept_loop(main, callbacks, ToolSet::Full).await;
+    Ok(())
+}
+
+/// Bind a socket that only this user can connect to.
+#[cfg(target_os = "linux")]
+fn bind_private_socket(path: &std::path::Path) -> Result<tokio::net::UnixListener> {
+    if path.exists() {
+        let _ = std::fs::remove_file(path);
+    }
+    let listener = tokio::net::UnixListener::bind(path)?;
     // Restrict to the owning user only so other local users cannot
     // activate the microphone or issue TTS via the MCP socket.
-    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
     info!("MCP server listening on {}", path.display());
-    link_legacy_path(&path, std::path::Path::new(LEGACY_SOCKET_PATH));
+    Ok(listener)
+}
 
+#[cfg(target_os = "linux")]
+async fn accept_loop<C: McpCallbacks>(listener: tokio::net::UnixListener, callbacks: Arc<C>, tools: ToolSet) {
     loop {
         match listener.accept().await {
             Ok((stream, _)) => {
                 let cb = callbacks.clone();
                 tokio::spawn(async move {
-                    if let Err(e) = handle_connection(stream, cb).await {
+                    if let Err(e) = handle_connection(stream, cb, tools).await {
                         debug!("MCP connection error: {e}");
                     }
                 });
@@ -218,7 +298,7 @@ async fn run_unix_server<C: McpCallbacks>(callbacks: Arc<C>) -> Result<()> {
     }
 }
 
-async fn handle_connection<S, C>(stream: S, callbacks: Arc<C>) -> Result<()>
+async fn handle_connection<S, C>(stream: S, callbacks: Arc<C>, tools: ToolSet) -> Result<()>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
     C: McpCallbacks,
@@ -232,13 +312,27 @@ where
             continue;
         }
         debug!("MCP ← {line}");
-        if let Some(response) = dispatch(&line, &callbacks).await {
+        if let Some(response) = dispatch_on(&line, &callbacks, tools).await {
             let out = serde_json::to_string(&response)? + "\n";
-            debug!("MCP → {out}");
+            // What VoxCtrl said aloud, or the user's dictations, stay out of the log.
+            if is_private_answer(&line) {
+                debug!("MCP → ({} bytes)", out.len());
+            } else {
+                debug!("MCP → {out}");
+            }
             writer.write_all(out.as_bytes()).await?;
         }
     }
     Ok(())
+}
+
+/// Whether the answer to this request carries speech or dictation text.
+fn is_private_answer(request: &str) -> bool {
+    let Ok(req) = serde_json::from_str::<JsonRpcRequest>(request) else {
+        return false;
+    };
+    let tool = req.params.as_ref().and_then(|p| p.get("name")).and_then(|n| n.as_str());
+    req.method == "tools/call" && matches!(tool, Some("wait_for_speech" | "get_recent_transcripts"))
 }
 
 // ── Windows named pipe server ─────────────────────────────────────────────────
@@ -259,7 +353,7 @@ async fn run_named_pipe_server<C: McpCallbacks>(callbacks: Arc<C>) -> Result<()>
 
         let cb = callbacks.clone();
         tokio::spawn(async move {
-            if let Err(e) = handle_connection(server, cb).await {
+            if let Err(e) = handle_connection(server, cb, ToolSet::Full).await {
                 debug!("MCP connection error: {e}");
             }
         });
@@ -268,7 +362,12 @@ async fn run_named_pipe_server<C: McpCallbacks>(callbacks: Arc<C>) -> Result<()>
 
 // ── Dispatcher ────────────────────────────────────────────────────────────────
 
+#[cfg(test)]
 async fn dispatch<C: McpCallbacks>(raw: &str, cb: &Arc<C>) -> Option<JsonRpcResponse> {
+    dispatch_on(raw, cb, ToolSet::Full).await
+}
+
+async fn dispatch_on<C: McpCallbacks>(raw: &str, cb: &Arc<C>, tools: ToolSet) -> Option<JsonRpcResponse> {
     let req: JsonRpcRequest = match serde_json::from_str(raw) {
         Ok(r) => r,
         Err(e) => return Some(JsonRpcResponse::err(None, -32700, format!("Parse error: {e}"))),
@@ -298,12 +397,24 @@ async fn dispatch<C: McpCallbacks>(raw: &str, cb: &Arc<C>) -> Option<JsonRpcResp
         "notifications/initialized" => JsonRpcResponse::ok(id, json!({})),
         "tools/list" => {
             let history = cb.recent_transcripts(0, String::new()).await.is_some();
-            JsonRpcResponse::ok(id, get_tool_list(cb.default_record_timeout().await, history))
+            let speech = cb.speech_feed_enabled().await;
+            let mut list = get_tool_list(cb.default_record_timeout().await, history, speech);
+            if let Some(all) = list["tools"].as_array_mut() {
+                all.retain(|t| t["name"].as_str().is_some_and(|n| tools.allows(n)));
+            }
+            JsonRpcResponse::ok(id, list)
         }
         "tools/call" => {
             let name = req.params.as_ref().and_then(|p| p.get("name")).and_then(|n| n.as_str()).unwrap_or("");
             let args = req.params.as_ref().and_then(|p| p.get("arguments"));
 
+            if !tools.allows(name) {
+                return Some(JsonRpcResponse::err(
+                    id,
+                    -32601,
+                    format!("{name} is not available on the observe-only socket"),
+                ));
+            }
             match call_tool(name, args, cb).await {
                 Ok(res) => JsonRpcResponse::ok(id, res),
                 Err(e) => JsonRpcResponse::err(id, -32603, e.to_string()),
@@ -317,7 +428,7 @@ async fn dispatch<C: McpCallbacks>(raw: &str, cb: &Arc<C>) -> Option<JsonRpcResp
 
 // ── Tool List Definition ──────────────────────────────────────────────────────
 
-fn get_tool_list(default_record_timeout: f64, history_access: bool) -> Value {
+fn get_tool_list(default_record_timeout: f64, history_access: bool, speech_feed: bool) -> Value {
     let mut list = json!({
         "tools": [
             {
@@ -379,6 +490,19 @@ fn get_tool_list(default_record_timeout: f64, history_access: bool) -> Value {
                 "properties": {
                     "limit": { "type": "number", "description": "How many to return, 1–50. Default 10." },
                     "query": { "type": "string", "description": "Only dictations containing every word of this, in any order. Quote a phrase to match it as written." }
+                }
+            }
+        }));
+    }
+    if speech_feed {
+        list["tools"].as_array_mut().expect("tools is an array").push(json!({
+            "name": "wait_for_speech",
+            "description": "Waits for VoxCtrl to start or finish saying something aloud, and returns what it is saying. Read-only: it changes nothing. Only available because the user turned on the speech feed in VoxCtrl's settings; it covers what the user's AI agent says. Meant for displays that show or animate the spoken text.\n\nHOW IT WORKS:\n  Returns at once with any events after `after`; otherwise waits up to timeout_seconds for one and returns an empty list if none came. Call it again with `after` set to the returned `next` to keep following along.\n\nPARAMETERS:\n  after (number, optional): The `next` value from the previous call. Omit it on the first call to get only what is said from now on.\n  timeout_seconds (number, optional): How long to wait for something to happen, 1–60. Default 25.\n\nRETURN VALUE:\n  JSON {events, next, missed}. Each event is {seq, kind, text, source}: kind \"start\" when an utterance starts playing (text is what is being said, source the agent's name), \"end\" when it finishes or is stopped. `missed` is true when events were dropped because you fell behind.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "after": { "type": "number", "description": "The `next` value from the previous call. Omit to start from now." },
+                    "timeout_seconds": { "type": "number", "description": "How long to wait for an event, 1–60. Default 25." }
                 }
             }
         }));
@@ -458,6 +582,22 @@ async fn call_tool<C: McpCallbacks>(name: &str, args: Option<&Value>, cb: &Arc<C
             })?;
             Ok(json!({ "content": [ { "type": "text", "text": serde_json::to_string(&transcripts)? } ] }))
         }
+        "wait_for_speech" => {
+            let after =
+                args.and_then(|a| a.get("after")).and_then(|v| v.as_f64()).filter(|v| *v >= 0.0).map(|v| v as u64);
+            let timeout = args
+                .and_then(|a| a.get("timeout_seconds"))
+                .and_then(|t| t.as_f64())
+                .filter(|t| t.is_finite())
+                .map_or(25.0, |t| t.clamp(1.0, speech_feed::MAX_WAIT.as_secs_f64()));
+            let batch =
+                cb.wait_for_speech(after, std::time::Duration::from_secs_f64(timeout)).await.ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "The speech feed is turned off. The user can turn it on in VoxCtrl's Settings → General → MCP."
+                    )
+                })?;
+            Ok(json!({ "content": [ { "type": "text", "text": serde_json::to_string(&batch)? } ] }))
+        }
         other => Err(anyhow::anyhow!("Unknown tool: {other}")),
     }
 }
@@ -477,6 +617,8 @@ mod tests {
         /// `None`: history access off, as by default.
         history: Option<Vec<Transcript>>,
         target: std::sync::Mutex<String>,
+        /// `None`: speech feed off, as by default.
+        speech: Option<SpeechFeed>,
     }
 
     impl FakeApp {
@@ -486,12 +628,19 @@ mod tests {
                 seen: AtomicU64::new(f64::NAN.to_bits()),
                 history: None,
                 target: std::sync::Mutex::new("default".into()),
+                speech: None,
             })
         }
 
         fn with_history(history: Vec<Transcript>) -> Arc<Self> {
             let mut app = Arc::try_unwrap(Self::new(15.0)).ok().unwrap();
             app.history = Some(history);
+            Arc::new(app)
+        }
+
+        fn with_speech() -> Arc<Self> {
+            let mut app = Arc::try_unwrap(Self::new(15.0)).ok().unwrap();
+            app.speech = Some(SpeechFeed::new());
             Arc::new(app)
         }
 
@@ -541,6 +690,14 @@ mod tests {
             *self.target.lock().unwrap() = target_id;
             Ok(label)
         }
+
+        async fn wait_for_speech(&self, after: Option<u64>, timeout: std::time::Duration) -> Option<SpeechBatch> {
+            Some(self.speech.as_ref()?.wait(after, timeout).await)
+        }
+
+        async fn speech_feed_enabled(&self) -> bool {
+            self.speech.is_some()
+        }
     }
 
     fn call(name: &str, arguments: Value) -> String {
@@ -554,8 +711,12 @@ mod tests {
     }
 
     fn tool_names(app: &Arc<FakeApp>) -> Vec<String> {
+        tool_names_on(app, ToolSet::Full)
+    }
+
+    fn tool_names_on(app: &Arc<FakeApp>, tools: ToolSet) -> Vec<String> {
         let raw = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).to_string();
-        let res = block_on(dispatch(&raw, app)).expect("no response");
+        let res = block_on(dispatch_on(&raw, app, tools)).expect("no response");
         res.result.unwrap()["tools"]
             .as_array()
             .unwrap()
@@ -618,6 +779,76 @@ mod tests {
         let res = block_on(dispatch(&call("set_target", json!({"target_id": "nope"})), &app)).unwrap();
         assert!(res.error.is_some());
         assert_eq!(*app.target.lock().unwrap(), "notes");
+    }
+
+    /// What VoxCtrl says is private too: off unless the user turns it on.
+    #[test]
+    fn the_speech_feed_is_off_by_default() {
+        let app = FakeApp::new(15.0);
+        assert!(!tool_names(&app).contains(&"wait_for_speech".to_string()));
+        assert!(!tool_names_on(&app, ToolSet::Observe).contains(&"wait_for_speech".to_string()));
+        let res = block_on(dispatch(&call("wait_for_speech", json!({"timeout_seconds": 1})), &app)).unwrap();
+        let err = res.error.expect("must be refused");
+        assert!(err.message.contains("turned off"), "{}", err.message);
+    }
+
+    #[test]
+    fn the_speech_feed_returns_what_was_said() {
+        let app = FakeApp::with_speech();
+        assert!(tool_names(&app).contains(&"wait_for_speech".to_string()));
+        app.speech.as_ref().unwrap().started("It is sunny.", "Vox");
+        let text = text_of(
+            block_on(dispatch_on(&call("wait_for_speech", json!({"after": 0})), &app, ToolSet::Observe)).unwrap(),
+        );
+        let got: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(got["events"][0]["kind"], "start");
+        assert_eq!(got["events"][0]["text"], "It is sunny.");
+        assert_eq!(got["events"][0]["source"], "Vox");
+        assert_eq!(got["next"], 1);
+        assert_eq!(got["missed"], false);
+    }
+
+    /// The observe-only socket can watch but not act: no microphone, no
+    /// speaking, no choosing where dictation goes, no history.
+    #[test]
+    fn the_observe_socket_only_watches() {
+        let app = FakeApp::with_speech();
+        let mut listed = tool_names_on(&app, ToolSet::Observe);
+        listed.sort();
+        assert_eq!(listed, vec!["get_status", "wait_for_speech"]);
+
+        for (tool, args) in [
+            ("transcribe_voice", json!({"timeout_seconds": 1})),
+            ("speak_text", json!({"text": "hi"})),
+            ("set_target", json!({"target_id": "notes"})),
+            ("get_recent_transcripts", json!({})),
+        ] {
+            let res = block_on(dispatch_on(&call(tool, args), &app, ToolSet::Observe)).unwrap();
+            let err = res.error.unwrap_or_else(|| panic!("{tool} must be refused"));
+            assert!(err.message.contains("observe-only"), "{}", err.message);
+        }
+        assert!(app.seen_timeout().is_nan(), "the microphone was never asked for");
+        assert_eq!(*app.target.lock().unwrap(), "default");
+
+        let status = block_on(dispatch_on(&call("get_status", json!({})), &app, ToolSet::Observe)).unwrap();
+        assert!(status.error.is_none());
+    }
+
+    #[test]
+    fn speech_and_history_answers_stay_out_of_the_log() {
+        assert!(is_private_answer(&call("wait_for_speech", json!({}))));
+        assert!(is_private_answer(&call("get_recent_transcripts", json!({}))));
+        assert!(!is_private_answer(&call("get_status", json!({}))));
+        assert!(!is_private_answer("not json"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_observe_socket_needs_the_private_runtime_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(observe_socket_path_in(Some(dir.path().into())), Some(dir.path().join("voxctrl-mcp-observe.sock")));
+        assert_eq!(observe_socket_path_in(None), None);
+        assert_eq!(observe_socket_path_in(Some("relative".into())), None);
     }
 
     #[cfg(target_os = "linux")]

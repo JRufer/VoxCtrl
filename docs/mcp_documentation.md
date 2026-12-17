@@ -15,6 +15,13 @@ When the MCP server is enabled, VoxCtrl listens on a local transport and present
 | `get_status` | Returns whether the mic is open and TTS is playing |
 | `set_target` | Lists the output targets, or picks the one dictations go to |
 | `get_recent_transcripts` | Returns recent dictations from the History window (tray → History). **Only listed when the user allows it** (off by default) |
+| `wait_for_speech` | Waits for the agent to say something aloud and returns the text. Read-only. **Only listed when the user turns on the speech feed** (off by default) |
+
+On Linux there is also an **observe-only socket**, `$XDG_RUNTIME_DIR/voxctrl-mcp-observe.sock`,
+that offers only `get_status` and `wait_for_speech`. A client connected there
+can't open the mic, speak, pick a target or read history; calling those tools
+is error `-32601`. Use it for anything that only needs to watch, such as a
+display that animates the agent's replies.
 
 This lets an AI agent have a full voice conversation:
 
@@ -315,6 +322,46 @@ clients read recent dictations* (`history.mcp_access`). While it's off,
 calling it anyway is error `-32603` ("Reading dictation history is turned
 off…"). Dictations to targets marked *Don't keep in history* are never in the
 history to begin with.
+
+### `wait_for_speech`
+
+Waits for the agent to start or finish saying something aloud, and returns
+what it is saying. It changes nothing.
+
+| Argument | Type | Description |
+|---|---|---|
+| `after` | `number` | The `next` value from the previous call. Omit it to get only what is said from now on |
+| `timeout_seconds` | `number` | How long to wait for something to happen, 1–60. Default 25 |
+
+Returns at once with any events after `after`; otherwise waits up to
+`timeout_seconds` and returns an empty list. The answer is JSON text:
+
+```json
+{"events": [{"seq": 41, "kind": "start", "text": "It is 72 and sunny.", "source": "Vox"},
+            {"seq": 42, "kind": "end", "text": "", "source": ""}],
+ "next": 42, "missed": false}
+```
+
+- `start` is sent when an utterance **starts playing**, not when it is queued,
+  so a display stays in step with the audio. An agent reply is spoken a
+  sentence at a time, so each sentence is its own `start`.
+- `end` is sent when it finishes or is stopped.
+- `text` is what was queued (before snippet expansion), with control
+  characters removed and at most 2,000 characters. `source` is the agent's name.
+- The last 32 events are kept. `missed` is true when some after `after` were
+  dropped because the client fell behind.
+
+**This tool is off by default.** It's listed only after the user turns on
+Settings → General → MCP → *Share what the agent says* (`mcp.speech_feed`).
+While it's off, calling it is error `-32603` ("The speech feed is turned
+off…"). Only the agent's replies are shared: not text read aloud from
+History, by `speak_text`, or by a `speak` target. Answers to this tool are
+never written to the log.
+
+```bash
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"wait_for_speech","arguments":{"timeout_seconds":30}}}' \
+  | socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/voxctrl-mcp-observe.sock
+```
 
 ---
 
