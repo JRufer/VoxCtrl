@@ -23,7 +23,7 @@ Each event is a JSON object:
 | `kind` | string | all | `"start"` or `"end"` (see below) |
 | `text` | string | all | What is being said. Empty for `end` |
 | `source` | string | all | Who is saying it, for example the agent's name. Empty for `end` |
-| `duration_seconds` | number | `start`, optional | How long the audio will play, in seconds, at the speed it is played. Missing when the speaker doesn't know ahead of time |
+| `duration_seconds` | number | `start`, optional | How long the voice lasts from `start` to its last sound, in seconds, at the speed it is played. Missing when the speaker doesn't know ahead of time |
 
 The kinds:
 
@@ -60,8 +60,11 @@ speakers that know where each word falls.
 
 ## Rules for producers
 
-- Send `start` when the sound begins, not when it is queued or synthesized.
-  A display paced from `start` drifts if the event arrives early.
+- Send `start` when the voice begins, not when it is queued or synthesized.
+  A display paced from `start` drifts if the event arrives early. If the audio
+  opens with silence, skip it or wait it out before sending `start`.
+- Measure `duration_seconds` to the last audible sound, leaving out trailing
+  silence, so a display finishes with the voice.
 - Send `duration_seconds` only when you know the length, and give it at the
   speed you play at: for audio lasting *L* seconds played at speed *s*,
   send *L* / *s*. Engines that stream should leave it out rather than guess.

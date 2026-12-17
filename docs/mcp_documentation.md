@@ -345,8 +345,10 @@ Returns at once with any events after `after`; otherwise waits up to
 - `start` is sent when an utterance **starts playing**, not when it is queued,
   so a display stays in step with the audio. An agent reply is spoken a
   sentence at a time, so each sentence is its own `start`.
-- `duration_seconds` is how long that sentence will play for, at the speed
-  it is played. It is sent only by engines that synthesize the whole sentence
+- `duration_seconds` is how long the voice in that sentence lasts, at the
+  speed it is played: from `start` to its last sound. Silence at the start of
+  the audio is skipped, so `start` comes as the voice begins, and trailing
+  silence isn't counted. It is sent only by engines that synthesize the whole sentence
   before playing it (Qwen3-TTS, Reverb, Pocket-TTS, Kitten TTS 2,
   Breeze-TTS-2, VoxCPM2, Piper, Remote Speech Engine). Streaming engines
   (Phonon, Inflect-Micro, eSpeak-NG) leave it out.

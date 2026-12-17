@@ -877,9 +877,41 @@ impl AudioCppSession {
 
 /// Decodes WAV bytes audio.cpp's server returned and queues them onto
 /// `sink`, blocking until playback ends.
+/// A sample louder than this (about -34 dBFS) counts as speech when looking
+/// for where a clip's voice starts and stops.
+const VOICE_LEVEL: u16 = 650;
+/// Silence kept before the voice, so its first sound isn't clipped.
+const LEAD_IN: std::time::Duration = std::time::Duration::from_millis(40);
+
+/// The first and last frame (inclusive) holding a sample louder than
+/// [`VOICE_LEVEL`] in interleaved `samples`, or `None` for a silent clip.
+fn voiced_frames(samples: &[i16], channels: usize) -> Option<(usize, usize)> {
+    let channels = channels.max(1);
+    let loud = |frame: &[i16]| frame.iter().any(|s| s.unsigned_abs() > VOICE_LEVEL);
+    let first = samples.chunks(channels).position(loud)?;
+    let last = samples.chunks(channels).rposition(loud)?;
+    Some((first, last))
+}
+
+/// Where to start playing a clip, in frames, and how long from there until
+/// the voice stops. Models often open a clip with silence, sometimes a long
+/// one: it is skipped (keeping [`LEAD_IN`]), so the voice comes sooner and a
+/// display told the length starts with it. Trailing silence still plays but
+/// isn't counted, so the display finishes with the voice.
+fn speech_span(samples: &[i16], channels: usize, sample_rate: u32) -> (usize, std::time::Duration) {
+    let channels = channels.max(1);
+    let rate = sample_rate.max(1) as usize;
+    let frames = samples.len() / channels;
+    let (start, end) = match voiced_frames(samples, channels) {
+        Some((first, last)) => (first.saturating_sub(rate * LEAD_IN.as_millis() as usize / 1000), last + 1),
+        None => (0, frames),
+    };
+    (start, std::time::Duration::from_secs_f64((end - start) as f64 / rate as f64))
+}
+
 #[cfg(feature = "playback")]
-/// Plays a WAV file on `sink`, calling `on_start` with how long it will play
-/// for as it starts.
+/// Plays a WAV file on `sink`, skipping silence at its start, and calls
+/// `on_start` as it starts with how long the voice in it lasts.
 pub fn play_wav_bytes(
     sink: &rodio::Sink,
     bytes: Vec<u8>,
@@ -887,10 +919,14 @@ pub fn play_wav_bytes(
 ) -> Result<()> {
     use rodio::Source;
     let source = rodio::Decoder::new(std::io::Cursor::new(bytes)).context("decode audio.cpp response")?;
+    let (channels, sample_rate) = (source.channels(), source.sample_rate());
+    let samples: Vec<i16> = source.collect();
+    let (start, voice) = speech_span(&samples, usize::from(channels), sample_rate);
     if let Some(cb) = on_start {
-        cb(source.total_duration().map(|length| crate::utterance::playing_time(length, sink.speed())));
+        cb(Some(crate::utterance::playing_time(voice, sink.speed())));
     }
-    sink.append(source);
+    let from = (start * usize::from(channels)).min(samples.len());
+    sink.append(rodio::buffer::SamplesBuffer::new(channels, sample_rate, samples[from..].to_vec()));
     sink.sleep_until_end();
     Ok(())
 }
@@ -898,6 +934,45 @@ pub fn play_wav_bytes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leading_silence_is_skipped_and_trailing_silence_not_counted() {
+        // 1 s silence, 0.5 s voice, 0.25 s silence, at 1 kHz mono.
+        let mut clip = vec![0i16; 1000];
+        clip.extend(std::iter::repeat_n(8000i16, 500));
+        clip.extend(std::iter::repeat_n(0i16, 250));
+        let (start, voice) = speech_span(&clip, 1, 1000);
+        assert_eq!(start, 960, "keeps 40 ms before the voice");
+        assert_eq!(voice, std::time::Duration::from_millis(540));
+    }
+
+    #[test]
+    fn quiet_noise_is_not_mistaken_for_voice() {
+        let mut clip = vec![200i16; 300];
+        clip.extend(std::iter::repeat_n(-3000i16, 100));
+        let (start, voice) = speech_span(&clip, 1, 1000);
+        assert_eq!(start, 260);
+        assert_eq!(voice, std::time::Duration::from_millis(140));
+    }
+
+    #[test]
+    fn stereo_frames_are_counted_once() {
+        // 100 silent frames, then 100 with sound in the right channel only.
+        let mut clip = vec![0i16; 200];
+        for _ in 0..100 {
+            clip.extend([0i16, 5000]);
+        }
+        let (start, voice) = speech_span(&clip, 2, 1000);
+        assert_eq!(start, 60);
+        assert_eq!(voice, std::time::Duration::from_millis(140));
+    }
+
+    #[test]
+    fn a_silent_or_voice_at_once_clip_plays_whole() {
+        assert_eq!(speech_span(&[0i16; 500], 1, 1000), (0, std::time::Duration::from_millis(500)));
+        assert_eq!(speech_span(&[9000i16; 500], 1, 1000), (0, std::time::Duration::from_millis(500)));
+        assert_eq!(speech_span(&[], 1, 1000), (0, std::time::Duration::ZERO));
+    }
 
     /// A 16-bit PCM WAV of `frames` silent frames.
     #[cfg(feature = "playback")]
