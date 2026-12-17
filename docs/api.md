@@ -669,7 +669,7 @@ interface VoiceIsolationStatus {
 See [Talking to an AI agent](./agents.md).
 
 #### `check_agent(config: AppConfig) → AgentCheck`
-Settings → AI Agent → Test connection, for the settings as they are on screen
+Settings → Vox AI Agent → Test connection, for the settings as they are on screen
 (saved or not). `AgentCheck` is `{ ok, name, message, warning }`: `message` is
 shown as is, and `warning` is set when the agent's address would carry its key
 unencrypted beyond a private network.

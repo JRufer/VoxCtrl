@@ -61,7 +61,7 @@
       items: [
         { id: "tts", label: "Text-to-Speech", icon: "volume" },
         { id: "openai", label: "OpenAI API", icon: "bot" },
-        { id: "agent", label: "AI Agent", icon: "send" },
+        { id: "agent", label: "Vox AI Agent", icon: "send" },
       ],
     },
     {
@@ -262,7 +262,7 @@
       {:else if activeTab === "openai"}
         <OpenAiTab bind:cfg={$config} />
       {:else if activeTab === "agent"}
-        <AgentTab bind:cfg={$config} />
+        <AgentTab bind:cfg={$config} onOpenAccount={() => (activeTab = "account")} />
       {:else if activeTab === "bugreport"}
         <BugReportTab />
       {:else if activeTab === "about"}

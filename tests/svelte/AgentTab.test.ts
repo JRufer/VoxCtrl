@@ -5,8 +5,12 @@ import AgentTab from "../../src/lib/Settings/AgentTab.svelte";
 import { config, type AppConfig } from "../../src/stores/config";
 
 const invoke = vi.fn();
+/** What `account_status` answers: a subscriber unless a test says otherwise. */
+const subscriber = { signed_in: true, account: { subscriber: true, status: "active" } };
+let accountStatus: unknown = subscriber;
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (cmd: string, args?: unknown) => invoke(cmd, args),
+  invoke: (cmd: string, args?: unknown) =>
+    cmd === "account_status" ? Promise.resolve(accountStatus) : invoke(cmd, args),
 }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 
@@ -303,5 +307,53 @@ describe("Remote agent commands", () => {
     );
     expect(container.textContent).toContain("No targets are ticked yet");
     expect(container.textContent).toContain("Targets Vox may use on this computer");
+  });
+});
+
+/// The AI Agent is for subscribers: signed out or paused, the whole page is off.
+describe("AI Agent is locked without a subscription", () => {
+  beforeEach(() => {
+    invoke.mockReset();
+    invoke.mockResolvedValue([]);
+  });
+
+  test("signed out: banner, everything disabled, nothing asked of the agent", async () => {
+    accountStatus = { signed_in: false, account: null };
+    const onOpenAccount = vi.fn();
+    try {
+      render(AgentTab, { cfg: agentCfg({ kind: "voxagent" }), onOpenAccount });
+      const banner = await screen.findByTestId("agent-locked");
+      expect(banner.textContent).toContain("Sign in to your VoxCtrl account");
+      const body = screen.getByTestId("agent-body") as HTMLFieldSetElement;
+      expect(body.disabled).toBe(true);
+      expect(body.inert || body.hasAttribute("inert")).toBe(true);
+      expect((screen.getByTestId("agent-enabled") as HTMLInputElement).matches(":disabled")).toBe(true);
+      await fireEvent.click(screen.getByTestId("agent-open-account"));
+      expect(onOpenAccount).toHaveBeenCalled();
+      const asked = invoke.mock.calls.map((c) => c[0]);
+      expect(asked).not.toContain("agent_soul");
+      expect(asked).not.toContain("agent_skills");
+    } finally {
+      accountStatus = subscriber;
+    }
+  });
+
+  test("paused account: says so, still disabled", async () => {
+    accountStatus = { signed_in: true, account: { subscriber: false, status: "paused" } };
+    try {
+      render(AgentTab, { cfg: agentCfg({}) });
+      const banner = await screen.findByTestId("agent-locked");
+      expect(banner.textContent).toContain("paused");
+      expect((screen.getByTestId("agent-body") as HTMLFieldSetElement).disabled).toBe(true);
+    } finally {
+      accountStatus = subscriber;
+    }
+  });
+
+  test("subscriber: no banner, page usable", async () => {
+    render(AgentTab, { cfg: agentCfg({}) });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByTestId("agent-locked")).toBeNull();
+    expect((screen.getByTestId("agent-body") as HTMLFieldSetElement).disabled).toBe(false);
   });
 });
