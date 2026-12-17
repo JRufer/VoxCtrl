@@ -796,10 +796,11 @@ how it is pronounced) and how long it will play for at the current speed.
 Engines that synthesize the whole utterance first pass the length (the
 audio.cpp engines and the Remote Speech Engine through `play_wav_bytes`, and
 Piper from its sample count). `play_wav_bytes` also skips silence at the start
-of the clip, keeping 40 ms before the first sample louder than about -34 dBFS:
+of the clip, keeping 80 ms before the voice. The voice starts at the first 30 ms
+that stay above about -40 dBFS, so a faint breath or a click doesn't count:
 models such as Qwen3-TTS sometimes open a sentence with a long pause, which
 delayed the voice and left a display paced from `start` running ahead of it.
-The length it passes runs from there to the last loud sample, so trailing
+The length it passes runs from there to the voice's last sound, so trailing
 silence (which still plays) isn't counted. Phonon, Inflect-Micro
 and eSpeak-NG stream, so they pass `None`. Inside the crate each engine gets a
 `PlaybackStartCallback` (`Fn(Option<Duration>)`) with the utterance already
