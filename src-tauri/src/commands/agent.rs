@@ -20,21 +20,21 @@ pub async fn check_agent(config: voxctrl_config::AppConfig) -> Result<crate::age
     Ok(crate::agent::check(&config).await)
 }
 
-/// Settings → AI Agent → Usage, for a hosted agent: the plan's allowance,
+/// Settings → Vox AI Agent → Usage, for a hosted agent: the plan's allowance,
 /// used and left.
 #[tauri::command]
 pub async fn agent_usage(config: voxctrl_config::AppConfig) -> Result<voxctrl_agent::Usage, String> {
     crate::agent::usage(&config).await
 }
 
-/// Settings → AI Agent → soul.md, for a hosted agent: the text it uses now
+/// Settings → Vox AI Agent → soul.md, for a hosted agent: the text it uses now
 /// (its default when the user has written none), to fill the editor.
 #[tauri::command]
 pub async fn agent_soul(config: voxctrl_config::AppConfig) -> Result<voxctrl_agent::Soul, String> {
     crate::agent::soul(&config).await
 }
 
-/// Settings → AI Agent → soul.md → Reload: save the edited text; the next
+/// Settings → Vox AI Agent → soul.md → Reload: save the edited text; the next
 /// question to the agent uses it.
 #[tauri::command]
 pub async fn save_agent_soul(
@@ -46,20 +46,20 @@ pub async fn save_agent_soul(
     crate::agent::save_soul(&config, &text, max).await
 }
 
-/// Settings → AI Agent → Skills, for a hosted agent: the skills the user
+/// Settings → Vox AI Agent → Skills, for a hosted agent: the skills the user
 /// taught it, and the plan's limit.
 #[tauri::command]
 pub async fn agent_skills(config: voxctrl_config::AppConfig) -> Result<voxctrl_agent::SkillList, String> {
     crate::agent::skills(&config).await
 }
 
-/// Settings → AI Agent → Skills → Edit: one skill's `SKILL.md` text.
+/// Settings → Vox AI Agent → Skills → Edit: one skill's `SKILL.md` text.
 #[tauri::command]
 pub async fn agent_skill(config: voxctrl_config::AppConfig, id: String) -> Result<voxctrl_agent::SkillText, String> {
     crate::agent::skill(&config, &id).await
 }
 
-/// Settings → AI Agent → Skills → Save: a new skill (no `id`) or an edited
+/// Settings → Vox AI Agent → Skills → Save: a new skill (no `id`) or an edited
 /// one, refused when it changed elsewhere since `expected_version`.
 #[tauri::command]
 pub async fn save_agent_skill(
@@ -71,7 +71,7 @@ pub async fn save_agent_skill(
     crate::agent::save_skill(&config, id.as_deref(), &skill_md, expected_version).await
 }
 
-/// Settings → AI Agent → Skills → Delete skill, once the user has confirmed:
+/// Settings → Vox AI Agent → Skills → Delete skill, once the user has confirmed:
 /// the skill and its history are gone for good.
 #[tauri::command]
 pub async fn delete_agent_skill(config: voxctrl_config::AppConfig, id: String) -> Result<(), String> {

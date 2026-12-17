@@ -31,7 +31,7 @@ pub fn spawn(state: Arc<AppState>) {
         let mut name = String::new();
         loop {
             let cfg = state.config.lock().await.data.clone();
-            if !cfg.agent.enabled {
+            if !cfg.agent.enabled || !crate::account::agent_unlocked() {
                 alarm.update(Vec::new());
             } else if fetched.is_none_or(|at| at.elapsed() >= FETCH_EVERY) {
                 fetched = Some(Instant::now());

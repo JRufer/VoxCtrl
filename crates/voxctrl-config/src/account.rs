@@ -17,7 +17,7 @@ use crate::{AgentConfig, AppConfig, BackendChoice, FallbackChoice, RemoteOpenAiC
 #[serde(default)]
 pub struct AccountConfig {
     /// The account server's address (`https://…`, without `/account`).
-    /// Empty: the hosted agent's address under Settings → AI Agent, when the
+    /// Empty: the hosted agent's address under Settings → Vox AI Agent, when the
     /// agent type there is the VoxCtrl hosted agent.
     pub server: String,
     /// Who is signed in (shown in Settings). Empty when signed out.

@@ -1,4 +1,4 @@
-//! Remote agent commands (Settings → AI Agent → Connection): while signed in
+//! Remote agent commands (Settings → Vox AI Agent → Connection): while signed in
 //! to a VoxCtrl account with the switch on, this computer takes commands from
 //! the account's phone. See docs/agents.md, "Remote agent commands".
 //!

@@ -147,6 +147,33 @@ pub(crate) fn session_credentials() -> Option<(String, String)> {
 
 fn delete_session() {
     let _ = std::fs::remove_file(session_path());
+    PAID.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Signed in to a VoxCtrl account that is a subscriber (paid plan, not
+/// paused). Settings → Vox AI Agent is for them only; see [`agent_unlocked`].
+static PAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the AI Agent may be used: only while signed in as a subscriber.
+/// Signed out, or with a paused account, everything under Settings → AI
+/// Agent is off (docs/agents.md, "Who can use the agent").
+pub fn agent_unlocked() -> bool {
+    PAID.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Read the saved session once at start, before the first dictation.
+pub fn load_access() {
+    let paid = load_session().is_some_and(|s| s.account.subscriber);
+    PAID.store(paid, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// After the session changed: remember whether the agent is unlocked, and
+/// put this computer's wake phrases in line ("Hey Carl" only while unlocked).
+async fn access_changed(app: &tauri::AppHandle) {
+    load_access();
+    let cfg = current_config(app).await;
+    app.state::<Arc<AppState>>().agent.refresh_wake_words(&cfg.agent);
+    let _ = app.emit("account-changed", ());
 }
 
 /// Last problem and speech problem, for the status card. In memory only.
@@ -302,6 +329,7 @@ async fn reconcile(app: &tauri::AppHandle, session: &mut Session, reply: &MeRepl
     if differs(&cfg, &before) {
         save(app, cfg).await?;
     }
+    access_changed(app).await;
     if hosted {
         spawn_prepare_voice(app.clone());
     }
@@ -450,6 +478,7 @@ async fn end_session(app: &tauri::AppHandle, tell_server: bool) -> Result<(), St
     if differs(&cfg, &before) {
         save(app, cfg).await?;
     }
+    access_changed(app).await;
     Ok(())
 }
 
