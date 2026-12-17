@@ -520,8 +520,10 @@ interface ServerTtsStatus {
 The names of this computer's own voice clips that a server can take (the
 `.wav` files in the cloned voices folder with uploadable names).
 
-#### `sync_server_voices(endpoint, apiKey) → { local, uploaded, removed }`
-Makes the server's copy of this computer's voice clips match the folder:
+#### `sync_server_voices(endpoint, apiKey, tlsFingerprint, voiceDir?) → { local, uploaded, removed }`
+Makes the server's copy of this computer's voice clips match the folder
+(`voiceDir`, an engine's voice folder setting; absent or blank is the default
+cloned voices folder):
 uploads new and changed clips, removes ones deleted here. `local` is every
 uploadable clip; `uploaded` and `removed` are what this call changed. Rejects
 with a message for the user when the server can't be reached or refuses.
@@ -709,9 +711,11 @@ Saves the name to the account (shared with the user's other apps) and to `agent.
 
 #### `account_change_password(current: string, new: string)`
 
-#### `add_custom_voice(path: string, name: string, transcript: string | null) → string`
-Copies a `.wav` clip into the cloned voices folder as `<name>.wav` (and
-`<name>.txt`), for hosted mode's **Add a voice**.
+#### `add_custom_voice(path: string, name: string, transcript: string | null, voiceDir?: string | null) → string`
+Copies a `.wav` clip into the cloned voices folder (`voiceDir`, or the default
+one when absent or blank) as `<name>.wav` (and `<name>.txt`), for **Add a
+voice** in the VoxCtrl server panel and under every cloning engine. Returns
+the name, which is the voice's id in the pickers.
 
 Events: `account-changed` after a background check, and
 `account-hosted-ended` (payload: the account's status) when hosted mode was
