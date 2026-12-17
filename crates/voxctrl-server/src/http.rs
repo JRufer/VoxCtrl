@@ -22,6 +22,8 @@
 //! | `DELETE /v1/agent/voice` | key | Stop sharing it: agent replies use the server's default voice |
 //! | `GET /v1/agent/soul` | key | The user's soul.md on the server's hosted agent (its default when none) |
 //! | `PUT /v1/agent/soul` | key | Replace it (`{"soul": "..."}`; blank resets); the agent's next turn uses it |
+//! | `GET /v1/agent/memory` | key | The user's memory file on the server's hosted agent (facts it keeps) |
+//! | `PUT /v1/agent/memory` | key | Replace it (`{"memory": "..."}`; blank empties it); the agent's next turn uses it |
 //! | `GET /v1/agent/skills` | key | The skills the user taught the server's hosted agent, and the plan's limit |
 //! | `POST /v1/agent/skills` | key | Teach it a new skill (`{"skill_md": "..."}`) |
 //! | `GET /v1/agent/skills/{id}` | key | One skill with its `SKILL.md` text |
@@ -197,6 +199,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/agent/usage", get(agent_usage))
         .route("/v1/agent/reminders", get(agent_reminders))
         .route("/v1/agent/soul", get(agent_soul).put(save_agent_soul))
+        .route("/v1/agent/memory", get(agent_memory).put(save_agent_memory))
         .route("/v1/agent/skills", get(agent_skills).post(create_agent_skill))
         .route("/v1/agent/skills/{id}", get(agent_skill).put(save_agent_skill).delete(delete_agent_skill))
         .route("/v1/agent/conversation", axum::routing::delete(agent_end_conversation))
@@ -1638,6 +1641,28 @@ async fn save_agent_soul(
         .ok_or_else(|| ApiError::bad_request("Send JSON: {\"soul\": \"your soul.md\"}."))?;
     let soul = agent.save_soul(text, usize::MAX).await.map_err(ApiError::upstream)?;
     Ok(Json(soul.to_json()))
+}
+
+/// The memory file of the server's hosted agent: the owner's, like the
+/// soul.md (a per-user key never reaches this).
+async fn agent_memory(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, ApiError> {
+    let agent = agent_of(&state)?;
+    let memory = agent.memory().await.map_err(ApiError::upstream)?;
+    Ok(Json(memory.to_json()))
+}
+
+/// Replace it. The agent checks the length; its refusal is passed on.
+async fn save_agent_memory(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let agent = agent_of(&state)?;
+    let text = body
+        .get("memory")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| ApiError::bad_request("Send JSON: {\"memory\": \"the memory file\"}."))?;
+    let memory = agent.save_memory(text, usize::MAX).await.map_err(ApiError::upstream)?;
+    Ok(Json(memory.to_json()))
 }
 
 /// The skills the user taught the server's hosted agent: the owner's, like
@@ -3110,6 +3135,36 @@ mod tests {
         assert_eq!(body_json(app.clone().oneshot(get_soul()).await.unwrap()).await["soul"], "Be a lighthouse keeper.");
         // Without the server's own key, nothing reaches the agent.
         let anonymous = Request::builder().uri("/v1/agent/soul").body(Body::empty()).unwrap();
+        assert_eq!(app.oneshot(anonymous).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn a_hosted_agents_memory_file_passes_through() {
+        let (app, seen) = app_with_hosted_agent().await;
+        let get_memory = || {
+            Request::builder()
+                .uri("/v1/agent/memory")
+                .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+                .body(Body::empty())
+                .unwrap()
+        };
+        let m = body_json(app.clone().oneshot(get_memory()).await.unwrap()).await;
+        assert_eq!(m["memory"], "");
+        let put = Request::builder()
+            .method("PUT")
+            .uri("/v1/agent/memory")
+            .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r###"{"memory": "## Places\n- Home: Huntsville"}"###))
+            .unwrap();
+        let saved = body_json(app.clone().oneshot(put).await.unwrap()).await;
+        assert_eq!(saved["memory"], "## Places\n- Home: Huntsville");
+        assert_eq!(seen.memory.lock().unwrap().as_str(), "## Places\n- Home: Huntsville");
+        assert_eq!(
+            body_json(app.clone().oneshot(get_memory()).await.unwrap()).await["memory"],
+            "## Places\n- Home: Huntsville"
+        );
+        let anonymous = Request::builder().uri("/v1/agent/memory").body(Body::empty()).unwrap();
         assert_eq!(app.oneshot(anonymous).await.unwrap().status(), StatusCode::UNAUTHORIZED);
     }
 

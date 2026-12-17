@@ -102,6 +102,53 @@ describe("AI Agent soul.md", () => {
   });
 });
 
+/// Memory: the hosted agent's memory file, read, edited and saved back.
+describe("AI Agent memory", () => {
+  const stored = { text: "# Memory\n\n## Places\n- Home: Huntsville, Alabama", updated_at: null, max_chars: 6000 };
+
+  beforeEach(() => {
+    invoke.mockReset();
+    invoke.mockImplementation(async (cmd: string, args?: any) => {
+      if (cmd === "agent_soul") return { text: "", is_default: true, updated_at: null, max_chars: 4000 };
+      if (cmd === "agent_memory") return stored;
+      if (cmd === "save_agent_memory") {
+        return { text: args.text.trim(), updated_at: "2026-12-17T08:00:00Z", max_chars: 6000 };
+      }
+      return [];
+    });
+  });
+
+  test("the memory file fills the box; Save appears once it is edited and sends it", async () => {
+    render(AgentTab, { cfg: agentCfg({ name: "Carl", kind: "voxagent", url: "https://agent.example" }) });
+    const box = (await screen.findByDisplayValue("Huntsville", { exact: false })) as HTMLTextAreaElement;
+    expect(box.value).toBe(stored.text);
+    expect(screen.queryByTestId("agent-memory-save")).toBeNull();
+    // The card comes after Skills.
+    const cards = [...document.querySelectorAll(".vx-card-title")].map((t) => t.textContent?.trim());
+    expect(cards.indexOf("Memory")).toBeGreaterThan(cards.indexOf("Skills"));
+
+    const edited = `${stored.text}\n\n## Important dates\n- Josh's birthday: 3 May`;
+    await fireEvent.input(box, { target: { value: edited } });
+    await fireEvent.click(await screen.findByTestId("agent-memory-save"));
+    expect(invoke).toHaveBeenCalledWith("save_agent_memory", expect.objectContaining({ text: edited, maxChars: 6000 }));
+    expect(await screen.findByText(/Saved\. Your next question to Carl uses it\./)).toBeTruthy();
+    expect(screen.queryByTestId("agent-memory-save")).toBeNull();
+  });
+
+  test("too long cannot be saved", async () => {
+    render(AgentTab, { cfg: agentCfg({ name: "Carl", kind: "voxagent", url: "https://agent.example" }) });
+    const box = (await screen.findByDisplayValue("Huntsville", { exact: false })) as HTMLTextAreaElement;
+    await fireEvent.input(box, { target: { value: "x".repeat(6001) } });
+    expect(((await screen.findByTestId("agent-memory-save")) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  test("a Hermes reached directly has no memory box", () => {
+    render(AgentTab, { cfg: agentCfg({ name: "Carl", kind: "hermes" }) });
+    expect(screen.queryByTestId("agent-memory")).toBeNull();
+    expect(invoke).not.toHaveBeenCalledWith("agent_memory", expect.anything());
+  });
+});
+
 /// Skills: a dropdown of the hosted agent's skills; the picked one's text is edited
 /// in one box, or a new one written, then saved back. The same layout as VoxCtrl Keys.
 describe("AI Agent skills", () => {

@@ -1942,6 +1942,8 @@ keyboard. Before changing an endpoint, see
 | `DELETE /v1/agent/voice` | Yes | Back to the server's default voice |
 | `GET /v1/agent/soul` | Yes (server's own key) | A hosted agent's soul.md: `{"soul", "default", "updated_at", "max_chars"}` (see [AI agents](./agents.md#get-v1agentsoul-put-v1agentsoul)) |
 | `PUT /v1/agent/soul` | Yes (server's own key) | Replace it: `{"soul"}`; blank goes back to the default. The agent's next turn uses it |
+| `GET /v1/agent/memory` | Yes (server's own key) | A hosted agent's memory file: `{"memory", "updated_at", "max_chars"}` (see [AI agents](./agents.md#get-v1agentmemory-put-v1agentmemory)) |
+| `PUT /v1/agent/memory` | Yes (server's own key) | Replace it: `{"memory"}`; blank empties it. The agent's next turn uses it |
 | `GET /v1/agent/skills` | Yes (server's own key) | The skills taught to a hosted agent: `{"skills", "limit"}` (see [AI agents](./agents.md#get-v1agentskills-post-v1agentskills-getput-v1agentskillsid)) |
 | `POST /v1/agent/skills` | Yes (server's own key) | Teach it a new one: `{"skill_md"}` |
 | `GET /v1/agent/skills/{id}` | Yes (server's own key) | One skill with its text: `{"skill", "skill_md"}` |
