@@ -34,6 +34,18 @@ pub fn pass_interval_ms(last_pass_ms: u32) -> u128 {
     MIN_PASS_INTERVAL_MS.max(2 * u128::from(last_pass_ms))
 }
 
+/// [`pass_interval_ms`] for wherever the passes run. A pass sent to the
+/// speech server costs this machine nothing while it is out (and only one is
+/// ever out), so the next one may start as soon as the quick cadence allows:
+/// waiting twice the round trip only made the words show up later.
+pub fn pass_interval_ms_for(on_server: bool, last_pass_ms: u32) -> u128 {
+    if on_server {
+        MIN_PASS_INTERVAL_MS
+    } else {
+        pass_interval_ms(last_pass_ms)
+    }
+}
+
 /// A tail at least this long is cut at its next good pause.
 const COMMIT_AFTER: usize = 6 * SAMPLE_RATE;
 /// A tail this long is cut at its quietest point even without a clear pause,
@@ -299,6 +311,12 @@ mod tests {
         let duty = busy as f64 / 30_000.0;
         assert!(duty <= 0.55, "busy {:.0}% of the time", duty * 100.0);
         assert!(busy >= 10 * pass_ms, "still updates regularly: {busy} ms busy");
+    }
+
+    #[test]
+    fn server_passes_are_not_spaced_out_by_their_round_trip() {
+        assert_eq!(pass_interval_ms_for(true, 900), MIN_PASS_INTERVAL_MS);
+        assert_eq!(pass_interval_ms_for(false, 900), 1800);
     }
 
     #[test]

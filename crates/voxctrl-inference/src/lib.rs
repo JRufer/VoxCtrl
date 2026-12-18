@@ -383,7 +383,9 @@ pub struct InferenceEngine {
     /// pass of a remote dictation does not come through this engine at all —
     /// the recording pipeline streams it to the server itself — so without
     /// this a remote backend had no live text.
-    live_remote: Option<Box<dyn TranscriptionBackend>>,
+    /// Shared, so a live pass can be sent from a thread of its own (see
+    /// [`InferenceEngine::remote_live_job`]).
+    live_remote: Option<Arc<dyn TranscriptionBackend>>,
 }
 
 /// Which engine transcribes one pass.
@@ -431,11 +433,11 @@ pub fn island_route(config: &AppConfig) -> PassRoute {
 /// stale, and waiting longer would hold up the passes behind it.
 const LIVE_PASS_TIMEOUT_SECS: u64 = 6;
 
-fn build_live_remote(config: &AppConfig) -> Option<Box<dyn TranscriptionBackend>> {
+fn build_live_remote(config: &AppConfig) -> Option<Arc<dyn TranscriptionBackend>> {
     (config.engine.backend == BackendChoice::RemoteOpenAi).then(|| {
         let mut remote = config.engine.remote_openai.clone();
         remote.timeout_secs = remote.timeout_secs.clamp(1, LIVE_PASS_TIMEOUT_SECS);
-        Box::new(remote_openai::RemoteOpenAiBackend::new(remote)) as Box<dyn TranscriptionBackend>
+        Arc::new(remote_openai::RemoteOpenAiBackend::new(remote)) as Arc<dyn TranscriptionBackend>
     })
 }
 
@@ -547,104 +549,168 @@ impl InferenceEngine {
             ));
         }
 
-        // The in-memory config: no disk I/O on the hot path, and it is current —
-        // `save_config` pushes every change here through `update_config`.
-        let app_config = &*self.config;
-
-        // ── Noise Gate (VAD) ──────────────────────────────────────────────────
-        let rms = finalize::rms(&req.audio);
-        let rms_threshold = finalize::noise_gate_threshold(app_config.audio.vad_threshold);
-        if req.audio.is_empty() || rms < rms_threshold {
-            if !req.audio.is_empty() {
-                info!(
-                    "Audio skipped by noise gate: RMS is {rms:.5} (threshold is {rms_threshold:.5}, vad_threshold={:.2})",
-                    app_config.audio.vad_threshold
-                );
-            }
-            return Ok(InferenceOutput::empty(req.target_id, req.binding_id, is_interim, session_id));
-        }
-
-        // Moonshine, Parakeet and Remote-OpenAI backends read their language
-        // setting straight from their own config, ignoring this field; only
-        // whisper.cpp consults it, treating "auto"/empty as auto-detect.
-        let language: Option<String> = (local_engine_choice(app_config) == Some(BackendChoice::WhisperCpp))
-            .then(|| app_config.engine.whisper_cpp.language.trim())
-            .filter(|lang| !lang.is_empty() && *lang != "auto")
-            .map(str::to_string);
-
-        let t_req = TranscribeRequest {
-            audio: req.audio,
-            language,
-            word_timestamps: false,
-            initial_prompt: Some(finalize::initial_prompt(
-                &app_config.features.custom_vocabulary,
-                &app_config.features.snippets,
-            )),
-            interim_session: is_interim.then_some(session_id),
-            threads: None,
-        };
         let remote = match (route, self.live_remote.as_deref()) {
             (PassRoute::Remote, Some(remote)) => Some(remote),
             _ => None,
         };
-        let result = match remote.unwrap_or(&*self.backend).transcribe(&t_req) {
-            Ok(r) => {
-                if remote.is_some() {
-                    // An answer is the freshest proof there is that the server is up.
-                    remote_status::set_online();
-                }
-                r
-            }
-            // A live pass the server did not answer costs the overlay one
-            // update and nothing else: the dictation itself is streamed to the
-            // server separately. So this is not an error worth a log line per
-            // pass — but a refused connection is worth knowing about at once,
-            // rather than at the next probe.
-            Err(e) if remote.is_some() => {
-                if remote_openai::is_connect_failure(&e) {
-                    remote_status::set_offline(remote_openai::failure_reason(&e));
-                }
-                tracing::debug!("Live pass to the remote server failed: {e:#}");
-                return Ok(InferenceOutput::failed(req.target_id, req.binding_id, &e, is_interim, session_id));
-            }
-            // Stopped part-way because the recording ended: not a failure.
-            Err(_) if is_interim && interim_cancelled(session_id) => {
-                return Ok(InferenceOutput::failed(
-                    req.target_id,
-                    req.binding_id,
-                    &anyhow::anyhow!(CANCELLED),
-                    is_interim,
-                    session_id,
-                ));
-            }
-            Err(e) => return Err(e),
-        };
-
-        let mut processed = finalize::post_process(&result.text, rms, &req.processing, app_config);
-
-        // ── Hotkey-Specific OpenAI Post-Processing ────────────────────────────
-        // Interim passes only feed the voice-command trigger check and are
-        // thrown away; running the hotkey's (billed, slow) OpenAI rewrite on
-        // every one of them would cost a request per pass for nothing.
-        if !is_interim && req.island.is_none() && !processed.is_empty() {
-            if let Some(client) = finalize::binding_llm_client(req.binding.as_ref(), app_config) {
-                processed = run_llm_rewrite(client, processed);
-            }
-        }
-
-        Ok(InferenceOutput {
-            text: processed,
-            target_id: req.target_id,
-            binding_id: req.binding_id,
-            raw_text: result.text,
-            inference_ms: result.inference_ms,
-            language: result.language,
-            error: None,
-            is_interim,
-            session_id,
-            island: None,
-        })
+        // The in-memory config: no disk I/O on the hot path, and it is current —
+        // `save_config` pushes every change here through `update_config`.
+        run_pass(&self.config, remote.unwrap_or(&*self.backend), remote.is_some(), req)
     }
+
+    /// What the worker's front needs to send live passes to the server
+    /// itself: the settings and the server's client (`None` without a
+    /// remote backend). See [`RemoteLive`].
+    fn remote_live(&self) -> RemoteLive {
+        RemoteLive { config: self.config.clone(), remote: self.live_remote.clone() }
+    }
+}
+
+/// Live passes for the server, sent by the worker's front thread from a
+/// thread of their own instead of queueing for the engine's thread.
+///
+/// A pass to the server is a network round trip (a tenth to a third of a
+/// second against a VoxCtrl server), but in the engine's one queue it also
+/// waited behind whatever the device engine was doing: a hands-free island,
+/// or the fallback model loading for one, which takes seconds. Live text
+/// then fell seconds behind, or showed nothing until the recording ended.
+#[derive(Clone)]
+struct RemoteLive {
+    config: Arc<AppConfig>,
+    remote: Option<Arc<dyn TranscriptionBackend>>,
+}
+
+impl RemoteLive {
+    /// Send `req` to the server and its result to `tx`, if it is a live pass
+    /// bound for the server; otherwise hand `req` back.
+    fn try_send(&self, req: InferenceRequest, tx: &Sender<InferenceOutput>) -> Option<InferenceRequest> {
+        self.try_send_with(req, tx, remote_status::is_offline())
+    }
+
+    /// [`try_send`](Self::try_send) for a given state of the server.
+    fn try_send_with(
+        &self,
+        req: InferenceRequest,
+        tx: &Sender<InferenceOutput>,
+        server_offline: bool,
+    ) -> Option<InferenceRequest> {
+        let to_server = req.is_interim
+            && req.island.is_none()
+            && !interim_cancelled(req.session_id)
+            && pass_route(&self.config, true, server_offline) == PassRoute::Remote;
+        let Some(remote) = self.remote.clone().filter(|_| to_server) else { return Some(req) };
+        let (config, tx) = (self.config.clone(), tx.clone());
+        std::thread::spawn(move || {
+            let (target_id, binding_id, session_id) = (req.target_id.clone(), req.binding_id.clone(), req.session_id);
+            let output =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_pass(&config, &*remote, true, req)))
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!(ENGINE_PANICKED)))
+                    .unwrap_or_else(|e| InferenceOutput::failed(target_id, binding_id, &e, true, session_id));
+            let _ = tx.send(output);
+        });
+        None
+    }
+}
+
+/// Transcribe and post-process one pass with `backend`, the server's client
+/// when `remote`. See [`InferenceEngine::process_routed`].
+fn run_pass(
+    app_config: &AppConfig,
+    backend: &dyn TranscriptionBackend,
+    remote: bool,
+    req: InferenceRequest,
+) -> Result<InferenceOutput> {
+    let is_interim = req.is_interim;
+    let session_id = req.session_id;
+    // ── Noise Gate (VAD) ──────────────────────────────────────────────────
+    let rms = finalize::rms(&req.audio);
+    let rms_threshold = finalize::noise_gate_threshold(app_config.audio.vad_threshold);
+    if req.audio.is_empty() || rms < rms_threshold {
+        if !req.audio.is_empty() {
+            info!(
+                "Audio skipped by noise gate: RMS is {rms:.5} (threshold is {rms_threshold:.5}, vad_threshold={:.2})",
+                app_config.audio.vad_threshold
+            );
+        }
+        return Ok(InferenceOutput::empty(req.target_id, req.binding_id, is_interim, session_id));
+    }
+
+    // Moonshine, Parakeet and Remote-OpenAI backends read their language
+    // setting straight from their own config, ignoring this field; only
+    // whisper.cpp consults it, treating "auto"/empty as auto-detect.
+    let language: Option<String> = (local_engine_choice(app_config) == Some(BackendChoice::WhisperCpp))
+        .then(|| app_config.engine.whisper_cpp.language.trim())
+        .filter(|lang| !lang.is_empty() && *lang != "auto")
+        .map(str::to_string);
+
+    let t_req = TranscribeRequest {
+        audio: req.audio,
+        language,
+        word_timestamps: false,
+        initial_prompt: Some(finalize::initial_prompt(
+            &app_config.features.custom_vocabulary,
+            &app_config.features.snippets,
+        )),
+        interim_session: is_interim.then_some(session_id),
+        threads: None,
+    };
+    let result = match backend.transcribe(&t_req) {
+        Ok(r) => {
+            if remote {
+                // An answer is the freshest proof there is that the server is up.
+                remote_status::set_online();
+            }
+            r
+        }
+        // A live pass the server did not answer costs the overlay one
+        // update and nothing else: the dictation itself is streamed to the
+        // server separately. So this is not an error worth a log line per
+        // pass — but a refused connection is worth knowing about at once,
+        // rather than at the next probe.
+        Err(e) if remote => {
+            if remote_openai::is_connect_failure(&e) {
+                remote_status::set_offline(remote_openai::failure_reason(&e));
+            }
+            tracing::debug!("Live pass to the remote server failed: {e:#}");
+            return Ok(InferenceOutput::failed(req.target_id, req.binding_id, &e, is_interim, session_id));
+        }
+        // Stopped part-way because the recording ended: not a failure.
+        Err(_) if is_interim && interim_cancelled(session_id) => {
+            return Ok(InferenceOutput::failed(
+                req.target_id,
+                req.binding_id,
+                &anyhow::anyhow!(CANCELLED),
+                is_interim,
+                session_id,
+            ));
+        }
+        Err(e) => return Err(e),
+    };
+
+    let mut processed = finalize::post_process(&result.text, rms, &req.processing, app_config);
+
+    // ── Hotkey-Specific OpenAI Post-Processing ────────────────────────────
+    // Interim passes only feed the voice-command trigger check and are
+    // thrown away; running the hotkey's (billed, slow) OpenAI rewrite on
+    // every one of them would cost a request per pass for nothing.
+    if !is_interim && req.island.is_none() && !processed.is_empty() {
+        if let Some(client) = finalize::binding_llm_client(req.binding.as_ref(), app_config) {
+            processed = run_llm_rewrite(client, processed);
+        }
+    }
+
+    Ok(InferenceOutput {
+        text: processed,
+        target_id: req.target_id,
+        binding_id: req.binding_id,
+        raw_text: result.text,
+        inference_ms: result.inference_ms,
+        language: result.language,
+        error: None,
+        is_interim,
+        session_id,
+        island: None,
+    })
 }
 
 /// Run the (async) LLM rewrite from this synchronous worker, returning `text`
@@ -777,10 +843,34 @@ pub fn run_worker_with_config(
     tx: Sender<InferenceOutput>,
     config_rx: Receiver<Arc<AppConfig>>,
 ) {
+    // The front: live passes for the server leave from here (`RemoteLive`);
+    // everything else goes on to the engine's thread. The engine keeps the
+    // front's copy of the settings current.
+    let remote_live =
+        Arc::new(std::sync::RwLock::new(RemoteLive { config: config.clone(), remote: build_live_remote(&config) }));
+    let (local_tx, local_rx) = crossbeam_channel::unbounded::<InferenceRequest>();
+    {
+        let (remote_live, tx) = (remote_live.clone(), tx.clone());
+        std::thread::Builder::new()
+            .name("voxctrl-inference-front".into())
+            .spawn(move || {
+                while let Ok(req) = rx.recv() {
+                    let live = remote_live.read().unwrap_or_else(|e| e.into_inner()).clone();
+                    if let Some(req) = live.try_send(req, &tx) {
+                        if local_tx.send(req).is_err() {
+                            break;
+                        }
+                    }
+                }
+            })
+            .expect("failed to spawn inference front thread");
+    }
+    let rx = local_rx;
     std::thread::Builder::new()
         .name("voxctrl-inference".into())
         .spawn(move || {
             let mut engine = InferenceEngine::new(config);
+            *remote_live.write().unwrap_or_else(|e| e.into_inner()) = engine.remote_live();
             // Checked every few seconds to unload a fallback model the app no
             // longer needs. See the `ticker` arm below.
             let ticker = crossbeam_channel::tick(STANDBY_CHECK_INTERVAL);
@@ -920,6 +1010,7 @@ pub fn run_worker_with_config(
                             Err(_) => break,
                         };
                         let needs_reload = engine.update_config(new_cfg);
+                        *remote_live.write().unwrap_or_else(|e| e.into_inner()) = engine.remote_live();
                         if needs_reload && engine.is_standby() {
                             // A new fallback: built, and left unloaded until needed.
                             loaded = false;
@@ -1123,6 +1214,37 @@ mod tests {
         assert_eq!(requests.lock().unwrap()[0].language, None);
     }
 
+    /// Live passes for the server leave from the worker's front, so nothing
+    /// queued for the device engine (a hands-free island, the fallback model
+    /// loading for one) can hold them up; everything else is handed back.
+    #[test]
+    fn the_front_sends_only_live_passes_for_the_server() {
+        let server = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let live = RemoteLive {
+            config: Arc::new(remote_config(voxctrl_config::FallbackChoice::Parakeet)),
+            remote: Some(Arc::new(RecordingBackend { transcript: "from the server", requests: server.clone() })),
+        };
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let pass = InferenceRequest { is_interim: true, session_id: 9_200, ..request(speech()) };
+
+        assert!(live.try_send_with(pass.clone(), &tx, false).is_none());
+        let out = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the pass came back");
+        assert_eq!((out.text.as_str(), out.is_interim, out.session_id), ("from the server", true, 9_200));
+        assert!(out.error.is_none());
+        assert_eq!(server.lock().unwrap().len(), 1);
+
+        // The server is down: the fallback's job, on the engine's thread.
+        assert!(live.try_send_with(pass.clone(), &tx, true).is_some());
+        // Islands and dictations are never the front's.
+        let island = InferenceRequest { island: Some(1), ..pass.clone() };
+        assert!(live.try_send_with(island, &tx, false).is_some());
+        assert!(live.try_send_with(request(speech()), &tx, false).is_some());
+        // Without a remote backend there is no server to send to.
+        let local = RemoteLive { config: Arc::new(AppConfig::default()), remote: None };
+        assert!(local.try_send_with(pass, &tx, false).is_some());
+        assert_eq!(server.lock().unwrap().len(), 1);
+    }
+
     #[test]
     fn where_each_pass_goes() {
         use voxctrl_config::FallbackChoice;
@@ -1158,7 +1280,7 @@ mod tests {
         let engine = InferenceEngine {
             config: Arc::new(remote_config(fallback)),
             backend: Box::new(RecordingBackend { transcript: "from the fallback", requests: local.clone() }),
-            live_remote: Some(Box::new(RecordingBackend { transcript: "from the server", requests: server.clone() })),
+            live_remote: Some(Arc::new(RecordingBackend { transcript: "from the server", requests: server.clone() })),
         };
         (engine, local, server)
     }

@@ -574,6 +574,12 @@ pub struct RemoteOpenAiBackend {
     /// paired server given an unencrypted address, say), reported when a
     /// dictation is attempted.
     client: std::result::Result<reqwest::Client, String>,
+    /// The runtime requests run on when the caller has none (the inference
+    /// worker's threads). Kept for the backend's life: a connection belongs
+    /// to the runtime that opened it, so a runtime made per request threw
+    /// the connection away with it, and every live pass paid for a new TCP
+    /// and TLS handshake before the server heard a byte.
+    runtime: std::sync::OnceLock<std::result::Result<tokio::runtime::Runtime, String>>,
 }
 
 impl RemoteOpenAiBackend {
@@ -581,7 +587,31 @@ impl RemoteOpenAiBackend {
         let client =
             http_client(&config.endpoint, config.tls_fingerprint.as_deref(), Duration::from_secs(config.timeout_secs))
                 .map_err(|e| format!("{e:#}"));
-        Self { config, client }
+        Self { config, client, runtime: std::sync::OnceLock::new() }
+    }
+
+    fn runtime(&self) -> Result<&tokio::runtime::Runtime> {
+        self.runtime
+            .get_or_init(|| {
+                tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(1)
+                    .thread_name("voxctrl-remote")
+                    .enable_all()
+                    .build()
+                    .map_err(|e| format!("{e:#}"))
+            })
+            .as_ref()
+            .map_err(|e| anyhow!("Could not start the network runtime: {e}"))
+    }
+}
+
+impl Drop for RemoteOpenAiBackend {
+    // A runtime dropped the ordinary way panics when that happens on an
+    // async thread; this one has nothing left that anyone is waiting for.
+    fn drop(&mut self) {
+        if let Some(Ok(runtime)) = self.runtime.take() {
+            runtime.shutdown_background();
+        }
     }
 }
 
@@ -640,12 +670,11 @@ impl TranscriptionBackend for RemoteOpenAiBackend {
             })
             .join()
             .unwrap_or_else(|_| Err(anyhow!("Transcription thread panicked"))),
-            Err(_) => {
-                let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-                rt.block_on(async move {
-                    execute_multipart_transcribe(&client, &cfg, prompt.as_deref(), &audio, start, live).await
-                })
-            }
+            // Several threads may send at once (a live pass beside a fallback
+            // dictation), so each blocks on its own request, not the runtime.
+            Err(_) => self.runtime()?.block_on(async move {
+                execute_multipart_transcribe(&client, &cfg, prompt.as_deref(), &audio, start, live).await
+            }),
         }
     }
 
