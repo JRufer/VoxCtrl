@@ -249,6 +249,8 @@ GPU support is decided at compile time and differs by engine — which is why th
 
 `.cargo/config.toml` pins whisper.cpp's ggml to AVX2 + FMA + F16C (`GGML_NATIVE=OFF`). Left at its default, ggml compiles for the *build machine's* CPU, and a release built on a CI runner with AVX-512 crashes with SIGILL on CPUs without it (v0.8.0/0.8.1 on a Ryzen 5800X3D). Do not enable `GGML_NATIVE` or AVX-512 in anything that ships. A local build for your own machine can opt back in with `GGML_NATIVE=ON cargo build …`.
 
+transcribe.cpp (the Cohere Transcribe sidecar) vendors its own ggml and its build script ignores those `GGML_*` variables: off Apple it reads only `TRANSCRIBE_CMAKE_ARGS`, so `.cargo/config.toml` sets the same baseline there. 1.0.43 shipped a sidecar without it, and every Cohere dictation failed with "sidecar exited unexpectedly" (SIGILL on model load) on a Ryzen 5800X3D. The release workflow runs `scripts/check-x86-baseline.sh` on both sidecars after building them and fails when either holds an AVX-512 (`zmm`) instruction.
+
 ### AUR packages
 
 `packaging/aur/` holds the PKGBUILDs for `voxctrl-bin`, `voxctrl` and `voxctrl-git`. They're checked on Arch in CI and pushed to the AUR when a release is published; see [AUR packages](aur.md). **Paused since 0.9.20:** the AUR packages do not build at the moment, so the `AUR packages` and `Publish to AUR` workflows are disabled in the repository's Actions settings, and the release workflow's `aur-smoke` job is set to `if: false`. Turn all three back on together. If you change what the app installs or where it looks for files, update the PKGBUILDs and `packaging/aur/smoke-test.sh`'s expected file list in the same PR.

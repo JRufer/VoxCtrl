@@ -285,6 +285,9 @@ jobs:
         run: |
           cargo build --bin voxctrl-llm-sidecar --release --features vulkan
           cargo build --bin voxctrl-cohere-sidecar --release --features vulkan
+          # A runner with AVX-512 must not leak it into the sidecars: both
+          # vendor their own ggml, and the Cohere one shipped with it in 1.0.43.
+          ./scripts/check-x86-baseline.sh target/release/voxctrl-llm-sidecar target/release/voxctrl-cohere-sidecar
 
       # This row builds on ubuntu-22.04 so it runs on 22.04 and Debian 12.
       # ort's prebuilt ONNX Runtime 1.31 is built against glibc 2.38 and GCC
