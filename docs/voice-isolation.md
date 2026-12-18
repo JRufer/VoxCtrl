@@ -128,7 +128,7 @@ tenth of a second, however long you talked. The result is the same as
 isolating the finished recording. This happens:
 
 - **On the server**, for a dictation the app streams up while you talk (the
-  desktop app's normal upload). An upload that arrives in one piece, or in
+  desktop app's normal upload, and VoxCtrl Keys' from Keys 0.33.0). An upload that arrives in one piece, or in
   another format than 16 kHz mono 16-bit PCM, is isolated once it has
   arrived, as before. The server log says which: `took N ms after it ended`
   for one isolated while it arrived.
