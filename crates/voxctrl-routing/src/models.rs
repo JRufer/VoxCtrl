@@ -15,7 +15,7 @@ pub enum GestureType {
 
 // ── Hotkey binding ────────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HotkeyBinding {
     pub id: String,
     pub keys: Vec<String>,
