@@ -68,3 +68,40 @@ setInterval(() => {
       // Nothing useful to do: the next poll tries again.
     });
 }, POLL_INTERVAL_MS);
+
+/**
+ * How long a recording may run on a microphone that has sent nothing but
+ * silence before the overlay stops saying "Connecting…" and says that the
+ * microphone is silent instead.
+ *
+ * `audio_ready` stays false until the input device delivers a buffer that is
+ * not exact silence, so it is false for the first moment of a recording on a
+ * device opened from cold. A muted, switched-off or wrong input device keeps
+ * it false for the whole recording, and "Connecting…" then tells the user
+ * nothing about why no words appear.
+ */
+export const MIC_SILENT_AFTER_MS = 1500;
+
+/**
+ * True once a recording has gone `MIC_SILENT_AFTER_MS` without any sound from
+ * the microphone. Back to false the moment sound arrives or the recording
+ * ends.
+ */
+export const micSilent = writable(false);
+
+let micSilentTimer: ReturnType<typeof setTimeout> | null = null;
+
+status.subscribe(($s) => {
+  const waiting = $s.recording && $s.audio_ready === false;
+  if (!waiting) {
+    if (micSilentTimer !== null) {
+      clearTimeout(micSilentTimer);
+      micSilentTimer = null;
+    }
+    micSilent.set(false);
+    return;
+  }
+  if (micSilentTimer === null) {
+    micSilentTimer = setTimeout(() => micSilent.set(true), MIC_SILENT_AFTER_MS);
+  }
+});

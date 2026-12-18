@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { onLevelFrame } from "./audio-level";
-  import { status } from "../../stores/status";
+  import { status, micSilent } from "../../stores/status";
   import { liveTextShown } from "../../stores/liveTranscript";
   import LiveText from "./LiveText.svelte";
   import OfflineMark from "./OfflineMark.svelte";
@@ -47,7 +47,7 @@
         {#if $status.processing}
           PULSE // ANALYZING
         {:else if recording && !isReady}
-          PULSE // ACQUIRING
+          {$micSilent ? "PULSE // NO SIGNAL" : "PULSE // ACQUIRING"}
         {:else}
           PULSE // TARGET LOCK
         {/if}
@@ -57,7 +57,7 @@
         {#if $status.processing}
           Decoding transmission…
         {:else if recording && !isReady}
-          Connecting mic…
+          {$micSilent ? "No sound from mic" : "Connecting mic…"}
         {:else}
           {targetLabel}
         {/if}
@@ -70,7 +70,7 @@
       <LiveText
         class="log"
         lines={4}
-        placeholder={$status.processing ? "Decoding transmission…" : recording && !isReady ? "Acquiring signal…" : "Awaiting transmission…"}
+        placeholder={$status.processing ? "Decoding transmission…" : recording && !isReady ? ($micSilent ? "No sound from your mic. Check Settings → Audio." : "Acquiring signal…") : "Awaiting transmission…"}
       />
     {/if}
   </div>
