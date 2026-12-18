@@ -270,3 +270,97 @@ fn in_order_holds_back_later_parts() {
     // A repeat of a delivered part is dropped.
     assert!(order.put(1, "again").is_empty());
 }
+
+fn paused(events: &[Event]) -> Vec<Range<usize>> {
+    events.iter().filter_map(|e| if let Event::Paused { part } = e { Some(part.clone()) } else { None }).collect()
+}
+
+#[test]
+fn a_pause_ends_the_turn_when_asked() {
+    let mut seg = Segmenter::new(Config::default());
+    seg.set_pause_end(1_500);
+    let a = Audio::new().quiet(0.5).speech(1.5).quiet(1.0).speech(1.0).quiet(2.0);
+    let spoken_end = (0.5 + 1.5 + 1.0 + 1.0) * S as f32;
+    let (seg, events) = run_with(seg, &a.samples, |_| false);
+    let parts = paused(&events);
+    assert_eq!(parts.len(), 1, "{events:?}");
+    // A second of quiet inside the turn doesn't end it; the part runs to just
+    // after the last word.
+    assert_eq!(parts[0].start, 0);
+    assert!(parts[0].end >= spoken_end as usize && parts[0].end <= spoken_end as usize + S / 4, "{parts:?}");
+    assert_eq!(seg.part_start(), parts[0].end);
+}
+
+#[test]
+fn no_pause_end_unless_asked() {
+    let a = Audio::new().quiet(0.5).speech(1.5).quiet(3.0);
+    let (_, events) = run(&a.samples, false);
+    assert!(paused(&events).is_empty(), "{events:?}");
+}
+
+#[test]
+fn a_pause_needs_something_said() {
+    let mut seg = Segmenter::new(Config::default());
+    seg.set_pause_end(1_500);
+    // A click is not a turn.
+    let a = Audio::new().quiet(0.5).speech(0.1).quiet(3.0);
+    let (_, events) = run_with(seg, &a.samples, |_| false);
+    assert!(paused(&events).is_empty(), "{events:?}");
+}
+
+#[test]
+fn a_pause_cuts_once_then_waits_for_the_next_turn() {
+    let mut seg = Segmenter::new(Config::default());
+    seg.set_pause_end(1_000);
+    let a = Audio::new().quiet(0.5).speech(1.2).quiet(4.0).speech(1.2).quiet(1.5);
+    let (_, events) = run_with(seg, &a.samples, |_| false);
+    let parts = paused(&events);
+    assert_eq!(parts.len(), 2, "{events:?}");
+    assert_eq!(parts[0].end, parts[1].start);
+}
+
+#[test]
+fn send_still_cuts_before_the_pause() {
+    let mut seg = Segmenter::new(Config::default());
+    seg.set_pause_end(1_500);
+    let a = Audio::new().quiet(0.5).speech(1.5).quiet(0.6).speech(0.4).quiet(2.5);
+    let (_, events) = run_with(seg, &a.samples, |_| true);
+    assert_eq!(cuts(&events).len(), 1, "{events:?}");
+    assert!(paused(&events).is_empty(), "{events:?}");
+}
+
+#[test]
+fn talking_over_an_echo_cancelled_reply_interrupts_once() {
+    let mut seg = Segmenter::new(Config::default());
+    seg.set_pause_end(1_500);
+    let quiet = Audio::new().quiet(1.0);
+    seg.push_f32(&quiet.samples);
+    seg.hear_over_reply(true);
+    let a = Audio::new().speech(1.5).quiet(0.3).speech(1.0);
+    let events = seg.push_f32(&a.samples);
+    assert_eq!(events.iter().filter(|e| **e == Event::Interrupt).count(), 1, "{events:?}");
+    // A new reply can be interrupted again.
+    seg.hear_over_reply(false);
+    seg.push_f32(&Audio::new().quiet(0.5).samples);
+    seg.hear_over_reply(true);
+    let events = seg.push_f32(&Audio::new().speech(0.8).samples);
+    assert!(events.contains(&Event::Interrupt), "{events:?}");
+}
+
+#[test]
+fn a_short_sound_over_the_reply_is_not_an_interruption() {
+    let mut seg = Segmenter::new(Config::default());
+    seg.push_f32(&Audio::new().quiet(1.0).samples);
+    seg.hear_over_reply(true);
+    let events = seg.push_f32(&Audio::new().speech(0.2).quiet(1.0).samples);
+    assert!(!events.contains(&Event::Interrupt), "{events:?}");
+}
+
+#[test]
+fn a_muted_reply_is_never_interrupted() {
+    let mut seg = Segmenter::new(Config::default());
+    seg.push_f32(&Audio::new().quiet(1.0).samples);
+    seg.mute(true);
+    let events = seg.push_f32(&Audio::new().speech(2.0).quiet(3.0).samples);
+    assert!(events.is_empty(), "{events:?}");
+}

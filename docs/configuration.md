@@ -99,7 +99,10 @@ Full schema with defaults:
     "paste_shortcut": "auto",
     "hands_free": false,
     "hands_free_phrases": ["send"],
-    "hands_free_idle_secs": 180
+    "hands_free_idle_secs": 180,
+    "hands_free_pause_end": false,
+    "hands_free_pause_ms": 1500,
+    "hands_free_echo_cancel": true
   },
   "openai": {
     "enabled": false,
@@ -336,6 +339,9 @@ The `.en` variants are English-only but slightly faster. `large-v3-turbo` is a d
 | `hands_free` | bool | `false` | Keep listening after "send" (Settings → Commands): during a `toggle` or `double_tap` recording, a lone "send" after a finished sentence delivers what was said so far and the recording carries on. Needs an on-device engine (the selected one, or the speech server's fallback), because "send" is only listened for on this computer. See [Voice commands](voice-commands.md#hands-free-mode-send) |
 | `hands_free_phrases` | string[] | `["send"]` | The end phrases: one or two words each, checked by `EndPhrases::check`; invalid ones are ignored. Settings offers only "send" for now |
 | `hands_free_idle_secs` | int | `180` | A hands-free recording stops after this many seconds without speech (at least 10) |
+| `hands_free_pause_end` | bool | `false` | In a hands-free conversation with the agent, a pause of `hands_free_pause_ms` ends the turn as "send" does. See [Voice commands](voice-commands.md#talking-with-the-agent-hands-free) |
+| `hands_free_pause_ms` | int | `1500` | That pause, in milliseconds (kept to 500 to 5000) |
+| `hands_free_echo_cancel` | bool | `true` | In a hands-free conversation, take the agent's voice out of the microphone with PipeWire's echo canceller so talking over a reply stops it. Without it (off, or PipeWire can't), the microphone is muted while the agent speaks |
 | `paste_shortcut` | string | `"auto"` | `auto` (Ctrl+V, or what the focused window needs), `ctrl+v`, `ctrl+shift+v` or `shift+insert`. Force one only for a window automatic detection cannot identify, such as a native Wayland terminal on GNOME |
 
 Example with snippets:

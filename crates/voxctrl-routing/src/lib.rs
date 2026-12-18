@@ -19,7 +19,7 @@ pub use timestamp::{
     default_file_timestamp_format, render_timestamp, validate_timestamp_format, DEFAULT_TIMESTAMP_FORMAT,
 };
 pub use voxctrl_commands::{
-    after_wake_word, identity_instructions, parse_agent_command, parse_field_command,
+    after_wake_word, identity_instructions, parse_agent_command, parse_conversation_turn, parse_field_command,
     parse_field_command_after_wake_word, parse_yes_no, recognition_opening, AgentCommand, FieldCommand, WakeWords,
 };
 

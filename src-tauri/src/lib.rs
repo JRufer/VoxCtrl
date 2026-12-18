@@ -17,6 +17,7 @@ mod agent;
 mod bug_report;
 mod commands;
 mod custom_overlays;
+mod echo_cancel;
 mod hands_free;
 mod history;
 mod host_env;
@@ -842,6 +843,7 @@ pub fn run() {
             run_benchmark,
             cancel_benchmark,
             paste_support,
+            echo_cancel_support,
             check_hotkey_status,
             check_hotkey_keys,
             retry_portal_shortcuts,

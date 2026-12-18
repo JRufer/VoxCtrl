@@ -170,6 +170,11 @@ await invoke('finish_setup_wizard', { openSettings: false });
 
 ---
 
+#### `echo_cancel_support() → { supported: boolean, reason: string | null }`
+Whether hands-free echo cancellation (PipeWire 0.3.60+, pipewire-pulse,
+`parec`) can run here; `reason` is the sentence Settings → Commands shows under
+**Let me talk over …**. See [Voice commands](./voice-commands.md#talking-with-the-agent-hands-free).
+
 #### `get_setup_status() → SetupStatusPayload`
 Everything first-run setup depends on, in one call: how global shortcuts are
 being delivered, whether text can be typed into other windows, and whether a
@@ -1134,6 +1139,9 @@ interface FeaturesConfig {
   hands_free: boolean;
   hands_free_phrases: string[];
   hands_free_idle_secs: number;
+  hands_free_pause_end: boolean;
+  hands_free_pause_ms: number;
+  hands_free_echo_cancel: boolean;
 }
 
 interface OpenAiConfig {

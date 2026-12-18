@@ -100,6 +100,60 @@ back in the order they were said when a server finishes them out of order.
 Both crates have no dependencies and no threads, and VoxCtrl Keys builds them
 behind the same JNI wrapper.
 
+## Talking with the agent hands-free
+
+A hands-free recording can be a conversation with the agent: press the
+shortcut once, say "Hey Carl, what's on tomorrow? Send.", hear the answer, and
+answer back, all without touching a key. Both apps, since VoxCtrl 1.0.42 and
+VoxCtrl Keys 0.32.0 (the Keys version is in its own release notes).
+
+**When it starts.** As soon as one part of a hands-free recording goes to the
+agent (by its wake phrase, or as a reply inside the reply window), the rest of
+that recording is a conversation with it. Every later part goes to the agent
+without "Hey Carl", whether the agent is still thinking, speaking, or done.
+A command said to something else by name ("Hey Carl, notes, buy milk") still
+goes there, and a yes or no still answers a waiting approval first.
+
+**How a turn ends.** "Send", as in any hands-free recording. With **End my
+turn after a pause** on (off by default), a pause of the chosen length (1.5 s
+by default, 0.5 to 5 s) after something has been said also ends the turn; a
+"send" said before the pause is taken off. Only inside a conversation: plain
+hands-free dictation still needs "send". The segmenter does this
+(`Segmenter::set_pause_end`, `Event::Paused`), so both apps measure the pause
+the same way.
+
+**How it ends.** "We're done", "goodbye", "that's all, thanks", "I'm
+finished" and the like, said as the whole turn, end the conversation and stop
+the recording (`parse_conversation_turn`); "Hey Carl, we're done" works too.
+"I'm done with the report, what's next?" is a message. "Stop" or "be quiet" on
+its own stops the reply being spoken. Stopping the recording also ends it; its
+last part still goes to the agent.
+
+**The agent's voice.** While a reply plays, the microphone hears it. Without
+help it would be heard as your next turn, so the microphone is silent while
+the agent speaks (the reply's audio is replaced by silence and the segmenter
+is muted). With echo cancellation the agent's voice is taken out of the
+microphone instead, so you can still be heard: talk over the reply for about
+0.4 s (`Config::barge_in_ms`, louder than the canceller's leftovers) and the
+reply stops (`Segmenter::hear_over_reply`, `Event::Interrupt`). The rest of
+that reply is not spoken; what you are saying is your next turn.
+
+- **Desktop:** **Let me talk over Carl** (Settings → Commands, on by
+  default) runs PipeWire's echo canceller for the length of the conversation:
+  VoxCtrl starts its own PipeWire client (`pipewire -c` with a config that
+  loads `libpipewire-module-echo-cancel` in monitor mode, so whatever the
+  default output plays is cancelled, with no change to your audio setup) and
+  records the cancelled microphone with `parec`. Both stop with the
+  recording. It listens through the system's default microphone. Needs
+  PipeWire 0.3.60 or newer with pipewire-pulse, and `parec`
+  (pulseaudio-utils); the setting says what is missing, and without it the
+  microphone is muted while the agent speaks. `src-tauri/src/echo_cancel.rs`.
+- **Keys:** the phone's own echo canceller, the one it uses for calls (see
+  that repository's docs/voice-commands.md).
+
+Nothing about the conversation is sent anywhere new: parts go where dictation
+already goes, and the echo canceller runs on the device.
+
 ## What else the crate holds
 
 - `recognition_opening`: the first sentence of the prompt given to speech
