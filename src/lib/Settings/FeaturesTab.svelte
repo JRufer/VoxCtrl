@@ -232,33 +232,29 @@
     </div>
   </div>
 
-  <div class="vx-card" class:disabled-section={s1MiniEnabled}>
-    <div class="vx-card-head">
-      <h3 class="vx-card-title"><VxIcon name="sliders" size={14} /> Basic Text Cleanup</h3>
-      {#if s1MiniEnabled}
-        <span class="vx-pill cyan">Handled by S1-mini</span>
-      {/if}
+  <!-- S1-mini covers the same ground, and the two are never applied together,
+       so these rule-based options are hidden while it is on. -->
+  {#if !s1MiniEnabled}
+    <div class="vx-card">
+      <div class="vx-card-head">
+        <h3 class="vx-card-title"><VxIcon name="sliders" size={14} /> Basic Text Cleanup</h3>
+      </div>
+      <div class="vx-card-body">
+        <label class="vx-row">
+          <span class="vx-row-label">Remove filler words (uh, um, hmm…)</span>
+          <input type="checkbox" bind:checked={cfg.features.remove_fillers} onchange={markDirty} />
+        </label>
+        <label class="vx-row">
+          <span class="vx-row-label">Spoken punctuation ("period" → ".")</span>
+          <input type="checkbox" bind:checked={cfg.features.spoken_punctuation} onchange={markDirty} />
+        </label>
+        <label class="vx-row">
+          <span class="vx-row-label">Auto-format lists ("first, second, third")</span>
+          <input type="checkbox" bind:checked={cfg.features.auto_format_lists} onchange={markDirty} />
+        </label>
+      </div>
     </div>
-    <div class="vx-card-body">
-      {#if s1MiniEnabled}
-        <p class="hint" style="padding-top: 6px;">
-          These rule-based features are covered by S1-mini while enabled.
-        </p>
-      {/if}
-      <label class="vx-row">
-        <span class="vx-row-label">Remove filler words (uh, um, hmm…)</span>
-        <input type="checkbox" bind:checked={cfg.features.remove_fillers} onchange={markDirty} disabled={s1MiniEnabled} />
-      </label>
-      <label class="vx-row">
-        <span class="vx-row-label">Spoken punctuation ("period" → ".")</span>
-        <input type="checkbox" bind:checked={cfg.features.spoken_punctuation} onchange={markDirty} disabled={s1MiniEnabled} />
-      </label>
-      <label class="vx-row">
-        <span class="vx-row-label">Auto-format lists ("first, second, third")</span>
-        <input type="checkbox" bind:checked={cfg.features.auto_format_lists} onchange={markDirty} disabled={s1MiniEnabled} />
-      </label>
-    </div>
-  </div>
+  {/if}
 
   <div class="vx-card">
     <div class="vx-card-head">
@@ -357,10 +353,5 @@
 
   .status-missing {
     color: var(--vx-warn);
-  }
-
-  .disabled-section {
-    opacity: 0.56;
-    pointer-events: none;
   }
 </style>
