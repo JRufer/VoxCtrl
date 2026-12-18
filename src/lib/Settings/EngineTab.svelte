@@ -1449,6 +1449,7 @@
       if (rec.whisper) cfg.engine.whisper_cpp.device = rec.whisper === "gpu" ? "auto" : "cpu";
       if (rec.moonshine) cfg.engine.moonshine.device = rec.moonshine === "gpu" ? "auto" : "cpu";
       if (rec.parakeet) cfg.engine.parakeet.device = rec.parakeet === "gpu" ? "auto" : "cpu";
+      if (rec.cohere && cfg.engine.cohere) cfg.engine.cohere.device = rec.cohere === "gpu" ? "auto" : "cpu";
       if (rec.s1_mini) cfg.engine.s1_mini.gpu = rec.s1_mini === "gpu";
       markDirty();
     }}
