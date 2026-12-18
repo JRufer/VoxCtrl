@@ -439,7 +439,7 @@
             <li><strong>Desktop and session</strong> (Linux), and your language, e.g. <code>en</code>.</li>
             <li><strong>Settings</strong>, with everything below stripped out first.</li>
             <li><strong>Output targets and hotkeys</strong> — how many, of which kinds, which keys. Not their names or contents.</li>
-            <li><strong>The tail of VoxCtrl's log</strong>, up to 400 lines.</li>
+            <li><strong>The tail of VoxCtrl's log</strong>, up to 400 lines, with names, addresses and folders outside your home replaced.</li>
           </ul>
         </div>
         <div class="ledger-col excluded">
@@ -448,9 +448,9 @@
             <li><strong>Anything you have dictated.</strong> The log is written so transcribed text cannot reach it in the first place.</li>
             <li><strong>API keys and access tokens.</strong> Reported only as set or not set.</li>
             <li><strong>Your name, username, hostname, email or IP address.</strong></li>
-            <li><strong>File paths.</strong> A folder setting is reported as "default" or "custom", never as a path.</li>
+            <li><strong>File paths.</strong> A folder setting is reported as "default" or "custom", never as a path. In the log your home folder becomes <code>~</code> and any other folder of yours <code>&lt;custom path&gt;</code>.</li>
             <li><strong>Custom vocabulary, snippets and prompts.</strong> Counted, never quoted.</li>
-            <li><strong>Target names, shell commands, URLs and webhook secrets.</strong></li>
+            <li><strong>Names you chose</strong> — the agent's, targets', voices you added — <strong>shell commands, URLs and webhook secrets.</strong></li>
             <li><strong>Audio.</strong> No recording, no sample, ever.</li>
           </ul>
         </div>

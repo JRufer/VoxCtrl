@@ -87,6 +87,21 @@ fn cached_system_info() -> SystemInfo {
     info
 }
 
+/// Every voice id VoxCtrl ships with, across its TTS engines. A voice in the
+/// settings that is not on this list is one the user added and named, so the
+/// report says `<custom voice>` instead of its name.
+fn known_voices() -> Vec<String> {
+    let mut voices: Vec<String> = Vec::new();
+    voices.extend(voxctrl_tts::PIPER_VOICES.iter().map(|v| v.name.to_string()));
+    voices.extend(voxctrl_tts::POCKET_TTS_VOICES.iter().map(|v| v.id.to_string()));
+    voices.extend(voxctrl_tts::PHONON_VOICES.iter().map(|v| v.id.to_string()));
+    voices.extend(voxctrl_tts::QWEN3_TTS_VOICES.iter().map(|v| v.to_string()));
+    voices.extend(voxctrl_tts::REVERB_VOICES.iter().map(|v| v.to_string()));
+    voices.extend(voxctrl_tts::KITTEN_TTS_2_VOICES.iter().map(|v| v.to_string()));
+    voices.push(voxctrl_tts::phonon::PHONON_DEFAULT_VOICE.to_string());
+    voices
+}
+
 /// Read the routing files as JSON for redaction.
 ///
 /// A file that will not parse is reported as such rather than dropped: "the
@@ -144,7 +159,13 @@ async fn assemble(state: &State<'_, Arc<AppState>>, statement: UserStatement) ->
         voxctrl_bugreport::build(
             statement,
             install_id,
-            Sources { system: cached_system_info(), config: &config, targets: &targets, bindings: &bindings },
+            Sources {
+                system: cached_system_info(),
+                config: &config,
+                targets: &targets,
+                bindings: &bindings,
+                known_voices: known_voices(),
+            },
         )
     })
     .await

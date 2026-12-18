@@ -545,7 +545,9 @@ impl Agent {
         }
         let check = agent.check().await;
         match &check.problem {
-            None => info!("{} reachable at {}", agent.name, agent.base),
+            // Name and address as fields: only the message reaches the log a
+            // bug report quotes.
+            None => info!(agent = %agent.name, url = %agent.base, "The agent is reachable"),
             Some(problem) => warn!("{problem}"),
         }
         Ok(agent)

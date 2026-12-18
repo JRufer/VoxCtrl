@@ -50,12 +50,16 @@ pub struct Sources<'a> {
     /// The contents of `targets.toml` and `bindings.toml`, as JSON.
     pub targets: &'a Value,
     pub bindings: &'a Value,
+    /// The voice ids VoxCtrl ships with, for every TTS engine. A voice in the
+    /// settings that is not one of these is one the user added and named, and
+    /// is reported as `<custom voice>`.
+    pub known_voices: Vec<String>,
 }
 
 /// Assemble a report. Blocking: it reads the log file, so call it off the UI
 /// thread.
 pub fn build(statement: UserStatement, install_id: String, sources: Sources<'_>) -> BugReport {
-    let scrubber = scrub::Scrubber::from_env();
+    let scrubber = personal_scrubber(scrub::Scrubber::from_env(), &sources);
     let mut ids = redact::IdMap::default();
 
     BugReport {
@@ -73,6 +77,53 @@ pub fn build(statement: UserStatement, install_id: String, sources: Sources<'_>)
         bindings: redact::summarize_bindings(sources.bindings, &mut ids),
         log: logs::collect(&scrubber).into(),
     }
+}
+
+/// Add the names the user chose inside VoxCtrl to `scrubber`, so the log
+/// excerpt cannot quote them either.
+///
+/// The settings already reduce these to counts, but a log line is free text:
+/// "Carl is not reachable at …" names the agent, and a target's label or id
+/// turns up in routing warnings. The agent's name, the other spellings it is
+/// heard as, the account's user name, every target's and binding's label and
+/// id, and every voice the user added become `<agent name>`, `<account>`,
+/// `<target>` and `<custom voice>` wherever they appear as a word.
+pub fn personal_scrubber(scrubber: scrub::Scrubber, sources: &Sources<'_>) -> scrub::Scrubber {
+    let mut scrubber = scrubber.with_known_voices(sources.known_voices.iter().cloned());
+    let config = sources.config;
+    let text = |path: &str| config.pointer(path).and_then(Value::as_str).unwrap_or_default().to_string();
+
+    scrubber = scrubber.with_word(&text("/agent/name"), "<agent name>");
+    if let Some(also) = config.pointer("/agent/also_heard_as").and_then(Value::as_array) {
+        for name in also.iter().filter_map(Value::as_str) {
+            scrubber = scrubber.with_word(name, "<agent name>");
+        }
+    }
+    scrubber = scrubber.with_word(&text("/account/username"), "<account>");
+
+    for list in [sources.targets, sources.bindings] {
+        for record in list.as_array().into_iter().flatten() {
+            for key in ["label", "id"] {
+                if let Some(name) = record.get(key).and_then(Value::as_str) {
+                    scrubber = scrubber.with_word(name, "<target>");
+                }
+            }
+        }
+    }
+
+    for (path, handling) in redact::CONFIG_HANDLING {
+        if *handling != redact::Handling::Voice {
+            continue;
+        }
+        let pointer = format!("/{}", path.replace('.', "/"));
+        let voice = text(&pointer);
+        if !voice.trim().is_empty() && !scrubber.is_known_voice(&voice) {
+            // A Phonon voice added by the user is stored as `custom:<name>`.
+            let name = voice.trim().trim_start_matches("custom:").to_string();
+            scrubber = scrubber.with_word(&name, "<custom voice>");
+        }
+    }
+    scrubber
 }
 
 /// Where the submission history lives — beside the log, not in the config
@@ -163,7 +214,41 @@ mod tests {
         bindings: &Value,
     ) -> BugReport {
         let system = sysinfo::collect(build, &scrub::Scrubber::from_env());
-        super::build(statement, "test-install".into(), Sources { system, config, targets, bindings })
+        super::build(
+            statement,
+            "test-install".into(),
+            Sources { system, config, targets, bindings, known_voices: vec![] },
+        )
+    }
+
+    #[test]
+    fn names_chosen_in_the_settings_do_not_reach_the_log_excerpt() {
+        let config = json!({
+            "agent": {"name": "Carl", "also_heard_as": ["Karl"]},
+            "account": {"username": "jdoe42"},
+            "tts": {"pocket_tts": {"voice": "Grandma"}, "phonon": {"voice": "custom:Mum"}, "qwen3_tts": {"voice": "alba"}},
+        });
+        let targets = json!([{"id": "work-slack", "label": "Acme Standup", "delivery": "chat"}]);
+        let bindings = json!([{"id": "b1", "keys": ["KEY_F9"], "target_id": "work-slack"}]);
+        let sources = Sources {
+            system: SystemInfo::default(),
+            config: &config,
+            targets: &targets,
+            bindings: &bindings,
+            known_voices: vec!["alba".into()],
+        };
+        let scrubber = personal_scrubber(scrub::Scrubber::new(None, None), &sources);
+        let line = "Carl (heard as Karl) for jdoe42: target work-slack \"Acme Standup\" and voice Grandma, Mum, alba";
+        assert_eq!(
+            scrubber.scrub_log(line),
+            "<agent name> (heard as <agent name>) for <account>: target <target> \"<target>\" and voice \
+             <custom voice>, <custom voice>, alba"
+        );
+
+        let redacted = redact::redact_config(&config, &scrubber);
+        assert_eq!(redacted["tts"]["pocket_tts"]["voice"], json!("<custom voice>"));
+        assert_eq!(redacted["tts"]["phonon"]["voice"], json!("<custom voice>"));
+        assert_eq!(redacted["tts"]["qwen3_tts"]["voice"], json!("alba"));
     }
 
     #[test]

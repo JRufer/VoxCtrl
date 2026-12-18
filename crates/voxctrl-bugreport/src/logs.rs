@@ -1,14 +1,16 @@
 //! The log excerpt a report carries.
 //!
 //! VoxCtrl keeps one log file, `startup_errors.log`, and it is already written
-//! with this moment in mind: `src-tauri/src/startup_log.rs` drops any line
-//! whose message mentions transcription, speech or payloads before it is ever
-//! written, so dictated text cannot reach the file and therefore cannot reach a
-//! report. What is left is startup diagnostics, warnings and errors.
+//! with this moment in mind: `src-tauri/src/startup_log.rs` writes only a
+//! line's message, never its fields, and drops any message that mentions
+//! transcription, speaking, AI processing or payloads before it is ever
+//! written. What is left is startup diagnostics, warnings and errors.
 //!
 //! This module does three further things to it: takes only the tail, scrubs
-//! home directories and account names out of every line, and caps the size so
-//! a report cannot become a megabyte of someone's disk.
+//! every line with [`Scrubber::scrub_log`] (home directory, account and real
+//! name, hostname, names chosen in the settings, URLs, IP addresses, email
+//! addresses and custom paths), and caps the size so a report cannot become a
+//! megabyte of someone's disk.
 
 use std::path::{Path, PathBuf};
 
@@ -56,7 +58,7 @@ pub fn read_from(path: &Path, scrubber: &Scrubber) -> LogExcerpt {
     if excerpt.text.trim().is_empty() {
         return LogExcerpt::empty("<the log file is empty>");
     }
-    LogExcerpt { text: scrubber.scrub(&excerpt.text), ..excerpt }
+    LogExcerpt { text: scrubber.scrub_log(&excerpt.text), ..excerpt }
 }
 
 /// The last `max_lines` lines, then the last `max_bytes` bytes of those.
