@@ -147,10 +147,13 @@ pub fn test_and_detect_active_device(idx_opt: Option<u32>) -> Result<cpal::Devic
             if let Some(device) = devices.nth(idx as usize) {
                 if let Ok(config) = negotiate_config(&device) {
                     if build_and_start_test_stream(&device, &config) {
+                        // The name is a field, not part of the message: only the
+                        // message reaches the log a bug report quotes, and a
+                        // device is often named after its owner ("Jane's AirPods").
                         info!(
-                            "Startup test: Configured device index {} ({}) is active and functional.",
-                            idx,
-                            device.name().unwrap_or_default()
+                            device = %device.name().unwrap_or_default(),
+                            "Startup test: Configured device index {} is active and functional.",
+                            idx
                         );
                         return Ok(device);
                     } else {
@@ -166,8 +169,8 @@ pub fn test_and_detect_active_device(idx_opt: Option<u32>) -> Result<cpal::Devic
         if let Ok(config) = negotiate_config(&device) {
             if build_and_start_test_stream(&device, &config) {
                 info!(
-                    "Startup test: Default input device ({}) is active and functional.",
-                    device.name().unwrap_or_default()
+                    device = %device.name().unwrap_or_default(),
+                    "Startup test: Default input device is active and functional."
                 );
                 return Ok(device);
             } else {
@@ -182,9 +185,9 @@ pub fn test_and_detect_active_device(idx_opt: Option<u32>) -> Result<cpal::Devic
             if let Ok(config) = negotiate_config(&device) {
                 if build_and_start_test_stream(&device, &config) {
                     info!(
-                        "Startup test: Fallback device index {} ({}) is active and functional.",
-                        idx,
-                        device.name().unwrap_or_default()
+                        device = %device.name().unwrap_or_default(),
+                        "Startup test: Fallback device index {} is active and functional.",
+                        idx
                     );
                     return Ok(device);
                 }
@@ -510,7 +513,7 @@ fn capture_loop(
         }
     };
 
-    info!("Using detected active audio device: {}", device.name().unwrap_or_default());
+    info!(device = %device.name().unwrap_or_default(), "Using detected active audio device");
 
     let mut hw_config = negotiate_config(&device)?;
     let mut hw_rate = hw_config.sample_rate.0;
@@ -574,8 +577,8 @@ fn capture_loop(
                         hw_rate = hw_config.sample_rate.0;
                         needs_resample = hw_rate != TARGET_SAMPLE_RATE;
                         info!(
-                            "Hot-reload: successfully negotiated new device '{}' ({} Hz)",
-                            device.name().unwrap_or_default(),
+                            device = %device.name().unwrap_or_default(),
+                            "Hot-reload: successfully negotiated new device ({} Hz)",
                             hw_rate
                         );
                         current_stream = None; // Drop old stream

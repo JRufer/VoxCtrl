@@ -243,7 +243,7 @@ async fn apply_dbus_binding(state: &Arc<AppState>, binding_id: &str) {
     }
     let bindings = voxctrl_routing::load_bindings(&voxctrl_routing::config_dir()).unwrap_or_default();
     let Some(binding) = bindings.into_iter().find(|b| b.id == binding_id) else {
-        tracing::warn!("D-Bus asked for unknown binding '{binding_id}'; using the current target");
+        tracing::warn!(binding = %binding_id, "D-Bus asked for an unknown binding; using the current target");
         return;
     };
 

@@ -70,8 +70,9 @@ pub(crate) fn phrases(cfg: &voxctrl_config::AppConfig) -> EndPhrases {
 pub(crate) enum PartEnding {
     /// By the end phrase: `end_part` decides whether it is sent.
     Phrase,
-    /// By a pause in a conversation: delivered whatever it ends with, a
-    /// "send" at its end taken off.
+    /// By a pause: in a conversation, or said to the agent ("Hey Carl, …"),
+    /// delivered whatever it ends with, a "send" at its end taken off.
+    /// Anything else is carried, as a part that didn't end a thought is.
     Pause,
     /// By the recording stopping: delivered whatever it ends with.
     Last,
@@ -162,11 +163,14 @@ pub(crate) struct Recording {
     /// buffer index + `offset` = the segmenter's sample index.
     offset: usize,
     next_part: u64,
-    /// The pause that ends a turn in a conversation (ms, 0 = off).
-    pause_ms: u32,
-    /// The pause is switched on in the segmenter: the conversation began.
-    pause_on: bool,
+    /// Samples heard since the agent's reply began playing; 0 while it isn't.
+    speaking_for: usize,
 }
+
+/// How long the start of each reply mutes the microphone even when the echo
+/// is cancelled: the canceller needs a moment to learn the room, and until it
+/// has, the reply's own first words could pass for the person talking over it.
+pub(crate) const ECHO_SETTLE_SAMPLES: usize = 16_000;
 
 /// What the audio thread must do after a chunk.
 #[derive(Debug, PartialEq, Eq)]
@@ -191,9 +195,16 @@ impl Recording {
             id: session_id,
             offset: 0,
             next_part: 0,
-            pause_ms: cfg.features.hands_free_pause(),
-            pause_on: false,
+            speaking_for: 0,
         }
+        .with_pause(cfg.features.hands_free_pause())
+    }
+
+    fn with_pause(mut self, pause_ms: u32) -> Self {
+        // For the whole recording: the pause also ends the turn that starts
+        // a conversation ("Hey Carl, …"); what it cuts elsewhere is carried.
+        self.seg.set_pause_end(pause_ms);
+        self
     }
 
     /// The recording's name: the `session_id` of its first part.
@@ -219,12 +230,9 @@ impl Recording {
         echo_cancelled: bool,
         session_id: u64,
     ) -> Vec<Step> {
-        let conversing = shared.in_conversation(self.id);
-        if conversing != self.pause_on {
-            self.pause_on = conversing;
-            self.seg.set_pause_end(if conversing { self.pause_ms } else { 0 });
-        }
-        if speaking && echo_cancelled {
+        let fresh = buffer.len().saturating_sub(from);
+        self.speaking_for = if speaking { self.speaking_for.saturating_add(fresh) } else { 0 };
+        if speaking && echo_cancelled && self.speaking_for > ECHO_SETTLE_SAMPLES {
             self.seg.hear_over_reply(true);
         } else {
             self.seg.hear_over_reply(false);
@@ -355,16 +363,18 @@ impl Deliveries {
                 continue;
             }
             if part.ending == PartEnding::Pause {
-                // The turn is over whatever it ends with; a "send" said
-                // before the pause is still taken off.
-                let text = match end_part(&std::mem::take(&mut entry.carry), &output.text, &phrases) {
-                    PartEnd::Send { text } => text,
-                    PartEnd::Carry { carry } => carry,
-                };
+                // In a conversation, or said to the agent, the turn is over
+                // whatever it ends with; a "send" said before the pause is
+                // still taken off. Ordinary dictation waits for "send".
+                let conversing = shared.in_conversation(recording);
+                match end_part(&std::mem::take(&mut entry.carry), &output.text, &phrases) {
+                    PartEnd::Send { text } => out.push(with_text(&output, text)),
+                    PartEnd::Carry { carry } if conversing || addressed(&carry) => out.push(with_text(&output, carry)),
+                    PartEnd::Carry { carry } => entry.carry = carry,
+                }
                 if hinted {
                     voxctrl_routing::targets::notify_command_withdrawn();
                 }
-                out.push(with_text(&output, text));
             } else if part.ending == PartEnding::Phrase {
                 match end_part(&entry.carry, &output.text, &phrases) {
                     PartEnd::Send { text } => {
@@ -395,6 +405,11 @@ impl Deliveries {
         }
         out
     }
+}
+
+/// Whether `text` is said to the agent or a target by its wake phrase.
+fn addressed(text: &str) -> bool {
+    voxctrl_routing::after_wake_word(text, &voxctrl_routing::targets::wake_words()).is_some()
 }
 
 fn with_text(output: &InferenceOutput, text: String) -> InferenceOutput {
@@ -506,6 +521,7 @@ mod tests {
         let mut d = Deliveries::default();
         let cfg = voxctrl_config::AppConfig::default();
         let mut rec = Recording::start(&shared, &cfg, 40);
+        shared.start_conversation(40);
         rec.cut(&shared, 40, 100, PartEnding::Phrase);
         rec.cut(&shared, 41, 100, PartEnding::Pause);
         rec.cut(&shared, 42, 100, PartEnding::Pause);
@@ -525,6 +541,69 @@ mod tests {
         assert_eq!(texts(&out), [""]);
         assert_eq!(d.recording_of(43), Some(Handed { recording: 40, last: true }));
         assert!(d.handed_on.is_empty());
+    }
+
+    #[test]
+    fn outside_a_conversation_a_pause_only_ends_a_turn_said_to_the_agent() {
+        let shared = Shared::default();
+        let mut d = Deliveries::default();
+        let cfg = voxctrl_config::AppConfig::default();
+        let mut rec = Recording::start(&shared, &cfg, 60);
+        rec.cut(&shared, 60, 100, PartEnding::Pause);
+        rec.cut(&shared, 61, 100, PartEnding::Pause);
+        rec.cut(&shared, 62, 100, PartEnding::Pause);
+        // Ordinary dictation: a pause is only a breath, carried...
+        assert!(d.route(&shared, final_output(60, "Dear Sam")).is_empty());
+        // ...until the wake phrase is said, which a pause then sends.
+        assert!(d.route(&shared, final_output(61, "thanks for the notes")).is_empty());
+        let out = d.route(&shared, final_output(62, "Vox Control, what time is it?"));
+        assert_eq!(texts(&out), ["Dear Sam thanks for the notes Vox Control, what time is it?"]);
+        assert_eq!(d.recording_of(62), Some(Handed { recording: 60, last: false }));
+    }
+
+    #[test]
+    fn a_pause_ends_the_first_turn_said_to_the_agent() {
+        let shared = Shared::default();
+        let mut d = Deliveries::default();
+        let cfg = voxctrl_config::AppConfig::default();
+        let mut rec = Recording::start(&shared, &cfg, 70);
+        rec.cut(&shared, 70, 100, PartEnding::Pause);
+        let out = d.route(&shared, final_output(70, "Vox Control, what's on my calendar"));
+        assert_eq!(texts(&out), ["Vox Control, what's on my calendar"]);
+    }
+
+    /// `seconds` of a loud tone (or silence), pushed 20 ms at a time.
+    fn push_for(
+        rec: &mut Recording,
+        shared: &Shared,
+        buffer: &mut Vec<f32>,
+        seconds: f32,
+        loud: bool,
+        speaking: bool,
+    ) -> bool {
+        let mut interrupted = false;
+        for _ in 0..(seconds * 50.0) as usize {
+            let from = buffer.len();
+            let start = from;
+            buffer.extend((0..320).map(|i| if loud { 0.3 * ((start + i) as f32 * 0.07).sin() } else { 0.0 }));
+            interrupted |= rec.push(shared, buffer, from, speaking, true, 80).contains(&Step::Interrupt);
+        }
+        interrupted
+    }
+
+    #[test]
+    fn the_start_of_a_reply_is_never_taken_for_talking_over_it() {
+        let shared = Shared::default();
+        let cfg = voxctrl_config::AppConfig::default();
+        let mut rec = Recording::start(&shared, &cfg, 80);
+        shared.start_conversation(80);
+        let mut buffer = Vec::new();
+        assert!(!push_for(&mut rec, &shared, &mut buffer, 0.5, false, false));
+        // The reply starts, and the canceller hasn't learned it yet.
+        assert!(!push_for(&mut rec, &shared, &mut buffer, 0.9, true, true), "the reply's own start");
+        assert!(!push_for(&mut rec, &shared, &mut buffer, 0.5, false, true));
+        // Once it has, the person talking over it stops it.
+        assert!(push_for(&mut rec, &shared, &mut buffer, 0.8, true, true), "talking over the reply");
     }
 
     #[test]

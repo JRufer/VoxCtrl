@@ -117,8 +117,10 @@ goes there, and a yes or no still answers a waiting approval first.
 **How a turn ends.** "Send", as in any hands-free recording. With **End my
 turn after a pause** on (off by default), a pause of the chosen length (1.5 s
 by default, 0.5 to 5 s) after something has been said also ends the turn; a
-"send" said before the pause is taken off. Only inside a conversation: plain
-hands-free dictation still needs "send". The segmenter does this
+"send" said before the pause is taken off. That includes the turn that starts
+the conversation, when it was said to the agent ("Hey Carl, what's on
+tomorrow?" and a pause). Plain hands-free dictation still needs "send": a
+pause in it is carried, as a part that doesn't end a thought is. The segmenter does this
 (`Segmenter::set_pause_end`, `Event::Paused`), so both apps measure the pause
 the same way.
 
@@ -136,7 +138,9 @@ is muted). With echo cancellation the agent's voice is taken out of the
 microphone instead, so you can still be heard: talk over the reply for about
 0.4 s (`Config::barge_in_ms`, louder than the canceller's leftovers) and the
 reply stops (`Segmenter::hear_over_reply`, `Event::Interrupt`). The rest of
-that reply is not spoken; what you are saying is your next turn.
+that reply is not spoken; what you are saying is your next turn. The first
+second of each reply stays muted even so, while the canceller learns it, so
+the reply's own opening words can't pass for you talking over it.
 
 - **Desktop:** **Let me talk over Carl** (Settings → Commands, on by
   default) runs PipeWire's echo canceller for the length of the conversation:
@@ -144,7 +148,11 @@ that reply is not spoken; what you are saying is your next turn.
   loads `libpipewire-module-echo-cancel` in monitor mode, so whatever the
   default output plays is cancelled, with no change to your audio setup) and
   records the cancelled microphone with `parec`. Both stop with the
-  recording. It listens through the system's default microphone. Needs
+  recording. It listens through the system's default microphone, and keeps
+  it and the default output running for the conversation (the canceller only
+  works in moments when both run). If it gives no audio for half a second it
+  is stopped, the microphone is used as it is (nothing said meanwhile is
+  lost) and the reply mutes it instead. Needs
   PipeWire 0.3.60 or newer with pipewire-pulse, and `parec`
   (pulseaudio-utils); the setting says what is missing, and without it the
   microphone is muted while the agent speaks. `src-tauri/src/echo_cancel.rs`.

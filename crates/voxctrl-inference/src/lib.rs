@@ -1219,6 +1219,8 @@ mod tests {
     /// loading for one) can hold them up; everything else is handed back.
     #[test]
     fn the_front_sends_only_live_passes_for_the_server() {
+        // A pass the server answers marks it online, which is process-wide.
+        let _guard = remote_status::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let server = Arc::new(std::sync::Mutex::new(Vec::new()));
         let live = RemoteLive {
             config: Arc::new(remote_config(voxctrl_config::FallbackChoice::Parakeet)),
@@ -1243,6 +1245,7 @@ mod tests {
         let local = RemoteLive { config: Arc::new(AppConfig::default()), remote: None };
         assert!(local.try_send_with(pass, &tx, false).is_some());
         assert_eq!(server.lock().unwrap().len(), 1);
+        remote_status::set_not_in_use();
     }
 
     #[test]

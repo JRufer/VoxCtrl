@@ -33,6 +33,10 @@ pub enum Handling {
     /// A URL. Reduced to scheme, host class and port — enough to tell a local
     /// server from a remote one, with no path, query or credentials.
     Endpoint,
+    /// A voice. One VoxCtrl ships with is kept; one the user added is named
+    /// after a file they chose (often after a person), so it is reported as
+    /// `<custom voice>`.
+    Voice,
 }
 
 use Handling::*;
@@ -94,9 +98,9 @@ pub const CONFIG_HANDLING: &[(&str, Handling)] = &[
     ("openai.model", Safe),
     ("openai.api_key", Secret),
     ("tts.engine", Safe),
-    ("tts.voice", Safe),
+    ("tts.voice", Voice),
     ("tts.server_engine", Safe),
-    ("tts.server_voice", Safe),
+    ("tts.server_voice", Voice),
     ("tts.voice_dir", Path),
     ("tts.stop_key", Safe),
     ("tts.hf_token", Secret),
@@ -104,18 +108,18 @@ pub const CONFIG_HANDLING: &[(&str, Handling)] = &[
     // "always_loaded" or "on_demand" — which one is in force decides whether a
     // "TTS took seconds to start" report is a reload or a real problem.
     ("tts.memory_mode", Safe),
-    ("tts.pocket_tts.voice", Safe),
+    ("tts.pocket_tts.voice", Voice),
     ("tts.pocket_tts.voice_dir", Path),
     ("tts.pocket_tts.hf_token", Secret),
     ("tts.inflect_micro.model_dir", Path),
     ("tts.breeze_tts_2.voice_mode", Safe),
-    ("tts.breeze_tts_2.cloned_voice", Safe),
+    ("tts.breeze_tts_2.cloned_voice", Voice),
     ("tts.breeze_tts_2.voice_dir", Path),
     ("tts.breeze_tts_2.speaker_prompt", FreeText),
     ("tts.breeze_tts_2.model_dir", Path),
     ("tts.breeze_tts_2.hf_token", Secret),
     ("tts.vox_cpm_2.voice_mode", Safe),
-    ("tts.vox_cpm_2.cloned_voice", Safe),
+    ("tts.vox_cpm_2.cloned_voice", Voice),
     ("tts.vox_cpm_2.voice_dir", Path),
     ("tts.vox_cpm_2.speaker_prompt", FreeText),
     ("tts.vox_cpm_2.ultimate_cloning", Safe),
@@ -123,26 +127,26 @@ pub const CONFIG_HANDLING: &[(&str, Handling)] = &[
     ("tts.vox_cpm_2.prewarm", Safe),
     ("tts.vox_cpm_2.gpu", Safe),
     ("tts.kitten_tts_2.voice_mode", Safe),
-    ("tts.kitten_tts_2.voice", Safe),
-    ("tts.kitten_tts_2.cloned_voice", Safe),
+    ("tts.kitten_tts_2.voice", Voice),
+    ("tts.kitten_tts_2.cloned_voice", Voice),
     ("tts.kitten_tts_2.voice_dir", Path),
     ("tts.kitten_tts_2.preset", Safe),
     ("tts.kitten_tts_2.model_dir", Path),
     ("tts.reverb.voice_mode", Safe),
-    ("tts.reverb.voice", Safe),
-    ("tts.reverb.cloned_voice", Safe),
+    ("tts.reverb.voice", Voice),
+    ("tts.reverb.cloned_voice", Voice),
     ("tts.reverb.voice_dir", Path),
     ("tts.reverb.language", Safe),
     ("tts.reverb.model_dir", Path),
     ("tts.reverb.prewarm", Safe),
     ("tts.reverb.gpu", Safe),
-    ("tts.qwen3_tts.voice", Safe),
+    ("tts.qwen3_tts.voice", Voice),
     ("tts.qwen3_tts.voice_dir", Path),
     ("tts.qwen3_tts.language", Safe),
     ("tts.qwen3_tts.model_dir", Path),
     ("tts.qwen3_tts.prewarm", Safe),
     ("tts.qwen3_tts.gpu", Safe),
-    ("tts.phonon.voice", Safe),
+    ("tts.phonon.voice", Voice),
     ("tts.phonon.model_dir", Path),
     ("tts.phonon.threads", Safe),
     ("tts.phonon.prewarm", Safe),
@@ -213,6 +217,11 @@ fn apply(handling: Handling, value: &Value, scrubber: &Scrubber) -> Value {
         FreeText => Value::String(free_text_summary(value)),
         Endpoint => match value.as_str() {
             Some(url) => Value::String(summarize_endpoint(url)),
+            None => Value::Null,
+        },
+        Voice => match value.as_str() {
+            Some(voice) if voice.trim().is_empty() || scrubber.is_known_voice(voice) => value.clone(),
+            Some(_) => Value::String("<custom voice>".into()),
             None => Value::Null,
         },
     }

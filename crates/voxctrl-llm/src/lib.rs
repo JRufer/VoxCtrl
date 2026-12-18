@@ -189,16 +189,19 @@ impl OpenAiClient {
             },
             Ok(resp) => {
                 let status = resp.status();
-                let body = resp.text().await.unwrap_or_default();
+                // Only the error's code, never its message: a server that
+                // refuses a request often quotes it back ("invalid input:
+                // …"), and the request is the dictation.
+                let code = error_code(&resp.text().await.unwrap_or_default());
                 if status.as_u16() == 404 {
                     warn!(
-                        "OpenAI API HTTP 404 for model '{}': {body}. \
+                        "OpenAI API HTTP 404 for model '{}' ({code}). \
                          The server (e.g. Ollama) likely doesn't have this model — \
                          pull it or pick an available model in Settings.",
                         self.config.model
                     );
                 } else {
-                    warn!("OpenAI API HTTP {status}: {body}");
+                    warn!("OpenAI API HTTP {status} ({code})");
                 }
                 text.to_string()
             }
@@ -326,6 +329,21 @@ fn interpret_server_status(status: u16, body: &[u8]) -> ServerLlmStatus {
     }
 }
 
+/// The machine-readable part of an OpenAI-style error body: `error.code` or
+/// `error.type` (`"model_not_found"`, `"invalid_request_error"`), or
+/// "no error code" when the body has neither. Never `error.message`, which
+/// can quote the request.
+fn error_code(body: &str) -> String {
+    let parsed: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let error = parsed.get("error").unwrap_or(&serde_json::Value::Null);
+    ["code", "type"]
+        .iter()
+        .filter_map(|key| error.get(*key).and_then(serde_json::Value::as_str))
+        .find(|code| code.len() <= 64 && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+        .unwrap_or("no error code")
+        .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{api_base, interpret_server_status, preset_system_prompt, server_base, OpenAiClient};
@@ -413,5 +431,14 @@ mod tests {
         assert_eq!(preset_system_prompt(&OpenAiMode::Custom), "");
         assert!(!preset_system_prompt(&OpenAiMode::Clean).is_empty());
         assert!(preset_system_prompt(&OpenAiMode::Formal).contains("formal"));
+    }
+
+    #[test]
+    fn an_error_body_is_logged_by_its_code_and_never_its_message() {
+        let body = r#"{"error": {"message": "invalid input: dear Jane, the results are in", "type": "invalid_request_error"}}"#;
+        assert_eq!(super::error_code(body), "invalid_request_error");
+        assert_eq!(super::error_code(r#"{"error": {"code": "model_not_found", "message": "x"}}"#), "model_not_found");
+        assert_eq!(super::error_code("model 'llama3' not found, try pulling it first"), "no error code");
+        assert_eq!(super::error_code(r#"{"error": {"code": "dear Jane, the results"}}"#), "no error code");
     }
 }
