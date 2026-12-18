@@ -9,8 +9,9 @@
 //! closure, so running the frames in batches gives the same output as running
 //! them one by one.
 //!
-//! This is the whole-recording path (`VoxLock.isolate` with a sample). It is
-//! what the server needs: a dictation or a live pass arrives as one upload.
+//! [`isolate_with`] is the whole-recording path (`VoxLock.isolate` with a
+//! sample); [`Stream`] gives the same result for a recording that arrives in
+//! pieces, running each batch of frames as soon as its audio is in.
 
 use anyhow::{bail, Result};
 
@@ -92,41 +93,124 @@ pub fn isolate_with<F>(audio: &[f32], mut run_frames: F) -> Result<Vec<f32>>
 where
     F: FnMut(&[f32], usize) -> Result<Vec<f32>>,
 {
-    let n = audio.len();
-    if n <= PAD {
-        return Ok(audio.to_vec());
-    }
-    // Reflect padding at both ends, as torch.stft(center=True).
-    let mut x = Vec::with_capacity(n + 2 * PAD + NFFT);
-    x.extend((1..=PAD).rev().map(|i| audio[i]));
-    x.extend_from_slice(audio);
-    x.extend((n - 1 - PAD..n - 1).rev().map(|i| audio[i]));
-    let frames = 1 + (x.len() - NFFT) / HOP;
-    x.resize((frames - 1) * HOP + NFFT, 0.0);
+    let mut stream = Stream::default();
+    stream.push(audio, &mut run_frames)?;
+    stream.finish(&mut run_frames)
+}
 
-    let w2 = win2();
-    let mut ola = vec![0.0f32; x.len()];
-    let mut env = vec![0.0f32; x.len()];
-    let mut done = 0;
-    while done < frames {
-        let k = FRAMES_PER_RUN.min(frames - done);
-        let start = done * HOP;
-        let wav = &x[start..start + (k - 1) * HOP + NFFT];
-        let out = run_frames(wav, k)?;
+/// [`isolate_with`] for a recording that arrives in pieces: [`Stream::push`]
+/// each piece as it comes and [`Stream::finish`] once it has ended.
+///
+/// The network is causal (only its recurrent state crosses frames), so every
+/// frame that lies wholly inside the audio received so far can be run at
+/// once. `push` runs them in the same batches of [`FRAMES_PER_RUN`], from the
+/// same starting frames, as the whole-recording path; `finish` runs the rest
+/// (under one batch plus the end padding). The result is identical to
+/// [`isolate_with`] on the whole recording, and the work left once the
+/// recording ends no longer grows with its length.
+#[derive(Debug, Default)]
+pub struct Stream {
+    /// The recording as received.
+    audio: Vec<f32>,
+    /// The padded signal the frames are cut from: the start padding, then
+    /// the recording, once more than [`PAD`] samples have arrived.
+    x: Vec<f32>,
+    /// Overlap-added output and window envelope, as long as `x` is.
+    ola: Vec<f32>,
+    env: Vec<f32>,
+    /// Frames run so far.
+    done: usize,
+    win2: Vec<f32>,
+}
+
+impl Stream {
+    /// Samples received so far.
+    pub fn len(&self) -> usize {
+        self.audio.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.audio.is_empty()
+    }
+
+    /// Add `audio` and run every full batch of frames it completes.
+    pub fn push<F>(&mut self, audio: &[f32], run_frames: &mut F) -> Result<()>
+    where
+        F: FnMut(&[f32], usize) -> Result<Vec<f32>>,
+    {
+        self.audio.extend_from_slice(audio);
+        if self.audio.len() <= PAD {
+            return Ok(());
+        }
+        if self.x.is_empty() {
+            // Reflect padding at the start, as torch.stft(center=True).
+            self.x.extend((1..=PAD).rev().map(|i| self.audio[i]));
+            self.x.extend_from_slice(&self.audio);
+        } else {
+            self.x.extend_from_slice(audio);
+        }
+        // Frames that lie wholly inside what has arrived, in full batches only,
+        // so the batches are the ones the whole recording would get.
+        let batch_len = (FRAMES_PER_RUN - 1) * HOP + NFFT;
+        while self.done * HOP + batch_len <= self.x.len() {
+            self.run(FRAMES_PER_RUN, run_frames)?;
+        }
+        Ok(())
+    }
+
+    /// The recording has ended: run the frames that are left and return the
+    /// isolated recording, as long as everything pushed.
+    pub fn finish<F>(mut self, run_frames: &mut F) -> Result<Vec<f32>>
+    where
+        F: FnMut(&[f32], usize) -> Result<Vec<f32>>,
+    {
+        let n = self.audio.len();
+        if n <= PAD {
+            return Ok(self.audio);
+        }
+        // Reflect padding at the end, then zeros to a whole number of hops.
+        let tail: Vec<f32> = (n - 1 - PAD..n - 1).rev().map(|i| self.audio[i]).collect();
+        self.x.extend(tail);
+        let frames = 1 + (self.x.len() - NFFT) / HOP;
+        self.x.resize((frames - 1) * HOP + NFFT, 0.0);
+        while self.done < frames {
+            let k = FRAMES_PER_RUN.min(frames - self.done);
+            self.run(k, run_frames)?;
+        }
+        let (ola, env) = (&self.ola, &self.env);
+        Ok((PAD..PAD + n).map(|i| ola[i] / if env[i] > 1e-11 { env[i] } else { 1.0 } * GAIN).collect())
+    }
+
+    fn run<F>(&mut self, k: usize, run_frames: &mut F) -> Result<()>
+    where
+        F: FnMut(&[f32], usize) -> Result<Vec<f32>>,
+    {
+        if self.win2.is_empty() {
+            self.win2 = win2();
+        }
+        let start = self.done * HOP;
+        let end = start + (k - 1) * HOP + NFFT;
+        let out = run_frames(&self.x[start..end], k)?;
         if out.len() != k * NFFT {
             bail!("the model returned {} values for {k} frames, expected {}", out.len(), k * NFFT);
+        }
+        if self.ola.len() < end {
+            self.ola.resize(end, 0.0);
+            self.env.resize(end, 0.0);
         }
         for j in 0..k {
             let at = start + j * HOP;
             let frame = &out[j * NFFT..(j + 1) * NFFT];
-            for i in 0..NFFT {
-                ola[at + i] += frame[i];
-                env[at + i] += w2[i];
+            for ((o, e), (f, w)) in
+                self.ola[at..at + NFFT].iter_mut().zip(&mut self.env[at..at + NFFT]).zip(frame.iter().zip(&self.win2))
+            {
+                *o += f;
+                *e += w;
             }
         }
-        done += k;
+        self.done += k;
+        Ok(())
     }
-    Ok((PAD..PAD + n).map(|i| ola[i] / if env[i] > 1e-11 { env[i] } else { 1.0 } * GAIN).collect())
 }
 
 #[cfg(test)]
@@ -178,6 +262,62 @@ mod tests {
         let padded = audio.len() + 2 * PAD;
         assert_eq!(calls.iter().sum::<usize>(), 1 + (padded - NFFT) / HOP);
         assert!(calls[..calls.len() - 1].iter().all(|&k| k == FRAMES_PER_RUN));
+    }
+
+    /// A stand-in with memory, like the LSTM: each frame's output depends on
+    /// everything before it, so a batch run out of order or twice shows.
+    fn stateful() -> impl FnMut(&[f32], usize) -> Result<Vec<f32>> {
+        let mut carry = 0.0f32;
+        move |wav, k| {
+            let mut out = Vec::with_capacity(k * NFFT);
+            for j in 0..k {
+                let frame = &wav[j * HOP..j * HOP + NFFT];
+                carry = 0.9 * carry + frame.iter().sum::<f32>() / NFFT as f32;
+                out.extend(frame.iter().map(|s| s * 0.5 + carry));
+            }
+            Ok(out)
+        }
+    }
+
+    #[test]
+    fn a_streamed_recording_gives_exactly_the_whole_recording_result() {
+        for n in [0, PAD, PAD + 1, 513, 13_183, 13_184, 13_185, 16_000 * 3 + 77, 16_000 * 9] {
+            let audio = tone(n);
+            let whole = isolate_with(&audio, stateful()).unwrap();
+            for piece in [1, 100, 160, 1_600, 4_096] {
+                let mut run = stateful();
+                let mut stream = Stream::default();
+                for chunk in audio.chunks(piece) {
+                    stream.push(chunk, &mut run).unwrap();
+                }
+                assert_eq!(stream.len(), n);
+                assert_eq!(stream.finish(&mut run).unwrap(), whole, "n={n} in pieces of {piece}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_stream_runs_whole_batches_while_audio_arrives_and_little_at_the_end() {
+        let audio = tone(16_000 * 10);
+        let mut during = 0;
+        let mut stream = Stream::default();
+        let mut count = |_: &[f32], k: usize| {
+            during += k;
+            Ok(vec![0.0; k * NFFT])
+        };
+        for chunk in audio.chunks(1_600) {
+            stream.push(chunk, &mut count).unwrap();
+        }
+        let mut after = 0;
+        stream
+            .finish(&mut |_: &[f32], k: usize| {
+                after += k;
+                Ok(vec![0.0; k * NFFT])
+            })
+            .unwrap();
+        assert_eq!(during % FRAMES_PER_RUN, 0);
+        assert_eq!(during + after, 1 + audio.len() / HOP);
+        assert!(after <= FRAMES_PER_RUN + NFFT / HOP, "left for the end: {after} frames");
     }
 
     #[test]

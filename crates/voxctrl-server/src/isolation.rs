@@ -40,6 +40,19 @@ pub trait Isolate: Send + Sync {
     /// `stop` is asked now and then; once it says true the call may give up
     /// with an error.
     fn isolate(&self, voice: &VoiceHandle, audio: &[f32], stop: &dyn Fn() -> bool) -> Result<Vec<f32>>;
+    /// Isolation of a recording that is still arriving: the same result as
+    /// [`isolate`](Self::isolate) on the whole of it, with only the last
+    /// fraction of a second left to run once it has all arrived.
+    fn stream(self: Arc<Self>, voice: VoiceHandle) -> Result<Box<dyn IsolateStream>>;
+}
+
+/// A recording being isolated while it arrives (a dictation streamed up while
+/// its user is still talking). Blocking: run it off the async runtime.
+pub trait IsolateStream: Send {
+    /// The next piece of the recording.
+    fn push(&mut self, audio: &[f32]) -> Result<()>;
+    /// The recording has ended: the whole of it, isolated.
+    fn finish(self: Box<Self>) -> Result<Vec<f32>>;
 }
 
 /// What happened to one recording, sent back as `X-VoxCtrl-Isolation`.
@@ -248,14 +261,7 @@ impl Isolation {
             started.elapsed().as_millis()
         );
         match outcome {
-            Ok(isolated) => {
-                let level = audio::rms(&isolated);
-                if level < NOT_YOU_RATIO * audio::rms(&audio) {
-                    (vec![0.0; isolated.len()], Outcome::NotYou)
-                } else {
-                    (isolated, Outcome::Applied)
-                }
-            }
+            Ok(isolated) => judge(audio, isolated),
             Err(_) if stop() => (audio, Outcome::Stopped),
             Err(e) => {
                 warn!("Voice isolation failed; transcribing the recording unchanged: {e:#}");
@@ -266,6 +272,70 @@ impl Isolation {
 }
 
 /// Counts a dictation in for as long as it lives.
+impl Isolation {
+    /// Start isolating a dictation that is still being uploaded, or `None`
+    /// when there is nothing to isolate it with (no sample for `client`) or
+    /// the model cannot stream; [`apply`](Self::apply) on the whole recording
+    /// then does what it always did. Blocking: it may enroll a stored sample.
+    pub fn begin(&self, client: Option<&str>) -> Option<Box<dyn IsolateStream>> {
+        let voice = match self.voice(client?) {
+            Ok(voice) => voice?,
+            Err(e) => {
+                warn!("Voice isolation could not use a client's sample: {e:#}");
+                return None;
+            }
+        };
+        match self.model.clone().stream(voice) {
+            Ok(stream) => Some(stream),
+            Err(e) => {
+                warn!("Voice isolation could not start on the arriving audio: {e:#}");
+                None
+            }
+        }
+    }
+
+    /// End a dictation [`begin`](Self::begin) started: `audio` is the whole
+    /// recording as received, every sample of which was pushed. If isolating
+    /// it as it arrived went wrong, it is isolated whole instead, so the
+    /// outcome is always the one [`apply`](Self::apply) would give.
+    pub fn finish(&self, client: Option<&str>, stream: Box<dyn IsolateStream>, audio: Vec<f32>) -> (Vec<f32>, Outcome) {
+        let _dictation = Waiting::new(&self.dictations);
+        let started = std::time::Instant::now();
+        let isolated = stream.finish();
+        tracing::info!(
+            "Voice isolation of {:.1}s of audio (dictation, isolated while it arrived) took {} ms after it ended",
+            audio.len() as f32 / audio::TARGET_RATE as f32,
+            started.elapsed().as_millis()
+        );
+        match isolated {
+            Ok(isolated) if isolated.len() == audio.len() => judge(audio, isolated),
+            Ok(isolated) => {
+                warn!(
+                    "Voice isolation of the arriving audio gave {} samples for {}; isolating the recording again",
+                    isolated.len(),
+                    audio.len()
+                );
+                drop(_dictation);
+                self.apply(client, audio, false)
+            }
+            Err(e) => {
+                warn!("Voice isolation of the arriving audio failed ({e:#}); isolating the recording again");
+                drop(_dictation);
+                self.apply(client, audio, false)
+            }
+        }
+    }
+}
+
+/// `isolated` if any of the client's voice is left in it, otherwise silence.
+fn judge(audio: Vec<f32>, isolated: Vec<f32>) -> (Vec<f32>, Outcome) {
+    if audio::rms(&isolated) < NOT_YOU_RATIO * audio::rms(&audio) {
+        (vec![0.0; isolated.len()], Outcome::NotYou)
+    } else {
+        (isolated, Outcome::Applied)
+    }
+}
+
 struct Waiting<'a>(&'a AtomicUsize);
 
 impl<'a> Waiting<'a> {
@@ -336,6 +406,33 @@ impl Isolate for VoxLock {
             voice.downcast_ref::<voxctrl_isolate::Voice>().context("a voice that was not made by this model")?;
         self.0.isolate_until(voice, audio, stop)
     }
+
+    fn stream(self: Arc<Self>, voice: VoiceHandle) -> Result<Box<dyn IsolateStream>> {
+        voice.downcast_ref::<voxctrl_isolate::Voice>().context("a voice that was not made by this model")?;
+        let stream = self.0.stream();
+        Ok(Box::new(VoxLockStream { model: self, voice, stream }))
+    }
+}
+
+#[cfg(feature = "voice-isolation")]
+struct VoxLockStream {
+    model: Arc<VoxLock>,
+    /// Checked to be a `voxctrl_isolate::Voice` when the stream was made.
+    voice: VoiceHandle,
+    stream: voxctrl_isolate::Streaming,
+}
+
+#[cfg(feature = "voice-isolation")]
+impl IsolateStream for VoxLockStream {
+    fn push(&mut self, audio: &[f32]) -> Result<()> {
+        let voice = self.voice.downcast_ref::<voxctrl_isolate::Voice>().context("not this model's voice")?;
+        self.stream.push(&self.model.0, voice, audio, &|| false)
+    }
+
+    fn finish(self: Box<Self>) -> Result<Vec<f32>> {
+        let voice = self.voice.downcast_ref::<voxctrl_isolate::Voice>().context("not this model's voice")?;
+        self.stream.finish(&self.model.0, voice, &|| false)
+    }
 }
 
 #[cfg(test)]
@@ -351,6 +448,9 @@ pub(crate) mod tests {
         pub isolated: Mutex<usize>,
         pub fail: AtomicBool,
         pub silence_all: AtomicBool,
+        /// Samples handed to a stream while they arrived.
+        pub pushed: Mutex<usize>,
+        pub fail_streaming: AtomicBool,
     }
 
     impl Isolate for FakeModel {
@@ -373,6 +473,32 @@ pub(crate) mod tests {
             }
             let half = audio.len() / 2;
             Ok(audio.iter().enumerate().map(|(i, &s)| if i < half { s } else { 0.0 }).collect())
+        }
+
+        fn stream(self: Arc<Self>, voice: VoiceHandle) -> Result<Box<dyn IsolateStream>> {
+            Ok(Box::new(FakeStream { model: self, voice, audio: Vec::new() }))
+        }
+    }
+
+    /// Collects what arrives and isolates it as the fake model does.
+    struct FakeStream {
+        model: Arc<FakeModel>,
+        voice: VoiceHandle,
+        audio: Vec<f32>,
+    }
+
+    impl IsolateStream for FakeStream {
+        fn push(&mut self, audio: &[f32]) -> Result<()> {
+            *self.model.pushed.lock().unwrap() += audio.len();
+            self.audio.extend_from_slice(audio);
+            Ok(())
+        }
+
+        fn finish(self: Box<Self>) -> Result<Vec<f32>> {
+            if self.model.fail_streaming.load(Ordering::SeqCst) {
+                anyhow::bail!("the stream broke");
+            }
+            self.model.isolate(&self.voice, &self.audio, &|| false)
         }
     }
 
@@ -445,6 +571,41 @@ pub(crate) mod tests {
         let restarted = Isolation::new(model.clone(), SampleStore::new(dir.path().to_path_buf()), true);
         assert_eq!(restarted.apply(Some(CLIENT), tone(16_000), false).1, Outcome::Applied);
         assert_eq!(*model.enrolled.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_dictation_isolated_while_it_arrives_ends_as_a_whole_one_would() {
+        let (iso, model, _) = setup(false);
+        iso.put(CLIENT, &wav(5.0, 0.3)).unwrap();
+        let audio = tone(16_000 * 3);
+        let mut stream = iso.begin(Some(CLIENT)).expect("a stream for a client with a sample");
+        for piece in audio.chunks(1_600) {
+            stream.push(piece).unwrap();
+        }
+        assert_eq!(*model.pushed.lock().unwrap(), audio.len());
+        let whole = iso.apply(Some(CLIENT), audio.clone(), false);
+        assert_eq!(iso.finish(Some(CLIENT), stream, audio), whole);
+        assert_eq!(whole.1, Outcome::Applied);
+    }
+
+    #[test]
+    fn a_stream_that_fails_falls_back_to_the_whole_recording() {
+        let (iso, model, _) = setup(false);
+        iso.put(CLIENT, &wav(5.0, 0.3)).unwrap();
+        let audio = tone(16_000);
+        model.fail_streaming.store(true, Ordering::SeqCst);
+        let mut stream = iso.begin(Some(CLIENT)).unwrap();
+        stream.push(&audio).unwrap();
+        let (_, outcome) = iso.finish(Some(CLIENT), stream, audio);
+        assert_eq!(outcome, Outcome::Applied);
+        assert_eq!(*model.isolated.lock().unwrap(), 1, "the whole recording, isolated again");
+    }
+
+    #[test]
+    fn nothing_streams_without_a_sample() {
+        let (iso, _, _) = setup(false);
+        assert!(iso.begin(Some(CLIENT)).is_none());
+        assert!(iso.begin(None).is_none());
     }
 
     #[test]
@@ -539,6 +700,9 @@ pub(crate) mod tests {
                     anyhow::bail!("stopped");
                 }
                 Ok(audio.to_vec())
+            }
+            fn stream(self: Arc<Self>, _: VoiceHandle) -> Result<Box<dyn IsolateStream>> {
+                anyhow::bail!("not used here")
             }
         }
         let dir = tempfile::tempdir().unwrap();

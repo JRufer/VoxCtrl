@@ -108,8 +108,9 @@ mod local {
         let mut local = LOCAL.lock().unwrap_or_else(|p| p.into_inner());
         if local.isolator.as_ref().is_none_or(|(_, g)| *g != gpu) {
             let dir = voxctrl_isolate::model::model_dir(&models_root());
-            // As many threads as cores, at most 4: isolation finishes before
-            // the speech model starts, so the cores are free.
+            // As many threads as cores, at most 4. While recording it runs a
+            // batch about every 0.8 s and is idle in between, and the last
+            // batch finishes before the speech model starts.
             let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(4);
             let isolator = voxctrl_isolate::Isolator::load(&dir, precision(gpu), threads, gpu)?;
             tracing::info!("Voice isolation model loaded on {}", isolator.device());
@@ -136,6 +137,54 @@ mod local {
 
     pub(super) fn forget_voice() {
         LOCAL.lock().unwrap_or_else(|p| p.into_inner()).voice = None;
+    }
+
+    /// See [`super::WhileRecording`]. The model is loaded, if it is not yet,
+    /// on the isolating thread, so the audio thread never waits for it.
+    pub struct WhileRecording {
+        tx: Option<std::sync::mpsc::Sender<Vec<f32>>>,
+        worker: Option<std::thread::JoinHandle<Result<Vec<f32>>>>,
+        pushed: usize,
+    }
+
+    pub(super) fn begin(gpu: bool) -> Option<WhileRecording> {
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<f32>>();
+        let worker = std::thread::Builder::new()
+            .name("voice-isolation".into())
+            .spawn(move || {
+                let (isolator, voice) = loaded(gpu)?;
+                let mut stream = isolator.stream();
+                // Ends when the recording does (the sender is dropped).
+                while let Ok(piece) = rx.recv() {
+                    stream.push(&isolator, &voice, &piece, &|| false)?;
+                }
+                stream.finish(&isolator, &voice, &|| false)
+            })
+            .map_err(|e| tracing::warn!("Voice isolation could not start a thread: {e}"))
+            .ok()?;
+        Some(WhileRecording { tx: Some(tx), worker: Some(worker), pushed: 0 })
+    }
+
+    impl WhileRecording {
+        pub fn push(&mut self, audio: &[f32]) {
+            self.pushed += audio.len();
+            if let Some(tx) = &self.tx {
+                // A worker that has stopped has failed: `finish` finds out.
+                let _ = tx.send(audio.to_vec());
+            }
+        }
+
+        /// The isolated recording, if every sample of `audio` went through.
+        pub(super) fn finish(mut self, audio: &[f32]) -> Result<Vec<f32>> {
+            self.tx = None;
+            let worker = self.worker.take().context("no isolating thread")?;
+            let isolated =
+                worker.join().map_err(|_| anyhow::anyhow!("the voice isolation thread stopped unexpectedly"))??;
+            if self.pushed != audio.len() || isolated.len() != audio.len() {
+                anyhow::bail!("isolated {} of {} samples while recording", isolated.len(), audio.len());
+            }
+            Ok(isolated)
+        }
     }
 }
 
@@ -165,6 +214,20 @@ mod local {
     }
 
     pub(super) fn forget_voice() {}
+
+    pub struct WhileRecording;
+
+    pub(super) fn begin(_gpu: bool) -> Option<WhileRecording> {
+        None
+    }
+
+    impl WhileRecording {
+        pub fn push(&mut self, _audio: &[f32]) {}
+
+        pub(super) fn finish(self, _audio: &[f32]) -> Result<Vec<f32>> {
+            bail!("this build has no voice isolation")
+        }
+    }
 }
 
 /// Whether this recording should be isolated here, by the app.
@@ -190,16 +253,60 @@ pub fn isolate_for_local(cfg: &AppConfig, audio: Vec<f32>) -> Vec<f32> {
                 audio.len() as f32 / 16_000.0,
                 started.elapsed().as_millis()
             );
-            if voxctrl_inference::finalize::rms(&isolated) < 0.0316 * voxctrl_inference::finalize::rms(&audio) {
-                tracing::info!("Voice isolation: none of your voice in this recording");
-                vec![0.0; isolated.len()]
-            } else {
-                isolated
-            }
+            keep_or_silence(&audio, isolated)
         }
         Err(e) => {
             tracing::warn!("Voice isolation failed; transcribing the recording unchanged: {e:#}");
             audio
+        }
+    }
+}
+
+/// `isolated`, or silence when none of the user's voice is left in it.
+fn keep_or_silence(audio: &[f32], isolated: Vec<f32>) -> Vec<f32> {
+    if voxctrl_inference::finalize::rms(&isolated) < 0.0316 * voxctrl_inference::finalize::rms(audio) {
+        tracing::info!("Voice isolation: none of your voice in this recording");
+        vec![0.0; isolated.len()]
+    } else {
+        isolated
+    }
+}
+
+/// A recording for a local engine, isolated while it is being made: each
+/// piece of audio goes to the model as it is recorded, so once the key is
+/// released only the last fraction of a second is left to isolate instead of
+/// the whole recording. The result is the same as [`isolate_for_local`] on
+/// the finished recording, which is also what [`WhileRecording::finish`]
+/// falls back to if anything went wrong.
+pub use local::WhileRecording;
+
+/// Start isolating a recording as it is made, when this recording will be
+/// isolated here. `None` otherwise, and in a build without voice isolation.
+pub fn begin_while_recording(cfg: &AppConfig) -> Option<WhileRecording> {
+    if !applies_locally(cfg) {
+        return None;
+    }
+    local::begin(cfg.audio.voice_isolation_gpu)
+}
+
+impl WhileRecording {
+    /// The finished recording, `audio`, with only the user's voice left in
+    /// it: as [`isolate_for_local`] gives it. Blocking.
+    pub fn end(self, cfg: &AppConfig, audio: Vec<f32>) -> Vec<f32> {
+        let started = std::time::Instant::now();
+        match self.finish(&audio) {
+            Ok(isolated) => {
+                tracing::info!(
+                    "Voice isolation: {:.1} s isolated while recording, {} ms after it ended",
+                    audio.len() as f32 / 16_000.0,
+                    started.elapsed().as_millis()
+                );
+                keep_or_silence(&audio, isolated)
+            }
+            Err(e) => {
+                tracing::warn!("Voice isolation while recording did not work ({e:#}); isolating the recording now");
+                isolate_for_local(cfg, audio)
+            }
         }
     }
 }
