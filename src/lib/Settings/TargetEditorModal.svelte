@@ -295,15 +295,17 @@
       </div>
     {/if}
         {#if !isNested}
-          <label class="field">
-            <span>Target ID</span>
-            <input
-              type="text"
-              bind:value={editingTarget.id}
-              placeholder="e.g. obsidian_vault"
-              disabled={!isNew}
-            />
-          </label>
+          {#if isNew}
+            <label class="field">
+              <span>Target ID</span>
+              <input type="text" bind:value={editingTarget.id} placeholder="e.g. obsidian_vault" />
+            </label>
+          {:else}
+            <div class="field readonly">
+              <span>Target ID</span>
+              <span class="field-value" data-testid="target-id">{editingTarget.id}</span>
+            </div>
+          {/if}
         {/if}
 
         <label class="field">

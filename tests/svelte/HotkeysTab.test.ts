@@ -299,6 +299,10 @@ describe("HotkeysTab.svelte Conflict Detection and Nested Modal", () => {
     await fireEvent.click(editBtn);
     expect(screen.getByText("Edit Hotkey Binding")).not.toBeNull();
 
+    // An existing binding's id can't change, so it is plain text, not a field.
+    expect(screen.getByTestId("binding-id").textContent).toBe("bind1");
+    expect(screen.queryByPlaceholderText("e.g. dictation_shortcut")).toBeNull();
+
     expect(screen.queryByText(/chord/i)).toBeNull();
     expect(screen.queryByText(/sub ?key/i)).toBeNull();
     expect(screen.queryByText(/Base Combo/i)).toBeNull();
