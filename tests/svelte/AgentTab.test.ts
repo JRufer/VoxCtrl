@@ -36,14 +36,29 @@ describe("AI Agent name and wake phrase", () => {
     expect(container.textContent).not.toContain("Hermes”");
   });
 
-  test("a name replaces Hey Vox everywhere on the page", () => {
+  test("a name replaces Hey Vox everywhere on the page", async () => {
     const { container } = render(AgentTab, { cfg: agentCfg({ name: "Carl" }) });
+    // The name is used once the account is known to be a subscriber.
+    await vi.waitFor(() => expect(container.textContent).toContain("Hey Carl"));
     const text = container.textContent ?? "";
     expect(text).toContain("Hey Carl");
     expect(text).toContain("Vox Control, tell Carl");
     expect(text).not.toContain("Hey Vox,");
     // Short names get a warning about mishearing.
     expect(text).toContain("Short names are easy to mishear");
+  });
+
+  test("signed out, the page says Hey Vox, not the agent's name", async () => {
+    accountStatus = { signed_in: false, account: null };
+    try {
+      const { container } = render(AgentTab, { cfg: agentCfg({ name: "Carl" }) });
+      await Promise.resolve();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(container.textContent).toContain("Hey Vox");
+      expect(container.textContent).not.toContain("Hey Carl");
+    } finally {
+      accountStatus = subscriber;
+    }
   });
 
   test("other spellings are saved as a list", async () => {

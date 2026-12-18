@@ -48,6 +48,9 @@ or with access paused:
   name falls back to Vox, as with Agent commands off, so target commands
   such as "Hey Vox, notes, …" still work). Remote agent commands, reminders
   and the History sync of turns from other devices stop too.
+- Every wake phrase shown in Settings (Commands, target editor, Audio, Visual
+  and this page) says "Hey Vox", never the agent's name, so the app never
+  suggests a phrase it is not listening for.
 - A turn that gets through anyway (say, the account was paused a moment
   ago) is answered on the overlay with "The Vox AI Agent is for VoxCtrl
   subscribers".

@@ -5,6 +5,7 @@
   import type { AppConfig } from "../../stores/config";
   import { config, configDirty } from "../../stores/config";
   import VxIcon from "../ui/VxIcon.svelte";
+  import { agentUnlocked, wakeName } from "../../stores/agentAccess";
   import CustomSelect from "./CustomSelect.svelte";
 
   import voiceCardImg from "../../assets/overlays/voice_card.webp";
@@ -19,6 +20,8 @@
   import futureImg from "../../assets/overlays/future.webp";
 
   let { cfg = $bindable() } = $props<{ cfg: AppConfig }>();
+  /** The wake phrase as the app listens for it now ("Hey Vox" unless the agent is on and unlocked). */
+  const wake = $derived("Hey " + wakeName(cfg?.agent, $agentUnlocked));
 
   interface CustomOverlay {
     name: string;
@@ -246,7 +249,7 @@
       <label class="vx-row">
         <div class="vx-row-copy">
           <span class="vx-row-label">Show overlay on voice command trigger</span>
-          <span class="vx-row-hint">Confirms which target matched a spoken command ("Hey" and the agent's name, or "Vox Control").</span>
+          <span class="vx-row-hint">Confirms which target matched a spoken command ("{wake}" or "Vox Control").</span>
         </div>
         <input type="checkbox" bind:checked={cfg.ui.show_command_overlay} onchange={markDirty} />
       </label>

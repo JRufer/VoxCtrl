@@ -5,10 +5,13 @@
   import type { AppConfig } from "../../stores/config";
   import { config, configDirty } from "../../stores/config";
   import VxIcon from "../ui/VxIcon.svelte";
+  import { agentUnlocked, wakeName } from "../../stores/agentAccess";
   import CustomSelect from "./CustomSelect.svelte";
   import VoiceIsolation from "./VoiceIsolation.svelte";
 
   let { cfg = $bindable() } = $props<{ cfg: AppConfig }>();
+  /** The wake phrase as the app listens for it now ("Hey Vox" unless the agent is on and unlocked). */
+  const wake = $derived("Hey " + wakeName(cfg?.agent, $agentUnlocked));
   function markDirty() {
     config.set(cfg);
     configDirty.set(true);
@@ -150,7 +153,7 @@
         <div class="vx-row-copy">
           <span class="vx-row-label">Dynamic Stream (Open on trigger)</span>
           <span class="vx-row-hint">
-            Only opens the microphone stream when recording is triggered, which saves power but cannot capture anything spoken while opening. Turn this off to keep a 300ms pre-roll buffer so a wake phrase like "Hey Vox" (or "Hey" and your agent's name) is never clipped.
+            Only opens the microphone stream when recording is triggered, which saves power but cannot capture anything spoken while opening. Turn this off to keep a 300ms pre-roll buffer so a wake phrase like "{wake}" is never clipped.
           </span>
         </div>
         <input type="checkbox" bind:checked={cfg.audio.dynamic_stream} onchange={markDirty} />

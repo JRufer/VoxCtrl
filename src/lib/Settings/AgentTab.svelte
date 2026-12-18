@@ -132,9 +132,11 @@
     };
   }
 
-  /** The agent's name: what you say after "Hey", and what it is told it is called. No name = "Vox". */
+  /** The agent's name: what you say after "Hey", and what it is told it is called. No name = "Vox".
+   * Signed out or without a subscription the agent is locked and only "Hey Vox" works, so the
+   * page says that rather than a name that would not wake anything. */
   const name = $derived(
-    (cfg.agent.on_server && !cfg.account?.hosted_mode && check?.ok && check.name ? check.name : cfg.agent.name)?.trim() ||
+    (!locked && cfg.agent.on_server && !cfg.account?.hosted_mode && check?.ok && check.name ? check.name : !locked ? cfg.agent.name : "")?.trim() ||
       "Vox",
   );
   /** Short names are easy for speech recognition to mishear. */
