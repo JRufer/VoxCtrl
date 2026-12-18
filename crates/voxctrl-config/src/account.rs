@@ -35,6 +35,10 @@ pub struct AccountConfig {
     /// (Kitten, Piper, …) instead of the account's Phonon reply voice. Set
     /// when the user picks another engine there; picking Phonon clears it.
     pub own_tts_engine: bool,
+    /// In hosted mode, dictate with the engine picked under Engine (your own
+    /// VoxCtrl server, or a model on this computer) instead of the service.
+    /// Set when the user picks an engine there; picking Vox Services clears it.
+    pub own_speech_engine: bool,
 }
 
 impl AccountConfig {
@@ -132,8 +136,11 @@ impl HostedBackup {
     /// agent's reply settings, allowed targets and remote agent commands carry over.
     pub fn restore(&self, cfg: &mut AppConfig) {
         let in_hosted = cfg.agent.clone();
-        cfg.engine.backend = self.backend.clone();
-        cfg.engine.remote_openai = self.remote_openai.clone();
+        // A speech engine the user picked themselves in hosted mode stays.
+        if !cfg.account.own_speech_engine {
+            cfg.engine.backend = self.backend.clone();
+            cfg.engine.remote_openai = self.remote_openai.clone();
+        }
         // An engine the user picked themselves in hosted mode stays.
         if !cfg.account.own_tts_engine {
             cfg.tts.engine = self.tts_engine.clone();
@@ -166,11 +173,13 @@ fn speech_endpoint(url: &str) -> String {
 
 /// Point dictation and the agent at the service, and speak replies on this
 /// computer (Phonon) in the account's reply voice, unless the user picked
-/// their own TTS engine (`account.own_tts_engine`). Keeps what hosted mode
+/// their own TTS engine (`account.own_tts_engine`). Dictation is left alone
+/// when the user picked their own speech engine (`account.own_speech_engine`),
+/// such as their own VoxCtrl server. Keeps what hosted mode
 /// doesn't manage (language, timeouts, reply settings, targets). `offline_fallback` picks Parakeet on this
 /// computer while the service is unreachable.
 pub fn apply_hosted(cfg: &mut AppConfig, creds: &HostedCredentials, offline_fallback: bool) {
-    if let Some(s) = &creds.speech {
+    if let Some(s) = creds.speech.as_ref().filter(|_| !cfg.account.own_speech_engine) {
         let r = &mut cfg.engine.remote_openai;
         r.endpoint = speech_endpoint(&s.url);
         r.api_key = s.key.clone();
@@ -210,11 +219,12 @@ pub fn apply_hosted(cfg: &mut AppConfig, creds: &HostedCredentials, offline_fall
 /// Whether `cfg` is still set the way hosted mode left it (the agent token
 /// may have been renewed since; only addresses are compared).
 pub fn hosted_applied(cfg: &AppConfig, creds: &HostedCredentials) -> bool {
-    let speech_ok = creds.speech.as_ref().is_none_or(|s| {
-        cfg.engine.backend == BackendChoice::RemoteOpenAi
-            && cfg.engine.remote_openai.endpoint == speech_endpoint(&s.url)
-            && cfg.engine.remote_openai.api_key == s.key
-    });
+    let speech_ok = cfg.account.own_speech_engine
+        || creds.speech.as_ref().is_none_or(|s| {
+            cfg.engine.backend == BackendChoice::RemoteOpenAi
+                && cfg.engine.remote_openai.endpoint == speech_endpoint(&s.url)
+                && cfg.engine.remote_openai.api_key == s.key
+        });
     let agent_ok = creds.agent.as_ref().is_none_or(|a| {
         cfg.agent.kind == "voxagent" && !cfg.agent.on_server && cfg.agent.url == a.url.trim().trim_end_matches('/')
     });
@@ -344,6 +354,34 @@ mod tests {
         backup.restore(&mut cfg);
         assert_eq!(cfg.tts.engine, TtsEngine::KittenTts2);
         assert_eq!(cfg.tts.phonon.voice, AppConfig::default().tts.phonon.voice);
+    }
+
+    #[test]
+    fn own_speech_engine_is_kept() {
+        let mut cfg = AppConfig::default();
+        let backup = HostedBackup::of(&cfg);
+        apply_hosted(&mut cfg, &creds(), false);
+        assert_eq!(cfg.engine.remote_openai.endpoint, "https://speech.example.net/v1");
+
+        // The user points dictation at their own VoxCtrl server in hosted mode.
+        cfg.account.own_speech_engine = true;
+        cfg.engine.remote_openai.endpoint = "https://home.lan:8765/v1".into();
+        cfg.engine.remote_openai.api_key = Some("vxk_own".into());
+        apply_hosted(&mut cfg, &creds(), true);
+        assert_eq!(cfg.engine.backend, BackendChoice::RemoteOpenAi);
+        assert_eq!(cfg.engine.remote_openai.endpoint, "https://home.lan:8765/v1", "renewals leave it alone");
+        assert_eq!(cfg.engine.remote_openai.api_key.as_deref(), Some("vxk_own"));
+        assert_eq!(cfg.agent.url, "https://agent.example.net", "the agent is still the service's");
+        assert!(hosted_applied(&cfg, &creds()));
+
+        // Leaving hosted mode keeps the server they picked.
+        backup.restore(&mut cfg);
+        assert_eq!(cfg.engine.remote_openai.endpoint, "https://home.lan:8765/v1");
+
+        // Picking Vox Services again hands dictation back to the service.
+        cfg.account.own_speech_engine = false;
+        apply_hosted(&mut cfg, &creds(), false);
+        assert_eq!(cfg.engine.remote_openai.endpoint, "https://speech.example.net/v1");
     }
 
     #[test]

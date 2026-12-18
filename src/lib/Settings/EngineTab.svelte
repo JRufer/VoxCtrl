@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { AppConfig } from "../../stores/config";
-  import { config, configDirty } from "../../stores/config";
+  import { config, configDirty, saveConfigNow } from "../../stores/config";
   import { invoke } from "@tauri-apps/api/core";
   import { onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
@@ -95,8 +95,47 @@
     },
   ];
 
+  // ── Hosted mode (signed in, Vox Services on) ──────────────────────────────
+  // Dictation runs on the service unless the user picks an engine here: their
+  // own VoxCtrl server (Remote Speech Engine) or a model on this computer. The
+  // account's renewals then leave the engine alone (account.own_speech_engine).
+  const hosted = $derived(!!cfg.account?.hosted_mode);
+  const onService = $derived(hosted && !cfg.account?.own_speech_engine);
+  let serviceSwitching = $state(false);
+  let serviceError = $state<string | null>(null);
+
+  async function useService() {
+    if (onService || !cfg.account) return;
+    serviceSwitching = true;
+    serviceError = null;
+    try {
+      cfg.account.own_speech_engine = false;
+      markDirty();
+      await saveConfigNow();
+      // Fetches the account's speech settings again and applies them.
+      await invoke("account_set_hosted", { on: true });
+    } catch (e) {
+      serviceError = String(e);
+    } finally {
+      serviceSwitching = false;
+    }
+  }
+
   function selectBackend(value: string) {
-    if (cfg.engine.backend === value) return;
+    if (hosted && cfg.account && !cfg.account.own_speech_engine) {
+      cfg.account.own_speech_engine = true;
+      if (value === "remote-openai") {
+        // Start from an empty server: the address and key shown so far were
+        // the service's, handed out with the account.
+        ensureRemoteConfig();
+        cfg.engine.remote_openai.endpoint = "";
+        cfg.engine.remote_openai.api_key = null;
+        cfg.engine.remote_openai.tls_fingerprint = null;
+        pairedFingerprint = null;
+      }
+    } else if (cfg.engine.backend === value) {
+      return;
+    }
     cfg.engine.backend = value;
     markDirty();
     if (value === "remote-openai" && cfg.engine.remote_openai?.cleanup_on_server) {
@@ -661,7 +700,10 @@
     <div>
       <span class="vx-eyebrow">// speech · inference engine</span>
       <h2 class="vx-page-title">Inference Engine</h2>
-      <p class="vx-page-sub">Choose a local or remote speech-to-text backend, manage models, and test hardware speed.</p>
+      <p class="vx-page-sub">
+        Choose a local or remote speech-to-text backend, such as your own VoxCtrl server, manage models, and test
+        hardware speed.
+      </p>
     </div>
   </div>
 
@@ -691,8 +733,27 @@
   <div class="field-group">
     <h3>Speech Backend</h3>
     <div class="backend-grid" role="radiogroup" aria-label="Speech backend">
+      {#if hosted}
+        <button
+          type="button"
+          role="radio"
+          aria-checked={onService}
+          class="backend-tile"
+          class:active={onService}
+          disabled={serviceSwitching}
+          data-testid="backend-tile-service"
+          onclick={useService}
+        >
+          <div class="backend-tile-top">
+            <span class="backend-icon"><VxIcon name="lock" size={16} /></span>
+            <span class="backend-badge">Account</span>
+          </div>
+          <span class="backend-name">Vox Services</span>
+          <span class="backend-desc">Dictation on the VoxCtrl service with your account.</span>
+        </button>
+      {/if}
       {#each backendOptions as opt (opt.value)}
-        {@const active = cfg.engine.backend === opt.value}
+        {@const active = !onService && cfg.engine.backend === opt.value}
         <button
           type="button"
           role="radio"
@@ -713,7 +774,30 @@
     </div>
   </div>
 
-  {#if cfg.engine.backend === "whisper-cpp"}
+  {#if hosted}
+    {#if serviceError}
+      <div class="vx-banner bad" role="alert">
+        <VxIcon name="alert" size={15} />
+        <span>{serviceError}</span>
+      </div>
+    {:else if !onService}
+      <p class="hint" data-testid="own-engine-hint">
+        You're signed in to Vox Services, but dictation uses the engine you picked here. The agent and your account
+        voice still use the service. Pick Vox Services to dictate on the service again.
+      </p>
+    {/if}
+  {/if}
+
+  {#if onService}
+    <div class="field-group" data-testid="service-engine">
+      <h3>Vox Services</h3>
+      <p class="hint">
+        Dictation runs on the VoxCtrl service with your account, so there is nothing to set up here. To use your
+        own VoxCtrl server instead (for example one running in Docker), pick <strong>Remote Speech Engine</strong>
+        and paste its pairing code. The agent and your account voice keep using the service.
+      </p>
+    </div>
+  {:else if cfg.engine.backend === "whisper-cpp"}
     <div class="field-group">
       <div class="field-label-row">
         <h3>Whisper.cpp Settings</h3>

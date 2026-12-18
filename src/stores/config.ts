@@ -1,4 +1,4 @@
-import { writable } from "svelte/store";
+import { get, writable } from "svelte/store";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
@@ -29,6 +29,8 @@ export interface AccountConfig {
   offline_fallback: boolean;
   /** In hosted mode, speak with the engine picked under Text-to-Speech instead of the account's Phonon voice. */
   own_tts_engine: boolean;
+  /** In hosted mode, dictate with the engine picked under Engine (e.g. your own VoxCtrl server) instead of the service. */
+  own_speech_engine?: boolean;
 }
 
 /** Voice conversations with an AI agent ("Hey Carl, …"; "Hey Vox, …" with no name). */
@@ -558,6 +560,7 @@ const defaultConfig: AppConfig = {
     hosted_mode: false,
     offline_fallback: false,
     own_tts_engine: false,
+    own_speech_engine: false,
   },
 };
 
@@ -589,6 +592,14 @@ export async function loadConfig() {
 export async function saveConfig(cfg: AppConfig) {
   await invoke("save_config", { newConfig: cfg });
   configDirty.set(false);
+}
+
+/** Save the settings now, dropping a pending auto-save, so a command that
+ * changes them in the backend straight after isn't overwritten by it. */
+export async function saveConfigNow() {
+  if (saveTimeout) clearTimeout(saveTimeout);
+  saveTimeout = null;
+  await saveConfig(get(config));
 }
 
 config.subscribe((cfg) => {
