@@ -119,6 +119,13 @@ impl AgentService {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Whether a reply is still on its way and has not been silenced: more of
+    /// it may yet be spoken, even in a gap where nothing is playing.
+    pub fn reply_pending(&self) -> bool {
+        let inner = self.lock();
+        inner.run_id.is_some() && inner.silenced_turn != Some(inner.turn)
+    }
+
     /// Whether the overlay has an agent card to show.
     pub fn card_active(&self) -> bool {
         self.lock().card.is_some()
@@ -433,10 +440,13 @@ pub fn act(state: Arc<AppState>, rt: &tokio::runtime::Handle, action: Action) {
     });
 }
 
+/// Stop what VoxCtrl is saying and say none of the rest of the agent's reply.
+///
 /// The person talked over the reply in a hands-free conversation
-/// (`crate::echo_cancel`): stop speaking it, and say none of the rest. The run
-/// goes on, so the reply is still on the overlay; what the person is saying
-/// is their next turn.
+/// (`crate::echo_cancel`), or pressed the TTS stop key. The run goes on, so
+/// the reply is still on the overlay; only its voice stops. Stopping playback
+/// alone is not enough for an agent reply: it arrives a sentence at a time, and
+/// the next sentence would start speaking straight away.
 pub async fn interrupt(state: &AppState) {
     {
         let mut inner = state.agent.lock();

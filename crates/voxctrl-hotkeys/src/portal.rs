@@ -660,10 +660,14 @@ async fn run(
                 let standing_changed = !same_groups(&new_standing, &groups);
                 let transient_changed = !same_groups(&new_transient, &transient_groups);
 
-                engine.reset(&tx);
-                // The bindings these belong to may not survive the reload.
-                deferred.clear();
-                engine.reload(new_bindings.clone());
+                // Keep the gestures of bindings that are unchanged: the stop
+                // key coming and going must not end a recording in progress.
+                // A held release stays with a binding that survives (its
+                // gesture survives too); the rest were abandoned with theirs.
+                deferred.retain(|(id, _)| {
+                    engine.bindings().any(|old| &old.id == id && new_bindings.iter().any(|b| b == old))
+                });
+                engine.reload_keeping(new_bindings.clone(), &tx);
                 groups = new_standing;
                 transient_groups = new_transient;
                 by_shortcut = shortcut_map(&groups, &transient_groups);
