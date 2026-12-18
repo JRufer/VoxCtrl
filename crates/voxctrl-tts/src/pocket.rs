@@ -13,7 +13,7 @@ use tracing::info;
 
 use crate::audiocpp::{self, resolve_hf_reference, AudioCppSession, SpeakRequest, SpeakerRef};
 use crate::piper::expand_tilde;
-use crate::utterance::PlaybackCallback;
+use crate::utterance::PlaybackStartCallback;
 
 // ── Pocket-TTS voice catalogue ────────────────────────────────────────────────
 //
@@ -315,7 +315,7 @@ pub(crate) fn speak_pocket_tts(
     config: &voxctrl_config::TtsConfig,
     u: &crate::utterance::Utterance,
     session: &mut Option<AudioCppSession>,
-    on_playback_start: &Option<PlaybackCallback>,
+    on_playback_start: &Option<PlaybackStartCallback>,
     sink: &rodio::Sink,
     _generation_counter: &Arc<std::sync::atomic::AtomicU32>,
     _generation: u32,
@@ -325,10 +325,7 @@ pub(crate) fn speak_pocket_tts(
     if is_prewarm {
         return Ok(());
     }
-    if let Some(ref cb) = on_playback_start {
-        cb();
-    }
-    audiocpp::play_wav_bytes(sink, audio)
+    audiocpp::play_wav_bytes(sink, audio, on_playback_start)
 }
 
 #[cfg(test)]

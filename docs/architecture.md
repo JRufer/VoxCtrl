@@ -149,7 +149,7 @@ VoxCtrl uses Tokio for async I/O plus dedicated OS threads for latency-sensitive
 | Inference worker | OS thread | Blocking Whisper computation; `WhisperState` (KV cache + attention buffers) is allocated once at load and reused across all calls |
 | Status ticker | Tokio task | Ticks at 150 ms to animate the tray icon; emits `status-tick` only when the state changed, plus a 900 ms heartbeat |
 | Config watcher | Tokio task | `inotify`/`kqueue` on config files |
-| MCP server | Tokio task | Unix socket accept loop |
+| MCP server | Tokio task | Unix socket accept loops: the main socket and the observe-only one |
 | DBus service | Tokio task | Session bus method handler |
 | TTS FIFO watcher | Tokio task | Named pipe reader for TTS input |
 
@@ -217,5 +217,6 @@ App.svelte  (route switcher)
 | `~/.local/share/voxctrl/piper-voices/` | Downloaded Piper voice packs |
 | `~/.local/share/voxctrl/models/inflect-micro/` | Inflect-Micro-v2 ONNX graphs and symbol list |
 | `$XDG_RUNTIME_DIR/voxctrl-mcp.sock` | MCP Unix domain socket (Linux); `/tmp/voxctrl-mcp.sock` links to it |
+| `$XDG_RUNTIME_DIR/voxctrl-mcp-observe.sock` | Observe-only MCP socket (Linux): `get_status` and `wait_for_speech` only |
 | `~/.local/share/voxctrl/history/history.bin` | Dictation history, only with "Keep history between restarts" on; encrypted, key in the system keyring |
 | `\\.\pipe\voxctrl-mcp` | MCP named pipe (Windows) |

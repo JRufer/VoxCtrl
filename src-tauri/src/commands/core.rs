@@ -102,6 +102,7 @@ pub async fn save_config(
     state.set_gain(new_config.audio.gain);
     state.set_noise_suppression(new_config.audio.noise_suppression);
     state.set_overlay_enabled(new_config.ui.show_overlay);
+    state.set_speech_feed_on(new_config.mcp.speech_feed);
     state.set_live_text_capable(crate::pipeline::live_text_capable(&new_config));
     voxctrl_inject::set_paste_mode(new_config.features.paste_instead_of_typing);
     voxctrl_inject::set_paste_shortcut(&new_config.features.paste_shortcut);

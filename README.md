@@ -57,7 +57,7 @@ VoxCtrl acts as an intelligent desktop voice gateway, routing speech to any dest
   * VoxCtrl never monitors your keyboard keystrokes—the desktop simply notifies VoxCtrl when its registered shortcut is triggered.
   * Supports `hold`, `toggle`, `double_tap`, and `double_tap_hold` gestures.
 * **Built-in Model Context Protocol (MCP) Server**:
-  * Local JSON-RPC server (a Unix socket in `$XDG_RUNTIME_DIR` on Linux, also at `/tmp/voxctrl-mcp.sock`, or a named pipe on Windows) exposing `transcribe_voice`, `speak_text`, `get_status` and `set_target` tools to AI clients like Claude Desktop and Cursor, plus `get_recent_transcripts` if you allow it.
+  * Local JSON-RPC server (a Unix socket in `$XDG_RUNTIME_DIR` on Linux, also at `/tmp/voxctrl-mcp.sock`, or a named pipe on Windows) exposing `transcribe_voice`, `speak_text`, `get_status` and `set_target` tools to AI clients like Claude Desktop and Cursor, plus `get_recent_transcripts` and `wait_for_speech` (the agent's spoken replies, for a display that animates them) if you allow them. On Linux a second, observe-only socket offers just `get_status` and `wait_for_speech`.
 * **First-Run Setup Wizard & In-App Updates**:
   * 7-step interactive wizard (`voxctrl --setup`) for instant microphone, engine, hotkey, and overlay configuration.
   * Self-contained updater that downloads each release, checks its SHA-256 digest and its [minisign signature](docs/release-signing.md), and atomically replaces the application binaries.

@@ -71,7 +71,7 @@ Settings then shows only what you decide on this computer:
 | Post-processing: S1-mini cleanup (runs here), text cleanup, dictionary, snippets | **OpenAI API** |
 | Text-to-speech: on or off, **engine**, speed, volume, the reply voice, **Make a voice from a recording**, playback, pronunciation; with an engine of your own, its GPU switch and model memory | Phonon's model folder, Hugging Face token |
 | AI agent: on or off, **name you say**, replies, what to say, targets it may use, usage | Agent type, address, key, "Use the VoxCtrl server", test attestation |
-| General: start-up, updates | Setup wizard, MCP server |
+| General: start-up, updates, MCP server (it runs on this computer either way) | Setup wizard |
 
 **Your own speech server.** Settings → Engine stays in hosted mode, with
 **Vox Services** as its first choice. Dictation uses the service until you pick

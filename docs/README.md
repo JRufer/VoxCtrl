@@ -23,6 +23,7 @@ Global shortcuts are registered with your desktop through the XDG `GlobalShortcu
 | [Realtime Speech Engine](./realtime-engine.md) | Design of the Remote Speech Engine's realtime protocol: streaming to llama.cpp's `/v1/realtime`, which models work, live text, failure handling |
 | [Voice Isolation](./voice-isolation.md) | Transcribe only your own voice: recording the voice sample, turning it on in the app and on a server, GPU acceleration, the model and its licenses |
 | [Integrations](./integrations.md) | MCP server, DBus service, OpenAI-compatible LLM API, webhooks |
+| [Speech events](./speech-events.md) | The open, engine-neutral format `wait_for_speech` uses for what the voice is saying (modelled on the Web Speech API), for displays such as a talking face |
 | [UI & Windows](./ui.md) | Svelte frontend, overlay, settings |
 | [API Reference](./api.md) | Tauri IPC commands and frontend events |
 | [Configuration](./configuration.md) | All config files, schemas, and options |
