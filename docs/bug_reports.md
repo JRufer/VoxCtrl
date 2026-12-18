@@ -66,6 +66,8 @@ Serialised, then redacted (`crates/voxctrl-bugreport/src/redact.rs`):
 | Folder settings | `<platform default>` or `<custom path>` — never the path |
 | Prompts, custom vocabulary, snippets | `<3 entries, not included>` — counted, never quoted |
 | Server addresses | `http://localhost:11434`, `http://<private address>:1234` or `https://<remote host>` — never a hostname, path, query or credential |
+| Voices | A voice VoxCtrl ships with is kept; a voice you added is `<custom voice>`, because its name is the file name you chose |
+| Agent name, account user name | Counted, never quoted |
 
 ### Your output targets and hotkeys
 
@@ -85,10 +87,36 @@ The last 400 lines (at most 64 KB) of `startup_errors.log`, from
 `~/.local/share/voxctrl/` on Linux or `%LOCALAPPDATA%\voxctrl\` on Windows. The
 exact path is shown on the Bug Report page so you can read it first.
 
-That file is already written with this in mind: `src-tauri/src/startup_log.rs`
-drops any line whose message mentions transcription, speech or payloads *before
-it is written*, so dictated text cannot be in the file and therefore cannot be
-in a report.
+That file is written with this in mind (`src-tauri/src/startup_log.rs`):
+
+- Only a line's **message** is written, never its fields. Logging code puts a
+  name, a device or an address in a field (`device = …`) when it is worth
+  having in the system journal but not in a report.
+- A message that mentions transcription, speaking, AI processing (`openai`) or
+  payloads is dropped before it is written.
+- No message quotes dictated text in the first place: the app logs how many
+  words or characters, never the words, and `scripts/check_log_privacy.sh`
+  fails the build if a log field is named like one that carries them. A
+  language model server's error is logged by its code, never its message,
+  because a refusal can quote the request.
+
+Then, before a line goes into a report, `Scrubber::scrub_log`
+(`crates/voxctrl-bugreport/src/scrub.rs`) replaces in every line:
+
+| In the log | In the report |
+|---|---|
+| Your home directory | `~` |
+| Your account name, the words of your real name (from `/etc/passwd`), this machine's hostname | `<user>`, `<name>`, `<hostname>` |
+| The agent's name and the names it is heard as, your account user name, target and hotkey labels and ids, voices you added | `<agent name>`, `<account>`, `<target>`, `<custom voice>` |
+| A URL | `https://<remote host>:8642`, as in the settings. Only GitHub and Hugging Face URLs (VoxCtrl's own downloads) keep their path, never a query string |
+| An IP address, or `name.lan:port` | `<private address>`, `<public address>`, `<remote host>:port`; loopback is kept |
+| An email address | `<email>` |
+| A path outside your home directory and the system's own folders (`/mnt/…`, `/media/…`, `D:\…`, `\\nas\…`) | `<custom path>` or `<network path>` |
+
+Paths under your home directory stay as `~/…`, because VoxCtrl's own files live
+there and which one failed to open is usually the bug. Names of fewer than
+three letters are left alone, because replacing them would shred the log
+without hiding anything.
 
 ---
 
@@ -98,12 +126,15 @@ in a report.
 - **Audio.** No recording, no sample, no device fingerprint.
 - **API keys or access tokens** — OpenAI, HuggingFace, chat targets, webhook
   secrets. Only whether one is set.
-- **Your name, username, hostname, email address or IP address.** Home
-  directories become `~` and your account name becomes `<user>`, in settings and
-  in every log line (`crates/voxctrl-bugreport/src/scrub.rs`).
-- **File paths.**
+- **Your name, username, hostname, email address or IP address**, in settings
+  and in every log line (see [the log](#the-log) above and
+  `crates/voxctrl-bugreport/src/scrub.rs`).
+- **File paths** outside your home directory. A folder setting is only
+  `<platform default>` or `<custom path>`.
 - **Custom vocabulary, snippets or prompts.**
-- **Target labels, shell commands, URLs or webhook secrets.**
+- **Names you chose**: the agent's, targets' and hotkeys' labels, voices you
+  added.
+- **Shell commands, URLs or webhook secrets.**
 - **Anything about other applications**, running processes, or your files.
 
 ### The rule that keeps this true

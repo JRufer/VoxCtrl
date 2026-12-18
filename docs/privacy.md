@@ -272,9 +272,11 @@ background reporting, no crash uploader, and nothing that fires on its own.
 What travels is a fixed, written-down list — version and build, OS, CPU, memory,
 display adapter, desktop and session, your settings with every secret and every
 path and every piece of free text stripped out, the shape of your output targets,
-and the tail of the log. What never travels is anything you dictated, any API
-key, any file path, your account name, your hostname, your custom vocabulary,
-your prompts, or your target labels.
+and the tail of the log with names, addresses and your own folders replaced.
+What never travels is anything you dictated, any API key, any file path outside
+your home folder, your name or account name, your hostname, an IP or email
+address, a server's address, your custom vocabulary, your prompts, or the names
+you gave the agent, your targets or your voices.
 
 Two properties are worth singling out, because they are what make the promise
 checkable rather than aspirational:
@@ -290,7 +292,7 @@ Full detail, including the exact list, the four ways to send a report, and how
 to check all of it yourself: **[docs/bug_reports.md](bug_reports.md)**.
 
 **The code:** `crates/voxctrl-bugreport/` — `redact.rs` for the settings rules,
-`scrub.rs` for paths and account names, `sysinfo.rs` for the machine facts,
+`scrub.rs` for names, addresses and paths (in settings and in log lines), `sysinfo.rs` for the machine facts,
 `logs.rs` for the log excerpt, `throttle.rs` for the limits. The test that
 enforces the allowlist is `tests/config_coverage.rs`.
 
