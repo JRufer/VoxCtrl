@@ -59,9 +59,9 @@
     {
       label: "Voice & AI",
       items: [
-        { id: "tts", label: "Text-to-Speech", icon: "volume" },
+        { id: "agent", label: "Vox AI Agent", icon: "send" },
         { id: "openai", label: "OpenAI API", icon: "bot" },
-        { id: "agent", label: "AI Agent", icon: "send" },
+        { id: "tts", label: "Text-to-Speech", icon: "volume" },
       ],
     },
     {
@@ -75,8 +75,9 @@
     },
   ];
 
-  /** Hosted mode: what the VoxCtrl service handles isn't shown. */
-  const hostedHidden = new Set<Tab>(["engine", "openai"]);
+  /** Hosted mode: what the VoxCtrl service handles isn't shown. Engine stays:
+   * dictation may use your own VoxCtrl server or a local model instead. */
+  const hostedHidden = new Set<Tab>(["openai"]);
   const hostedMode = $derived(!!$config.account?.hosted_mode);
   const navGroups = $derived(
     allNavGroups.map((g) => ({
@@ -262,7 +263,7 @@
       {:else if activeTab === "openai"}
         <OpenAiTab bind:cfg={$config} />
       {:else if activeTab === "agent"}
-        <AgentTab bind:cfg={$config} />
+        <AgentTab bind:cfg={$config} onOpenAccount={() => (activeTab = "account")} />
       {:else if activeTab === "bugreport"}
         <BugReportTab />
       {:else if activeTab === "about"}

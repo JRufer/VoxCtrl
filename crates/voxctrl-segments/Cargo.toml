@@ -1,0 +1,12 @@
+[package]
+name = "voxctrl-segments"
+description = "Hands-free mode's audio side: where a recording's parts end, and handing transcripts back in order. Shared by VoxCtrl and VoxCtrl Keys."
+# Written out rather than inherited from the workspace, like voxctrl-commands:
+# VoxCtrl Keys builds this crate on its own from a checkout of just its folder.
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+
+# No dependencies, on purpose: VoxCtrl Keys builds this crate for Android
+# behind its JNI wrapper (voxctrl-keys: native/voxcommands).
+[dependencies]

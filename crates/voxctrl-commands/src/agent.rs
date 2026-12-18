@@ -37,6 +37,63 @@ const SEND_WORDS: &[&str] = &[
     "over", "on", "for", "the", "a", "my", "please", "can", "could", "would", "you", "just", "hey", "ok", "okay",
     "and", "let", "know", "have", "get",
 ];
+/// Hands-free mode (`segment_end`): words that, said last before a lone
+/// "send", leave the sentence hanging, so the "send" is part of it: "I'll …
+/// send", "please send", "did you send", "to send". Prepositions, articles,
+/// possessives, auxiliaries and modals, subject pronouns, conjunctions,
+/// negations, the adverbs that sit between a subject and its verb, copulas
+/// ("if it's send"), names of send features ("undo send", "schedule send")
+/// and "send" itself ("send send"). Folded, with straight apostrophes.
+pub(crate) const DANGLING_WORDS: &str = "\
+    to for of with at by from in into on onto about via per than like as re auto \
+    the a an my your his our their some any every each no whose \
+    do does did don't doesn't didn't dont doesnt didnt will would shall should can could may might must won't \
+    wouldn't shan't shouldn't can't cannot couldn't mustn't mightn't wont wouldnt shouldnt cant couldnt mustnt \
+    is are was were am be been being isn't aren't wasn't weren't have has had haven't hasn't hadn't gonna wanna \
+    gotta need needs want wants let lets let's go goes going come help try please kindly ought used \
+    i we they he she who i'll we'll you'll they'll he'll she'll it'll that'll who'll ill youll theyll i'd we'd \
+    you'd they'd he'd she'd id youd theyd i'm we're you're they're im youre theyre someone somebody anyone \
+    anybody everyone everybody nobody people \
+    and or nor but plus so then if unless because cause cuz until till before after once while when whenever \
+    where what which why how whether \
+    not never just also still already always usually often sometimes probably maybe definitely really actually \
+    finally only even ever both either all quickly immediately automatically accidentally should've could've \
+    would've \
+    it's its that's thats what's whats there's theres here's heres he's she's who's where's which's \
+    undo unsend resend schedule scheduled delayed instant quick mass bulk ahead free dare dares dared \
+    send";
+
+/// Words after which "you" or "me" end a finished thought ("thank you", "see
+/// you", "call me"): any other word before them leaves "you"/"me" as the
+/// subject of the "send" ("did you send", "let me send").
+pub(crate) const YOU_ENDERS: &str = "\
+    thank thanks love miss see bless meet are were for with to about of from call text tell \
+    told ask asked show showed email ping message remind give gave trust hear";
+
+/// Words that take "you" or "me" as a subject of a bare verb right after them:
+/// "let me send", "help us send", "make him send". [`YOU_ENDERS`] wins only
+/// for "you"; "me"/"us"/"him"/"her"/"them" after these dangle.
+pub(crate) const BARE_VERB_CAUSERS: &str = "\
+    let lets help helps helped make makes made have has had watch watches watched saw see sees hear hears heard \
+    notice noticed feel felt";
+
+/// Auxiliaries that, said just before a subject, turn "send" into the verb of
+/// a question: "did it send", "will Sarah send", "should this send".
+pub(crate) const QUESTION_AUXILIARIES: &str = "\
+    do does did will would shall should can could may might must don't doesn't didn't won't wouldn't can't \
+    couldn't shouldn't let lets let's";
+
+/// Words a sentence uses to talk about the word "send" rather than to give
+/// it: "the button that says send", "type the word send", "hit send". One of
+/// these in the four words before a lone "send", in its own sentence, means it is typed.
+pub(crate) const QUOTING_WORDS: &str = "\
+    say says said saying type types typed typing write writes wrote written writing word words called named \
+    button buttons hit hits hitting press presses pressed pressing click clicks clicked clicking tap taps tapped \
+    tapping label labeled labelled reads read spell spells spelled spelt quote quotes quoted icon key select \
+    selected choose chose option menu verb noun mean means meant pronounce pronounced translate translated shout \
+    shouted yell yelled whisper whispered titled command letters spelling lowercase uppercase caps enter ctrl \
+    shift";
+
 /// The [`SEND_WORDS`] that on their own say "this is for the agent".
 const VERB_WORDS: &[&str] = &["send", "tell", "ask", "message", "ping", "forward"];
 const REPLY_WORDS: &[&str] = &["reply", "respond", "answer", "back"];
@@ -222,6 +279,42 @@ fn parse_after(after: &str, wake: &WakeWords, garbled: bool) -> Option<AgentComm
         return Some(AgentCommand::Reply { text: payload });
     }
     Some(AgentCommand::Send { text: payload, new_conversation: false })
+}
+
+/// Endings said without the agent's name inside a hands-free conversation,
+/// besides the [`END_WORDS`] with their companions ("we're done", "goodbye").
+const CONVERSATION_ENDINGS: &[&str] =
+    &["that's all", "thats all", "that is all", "that'll be all", "thatll be all", "nothing else"];
+
+/// What a turn of a hands-free conversation with the agent means when it isn't
+/// said to the agent by name: [`AgentCommand::End`] for "we're done",
+/// "goodbye", "that's all, thanks"; [`AgentCommand::Stop`] for "stop", "be
+/// quiet"; `None` for everything else, which is the next thing said to the
+/// agent. Only the whole turn counts: "I'm done with the report, what's next?"
+/// is a message.
+pub fn parse_conversation_turn(text: &str) -> Option<AgentCommand> {
+    let spoken = bare_words(text);
+    if spoken.is_empty() {
+        return None;
+    }
+    let said = spoken.join(" ");
+    if is_in(&said, STOP_PHRASES) {
+        return Some(AgentCommand::Stop);
+    }
+    let polite = |w: &String| is_in(w, END_COMPANIONS) || is_in(w, &["bye", "goodbye", "good", "please"]);
+    let ending = CONVERSATION_ENDINGS.iter().find(|e| said.starts_with(*e) || said.ends_with(*e));
+    if let Some(e) = ending {
+        let rest = said.replacen(e, " ", 1);
+        if rest.split_whitespace().all(|w| polite(&w.to_string())) {
+            return Some(AgentCommand::End);
+        }
+    }
+    if spoken.iter().any(|w| is_in(w, END_WORDS))
+        && spoken.iter().all(|w| is_in(w, END_WORDS) || is_in(w, CONVERSATION_WORDS) || polite(w))
+    {
+        return Some(AgentCommand::End);
+    }
+    None
 }
 
 /// What a dictation inside the reply window, or while the agent waits for an
@@ -482,6 +575,39 @@ mod tests {
         }
         for neither in ["", "yes and also delete the logs", "what does that do", "maybe"] {
             assert_eq!(parse_yes_no(neither), None, "{neither}");
+        }
+    }
+
+    #[test]
+    fn a_conversation_ends_or_stops_without_the_name() {
+        for end in [
+            "We're done.",
+            "Done",
+            "Goodbye!",
+            "OK, bye.",
+            "That's all, thanks.",
+            "Thanks, that's all",
+            "I'm finished.",
+            "Nothing else.",
+            "We're done with this conversation",
+        ] {
+            assert_eq!(parse_conversation_turn(end), Some(AgentCommand::End), "{end}");
+        }
+        for stop in ["Stop.", "Be quiet", "stop talking"] {
+            assert_eq!(parse_conversation_turn(stop), Some(AgentCommand::Stop), "{stop}");
+        }
+        for message in [
+            "",
+            "I'm done with the report, what's next?",
+            "Is that all of them?",
+            "That's all I had for the list, add milk too",
+            "Finish the email",
+            "End it at five",
+            "Thanks",
+            "Move it to Friday",
+            "Close the door",
+        ] {
+            assert_eq!(parse_conversation_turn(message), None, "{message}");
         }
     }
 }

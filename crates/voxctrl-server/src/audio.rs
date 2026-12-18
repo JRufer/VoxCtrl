@@ -82,6 +82,62 @@ pub fn decode_wav(bytes: &[u8]) -> Result<Vec<f32>, AudioError> {
     Err(AudioError::MissingData)
 }
 
+/// Where the samples of an upload that is still arriving can be read, for
+/// isolating a dictation while it is streamed up (`isolation::IsolateStream`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arriving {
+    /// The header has not all arrived yet.
+    Pending,
+    /// 16 kHz mono 16-bit PCM, what the VoxCtrl clients send: samples start
+    /// at `offset`, and there are at most `declared` bytes of them.
+    Pcm16 { offset: usize, declared: usize },
+    /// Anything else: it is decoded once it has all arrived.
+    Other,
+}
+
+/// What [`decode_wav`] would make of `bytes` once they have all arrived, as
+/// far as can be told from their start.
+pub fn arriving(bytes: &[u8]) -> Arriving {
+    if bytes.len() < 12 {
+        return Arriving::Pending;
+    }
+    if &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Arriving::Other;
+    }
+    let mut format: Option<Format> = None;
+    let mut pos = 12usize;
+    while pos + 8 <= bytes.len() {
+        let id = &bytes[pos..pos + 4];
+        let declared = u32_at(bytes, pos + 4) as usize;
+        let body = pos + 8;
+        if id == b"data" {
+            return match format {
+                Some(Format { tag: TAG_PCM, channels: 1, rate: TARGET_RATE, bits: 16 }) => {
+                    Arriving::Pcm16 { offset: body, declared }
+                }
+                _ => Arriving::Other,
+            };
+        }
+        if declared > bytes.len() - body {
+            return Arriving::Pending;
+        }
+        if id == b"fmt " {
+            match parse_format(&bytes[body..body + declared]) {
+                Ok(f) => format = Some(f),
+                Err(_) => return Arriving::Other,
+            }
+        }
+        pos = body + declared + (declared & 1);
+    }
+    Arriving::Pending
+}
+
+/// 16-bit PCM bytes as samples, scaled as [`decode_wav`] scales them. A
+/// trailing odd byte is ignored.
+pub fn pcm16(bytes: &[u8]) -> Vec<f32> {
+    bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect()
+}
+
 fn parse_format(fmt: &[u8]) -> Result<Format, AudioError> {
     if fmt.len() < 16 {
         return Err(AudioError::BadHeader("the 'fmt ' chunk is too short"));
@@ -176,7 +232,7 @@ pub fn rms(audio: &[f32]) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A WAV file with the given format and raw data bytes. `declared` is the
@@ -325,5 +381,38 @@ mod tests {
         assert_eq!(rms(&[]), 0.0);
         assert_eq!(rms(&[0.0; 100]), 0.0);
         assert!((rms(&[0.5; 100]) - 0.5).abs() < 1e-6);
+    }
+
+    /// `frames` of 16 kHz stereo 16-bit PCM: what another client might send.
+    pub(crate) fn stereo_wav_for_tests(frames: usize) -> Vec<u8> {
+        let data: Vec<u8> =
+            (0..frames * 2).flat_map(|i| (((i as f32 * 0.03).sin() * 9_000.0) as i16).to_le_bytes()).collect();
+        wav(TAG_PCM, 2, 16_000, 16, &data, data.len() as u32)
+    }
+
+    #[test]
+    fn an_arriving_voxctrl_upload_is_read_as_it_comes() {
+        let data: Vec<u8> = (0..1_000i16).flat_map(|v| (v * 7).to_le_bytes()).collect();
+        let file = wav(TAG_PCM, 1, 16_000, 16, &data, 0xFFFF_FFFF);
+        assert_eq!(arriving(&file[..30]), Arriving::Pending);
+        let Arriving::Pcm16 { offset, declared } = arriving(&file[..50]) else { panic!("{:?}", arriving(&file)) };
+        assert_eq!((offset, declared), (44, 0xFFFF_FFFF));
+        // Read in uneven pieces, the samples are what the whole file decodes to.
+        let mut got = Vec::new();
+        let mut at = offset;
+        for end in [101, 333, 1_200, file.len()] {
+            let end = at + (end - at) / 2 * 2;
+            got.extend(super::pcm16(&file[at..end]));
+            at = end;
+        }
+        assert_eq!(got, decode_wav(&file).unwrap());
+    }
+
+    #[test]
+    fn other_uploads_wait_until_they_have_arrived() {
+        assert_eq!(arriving(&wav(TAG_PCM, 2, 16_000, 16, &[0; 8], 8)), Arriving::Other);
+        assert_eq!(arriving(&wav(TAG_PCM, 1, 48_000, 16, &[0; 8], 8)), Arriving::Other);
+        assert_eq!(arriving(&wav(TAG_FLOAT, 1, 16_000, 32, &[0; 8], 8)), Arriving::Other);
+        assert_eq!(arriving(b"ID3\x04 not a wav at all"), Arriving::Other);
     }
 }

@@ -75,7 +75,8 @@ pub use piper::{
 };
 pub use pocket::{
     cloned_tts_voices_dir, download_pocket_tts_assets, is_pocket_tts_ready, pocket_tts_voice,
-    pocket_tts_voice_catalogue, PocketTtsVoiceInfo, PocketTtsVoiceOption, POCKET_TTS_VOICES,
+    pocket_tts_voice_catalogue, resolve_cloned_tts_voices_dir, PocketTtsVoiceInfo, PocketTtsVoiceOption,
+    POCKET_TTS_VOICES,
 };
 pub use qwen3::{
     download_qwen3_tts_assets, is_qwen3_tts_ready, qwen3_tts_model_dir, QWEN3_TTS_DOWNLOAD_BYTES, QWEN3_TTS_LANGUAGES,

@@ -490,6 +490,24 @@ VoxCtrl bundles a small catalogue of named voices, each backed by a precomputed 
 
 None — the model has a single fixed English voice, so Settings shows a seed and a variation control instead of a voice picker. Changing the seed resamples the delivery of the same voice; it does not select a different speaker.
 
+### Adding a voice from Settings
+
+Every engine that clones from a clip (Pocket-TTS, Qwen3-TTS, Kitten TTS 2 and
+Reverb-TTS in clone mode, VoxCPM2, Breeze-TTS-2) has **Add a voice** under its
+voice folder: choose a `.wav`, name it and, optionally (required for Kitten,
+Reverb and Breeze), type what is said in it. VoxCtrl copies the clip into that
+engine's voice folder as `<name>.wav` (and `<name>.txt`), lists it and selects
+it. Names take letters, digits, spaces, `-` and `_`, up to 64.
+
+When a speech server is set (the Remote Speech Engine, or the account's server
+in hosted mode), **Also send it to my speech server** (on by default) and
+**Send my voices to the server** sync the folder to that server, the same way
+as the VoxCtrl server engine does (see
+[Your own voices on the server](./server.md#your-own-voices-on-the-server)), so
+the voice can be picked there too. In hosted mode with Phonon, where a clip
+can't be used on this computer, the Phonon section says to pick one of these
+engines when the account can't make voices from recordings.
+
 ### Custom Pocket-TTS Voices
 
 Drop a `.wav` reference clip into the configured `pocket_tts.voice_dir` (default `~/.local/share/voxctrl/cloned-tts-voices/`) to add it to the voice list — no re-encoding or extra metadata needed:

@@ -7,6 +7,10 @@ VoxCtrl agent). Its reply is spoken back to you and shown on the overlay,
 never typed into the app you were in. You can answer by voice and the agent
 keeps the thread. An agent you have not named is called Vox: "Hey Vox, …".
 
+The Vox AI Agent is part of a **VoxCtrl subscription**: it works only while
+you are signed in to a VoxCtrl account that is a subscriber. See
+[Who can use the agent](#who-can-use-the-agent).
+
 It works two ways. Through a **VoxCtrl server**, which holds the agent's
 address and key and shares one conversation between your computer and your
 phone. Or **directly** from the VoxCtrl app, when you don't run a server.
@@ -16,6 +20,7 @@ keyboard) documents its side in its own repository. The design, with the
 decisions behind it, is in the
 [VoxCtrl and Hermes design doc](https://claude.ai/artifact/MpVSJEj1tomFjfX8PjPKPf).
 
+- [Who can use the agent](#who-can-use-the-agent)
 - [What to say](#what-to-say)
 - [The agent's name](#the-agents-name)
 - [In the app](#in-the-app)
@@ -27,6 +32,36 @@ decisions behind it, is in the
 - [Privacy](#privacy)
 - [Server API](#server-api)
 - [Troubleshooting](#troubleshooting)
+
+## Who can use the agent
+
+Only subscribers using Vox Services: signed in under **Settings → Account**
+to a VoxCtrl account whose access is active (every approved tester, during the
+beta), with **Use the VoxCtrl service** (hosted mode) switched on. Signed out,
+with access paused, or with the service switched off:
+
+- **Settings → Vox AI Agent** says at the top that these settings are turned
+  on when you sign in to Vox Services under the Account tab (or that the
+  account is paused), with a button to **Account**, and everything on the page is off: the switches, the connection, soul.md,
+  skills and the usage meter. Your settings are kept as they were and come
+  back when you sign in and switch the service on.
+- Nothing is sent to any agent: the hosted one, a Hermes of your own, or the
+  one behind your VoxCtrl server. "Hey <name>" is not listened for (the
+  name falls back to Vox, as with Agent commands off, so target commands
+  such as "Hey Vox, notes, …" still work). Remote agent commands, reminders
+  and the History sync of turns from other devices stop too.
+- Every wake phrase shown in Settings (Commands, target editor, Audio, Visual
+  and this page) says "Hey Vox", never the agent's name, so the app never
+  suggests a phrase it is not listening for.
+- A turn that gets through anyway (say, the account was paused a moment
+  ago) is answered on the overlay with "The Vox AI Agent is part of Vox
+  Services".
+
+The app learns whether you are a subscriber when you sign in and at each
+account check (at start and every 6 hours), and keeps the answer with the
+session in `~/.local/share/voxctrl/account/session.json`. This is the app's
+own gate: the hosted agent also refuses anyone without a valid account
+token.
 
 ## What to say
 
@@ -43,6 +78,14 @@ window, which the overlay shows. The examples use an agent named Carl.
 | "Hey Carl, we're done" (also "goodbye", "end the conversation") | Closes the reply window and ends the conversation |
 | "Vox Control, tell Carl …" (also "ask Carl", "reply to Carl …", "new Carl conversation …", "done with Carl") | The long form. "Vox Control" always works, whatever the agent is called |
 
+**Hands-free.** With **Keep listening after "send"** on (Settings → Commands),
+one toggle or double-tap recording can hold a whole conversation: once a part
+of it goes to Carl, everything else you say in it goes to Carl without "Hey
+Carl", you hear each reply with the microphone still on, a pause can end your
+turn instead of "send", you can talk over a reply to stop it (echo
+cancellation), and "we're done" ends the conversation and the recording. See
+[Voice commands](voice-commands.md#talking-with-the-agent-hands-free).
+
 "Hey Carl" counts only at the start of what you say, after at most a word
 like "okay" or "so": "I said hey Carl to him" is dictation. A bare "Carl, …"
 without "hey" is dictation too. Anything after "Hey Carl" that is not one of
@@ -57,7 +100,7 @@ builds for Android too, so a phrase that works on one works on the other (see
 
 ## The agent's name
 
-Settings → AI Agent → **Name and wake phrase**. The name is what you say after
+Settings → Vox AI Agent → **Name and wake phrase**. The name is what you say after
 "Hey" and what the agent is told it is called, on every turn: ask it its name
 and it answers with this one. Leave it empty and it is **Vox**, and the wake
 phrase is "Hey Vox". Whatever the name, "Vox Control" also wakes VoxCtrl.
@@ -173,7 +216,8 @@ ordinary message. Typing a variant needs the server, when you use one, to be
 
 ## In the app
 
-**Settings → AI Agent.**
+**Settings → Vox AI Agent.** Locked unless you are signed in as a subscriber
+(see [Who can use the agent](#who-can-use-the-agent)).
 
 | Setting | Default | |
 |---|---|---|
@@ -371,10 +415,10 @@ What the hosted agent adds, and what VoxCtrl does with it:
 - **Plan limits.** When your plan's allowance is used up, the agent refuses
   the turn with a reason ("You've used this month's 2,000 turns…"), and that
   reason is what you see and hear, not a generic "busy".
-- **Usage.** Settings → AI Agent → **Check usage** shows turns, searches and
+- **Usage.** Settings → Vox AI Agent → **Check usage** shows turns, searches and
   page reads left this month (`GET /v1/me/usage` on the agent; through a
   server, `GET /v1/agent/usage`).
-- **soul.md.** Settings → AI Agent → **soul.md** shows the soul.md the agent
+- **soul.md.** Settings → Vox AI Agent → **soul.md** shows the soul.md the agent
   uses now (its default until you write one), in a box you can edit or fill
   from a file with **Open file…**. Once you change it, **Reload soul.md**
   sends it to the agent, and your next question uses it; **Discard** puts the
@@ -385,7 +429,7 @@ What the hosted agent adds, and what VoxCtrl does with it:
   it on every turn. It cannot override the agent's name, tools or safety
   rules, or how a reply fits being spoken or typed. Hermes keeps its own
   persona on its own machine; this box is for the hosted agent only.
-- **Skills.** Settings → AI Agent → **Skills**, just under soul.md, is for
+- **Skills.** Settings → Vox AI Agent → **Skills**, just under soul.md, is for
   the skills you have taught the hosted agent (the same layout as VoxCtrl
   Keys). The count beside the title is out of your plan's limit. Pick a skill
   from the dropdown (a skill turned off reads "(off)") and its `SKILL.md`
@@ -406,6 +450,36 @@ What the hosted agent adds, and what VoxCtrl does with it:
   keeps them per account (`/v1/skills`; through a server,
   `/v1/agent/skills`), so VoxCtrl Keys shows the same list. Hermes keeps its
   own skills on its own machine; this card is for the hosted agent only.
+- **Memory.** The hosted agent keeps a memory file for you: facts you tell
+  it to keep ("remember our home is Huntsville, Alabama", "my birthday is
+  3 May"), saved as one line each under headings such as Places and
+  Important dates. It reads the whole file with every question (from agent
+  rules v10; before, it only saw the saved facts that looked relevant to the
+  question), so a saved home is where you are even when your time zone names
+  another city, and an important date in the next week is mentioned. Settings
+  → Vox AI Agent → **Memory**, under Skills, shows the file; edit it and press
+  **Save memory** (**Discard** puts the saved one back). Up to 6,000
+  characters. One per account (`GET`/`PUT /v1/me/memory`; through a server,
+  `/v1/agent/memory`), so VoxCtrl Keys shows the same one. Your open tasks
+  are the agent's to-do list and are sent with every question as before.
+  Hermes keeps its own memory on its own machine; this box is for the hosted
+  agent only.
+- **Back up your agent.** Under Skills, **Export all…** saves everything
+  the hosted agent keeps for you to one JSON file you pick: soul.md, memory,
+  skills (full `SKILL.md` and whether each is on), to-dos, settings and past
+  conversations (`POST /v1/me/export`, format `voxagent-export-v2`; through a
+  server, `POST /v1/agent/export`). **Import…** sends such a file back
+  (`POST /v1/me/import`; through a server, `POST /v1/agent/import`), into
+  this account or another, to rebuild the agent (1.0.37). Import only adds:
+  memories and to-dos already there are not doubled, a skill with the same
+  name gets the file's text as a new version (its old text stays in its
+  history), and soul.md and settings are replaced when the file has them.
+  Conversations are left out of what is sent (the agent does not restore
+  them, and they would make it too large: the agent takes 1 MB). The card
+  then says what came back and lists anything left out, with the agent's
+  reason. A file that is not an export is refused before anything is sent.
+  VoxCtrl Keys has the same card. Hermes keeps its own data on its own
+  machine; this card is for the hosted agent only.
 - **Local actions.** Tick the targets the agent may use under **Targets … may
   use on this computer** (none are ticked at first). On each turn the agent is
   told their ids and labels, never what they run. When it wants one ("add that
@@ -433,7 +507,7 @@ Signed in to the same VoxCtrl account on this computer and on your phone
 targets: "Hey Carl, add buy milk to my journal" said into the phone adds it to
 the journal here, as if you had said it at this computer (1.0.34).
 
-- **Turn it on** under Settings → AI Agent → Connection → **Remote agent
+- **Turn it on** under Settings → Vox AI Agent → Connection → **Remote agent
   commands** (shown only while signed in; off at first), and on the phone with
   **Run commands on my PC**. Both have to be on.
 - **What the phone can use** is exactly the targets ticked under **Targets …
@@ -694,6 +768,27 @@ loaded. Your server's own key only. A Hermes agent has none: `502`.
 
 `DELETE /v1/agent/skills/{id}` (1.0.30) deletes one and its history: `204`,
 also when it was already gone.
+
+### `GET /v1/agent/memory`, `PUT /v1/agent/memory`
+
+A hosted agent's memory file (1.0.38): `{"memory", "updated_at",
+"max_chars"}`, `memory` being the Markdown text (empty when nothing is saved)
+and `updated_at` null until it is first saved. `PUT` with `{"memory": "..."}`
+replaces it (blank empties it) and answers the same shape; the agent checks the
+length (6,000 characters) and its refusal is passed on. The agent reads it on
+every turn. Your server's own key only. A Hermes agent has none: `502`.
+
+### `POST /v1/agent/export`, `POST /v1/agent/import`
+
+Everything the server's hosted agent keeps for the user, and restoring it
+(1.0.37), passed on to its `POST /v1/me/export` and `POST /v1/me/import`.
+Export answers the agent's export as is (`{"format": "voxagent-export-v2",
+"soul", "memories", "tasks", "skills", "settings", "conversations", …}`).
+Import takes such an export (conversations may be left out, and should be:
+the agent takes at most 1 MB) and answers `{"imported": {"soul", "settings",
+"memory", "memories", "tasks", "skills_added", "skills_updated"},
+"skipped": ["…"]}`; a body that is not an export is `400` and never reaches
+the agent. Your server's own key only. A Hermes agent has none: `502`.
 
 ### `DELETE /v1/agent/conversation`
 

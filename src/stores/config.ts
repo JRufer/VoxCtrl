@@ -1,4 +1,4 @@
-import { writable } from "svelte/store";
+import { get, writable } from "svelte/store";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
@@ -29,6 +29,8 @@ export interface AccountConfig {
   offline_fallback: boolean;
   /** In hosted mode, speak with the engine picked under Text-to-Speech instead of the account's Phonon voice. */
   own_tts_engine: boolean;
+  /** In hosted mode, dictate with the engine picked under Engine (e.g. your own VoxCtrl server) instead of the service. */
+  own_speech_engine?: boolean;
 }
 
 /** Voice conversations with an AI agent ("Hey Carl, …"; "Hey Vox, …" with no name). */
@@ -189,6 +191,18 @@ export interface FeaturesConfig {
   early_command_detection: boolean;
   paste_instead_of_typing: boolean;
   paste_shortcut: string;
+  /** Hands-free mode: a lone "send" mid-recording delivers what was said so far. */
+  hands_free: boolean;
+  /** The end phrases (only "send" is offered for now). */
+  hands_free_phrases: string[];
+  /** A hands-free recording stops after this many seconds without speech. */
+  hands_free_idle_secs: number;
+  /** In a hands-free conversation with the agent, a pause ends the turn too. */
+  hands_free_pause_end: boolean;
+  /** That pause, in milliseconds (500 to 5000). */
+  hands_free_pause_ms: number;
+  /** In a hands-free conversation, PipeWire echo cancellation, so talking over a reply stops it. */
+  hands_free_echo_cancel: boolean;
 }
 
 export interface OpenAiConfig {
@@ -429,6 +443,12 @@ const defaultConfig: AppConfig = {
     early_command_detection: true,
     paste_instead_of_typing: true,
     paste_shortcut: "auto",
+    hands_free: false,
+    hands_free_phrases: ["send"],
+    hands_free_idle_secs: 180,
+    hands_free_pause_end: false,
+    hands_free_pause_ms: 1500,
+    hands_free_echo_cancel: true,
   },
   openai: {
     enabled: false,
@@ -551,6 +571,7 @@ const defaultConfig: AppConfig = {
     hosted_mode: false,
     offline_fallback: false,
     own_tts_engine: false,
+    own_speech_engine: false,
   },
 };
 
@@ -582,6 +603,14 @@ export async function loadConfig() {
 export async function saveConfig(cfg: AppConfig) {
   await invoke("save_config", { newConfig: cfg });
   configDirty.set(false);
+}
+
+/** Save the settings now, dropping a pending auto-save, so a command that
+ * changes them in the backend straight after isn't overwritten by it. */
+export async function saveConfigNow() {
+  if (saveTimeout) clearTimeout(saveTimeout);
+  saveTimeout = null;
+  await saveConfig(get(config));
 }
 
 config.subscribe((cfg) => {

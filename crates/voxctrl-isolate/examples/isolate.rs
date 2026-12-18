@@ -8,6 +8,10 @@
 //! Files are 16 kHz mono: 16-bit PCM `.wav`, or raw little-endian `.f32`.
 //! The model folder must hold the precision's two files; the server
 //! downloads them to `~/.local/share/voxctrl/models/voxlock/<revision>/`.
+//!
+//! It isolates the recording whole, then again as it would arrive while
+//! someone talks (100 ms at a time), and says how long was left to do once
+//! it ended and how far the two results differ.
 
 use std::path::Path;
 use std::time::Instant;
@@ -37,6 +41,20 @@ fn main() -> Result<()> {
     let secs = recording.len() as f64 / 16_000.0;
     let took = t.elapsed().as_secs_f64();
     println!("enroll {enroll_ms} ms; isolated {secs:.1} s in {took:.2} s (real-time factor {:.2})", took / secs);
+
+    // The same recording as it would arrive from a microphone, 100 ms at a
+    // time: how long is left once it ends, and is the result the same?
+    let mut stream = isolator.stream();
+    for piece in recording.chunks(1_600) {
+        stream.push(&isolator, &voice, piece, &|| false)?;
+    }
+    let t = Instant::now();
+    let streamed = stream.finish(&isolator, &voice, &|| false)?;
+    let worst = streamed.iter().zip(&out).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+    println!(
+        "isolated while arriving: {:.0} ms left after the end; largest difference from the whole-recording result {worst:.1e}",
+        t.elapsed().as_secs_f64() * 1000.0
+    );
     write(&args[3], &out)
 }
 

@@ -15,14 +15,23 @@ service is **invite only**.
 
 The account server is the same address as the hosted agent. If Settings → AI
 Agent already has the VoxCtrl hosted agent set up, the address is filled in
-for you. Otherwise type the address you were given.
+for you. Otherwise it starts as the VoxCtrl service's account server,
+`https://cachymeifyoucan.tail586ffa.ts.net:10000`
+(`DEFAULT_ACCOUNT_SERVER`); press **Change** to sign in to another one.
+
+The Account page is marked **Beta**: a note at the top says accounts, Vox
+Services and the Vox AI Agent are a pre-release feature, and links to
+`https://cachymeifyoucan.tail586ffa.ts.net:10000/account`, where you ask to be
+a beta tester.
 
 ## Signing in
 
 **Settings → Account** shows who you are signed in as and whether you are a
 **subscriber**. During the beta every approved tester is one. A tester whose
 access is paused sees **Access paused** and keeps using VoxCtrl with their own
-settings.
+settings. The **Vox AI Agent** is for subscribers with **Use the VoxCtrl service**
+on: signed out, paused or with the service off, Settings → Vox AI Agent is locked and nothing is sent to any agent (see
+[Who can use the agent](./agents.md#who-can-use-the-agent)).
 
 - Your password goes to the account server once, over HTTPS, and is never
   stored on this computer. VoxCtrl refuses to send it to a plain `http://`
@@ -58,14 +67,25 @@ Settings then shows only what you decide on this computer:
 
 | Shown | Hidden |
 |---|---|
-| Audio input, hotkeys, output commands, visual feedback | **Engine** (models, backends, the remote server) |
+| Audio input, hotkeys, output commands, visual feedback, **Engine** (with Vox Services as the first choice) | |
 | Post-processing: S1-mini cleanup (runs here), text cleanup, dictionary, snippets | **OpenAI API** |
 | Text-to-speech: on or off, **engine**, speed, volume, the reply voice, **Make a voice from a recording**, playback, pronunciation; with an engine of your own, its GPU switch and model memory | Phonon's model folder, Hugging Face token |
 | AI agent: on or off, **name you say**, replies, what to say, targets it may use, usage | Agent type, address, key, "Use the VoxCtrl server", test attestation |
 | General: start-up, updates, MCP server (it runs on this computer either way) | Setup wizard |
 
+**Your own speech server.** Settings → Engine stays in hosted mode, with
+**Vox Services** as its first choice. Dictation uses the service until you pick
+another engine there: **Remote Speech Engine** to connect to your own VoxCtrl
+server (for example one in Docker; paste its pairing code), or a model on this
+computer. Picking one starts with an empty server address and key, since the
+ones shown so far were the service's. VoxCtrl remembers the choice
+(`account.own_speech_engine`): renewals leave your engine alone, **Dictate on
+this computer when offline** doesn't change its fallback, and turning hosted
+mode off or signing out keeps it. The agent and your account voice keep using
+the service. Pick **Vox Services** again to dictate on the service (1.0.41).
+
 **Your agent's name** is saved to your account, so VoxCtrl Keys on your phone
-answers to the same name. Change it under Settings → AI Agent.
+answers to the same name. Change it under Settings → Vox AI Agent.
 
 **Your own TTS engine.** Hosted mode starts with Phonon, but the Engine
 picker under Text-to-Speech stays. Pick any engine installed on this computer

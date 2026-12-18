@@ -88,6 +88,9 @@ pub struct AppState {
     pub overlay_enabled: Arc<AtomicBool>,
     /// True while MCP server is actively recording/listening to the microphone
     pub mcp_recording: Arc<AtomicBool>,
+    /// Hands-free mode: what the audio and delivery threads share about
+    /// the recording under way (`crate::hands_free`).
+    pub hands_free: Arc<crate::hands_free::Shared>,
     /// What the agent says aloud, for MCP's `wait_for_speech`.
     pub speech_feed: Arc<voxctrl_mcp::SpeechFeed>,
     /// Live mirror of `mcp.speech_feed`, read by the TTS thread, which can't

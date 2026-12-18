@@ -71,7 +71,7 @@ VoxCtrl/
 │   ├── voxctrl-hotkeys/
 │   ├── voxctrl-inference/
 │   ├── voxctrl-ort/        # Shared ONNX Runtime environment
-│   ├── voxctrl-isolate/    # Voice isolation (VoxLock); model tests need VOXCTRL_ISOLATE_MODEL_DIR
+│   ├── voxctrl-isolate/    # Voice isolation (VoxLock); model tests need VOXCTRL_ISOLATE_MODEL_DIR (+ VOXCTRL_ISOLATE_PRECISION if not int8)
 │   ├── voxctrl-routing/
 │   ├── voxctrl-inject/     # Paste-or-type delivery; key sending per platform
 │   ├── voxctrl-clipboard/  # Full-format clipboard backup/restore
@@ -178,6 +178,9 @@ build reads exactly like a fix that failed.
 
 To build a branch without cutting a release, run the **Release** workflow
 manually with **publish** off; the AppImage lands in the run's Artifacts.
+A push to `develop` does the same by itself: every bundle is built and kept in
+the run's Artifacts for 14 days, and no release is made or changed. Work is
+merged to `develop` to test it, then from `develop` to `master` to release.
 
 ### Debugging a bug that only reproduces in a packaged build
 

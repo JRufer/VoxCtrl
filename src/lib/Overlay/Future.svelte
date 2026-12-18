@@ -13,7 +13,7 @@
    */
   import { onMount } from "svelte";
   import { onLevelFrame } from "./audio-level";
-  import { status, mcpRecording } from "../../stores/status";
+  import { status, mcpRecording, micSilent } from "../../stores/status";
   import { liveTranscript, liveTextShown } from "../../stores/liveTranscript";
   import OfflineMark from "./OfflineMark.svelte";
 
@@ -44,6 +44,7 @@
   style:--voxctrl-speaking={speaking ? 1 : 0}
   style:--voxctrl-mcp-recording={$mcpRecording ? 1 : 0}
   style:--voxctrl-audio-ready={$status.audio_ready !== false ? 1 : 0}
+  style:--voxctrl-mic-silent={$micSilent ? 1 : 0}
   style:--voxctrl-live-enabled={$liveTextShown ? 1 : 0}
   style:--voxctrl-has-live-text={hasLiveText ? 1 : 0}
 >
@@ -187,6 +188,7 @@
         <div class="vc-cyber-stream-text vc-cyber-stream-split"><div>{#if committed}<span>{committed}</span>{/if}{#if committed && tentative}{" "}{/if}{#if tentative}<span class="vc-cyber-tentative">{tentative}</span>{/if}</div></div>
         <div class="vc-cyber-stream-wait">
           <span class="w-init">// handshake...</span>
+          <span class="w-silent">// no sound from mic: check Settings → Audio</span>
           <span class="w-rec">// awaiting voice input_</span>
           <span class="w-proc">// decoding stream...</span>
           <span class="w-speak">// output channel open</span>
@@ -204,6 +206,7 @@
       <span class="vc-cyber-cmd-arrow">&gt;&gt;</span>
       <span class="vc-cyber-cmd-action">
         <span class="a-init">INITIALIZING</span>
+        <span class="a-silent">NO MIC SOUND</span>
         <span class="a-rec">DICTATE</span>
         <span class="a-proc">PROCESSING</span>
         <span class="a-speak">SPEAKING</span>
@@ -647,7 +650,8 @@
   text-shadow: 0 0 8px rgba(234, 255, 0, 0.75);
   transition: opacity 0.15s ease;
 }
-.vc-cyber-cmd-action > .a-init { opacity: var(--init, 0); }
+.vc-cyber-cmd-action > .a-init { opacity: calc(var(--init, 0) * (1 - var(--voxctrl-mic-silent, 0))); }
+.vc-cyber-cmd-action > .a-silent { opacity: calc(var(--init, 0) * var(--voxctrl-mic-silent, 0)); }
 .vc-cyber-cmd-action > .a-rec { opacity: var(--rec, 0); }
 .vc-cyber-cmd-action > .a-proc { opacity: var(--proc, 0); }
 .vc-cyber-cmd-action > .a-speak { opacity: var(--speak, 0); }
@@ -736,7 +740,9 @@
   white-space: nowrap;
   transition: opacity 0.15s ease;
 }
-.vc-cyber-stream-wait > .w-init { opacity: var(--init, 0); }
+.vc-cyber-stream-wait > .w-init { opacity: calc(var(--init, 0) * (1 - var(--voxctrl-mic-silent, 0))); }
+/* The mic has sent only silence since the recording began. */
+.vc-cyber-stream-wait > .w-silent { opacity: calc(var(--init, 0) * var(--voxctrl-mic-silent, 0)); }
 .vc-cyber-stream-wait > .w-rec { opacity: var(--rec, 0); }
 .vc-cyber-stream-wait > .w-proc { opacity: var(--proc, 0); }
 .vc-cyber-stream-wait > .w-speak { opacity: var(--speak, 0); }

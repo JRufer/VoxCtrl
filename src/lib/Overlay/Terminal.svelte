@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { onLevelFrame } from "./audio-level";
-  import { status } from "../../stores/status";
+  import { status, micSilent } from "../../stores/status";
   import { liveTextShown } from "../../stores/liveTranscript";
   import LiveText from "./LiveText.svelte";
   import OfflineMark from "./OfflineMark.svelte";
@@ -63,7 +63,7 @@
       {#if $status.processing}
         [PROC]
       {:else if recording && !isReady}
-        [INIT]
+        {$micSilent ? "[WARN]" : "[INIT]"}
       {:else}
         [REC ]
       {/if}
@@ -73,7 +73,7 @@
       {#if $status.processing}
         transcribing audio stream
       {:else if recording && !isReady}
-        connecting input device
+        {$micSilent ? "no sound from mic: check Settings → Audio" : "connecting input device"}
       {:else}
         streaming to output
       {/if}{$liveTextShown ? "" : cursorOn ? "_" : " "}

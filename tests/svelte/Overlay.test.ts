@@ -361,3 +361,49 @@ describe("offline mark", () => {
     expect(mark?.textContent?.toLowerCase()).toContain("offline");
   });
 });
+
+describe("silent microphone", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    setStatus();
+  });
+
+  test("micSilent turns on only after the mic has been silent for a moment, and off when sound arrives", async () => {
+    const { micSilent, MIC_SILENT_AFTER_MS } = await import("../../src/stores/status");
+    vi.useFakeTimers();
+    setStatus({ recording: true, audio_ready: false });
+    expect(get(micSilent)).toBe(false);
+    vi.advanceTimersByTime(MIC_SILENT_AFTER_MS - 100);
+    expect(get(micSilent)).toBe(false);
+    vi.advanceTimersByTime(200);
+    expect(get(micSilent)).toBe(true);
+
+    setStatus({ recording: true, audio_ready: true });
+    expect(get(micSilent)).toBe(false);
+
+    // A recording that ends before the timer fires never flags it.
+    setStatus({ recording: true, audio_ready: false });
+    setStatus({ recording: false, audio_ready: false });
+    vi.advanceTimersByTime(MIC_SILENT_AFTER_MS * 2);
+    expect(get(micSilent)).toBe(false);
+  });
+
+  const styles: [string, any][] = [
+    ["Voice Card", VoiceCard],
+    ["Waveform", Waveform],
+    ["Pulse", Pulse],
+    ["Ocean Wave", BlueWave],
+    ["Mono Bars", MonoBars],
+    ["Spectrum", Spectrum],
+    ["Terminal", Terminal],
+    ["Vinyl", Vinyl],
+  ];
+
+  test.each(styles)("%s says the mic is silent instead of connecting", async (_name, Style) => {
+    const { micSilent } = await import("../../src/stores/status");
+    setStatus({ recording: true, audio_ready: false });
+    micSilent.set(true);
+    const { container } = render(Style, { recording: true, active: true });
+    expect(container.textContent?.toLowerCase()).toMatch(/no (sound from (your )?mic|mic)/);
+  });
+});

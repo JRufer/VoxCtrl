@@ -253,12 +253,14 @@ pub async fn list_own_voices() -> Result<Vec<String>, String> {
 
 /// Make the server's copy of this computer's voice clips match what is here:
 /// upload new and changed ones, remove ones deleted here. They are stored
-/// under this client's id and no other client can use them.
+/// under this client's id and no other client can use them. `voice_dir` is
+/// the engine's own voice folder setting; blank or absent is the default one.
 #[tauri::command]
 pub async fn sync_server_voices(
     endpoint: String,
     api_key: Option<String>,
     tls_fingerprint: Option<String>,
+    voice_dir: Option<String>,
 ) -> Result<ServerVoiceSync, String> {
     tokio::task::spawn_blocking(move || {
         let link = voxctrl_tts::remote::ServerLink {
@@ -268,7 +270,8 @@ pub async fn sync_server_voices(
             client_id: voxctrl_tts::remote::default_client_id(),
             ..Default::default()
         };
-        let local = voxctrl_tts::remote::local_custom_voices(&voxctrl_tts::cloned_tts_voices_dir());
+        let dir = voxctrl_tts::resolve_cloned_tts_voices_dir(voice_dir.as_deref().unwrap_or(""));
+        let local = voxctrl_tts::remote::local_custom_voices(&dir);
         let report = voxctrl_tts::remote::sync_voices(&link, &local).map_err(|e| format!("{e:#}"))?;
         Ok(ServerVoiceSync {
             local: local.into_iter().map(|v| v.name).collect(),
@@ -280,12 +283,19 @@ pub async fn sync_server_voices(
     .map_err(|e| e.to_string())?
 }
 
-/// Add a voice clip (a `.wav` file) to this computer's cloned voices folder,
-/// under `name`, with what is said in it when known. Returns the name. Used by
-/// hosted mode's "Add a voice", where the folder is otherwise out of sight;
-/// the clip then reaches the server with the next voice sync.
+/// Add a voice clip (a `.wav` file) to this computer's cloned voices folder
+/// (`voice_dir`, the engine's own folder setting; blank or absent is the
+/// default), under `name`, with what is said in it when known. Returns the
+/// name, which is also the voice's id in the engines' pickers. Used by "Add a
+/// voice" in the TTS tab; the clip reaches a speech server with the next voice
+/// sync.
 #[tauri::command]
-pub async fn add_custom_voice(path: String, name: String, transcript: Option<String>) -> Result<String, String> {
+pub async fn add_custom_voice(
+    path: String,
+    name: String,
+    transcript: Option<String>,
+    voice_dir: Option<String>,
+) -> Result<String, String> {
     let name = name.trim().to_string();
     if !voxctrl_tts::remote::uploadable_voice_name(&name) {
         return Err("Name the voice with letters, digits, spaces, - or _ (up to 64).".into());
@@ -298,7 +308,7 @@ pub async fn add_custom_voice(path: String, name: String, transcript: Option<Str
     if meta.len() > 20 * 1024 * 1024 {
         return Err("That clip is over 20 MB. A clean 5-20 second clip works best.".into());
     }
-    let dir = voxctrl_tts::cloned_tts_voices_dir();
+    let dir = voxctrl_tts::resolve_cloned_tts_voices_dir(voice_dir.as_deref().unwrap_or(""));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let dest = dir.join(format!("{name}.wav"));
     if dest.exists() {

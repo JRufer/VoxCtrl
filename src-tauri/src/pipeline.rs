@@ -106,7 +106,7 @@ async fn process_remote_transcription(
                     // and the result is delivered as any local dictation is.
                     tracing::warn!("Remote speech engine failed ({e:#}); transcribing with the fallback engine");
                     let cfg = state.config.lock().await.data.clone();
-                    send_final(cfg, &inference_tx, ctx.request(audio, false, session_id));
+                    send_final(cfg, &inference_tx, ctx.request(audio, false, session_id), None);
                 }
                 RemoteFailure::Report => {
                     let e = e.context(
@@ -166,29 +166,39 @@ async fn process_remote_transcription(
         // matches it to replace this recording's live text with the final
         // transcript, and per-app cleanup styling looks the focused app up by it.
         session_id,
+        island: None,
     });
 }
 
 /// Hand a finished recording to the local engine, with only the user's voice
 /// left in it when voice isolation is on (`crate::voice_isolation`).
 ///
-/// Isolation takes a moment (about a third of the recording's length on one
-/// CPU core, much less on a GPU), so it runs on a thread of its own: the
-/// audio thread goes straight back to listening for the next recording.
+/// A recording made for a local engine was isolated while it was recorded
+/// (`isolating`), so only its last moment is left. One that was not (the
+/// fallback engine taking over from the server) is isolated whole, which
+/// takes a moment: about a third of its length on one CPU core, much less on
+/// a GPU. Either runs on a thread of its own: the audio thread goes straight
+/// back to listening for the next recording.
 /// Live-text passes are not isolated here; with the speech server, the
 /// server isolates those too.
 fn send_final(
     cfg: voxctrl_config::AppConfig,
     inference_tx: &crossbeam_channel::Sender<voxctrl_inference::InferenceRequest>,
     mut req: voxctrl_inference::InferenceRequest,
+    isolating: Option<crate::voice_isolation::WhileRecording>,
 ) {
-    if !crate::voice_isolation::applies_locally(&cfg) {
+    if isolating.is_none() && !crate::voice_isolation::applies_locally(&cfg) {
         let _ = inference_tx.send(req);
         return;
     }
     let tx = inference_tx.clone();
     std::thread::spawn(move || {
-        req.audio = crate::voice_isolation::isolate_for_local(&cfg, std::mem::take(&mut req.audio));
+        let audio = std::mem::take(&mut req.audio);
+        req.audio = match isolating {
+            // Isolated while it was recorded: only its last moment is left.
+            Some(isolating) => isolating.end(&cfg, audio),
+            None => crate::voice_isolation::isolate_for_local(&cfg, audio),
+        };
         let _ = tx.send(req);
     });
 }
@@ -228,6 +238,96 @@ impl RecordingContext {
             session_id,
             processing: self.processing.clone(),
             binding: self.binding.clone(),
+            island: None,
+        }
+    }
+
+    /// A hands-free island (`crate::hands_free`): transcribed on the device
+    /// only, to hear whether it said the end phrase.
+    fn island_request(&self, audio: Vec<f32>, id: u64, session_id: u64) -> voxctrl_inference::InferenceRequest {
+        voxctrl_inference::InferenceRequest { island: Some(id), ..self.request(audio, false, session_id) }
+    }
+}
+
+/// Open the connection a dictation streams to the server over, for the
+/// recording (or hands-free part) `session_id`.
+fn start_remote_dictation(
+    cfg: &voxctrl_config::AppConfig,
+    realtime: bool,
+    live_text_enabled: bool,
+    session_id: u64,
+    rt_handle: &tokio::runtime::Handle,
+) -> RemoteDictation {
+    let prompt =
+        Some(voxctrl_inference::finalize::initial_prompt(&cfg.features.custom_vocabulary, &cfg.features.snippets));
+    if realtime {
+        let on_live: Option<voxctrl_inference::remote_realtime::LiveCallback> = live_text_enabled.then(|| {
+            let cb: voxctrl_inference::remote_realtime::LiveCallback =
+                Arc::new(move |live: voxctrl_inference::RealtimeLiveText| {
+                    let view = crate::live_text::LiveView { committed: live.committed, tentative: live.tentative };
+                    emit_live_transcript(session_id, &view, false);
+                });
+            cb
+        });
+        RemoteDictation::Realtime(voxctrl_inference::RealtimeSession::start(
+            cfg.engine.remote_openai.clone(),
+            prompt,
+            on_live,
+            rt_handle,
+        ))
+    } else {
+        RemoteDictation::Http(voxctrl_inference::RemoteStreamingSession::start(
+            cfg.engine.remote_openai.clone(),
+            prompt,
+            rt_handle,
+        ))
+    }
+}
+
+/// Send a finished recording, or a hands-free part, to be transcribed where
+/// dictation goes: the server it was streamed to, or the local engine.
+#[allow(clippy::too_many_arguments)]
+fn dispatch_final(
+    state: &Arc<AppState>,
+    remote: Option<RemoteDictation>,
+    audio: Vec<f32>,
+    ctx: &RecordingContext,
+    session_id: u64,
+    inference_tx: &crossbeam_channel::Sender<voxctrl_inference::InferenceRequest>,
+    text_tx: &crossbeam_channel::Sender<InferenceOutput>,
+    rt_handle: &tokio::runtime::Handle,
+    mark_processing: bool,
+    isolating: Option<crate::voice_isolation::WhileRecording>,
+) {
+    if audio.is_empty() {
+        return;
+    }
+    if mark_processing {
+        state.set_processing(true);
+    }
+    match remote {
+        Some(session) => {
+            let state_clone = state.clone();
+            let text_tx_clone = text_tx.clone();
+            let inference_tx_clone = inference_tx.clone();
+            let ctx = ctx.clone();
+            rt_handle.spawn(async move {
+                let res = session.finish().await;
+                process_remote_transcription(
+                    res,
+                    audio,
+                    ctx,
+                    session_id,
+                    state_clone,
+                    inference_tx_clone,
+                    text_tx_clone,
+                )
+                .await;
+            });
+        }
+        None => {
+            let cfg = state.config.blocking_lock().data.clone();
+            send_final(cfg, inference_tx, ctx.request(audio, false, session_id), isolating);
         }
     }
 }
@@ -300,6 +400,8 @@ pub fn spawn_audio_coordinator(
         let mut was_recording = false;
         let mut ctx = RecordingContext::default();
         let mut remote_session: Option<RemoteDictation> = None;
+        // A recording for a local engine, isolated while it is made.
+        let mut isolating: Option<crate::voice_isolation::WhileRecording> = None;
         let mut is_remote_backend = false;
         let mut interim_enabled = false;
         let mut live_text_enabled = false;
@@ -308,6 +410,15 @@ pub fn spawn_audio_coordinator(
         let mut last_interim_instant = std::time::Instant::now();
         // The most samples one recording may hold (`audio.max_recording_secs`).
         let mut recording_limit: Option<usize> = None;
+        // Hands-free mode (`crate::hands_free`): set for a recording that
+        // keeps listening after "send".
+        let mut hands_free: Option<crate::hands_free::Recording> = None;
+        // Its echo canceller, once it is in a conversation with the agent
+        // (`crate::echo_cancel`), and whether the settings want one.
+        let mut echo = crate::echo_cancel::Session::Off;
+        let mut echo_wanted = false;
+        let mut realtime = false;
+        let mut live_text_enabled_for_parts = false;
 
         while let Ok(chunk) = audio_rx.recv() {
             let mut is_recording = state_for_audio.is_recording();
@@ -359,7 +470,18 @@ pub fn spawn_audio_coordinator(
                     // Over the realtime protocol the server writes the live
                     // text itself, and early command detection is off (it
                     // would need interim passes): see docs/realtime-engine.md.
-                    let realtime = realtime_for(&cfg, server_offline);
+                    realtime = realtime_for(&cfg, server_offline);
+                    live_text_enabled_for_parts = live_text_enabled;
+                    hands_free =
+                        crate::hands_free::applies(&cfg, ctx.binding.as_ref(), state_for_audio.is_mcp_recording())
+                            .then(|| {
+                                crate::hands_free::Recording::start(&state_for_audio.hands_free, &cfg, session_id)
+                            });
+                    if hands_free.is_some() {
+                        tracing::info!("Hands-free recording: a lone \"send\" delivers what was said so far");
+                    }
+                    echo = crate::echo_cancel::Session::Off;
+                    echo_wanted = cfg.features.hands_free_echo_cancel;
                     let commands_enabled = commands_enabled && !realtime;
                     interim_enabled = !realtime && (commands_enabled || live_text_enabled);
                     state_for_audio.interim_for_commands.store(commands_enabled, std::sync::atomic::Ordering::SeqCst);
@@ -367,48 +489,120 @@ pub fn spawn_audio_coordinator(
                         && !skip_server_for(&cfg, server_offline)
                     {
                         is_remote_backend = true;
-                        let prompt = Some(voxctrl_inference::finalize::initial_prompt(
-                            &cfg.features.custom_vocabulary,
-                            &cfg.features.snippets,
-                        ));
-                        let session = if realtime {
-                            let on_live: Option<voxctrl_inference::remote_realtime::LiveCallback> = live_text_enabled
-                                .then(|| {
-                                    let sid = session_id;
-                                    let cb: voxctrl_inference::remote_realtime::LiveCallback =
-                                        Arc::new(move |live: voxctrl_inference::RealtimeLiveText| {
-                                            let view = crate::live_text::LiveView {
-                                                committed: live.committed,
-                                                tentative: live.tentative,
-                                            };
-                                            emit_live_transcript(sid, &view, false);
-                                        });
-                                    cb
-                                });
-                            RemoteDictation::Realtime(voxctrl_inference::RealtimeSession::start(
-                                cfg.engine.remote_openai.clone(),
-                                prompt,
-                                on_live,
-                                &rt_handle,
-                            ))
-                        } else {
-                            RemoteDictation::Http(voxctrl_inference::RemoteStreamingSession::start(
-                                cfg.engine.remote_openai.clone(),
-                                prompt,
-                                &rt_handle,
-                            ))
-                        };
-                        remote_session = Some(session);
+                        remote_session =
+                            Some(start_remote_dictation(&cfg, realtime, live_text_enabled, session_id, &rt_handle));
                     } else {
                         is_remote_backend = false;
                         remote_session = None;
                     }
+                    isolating =
+                        if is_remote_backend { None } else { crate::voice_isolation::begin_while_recording(&cfg) };
                 }
 
+                // In a hands-free conversation the agent's reply must not be
+                // heard as the person: the echo-cancelled microphone replaces
+                // the chunk once the canceller runs, and without one the
+                // microphone is silent while the reply plays.
+                let mut chunk = chunk;
+                let mut echo_cancelled = false;
+                if hands_free.as_ref().is_some_and(|hf| hf.in_conversation(&state_for_audio.hands_free)) {
+                    if echo_wanted {
+                        echo.start();
+                    }
+                    (chunk, echo_cancelled) = echo.audio(chunk);
+                    if !echo_cancelled && state_for_audio.is_speaking() {
+                        chunk.iter_mut().for_each(|s| *s = 0.0);
+                    }
+                }
                 if let Some(ref session) = remote_session {
                     session.send_chunk(chunk.clone());
                 }
+                if let Some(isolating) = isolating.as_mut() {
+                    isolating.push(&chunk);
+                }
+                let chunk_from = accumulated_audio.len();
                 accumulated_audio.extend(chunk);
+
+                // Hands-free: find the island after a pause, have it heard on
+                // the device, and cut the part when "send" ended it.
+                let mut cut_now = None;
+                if let Some(hf) = hands_free.as_mut() {
+                    let steps = hf.push(
+                        &state_for_audio.hands_free,
+                        &accumulated_audio,
+                        chunk_from,
+                        state_for_audio.is_speaking(),
+                        echo_cancelled,
+                        session_id,
+                    );
+                    for step in steps {
+                        match step {
+                            crate::hands_free::Step::Island { id, range } => {
+                                let audio = accumulated_audio[range].to_vec();
+                                let _ = inference_tx.send(ctx.island_request(audio, id, session_id));
+                            }
+                            crate::hands_free::Step::Cut(ending) => cut_now = Some(ending),
+                            crate::hands_free::Step::Interrupt => {
+                                tracing::info!("Hands-free: spoken over the agent's reply; stopping it");
+                                let state = state_for_audio.clone();
+                                rt_handle.spawn(async move { crate::agent::interrupt(&state).await });
+                            }
+                            crate::hands_free::Step::Stop => {
+                                tracing::info!("Hands-free recording stopped: no speech for the idle time");
+                                state_for_audio.end_recording_from_audio_thread();
+                                is_recording = false;
+                            }
+                        }
+                    }
+                }
+                if let (Some(ending), true) = (cut_now, is_recording) {
+                    if let Some(hf) = hands_free.as_mut() {
+                        // This part is done: stop its live passes, send it
+                        // where dictation goes, and carry on with a new part
+                        // under a new session id, so everything keyed on it
+                        // (live text, the early-command pill, the focused
+                        // app, interim cancelling) starts afresh.
+                        voxctrl_inference::cancel_interim_passes(session_id);
+                        let audio = std::mem::take(&mut accumulated_audio);
+                        hf.cut(&state_for_audio.hands_free, session_id, audio.len(), ending);
+                        dispatch_final(
+                            &state_for_audio,
+                            remote_session.take(),
+                            audio,
+                            &ctx,
+                            session_id,
+                            &inference_tx,
+                            &text_tx,
+                            &rt_handle,
+                            false,
+                            isolating.take(),
+                        );
+                        session_id = session_id.wrapping_add(1);
+                        last_interim_sample_count = 0;
+                        last_interim_instant = std::time::Instant::now();
+                        state_for_audio.set_interim_in_flight(false);
+                        *state_for_audio.live_session.lock().unwrap_or_else(|e| e.into_inner()) =
+                            crate::live_text::LiveSession::new(session_id);
+                        {
+                            let mut slot = state_for_audio.focused_app.lock().unwrap_or_else(|e| e.into_inner());
+                            slot.0 = session_id;
+                        }
+                        if !is_remote_backend {
+                            let cfg = state_for_audio.config.blocking_lock().data.clone();
+                            isolating = crate::voice_isolation::begin_while_recording(&cfg);
+                        }
+                        if is_remote_backend {
+                            let cfg = state_for_audio.config.blocking_lock().data.clone();
+                            remote_session = Some(start_remote_dictation(
+                                &cfg,
+                                realtime,
+                                live_text_enabled_for_parts,
+                                session_id,
+                                &rt_handle,
+                            ));
+                        }
+                    }
+                }
 
                 // Mid-recording passes: live text for the overlay and/or early
                 // detection of a voice command while the user is still talking.
@@ -463,39 +657,41 @@ pub fn spawn_audio_coordinator(
                 // The overlay keeps the words it already shows until the
                 // final transcript replaces them, as before.
                 voxctrl_inference::cancel_interim_passes(session_id);
-                if is_remote_backend {
-                    if let Some(session) = remote_session.take() {
-                        let audio = std::mem::take(&mut accumulated_audio);
-                        if !audio.is_empty() {
-                            state_for_audio.set_processing(true);
-                            let state_clone = state_for_audio.clone();
-                            let text_tx_clone = text_tx.clone();
-                            let inference_tx_clone = inference_tx.clone();
-                            let ctx = ctx.clone();
-
-                            rt_handle.spawn(async move {
-                                let res = session.finish().await;
-                                process_remote_transcription(
-                                    res,
-                                    audio,
-                                    ctx,
-                                    session_id,
-                                    state_clone,
-                                    inference_tx_clone,
-                                    text_tx_clone,
-                                )
-                                .await;
-                            });
-                        }
-                    }
-                } else {
-                    if !accumulated_audio.is_empty() {
-                        let audio = std::mem::take(&mut accumulated_audio);
-                        state_for_audio.set_processing(true);
-                        let cfg = state_for_audio.config.blocking_lock().data.clone();
-                        send_final(cfg, &inference_tx, ctx.request(audio, false, session_id));
+                // Hands-free: what is left is the last part, delivered with
+                // any carried text without needing "send". With nothing left
+                // to transcribe, an empty result still has to reach the
+                // delivery thread to let the carried text go.
+                echo = crate::echo_cancel::Session::Off;
+                if let Some(mut hf) = hands_free.take() {
+                    hf.finish(&state_for_audio.hands_free, session_id);
+                    let sends_nothing = accumulated_audio.is_empty() || (is_remote_backend && remote_session.is_none());
+                    if sends_nothing {
+                        let _ = text_tx.send(InferenceOutput::empty(
+                            ctx.target_id.clone(),
+                            Some(ctx.binding_id.clone()),
+                            false,
+                            session_id,
+                        ));
                     }
                 }
+                let audio = std::mem::take(&mut accumulated_audio);
+                // A remote dictation whose stream is gone has nothing to send
+                // (as before: its audio was only ever for that stream).
+                if !is_remote_backend || remote_session.is_some() {
+                    dispatch_final(
+                        &state_for_audio,
+                        remote_session.take(),
+                        audio,
+                        &ctx,
+                        session_id,
+                        &inference_tx,
+                        &text_tx,
+                        &rt_handle,
+                        true,
+                        isolating.take(),
+                    );
+                }
+                isolating = None;
                 was_recording = false;
             }
         }
@@ -544,250 +740,290 @@ pub fn spawn_text_delivery_worker(
         // (session, target) already announced from an interim pass, so the
         // overlay and TTS preload fire once per command, not once per pass.
         let mut announced: Option<(u64, String)> = None;
+        // Hands-free parts in order, and only what "send" ends let through.
+        let mut hands_free = crate::hands_free::Deliveries::default();
 
         while let Ok(output) = text_rx.recv() {
-            if output.is_interim {
-                state.set_interim_in_flight(false);
-                // A pass that finished after its recording ended (an engine
-                // that cannot stop part-way, or one that was nearly done) is
-                // stale: the final transcript is on its way.
-                if voxctrl_inference::interim_cancelled(output.session_id) {
+            for output in hands_free.route(&state.hands_free, output) {
+                // A part of a hands-free recording, maybe in a conversation
+                // with the agent (`crate::hands_free`).
+                let handed = hands_free.recording_of(output.session_id);
+                if output.is_interim {
+                    state.set_interim_in_flight(false);
+                    // A pass that finished after its recording ended (an engine
+                    // that cannot stop part-way, or one that was nearly done) is
+                    // stale: the final transcript is on its way.
+                    if voxctrl_inference::interim_cancelled(output.session_id) {
+                        if live_text_wanted_now(&state) {
+                            let mut live = state.live_session.lock().unwrap_or_else(|e| e.into_inner());
+                            if live.session_id == output.session_id {
+                                live.abandon_pass();
+                            }
+                        }
+                        continue;
+                    }
+                    state.last_interim_ms.store(output.inference_ms, std::sync::atomic::Ordering::Relaxed);
+                    // Live text: fold this pass into the session's committed and
+                    // tentative words. An empty result still counts (a commit
+                    // pass over a pause moves the tail on); a failed one doesn't.
                     if live_text_wanted_now(&state) {
                         let mut live = state.live_session.lock().unwrap_or_else(|e| e.into_inner());
                         if live.session_id == output.session_id {
-                            live.abandon_pass();
-                        }
-                    }
-                    continue;
-                }
-                state.last_interim_ms.store(output.inference_ms, std::sync::atomic::Ordering::Relaxed);
-                // Live text: fold this pass into the session's committed and
-                // tentative words. An empty result still counts (a commit
-                // pass over a pause moves the tail on); a failed one doesn't.
-                if live_text_wanted_now(&state) {
-                    let mut live = state.live_session.lock().unwrap_or_else(|e| e.into_inner());
-                    if live.session_id == output.session_id {
-                        if output.error.is_some() {
-                            live.abandon_pass();
-                        } else {
-                            let view = live.finish_pass(output.text.trim()).clone();
-                            emit_live_transcript(output.session_id, &view, false);
-                        }
-                    }
-                }
-                if output.error.is_some() || output.text.trim().is_empty() {
-                    continue;
-                }
-                // Early command detection: surface the command overlay and
-                // start loading the TTS model while the user is still talking.
-                // This is only a head start — routing is decided solely by the
-                // final transcript below, which must carry the trigger itself.
-                let commands = state.interim_for_commands.load(std::sync::atomic::Ordering::SeqCst)
-                    && state.interim_from_start.load(std::sync::atomic::Ordering::SeqCst);
-                if !commands {
-                    continue;
-                }
-                let targets = state.targets.blocking_lock().clone();
-                if let Some(parsed) = voxctrl_routing::targets::parse_voice_command(&output.text, &targets) {
-                    let key = (output.session_id, parsed.matched_target_id);
-                    if announced.as_ref() != Some(&key) {
-                        let matched_target = targets.iter().find(|t| t.id == key.1);
-                        let matched_label = voxctrl_routing::targets_display_label(&key.1, &targets);
-                        tracing::info!("Early command detected during speech: '{matched_label}' (target: {})", key.1);
-                        voxctrl_routing::targets::notify_command_trigger(&matched_label, &parsed.payload);
-
-                        let leads_to_speech = matched_target.is_some_and(|t| {
-                            t.delivery == voxctrl_routing::DeliveryType::Speak
-                                || t.response_pipe.as_deref().is_some_and(|p| !p.trim().is_empty())
-                        });
-                        if leads_to_speech {
-                            let state_c = state.clone();
-                            rt_handle.spawn(async move { state_c.preload_tts().await });
-                        }
-                        announced = Some(key);
-                    }
-                }
-                continue;
-            }
-
-            // A final transcript ends its own recording's live passes (one
-            // may have been dropped from the queue to make way for it). It
-            // says nothing about a later recording's: a server's answer to
-            // the previous dictation can arrive after the next one has begun,
-            // and clearing the flag then let a second live pass start while
-            // the first was still out, so the two results were taken for each
-            // other's audio and the overlay showed words twice.
-            let recording_now = state.live_session.lock().unwrap_or_else(|e| e.into_inner()).session_id;
-            if recording_now <= output.session_id {
-                state.set_interim_in_flight(false);
-            }
-            state.set_processing(false);
-
-            // The final transcript replaces the live guess in the overlay,
-            // committed in full, before it goes away.
-            if live_text_wanted_now(&state) && output.error.is_none() {
-                let mut live = state.live_session.lock().unwrap_or_else(|e| e.into_inner());
-                if live.session_id == output.session_id {
-                    live.abandon_pass();
-                    let view = crate::live_text::LiveView {
-                        committed: output.text.trim().to_string(),
-                        tentative: String::new(),
-                    };
-                    emit_live_transcript(output.session_id, &view, true);
-                }
-            }
-
-            // A command announced from an interim pass stands only if the
-            // final transcript confirms it; otherwise take its overlay down.
-            let announced_early = announced.take().is_some_and(|(session, _)| session == output.session_id);
-            let withdraw_early_command = || {
-                if announced_early {
-                    voxctrl_routing::targets::notify_command_withdrawn();
-                }
-            };
-
-            if let Some(ref err) = output.error {
-                withdraw_early_command();
-                // Always surface transcription failures — without this a
-                // fresh install with no Whisper model records audio and
-                // then silently drops it, which reads as "hotkeys broken".
-                tracing::error!("Transcription failed: {err}");
-                voxctrl_inject::show_notification("VoxCtrl — transcription failed", err);
-                continue;
-            }
-            if output.text.trim().is_empty() {
-                withdraw_early_command();
-                continue;
-            }
-
-            // ── S1-mini & Command Processing ──────────────────────────────────
-            // Command resolution runs first to prevent S1-mini from altering the
-            // trigger word or command syntax. If a command matches, the remaining
-            // text (payload) is cleaned by S1-mini before delivery to the matched target.
-            // If dictation starts with the trigger word but does not match a command
-            // (e.g. "VoxCtrl is a great app."), the full sentence including the
-            // trigger word is retained as the result text and cleaned by S1-mini.
-            // The app this dictation went into, if it was looked up for it.
-            let focused_app = {
-                let slot = state.focused_app.lock().unwrap_or_else(|e| e.into_inner());
-                (slot.0 == output.session_id).then(|| slot.1.clone()).flatten()
-            };
-            let (global_s1_mini_enabled, s1_mini_styling, s1_mini_gpu, show_notif, cleanup_server) = {
-                let cfg_lock = state.config.blocking_lock();
-                let cleanup_server = cfg_lock.data.engine.server_cleanup().cloned();
-                let s1 = &cfg_lock.data.engine.s1_mini;
-                let styling = s1.styling_for(focused_app.as_deref()).to_string();
-                if styling != s1.styling {
-                    tracing::info!(
-                        "Cleanup styling '{styling}' for app '{}'",
-                        focused_app.as_deref().unwrap_or_default()
-                    );
-                }
-                (s1.enabled, styling, s1.gpu, cfg_lock.data.ui.show_notification, cleanup_server)
-            };
-
-            let s1_mini_enabled = output
-                .binding_id
-                .as_deref()
-                .and_then(|bid| state.binding(bid))
-                .and_then(|b| b.s1_mini_enabled)
-                .unwrap_or(global_s1_mini_enabled);
-
-            // The in-memory cache `save_targets` keeps current — the same set
-            // the router delivers to, so a matched target is always deliverable.
-            let targets = state.targets.blocking_lock().clone();
-            // A dictation meant for the AI agent ("Hey Carl, …", a reply
-            // inside the reply window, a yes or no to an approval) goes to it
-            // and nowhere else: it is never typed. "Hey Carl, notes, …" names
-            // a target and is left for the match below.
-            let agent_cfg = rt_handle.block_on(async { state.config.lock().await.data.agent.clone() });
-            if let Some(action) = state.agent.intercept(&agent_cfg, state.is_speaking(), &output.text, &targets) {
-                withdraw_early_command();
-                crate::agent::act(state.clone(), &rt_handle, action);
-                continue;
-            }
-            // An ordinary dictation takes a pinned reply off the overlay.
-            state.agent.dismiss_pinned();
-
-            let (target_id, raw_text) =
-                if let Some(parsed) = voxctrl_routing::targets::parse_voice_command(&output.text, &targets) {
-                    let matched_label = voxctrl_routing::targets_display_label(&parsed.matched_target_id, &targets);
-                    voxctrl_routing::targets::notify_command_trigger(&matched_label, &parsed.payload);
-                    (parsed.matched_target_id, parsed.payload)
-                } else {
-                    withdraw_early_command();
-                    (output.target_id.clone(), output.text.clone())
-                };
-
-            // Text bound for a Speak target is read aloud verbatim: S1-mini
-            // would add latency before the first word and may rewrite what
-            // the user meant to have spoken.
-            let is_speak_target =
-                targets.iter().any(|t| t.id == target_id && t.delivery == voxctrl_routing::DeliveryType::Speak);
-            let transcript_after_release = state.ms_since_release();
-            let cleanup_started = std::time::Instant::now();
-            let cleaned = !is_speak_target && s1_mini_enabled && !raw_text.trim().is_empty();
-            let text = match (cleaned, cleanup_server) {
-                (false, _) => raw_text,
-                (true, None) => {
-                    voxctrl_inference::s1_mini::clean_dictation(&raw_text, &s1_mini_styling, None, s1_mini_gpu)
-                }
-                // Cleanup has been handed to the server. When the server
-                // can't do it the transcript goes out as it was said: this
-                // machine is not meant to load a cleanup model of its own.
-                (true, Some(server)) => {
-                    if voxctrl_inference::remote_status::is_offline() {
-                        tracing::info!("Server is unreachable: delivering this dictation without cleanup");
-                        raw_text
-                    } else {
-                        match rt_handle.block_on(voxctrl_inference::remote_cleanup::clean_on_server(
-                            &server,
-                            &raw_text,
-                            &s1_mini_styling,
-                        )) {
-                            Ok(cleaned_text) => cleaned_text,
-                            Err(e) => {
-                                tracing::warn!("Server cleanup failed ({e:#}); delivering the transcript as it was");
-                                raw_text
+                            if output.error.is_some() {
+                                live.abandon_pass();
+                            } else {
+                                let view = live.finish_pass(output.text.trim()).clone();
+                                emit_live_transcript(output.session_id, &view, false);
                             }
                         }
                     }
+                    if output.error.is_some() || output.text.trim().is_empty() {
+                        continue;
+                    }
+                    // Early command detection: surface the command overlay and
+                    // start loading the TTS model while the user is still talking.
+                    // This is only a head start — routing is decided solely by the
+                    // final transcript below, which must carry the trigger itself.
+                    let commands = state.interim_for_commands.load(std::sync::atomic::Ordering::SeqCst)
+                        && state.interim_from_start.load(std::sync::atomic::Ordering::SeqCst);
+                    if !commands {
+                        continue;
+                    }
+                    let targets = state.targets.blocking_lock().clone();
+                    if let Some(parsed) = voxctrl_routing::targets::parse_voice_command(&output.text, &targets) {
+                        let key = (output.session_id, parsed.matched_target_id);
+                        if announced.as_ref() != Some(&key) {
+                            let matched_target = targets.iter().find(|t| t.id == key.1);
+                            let matched_label = voxctrl_routing::targets_display_label(&key.1, &targets);
+                            tracing::info!(
+                                "Early command detected during speech: '{matched_label}' (target: {})",
+                                key.1
+                            );
+                            voxctrl_routing::targets::notify_command_trigger(&matched_label, &parsed.payload);
+
+                            let leads_to_speech = matched_target.is_some_and(|t| {
+                                t.delivery == voxctrl_routing::DeliveryType::Speak
+                                    || t.response_pipe.as_deref().is_some_and(|p| !p.trim().is_empty())
+                            });
+                            if leads_to_speech {
+                                let state_c = state.clone();
+                                rt_handle.spawn(async move { state_c.preload_tts().await });
+                            }
+                            announced = Some(key);
+                        }
+                    }
+                    continue;
                 }
-            };
-            // Where the wait between releasing the key and the text appearing
-            // goes. Counts only, never the text. "Transcript ready" includes
-            // any live-text pass the final one had to wait behind.
-            tracing::info!(
-                transcript_ready_ms = ?transcript_after_release,
-                transcription_ms = output.inference_ms,
-                cleanup_ms = cleaned.then(|| cleanup_started.elapsed().as_millis()),
-                "dictation timing after key release"
-            );
 
-            if text.trim().is_empty() {
-                continue;
-            }
+                // A final transcript ends its own recording's live passes (one
+                // may have been dropped from the queue to make way for it). It
+                // says nothing about a later recording's: a server's answer to
+                // the previous dictation can arrive after the next one has begun,
+                // and clearing the flag then let a second live pass start while
+                // the first was still out, so the two results were taken for each
+                // other's audio and the overlay showed words twice.
+                let recording_now = state.live_session.lock().unwrap_or_else(|e| e.into_inner()).session_id;
+                if recording_now <= output.session_id {
+                    state.set_interim_in_flight(false);
+                }
+                state.set_processing(false);
 
-            // Never the text itself: logs end up in the journal and in bug
-            // reports, and dictation can be private.
-            let words = text.split_whitespace().count() as u32;
-            tracing::info!(
-                "Received transcription: {words} words for target '{}' (took {}ms)",
-                target_id,
-                output.inference_ms
-            );
-            state.increment_words(words);
+                // The final transcript replaces the live guess in the overlay,
+                // committed in full, before it goes away.
+                if live_text_wanted_now(&state) && output.error.is_none() {
+                    let mut live = state.live_session.lock().unwrap_or_else(|e| e.into_inner());
+                    if live.session_id == output.session_id {
+                        live.abandon_pass();
+                        let view = crate::live_text::LiveView {
+                            committed: output.text.trim().to_string(),
+                            tentative: String::new(),
+                        };
+                        emit_live_transcript(output.session_id, &view, true);
+                    }
+                }
 
-            // Deliver text via the output target router.
-            // Write last_text BEFORE launching deliveries so that MCP
-            // transcribe_voice can detect the result without waiting for
-            // potentially slow targets (webhooks, sockets, etc.).
-            let router = state.router.clone();
-            let state_lt = state.clone();
-            let text_lt = text.clone();
-            let text_to_deliver = text.clone();
-            let target_to_deliver = target_id.clone();
-            rt_handle.spawn(async move {
+                // A command announced from an interim pass stands only if the
+                // final transcript confirms it; otherwise take its overlay down.
+                let announced_early = announced.take().is_some_and(|(session, _)| session == output.session_id);
+                let withdraw_early_command = || {
+                    if announced_early {
+                        voxctrl_routing::targets::notify_command_withdrawn();
+                    }
+                };
+
+                if let Some(ref err) = output.error {
+                    withdraw_early_command();
+                    // Always surface transcription failures — without this a
+                    // fresh install with no Whisper model records audio and
+                    // then silently drops it, which reads as "hotkeys broken".
+                    tracing::error!("Transcription failed: {err}");
+                    voxctrl_inject::show_notification("VoxCtrl — transcription failed", err);
+                    continue;
+                }
+                if output.text.trim().is_empty() {
+                    withdraw_early_command();
+                    continue;
+                }
+
+                // ── S1-mini & Command Processing ──────────────────────────────────
+                // Command resolution runs first to prevent S1-mini from altering the
+                // trigger word or command syntax. If a command matches, the remaining
+                // text (payload) is cleaned by S1-mini before delivery to the matched target.
+                // If dictation starts with the trigger word but does not match a command
+                // (e.g. "VoxCtrl is a great app."), the full sentence including the
+                // trigger word is retained as the result text and cleaned by S1-mini.
+                // The app this dictation went into, if it was looked up for it.
+                let focused_app = {
+                    let slot = state.focused_app.lock().unwrap_or_else(|e| e.into_inner());
+                    (slot.0 == output.session_id).then(|| slot.1.clone()).flatten()
+                };
+                let (global_s1_mini_enabled, s1_mini_styling, s1_mini_gpu, show_notif, cleanup_server) = {
+                    let cfg_lock = state.config.blocking_lock();
+                    let cleanup_server = cfg_lock.data.engine.server_cleanup().cloned();
+                    let s1 = &cfg_lock.data.engine.s1_mini;
+                    let styling = s1.styling_for(focused_app.as_deref()).to_string();
+                    if styling != s1.styling {
+                        tracing::info!(
+                            "Cleanup styling '{styling}' for app '{}'",
+                            focused_app.as_deref().unwrap_or_default()
+                        );
+                    }
+                    (s1.enabled, styling, s1.gpu, cfg_lock.data.ui.show_notification, cleanup_server)
+                };
+
+                let s1_mini_enabled = output
+                    .binding_id
+                    .as_deref()
+                    .and_then(|bid| state.binding(bid))
+                    .and_then(|b| b.s1_mini_enabled)
+                    .unwrap_or(global_s1_mini_enabled);
+
+                // The in-memory cache `save_targets` keeps current — the same set
+                // the router delivers to, so a matched target is always deliverable.
+                let targets = state.targets.blocking_lock().clone();
+                // A dictation meant for the AI agent ("Hey Carl, …", a reply
+                // inside the reply window, a yes or no to an approval) goes to it
+                // and nowhere else: it is never typed. "Hey Carl, notes, …" names
+                // a target and is left for the match below.
+                let agent_cfg = rt_handle.block_on(async { state.config.lock().await.data.agent.clone() });
+                let conversing = handed.is_some_and(|h| state.hands_free.in_conversation(h.recording));
+                let action = if conversing {
+                    state.agent.conversation_turn(&agent_cfg, state.is_speaking(), &output.text, &targets)
+                } else {
+                    state.agent.intercept(&agent_cfg, state.is_speaking(), &output.text, &targets, false)
+                };
+                if let Some(h) = handed {
+                    if h.last {
+                        state.hands_free.end_conversation(h.recording);
+                    }
+                }
+                if let Some(action) = action {
+                    withdraw_early_command();
+                    if let Some(h) = handed {
+                        match &action {
+                            // A turn for the agent from a hands-free recording:
+                            // the rest of it is a conversation.
+                            crate::agent::Action::Send { .. } if !h.last => {
+                                state.hands_free.start_conversation(h.recording)
+                            }
+                            // "We're done": the conversation and its recording end.
+                            crate::agent::Action::End if conversing && !h.last => {
+                                state.hands_free.end_conversation(h.recording);
+                                if state.is_recording() {
+                                    tracing::info!("Hands-free: the conversation is over; stopping the recording");
+                                    state.set_recording(false);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    crate::agent::act(state.clone(), &rt_handle, action);
+                    continue;
+                }
+                // An ordinary dictation takes a pinned reply off the overlay.
+                state.agent.dismiss_pinned();
+
+                let (target_id, raw_text) =
+                    if let Some(parsed) = voxctrl_routing::targets::parse_voice_command(&output.text, &targets) {
+                        let matched_label = voxctrl_routing::targets_display_label(&parsed.matched_target_id, &targets);
+                        voxctrl_routing::targets::notify_command_trigger(&matched_label, &parsed.payload);
+                        (parsed.matched_target_id, parsed.payload)
+                    } else {
+                        withdraw_early_command();
+                        (output.target_id.clone(), output.text.clone())
+                    };
+
+                // Text bound for a Speak target is read aloud verbatim: S1-mini
+                // would add latency before the first word and may rewrite what
+                // the user meant to have spoken.
+                let is_speak_target =
+                    targets.iter().any(|t| t.id == target_id && t.delivery == voxctrl_routing::DeliveryType::Speak);
+                let transcript_after_release = state.ms_since_release();
+                let cleanup_started = std::time::Instant::now();
+                let cleaned = !is_speak_target && s1_mini_enabled && !raw_text.trim().is_empty();
+                let text = match (cleaned, cleanup_server) {
+                    (false, _) => raw_text,
+                    (true, None) => {
+                        voxctrl_inference::s1_mini::clean_dictation(&raw_text, &s1_mini_styling, None, s1_mini_gpu)
+                    }
+                    // Cleanup has been handed to the server. When the server
+                    // can't do it the transcript goes out as it was said: this
+                    // machine is not meant to load a cleanup model of its own.
+                    (true, Some(server)) => {
+                        if voxctrl_inference::remote_status::is_offline() {
+                            tracing::info!("Server is unreachable: delivering this dictation without cleanup");
+                            raw_text
+                        } else {
+                            match rt_handle.block_on(voxctrl_inference::remote_cleanup::clean_on_server(
+                                &server,
+                                &raw_text,
+                                &s1_mini_styling,
+                            )) {
+                                Ok(cleaned_text) => cleaned_text,
+                                Err(e) => {
+                                    tracing::warn!(
+                                        "Server cleanup failed ({e:#}); delivering the transcript as it was"
+                                    );
+                                    raw_text
+                                }
+                            }
+                        }
+                    }
+                };
+                // Where the wait between releasing the key and the text appearing
+                // goes. Counts only, never the text. "Transcript ready" includes
+                // any live-text pass the final one had to wait behind.
+                tracing::info!(
+                    transcript_ready_ms = ?transcript_after_release,
+                    transcription_ms = output.inference_ms,
+                    cleanup_ms = cleaned.then(|| cleanup_started.elapsed().as_millis()),
+                    "dictation timing after key release"
+                );
+
+                if text.trim().is_empty() {
+                    continue;
+                }
+
+                // Never the text itself: logs end up in the journal and in bug
+                // reports, and dictation can be private.
+                let words = text.split_whitespace().count() as u32;
+                tracing::info!(
+                    "Received transcription: {words} words for target '{}' (took {}ms)",
+                    target_id,
+                    output.inference_ms
+                );
+                state.increment_words(words);
+
+                // Deliver text via the output target router.
+                // Write last_text BEFORE launching deliveries so that MCP
+                // transcribe_voice can detect the result without waiting for
+                // potentially slow targets (webhooks, sockets, etc.).
+                let router = state.router.clone();
+                let state_lt = state.clone();
+                let text_lt = text.clone();
+                let text_to_deliver = text.clone();
+                let target_to_deliver = target_id.clone();
+                rt_handle.spawn(async move {
                 {
                     let mut lt = state_lt.last_text.lock().await;
                     *lt = text_lt;
@@ -806,10 +1042,11 @@ pub fn spawn_text_delivery_worker(
                 tracing::info!(delivered_ms = ?state_lt.ms_since_release(), "dictation delivered after key release (includes putting the clipboard back, which happens after the paste)");
             });
 
-            record_history(&state, &targets, &target_id, &text);
+                record_history(&state, &targets, &target_id, &text);
 
-            if show_notif {
-                voxctrl_inject::show_notification("VoxCtrl", &text);
+                if show_notif {
+                    voxctrl_inject::show_notification("VoxCtrl", &text);
+                }
             }
         }
     });

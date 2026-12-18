@@ -22,11 +22,15 @@
 //! | `DELETE /v1/agent/voice` | key | Stop sharing it: agent replies use the server's default voice |
 //! | `GET /v1/agent/soul` | key | The user's soul.md on the server's hosted agent (its default when none) |
 //! | `PUT /v1/agent/soul` | key | Replace it (`{"soul": "..."}`; blank resets); the agent's next turn uses it |
+//! | `GET /v1/agent/memory` | key | The user's memory file on the server's hosted agent (facts it keeps) |
+//! | `PUT /v1/agent/memory` | key | Replace it (`{"memory": "..."}`; blank empties it); the agent's next turn uses it |
 //! | `GET /v1/agent/skills` | key | The skills the user taught the server's hosted agent, and the plan's limit |
 //! | `POST /v1/agent/skills` | key | Teach it a new skill (`{"skill_md": "..."}`) |
 //! | `GET /v1/agent/skills/{id}` | key | One skill with its `SKILL.md` text |
 //! | `PUT /v1/agent/skills/{id}` | key | Save its new text (`{"skill_md": "...", "expected_version": n}`) |
 //! | `DELETE /v1/agent/skills/{id}` | key | Delete it and its history (204; one already gone counts as deleted) |
+//! | `POST /v1/agent/export` | key | Everything the server's hosted agent keeps for the user (its `POST /v1/me/export`) |
+//! | `POST /v1/agent/import` | key | Restore an export into it (its `POST /v1/me/import`); answers what came back |
 //! | `GET /v1/usage` | key | What this key has used this month, and its limits |
 //! | `GET /admin/v1/keys` | admin token | Every per-user key, with its usage |
 //! | `POST /admin/v1/keys` | admin token | Make a per-user key; the answer holds it, once |
@@ -73,7 +77,7 @@ use tracing::{info, warn};
 use crate::audio;
 use crate::cleanup::Cleaner;
 use crate::engine::{Purpose, TranscribeError};
-use crate::isolation::{Isolation, Outcome, SampleError};
+use crate::isolation::{IsolateStream, Isolation, Outcome, SampleError};
 use crate::keys::{self, Auth, KeyStore, Used};
 use crate::speech::{SpeakError, Speaker};
 use crate::voices::{self, VoiceStore};
@@ -197,8 +201,11 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/agent/usage", get(agent_usage))
         .route("/v1/agent/reminders", get(agent_reminders))
         .route("/v1/agent/soul", get(agent_soul).put(save_agent_soul))
+        .route("/v1/agent/memory", get(agent_memory).put(save_agent_memory))
         .route("/v1/agent/skills", get(agent_skills).post(create_agent_skill))
         .route("/v1/agent/skills/{id}", get(agent_skill).put(save_agent_skill).delete(delete_agent_skill))
+        .route("/v1/agent/export", post(agent_export))
+        .route("/v1/agent/import", post(agent_import))
         .route("/v1/agent/conversation", axum::routing::delete(agent_end_conversation))
         .route("/v1/agent/history", get(agent_history))
         .route("/v1/agent/voice", get(agent_voice_status).put(share_agent_voice).delete(unshare_agent_voice))
@@ -652,6 +659,68 @@ impl Drop for LivePass {
     }
 }
 
+/// A dictation being isolated while it is uploaded: each piece of audio goes
+/// to the model as it arrives (`Isolation::begin`), on a blocking thread of
+/// its own, so that when the upload ends only its last moment is left.
+/// Anything other than the 16 kHz mono 16-bit PCM the VoxCtrl clients send is
+/// isolated whole once it has arrived, as before.
+struct IsolatingUpload {
+    /// Dropped when the upload ends, which lets the thread finish.
+    tx: Option<std::sync::mpsc::Sender<Vec<f32>>>,
+    worker: tokio::task::JoinHandle<Option<Box<dyn IsolateStream>>>,
+    /// Bytes of samples handed over, from the start of the data chunk.
+    fed: usize,
+    samples: usize,
+}
+
+impl IsolatingUpload {
+    /// `None` when the client has no voice sample here.
+    async fn start(isolation: Arc<Isolation>, client: Option<String>) -> Option<Self> {
+        let stream = tokio::task::spawn_blocking(move || isolation.begin(client.as_deref())).await.ok()??;
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<f32>>();
+        let worker = tokio::task::spawn_blocking(move || {
+            let mut stream = stream;
+            // Ends when the upload does, or when the request is dropped.
+            while let Ok(piece) = rx.recv() {
+                if let Err(e) = stream.push(&piece) {
+                    warn!("Voice isolation of the arriving audio failed ({e:#}); it will be isolated whole");
+                    return None;
+                }
+            }
+            Some(stream)
+        });
+        Some(Self { tx: Some(tx), worker, fed: 0, samples: 0 })
+    }
+
+    /// Hand over what the upload so far, `file`, adds to what was handed over
+    /// before. False once it is clear this upload cannot be isolated as it
+    /// arrives.
+    fn feed(&mut self, file: &[u8]) -> bool {
+        match audio::arriving(file) {
+            audio::Arriving::Pending => true,
+            audio::Arriving::Other => false,
+            audio::Arriving::Pcm16 { offset, declared } => {
+                let have = (file.len() - offset).min(declared) / 2 * 2;
+                if have > self.fed {
+                    let piece = audio::pcm16(&file[offset + self.fed..offset + have]);
+                    self.fed = have;
+                    self.samples += piece.len();
+                    return self.tx.as_ref().is_some_and(|tx| tx.send(piece).is_ok());
+                }
+                true
+            }
+        }
+    }
+
+    /// The upload has ended and decoded to `total` samples: the stream, if
+    /// it was given every one of them.
+    async fn end(mut self, total: usize) -> Option<Box<dyn IsolateStream>> {
+        self.tx = None;
+        let stream = self.worker.await.ok()??;
+        (self.samples == total).then_some(stream)
+    }
+}
+
 async fn transcriptions(
     State(state): State<Arc<AppState>>,
     Extension(caller): Extension<Caller>,
@@ -663,12 +732,28 @@ async fn transcriptions(
     let mut language: Option<String> = None;
     let mut prompt: Option<String> = None;
     let mut format = Ok(ResponseFormat::Json);
+    let client = caller_client(&headers, &caller);
+    // A dictation is isolated while it is uploaded, so that once its user
+    // stops talking only the last moment of it is left to isolate.
+    let mut upload: Option<IsolatingUpload> = None;
 
     // Every field is read before any of them is judged, so a request that is
     // going to be refused has been received in full first (see `require_key`).
-    while let Some(field) = multipart.next_field().await? {
+    while let Some(mut field) = multipart.next_field().await? {
         match field.name().unwrap_or_default() {
-            "file" => file = Some(field.bytes().await?),
+            "file" => {
+                if let (Some(isolation), Purpose::Dictation) = (state.isolation.clone(), purpose) {
+                    upload = IsolatingUpload::start(isolation, client.clone()).await;
+                }
+                let mut bytes = Vec::new();
+                while let Some(chunk) = field.chunk().await? {
+                    bytes.extend_from_slice(&chunk);
+                    if upload.as_mut().is_some_and(|up| !up.feed(&bytes)) {
+                        upload = None;
+                    }
+                }
+                file = Some(axum::body::Bytes::from(bytes));
+            }
             "language" => language = Some(field.text().await?),
             "prompt" => prompt = Some(field.text().await?),
             "response_format" => format = parse_response_format(&field.text().await?),
@@ -702,7 +787,10 @@ async fn transcriptions(
         finished: false,
     });
     let live_ticket = live_pass.as_ref().map(|pass| pass.ticket);
-    let client = caller_client(&headers, &caller);
+    let streamed = match upload {
+        Some(upload) => upload.end(samples.len()).await,
+        None => None,
+    };
     let queue_key = queue_key(&headers, &caller);
 
     // A live clip repeats the recording so far: transcribe it only from the
@@ -736,7 +824,11 @@ async fn transcriptions(
     let (samples, isolated) = match state.isolation.clone() {
         Some(isolation) => {
             let live = purpose == Purpose::Live;
-            match tokio::task::spawn_blocking(move || isolation.apply(client.as_deref(), samples, live)).await {
+            let isolate = move || match streamed {
+                Some(stream) => isolation.finish(client.as_deref(), stream, samples),
+                None => isolation.apply(client.as_deref(), samples, live),
+            };
+            match tokio::task::spawn_blocking(isolate).await {
                 Ok((samples, isolated)) => (samples, Some(isolated)),
                 Err(e) => {
                     warn!("Voice isolation task stopped unexpectedly: {e}");
@@ -1640,6 +1732,28 @@ async fn save_agent_soul(
     Ok(Json(soul.to_json()))
 }
 
+/// The memory file of the server's hosted agent: the owner's, like the
+/// soul.md (a per-user key never reaches this).
+async fn agent_memory(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, ApiError> {
+    let agent = agent_of(&state)?;
+    let memory = agent.memory().await.map_err(ApiError::upstream)?;
+    Ok(Json(memory.to_json()))
+}
+
+/// Replace it. The agent checks the length; its refusal is passed on.
+async fn save_agent_memory(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let agent = agent_of(&state)?;
+    let text = body
+        .get("memory")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| ApiError::bad_request("Send JSON: {\"memory\": \"the memory file\"}."))?;
+    let memory = agent.save_memory(text, usize::MAX).await.map_err(ApiError::upstream)?;
+    Ok(Json(memory.to_json()))
+}
+
 /// The skills the user taught the server's hosted agent: the owner's, like
 /// the soul.md (a per-user key never reaches this).
 async fn agent_skills(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, ApiError> {
@@ -1698,6 +1812,26 @@ async fn save_agent_skill(
     let (text, version) = skill_save_body(&body)?;
     let skill = agent.save_skill(Some(&id), text, version).await.map_err(ApiError::upstream)?;
     Ok(Json(json!(skill)))
+}
+
+/// Everything the server's hosted agent keeps for the owner, to save as a file.
+async fn agent_export(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, ApiError> {
+    let agent = agent_of(&state)?;
+    let export = agent.export_all().await.map_err(ApiError::upstream)?;
+    Ok(Json(export))
+}
+
+/// Restore an export into it. Adds, never deletes; the agent's report is passed on.
+async fn agent_import(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let agent = agent_of(&state)?;
+    if !voxctrl_agent::hosted::is_export(&body) {
+        return Err(ApiError::bad_request("That is not an agent export. Choose a file made by Export all."));
+    }
+    let report = agent.import_all(&body.to_string()).await.map_err(ApiError::upstream)?;
+    Ok(Json(report.to_json()))
 }
 
 /// The agent turns run from other clients since this client last asked, for
@@ -3114,6 +3248,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_hosted_agents_memory_file_passes_through() {
+        let (app, seen) = app_with_hosted_agent().await;
+        let get_memory = || {
+            Request::builder()
+                .uri("/v1/agent/memory")
+                .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+                .body(Body::empty())
+                .unwrap()
+        };
+        let m = body_json(app.clone().oneshot(get_memory()).await.unwrap()).await;
+        assert_eq!(m["memory"], "");
+        let put = Request::builder()
+            .method("PUT")
+            .uri("/v1/agent/memory")
+            .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r###"{"memory": "## Places\n- Home: Huntsville"}"###))
+            .unwrap();
+        let saved = body_json(app.clone().oneshot(put).await.unwrap()).await;
+        assert_eq!(saved["memory"], "## Places\n- Home: Huntsville");
+        assert_eq!(seen.memory.lock().unwrap().as_str(), "## Places\n- Home: Huntsville");
+        assert_eq!(
+            body_json(app.clone().oneshot(get_memory()).await.unwrap()).await["memory"],
+            "## Places\n- Home: Huntsville"
+        );
+        let anonymous = Request::builder().uri("/v1/agent/memory").body(Body::empty()).unwrap();
+        assert_eq!(app.oneshot(anonymous).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
     async fn a_hosted_agents_skills_pass_through() {
         let (app, seen) = app_with_hosted_agent().await;
         let get = |uri: String| {
@@ -3169,6 +3333,33 @@ mod tests {
         assert!(seen.skills.lock().unwrap().is_empty());
         // Without the server's own key, nothing reaches the agent.
         let anonymous = Request::builder().uri("/v1/agent/skills").body(Body::empty()).unwrap();
+        assert_eq!(app.oneshot(anonymous).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn a_hosted_agents_export_and_import_pass_through() {
+        let (app, seen) = app_with_hosted_agent().await;
+        let post = |uri: &str, body: Option<serde_json::Value>| {
+            Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))
+                .unwrap()
+        };
+        *seen.soul.lock().unwrap() = Some("Be a lighthouse keeper.".into());
+        let export = body_json(app.clone().oneshot(post("/v1/agent/export", None)).await.unwrap()).await;
+        assert_eq!(export["format"], "voxagent-export-v2");
+        assert_eq!(export["soul"], "Be a lighthouse keeper.");
+        let report = body_json(app.clone().oneshot(post("/v1/agent/import", Some(export))).await.unwrap()).await;
+        assert_eq!(report["imported"]["soul"], true);
+        assert!(seen.imports.lock().unwrap()[0].get("conversations").is_none());
+        // Not an export: refused here, nothing reaches the agent.
+        let res = app.clone().oneshot(post("/v1/agent/import", Some(json!({"soul": "x"})))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(seen.imports.lock().unwrap().len(), 1);
+        let anonymous = Request::builder().method("POST").uri("/v1/agent/export").body(Body::empty()).unwrap();
         assert_eq!(app.oneshot(anonymous).await.unwrap().status(), StatusCode::UNAUTHORIZED);
     }
 
@@ -3994,6 +4185,48 @@ mod tests {
         let res = app.oneshot(transcription_from(BOB, false)).await.unwrap();
         assert_eq!(res.headers()[ISOLATION_HEADER], "no-sample");
         assert_eq!(*model.isolated.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_dictation_is_isolated_while_it_is_uploaded() {
+        let (app, seen, model, _tmp) = app_with_isolation("only you");
+        let wav = crate::isolation::tests::wav(5.0, 0.3);
+        app.clone().oneshot(sample_request("PUT", Some(ALICE), Some(&wav))).await.unwrap();
+
+        // The desktop app's streamed form: unknown length, sent in pieces.
+        let mut audio = voxctrl_inference::remote_openai::create_streaming_wav_header().to_vec();
+        audio.extend_from_slice(&voxctrl_inference::remote_openai::samples_to_pcm16(&vec![0.2f32; 24_000]));
+        let body = multipart(&[("model", "whisper-1")], Some(&audio));
+        let pieces: Vec<Result<axum::body::Bytes, std::io::Error>> =
+            body.chunks(777).map(|c| Ok(axum::body::Bytes::copy_from_slice(c))).collect();
+        let mut req = post(Vec::new(), Some(KEY));
+        *req.body_mut() = Body::from_stream(futures_util::stream::iter(pieces));
+        req.headers_mut().insert(CLIENT_HEADER, ALICE.parse().unwrap());
+
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[ISOLATION_HEADER], "applied");
+        assert_eq!(*model.pushed.lock().unwrap(), 24_000, "every sample went to the model as it arrived");
+        assert_eq!(seen.lock().unwrap().samples, 24_000);
+
+        // A live pass is isolated whole, as before.
+        app.oneshot(transcription_from(ALICE, true)).await.unwrap();
+        assert_eq!(*model.pushed.lock().unwrap(), 24_000);
+    }
+
+    #[tokio::test]
+    async fn an_upload_in_another_format_is_isolated_once_it_has_arrived() {
+        let (app, seen, model, _tmp) = app_with_isolation("only you");
+        let wav = crate::isolation::tests::wav(5.0, 0.3);
+        app.clone().oneshot(sample_request("PUT", Some(ALICE), Some(&wav))).await.unwrap();
+        let stereo = crate::audio::tests::stereo_wav_for_tests(16_000);
+        let mut req = post(multipart(&[], Some(&stereo)), Some(KEY));
+        req.headers_mut().insert(CLIENT_HEADER, ALICE.parse().unwrap());
+        let res = app.oneshot(req).await.unwrap();
+        assert_eq!(res.headers()[ISOLATION_HEADER], "applied");
+        assert_eq!(*model.pushed.lock().unwrap(), 0);
+        assert_eq!(*model.isolated.lock().unwrap(), 1);
+        assert_eq!(seen.lock().unwrap().samples, 16_000);
     }
 
     #[tokio::test]

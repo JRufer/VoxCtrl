@@ -147,6 +147,37 @@ pub(crate) fn session_credentials() -> Option<(String, String)> {
 
 fn delete_session() {
     let _ = std::fs::remove_file(session_path());
+    PAID.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Signed in to a VoxCtrl account that is a subscriber (paid plan, not
+/// paused), with the VoxCtrl service (hosted mode) switched on. Settings →
+/// Vox AI Agent is for them only; see [`agent_unlocked`].
+static PAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the AI Agent may be used: only while signed in as a subscriber
+/// with the VoxCtrl service on. Signed out, with a paused account, or with
+/// the service off, everything under Settings → Vox AI Agent is off
+/// (docs/agents.md, "Who can use the agent").
+pub fn agent_unlocked() -> bool {
+    PAID.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Read the saved session once at start, before the first dictation, and
+/// again whenever the session or hosted mode changes. `hosted_mode` is the
+/// setting (`cfg.account.hosted_mode`).
+pub fn load_access(hosted_mode: bool) {
+    let paid = hosted_mode && load_session().is_some_and(|s| s.account.subscriber);
+    PAID.store(paid, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// After the session changed: remember whether the agent is unlocked, and
+/// put this computer's wake phrases in line ("Hey Carl" only while unlocked).
+async fn access_changed(app: &tauri::AppHandle) {
+    let cfg = current_config(app).await;
+    load_access(cfg.account.hosted_mode);
+    app.state::<Arc<AppState>>().agent.refresh_wake_words(&cfg.agent);
+    let _ = app.emit("account-changed", ());
 }
 
 /// Last problem and speech problem, for the status card. In memory only.
@@ -302,6 +333,7 @@ async fn reconcile(app: &tauri::AppHandle, session: &mut Session, reply: &MeRepl
     if differs(&cfg, &before) {
         save(app, cfg).await?;
     }
+    access_changed(app).await;
     if hosted {
         spawn_prepare_voice(app.clone());
     }
@@ -450,6 +482,7 @@ async fn end_session(app: &tauri::AppHandle, tell_server: bool) -> Result<(), St
     if differs(&cfg, &before) {
         save(app, cfg).await?;
     }
+    access_changed(app).await;
     Ok(())
 }
 
@@ -559,6 +592,8 @@ pub async fn account_set_hosted(app: tauri::AppHandle, on: bool) -> Result<Accou
         cfg.account.hosted_mode = false;
         save_session(&session)?;
         save(&app, cfg).await?;
+        // The agent is for the service: switching it off locks the agent.
+        access_changed(&app).await;
     }
     Ok(status(&app).await)
 }
@@ -567,7 +602,8 @@ pub async fn account_set_hosted(app: tauri::AppHandle, on: bool) -> Result<Accou
 pub async fn account_set_offline_fallback(app: tauri::AppHandle, on: bool) -> Result<AccountStatus, String> {
     let mut cfg = current_config(&app).await;
     cfg.account.offline_fallback = on;
-    if cfg.account.hosted_mode {
+    // Only the service's dictation: the user's own engine keeps its own fallback.
+    if cfg.account.hosted_mode && !cfg.account.own_speech_engine {
         cfg.engine.remote_openai.fallback =
             if on { voxctrl_config::FallbackChoice::Parakeet } else { voxctrl_config::FallbackChoice::None };
     }

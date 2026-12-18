@@ -10,6 +10,7 @@
   import KeyValueListEditor from "./KeyValueListEditor.svelte";
   import StopKeyRecorder from "./StopKeyRecorder.svelte";
   import VxIcon from "../ui/VxIcon.svelte";
+  import AddOwnVoice from "./AddOwnVoice.svelte";
 
   let { cfg = $bindable() } = $props<{ cfg: AppConfig }>();
   function markDirty() {
@@ -618,6 +619,30 @@
     } finally {
       voiceSyncing = false;
     }
+  }
+
+  // ── Adding a voice clip to a cloning engine ───────────────────────────────
+  //
+  // The speech server a new clip can be sent to (the Remote Speech Engine, or
+  // the account's server in hosted mode), when one is set.
+  const voiceServer = $derived.by(() => {
+    const remote = cfg.engine.remote_openai;
+    if (!remote?.endpoint?.trim()) return null;
+    return { endpoint: remote.endpoint, apiKey: remote.api_key || null, tlsFingerprint: remote.tls_fingerprint || null };
+  });
+
+  // A clip was added to the active engine's voice folder: list it and pick it.
+  async function ownVoiceAdded(name: string) {
+    await loadPocketTtsVoices();
+    switch (cfg.tts.engine) {
+      case "pocket_tts": cfg.tts.pocket_tts.voice = name; break;
+      case "qwen3_tts": cfg.tts.qwen3_tts.voice = name; break;
+      case "kitten_tts_2": cfg.tts.kitten_tts_2.cloned_voice = name; break;
+      case "reverb": cfg.tts.reverb.cloned_voice = name; break;
+      case "vox_cpm_2": cfg.tts.vox_cpm_2.cloned_voice = name; break;
+      case "breeze_tts_2": cfg.tts.breeze_tts_2.cloned_voice = name; break;
+    }
+    markDirty();
   }
 
   // ── Hosted mode: the account's server speaks; voices can still be added ──
@@ -1736,6 +1761,7 @@
       />
     </div>
     <p class="hint">Default directory: <code>~/.local/share/voxctrl/cloned-tts-voices/</code></p>
+    <AddOwnVoice voiceDir={cfg.tts.vox_cpm_2.voice_dir ?? ""} server={voiceServer} onadded={ownVoiceAdded} />
 
     <label class="field">
       <span>Enable Ultimate Cloning</span>
@@ -1841,6 +1867,7 @@
       />
     </div>
     <p class="hint">Default directory: <code>~/.local/share/voxctrl/cloned-tts-voices/</code></p>
+    <AddOwnVoice voiceDir={cfg.tts.qwen3_tts.voice_dir ?? ""} server={voiceServer} onadded={ownVoiceAdded} />
 
     <label class="field col">
       <span class="field-title">Language</span>
@@ -1952,6 +1979,7 @@
         />
       </div>
       <p class="hint">Default directory: <code>~/.local/share/voxctrl/cloned-tts-voices/</code></p>
+      <AddOwnVoice voiceDir={cfg.tts.reverb.voice_dir ?? ""} server={voiceServer} transcriptRequired={true} onadded={ownVoiceAdded} />
 
       <div class="vx-banner warn">
         <VxIcon name="alert" size={16} />
@@ -2101,6 +2129,7 @@
         />
       </div>
       <p class="hint">Default directory: <code>~/.local/share/voxctrl/cloned-tts-voices/</code></p>
+      <AddOwnVoice voiceDir={cfg.tts.kitten_tts_2.voice_dir ?? ""} server={voiceServer} transcriptRequired={true} onadded={ownVoiceAdded} />
 
       <div class="vx-banner warn">
         <VxIcon name="alert" size={16} />
@@ -2236,6 +2265,7 @@
       />
     </div>
     <p class="hint">Default directory: <code>~/.local/share/voxctrl/cloned-tts-voices/</code></p>
+    <AddOwnVoice voiceDir={cfg.tts.breeze_tts_2.voice_dir ?? ""} server={voiceServer} transcriptRequired={true} onadded={ownVoiceAdded} />
 
     <div class="vx-banner warn">
       <VxIcon name="alert" size={16} />
@@ -2362,6 +2392,7 @@
       "Narrator (Custom)". Naming a clip after a built-in voice (e.g. <code>alba.wav</code>) replaces
       that voice's reference clip. Default: <code>~/.local/share/voxctrl/cloned-tts-voices/</code>
     </p>
+    <AddOwnVoice voiceDir={cfg.tts.pocket_tts.voice_dir ?? ""} server={voiceServer} onadded={ownVoiceAdded} />
 
     <label class="field">
       <span>Pre-warm on startup</span>
@@ -2488,6 +2519,11 @@
             </div>
           {/if}
         </div>
+      {:else}
+        <p class="hint" data-testid="phonon-no-voice-making">
+          Making a Phonon voice from a recording is not switched on for your account yet. To speak in a voice of
+          your own now, pick a voice-cloning engine above, such as Pocket-TTS, and add your clip there.
+        </p>
       {/if}
       {#if accountVoiceNote}
         <div class="vx-banner" class:good={accountVoiceNote.ok} class:bad={!accountVoiceNote.ok} role="status">

@@ -7,10 +7,11 @@
   import VxIcon from "../ui/VxIcon.svelte";
   import { autoResize } from "../actions";
   import { config } from "../../stores/config";
+  import { agentUnlocked, wakeName } from "../../stores/agentAccess";
 
   let validationBanner = $state<string | null>(null);
-  /** The wake phrase: "Hey" and the agent's name while the agent is on, else "Hey Vox". */
-  const wake = $derived("Hey " + (($config?.agent?.enabled && $config.agent.name?.trim()) || "Vox"));
+  /** The wake phrase: "Hey" and the agent's name while the agent is on and unlocked, else "Hey Vox". */
+  const wake = $derived("Hey " + wakeName($config?.agent, $agentUnlocked));
 
   let {
     editingTarget = $bindable(),
@@ -295,15 +296,17 @@
       </div>
     {/if}
         {#if !isNested}
-          <label class="field">
-            <span>Target ID</span>
-            <input
-              type="text"
-              bind:value={editingTarget.id}
-              placeholder="e.g. obsidian_vault"
-              disabled={!isNew}
-            />
-          </label>
+          {#if isNew}
+            <label class="field">
+              <span>Target ID</span>
+              <input type="text" bind:value={editingTarget.id} placeholder="e.g. obsidian_vault" />
+            </label>
+          {:else}
+            <div class="field readonly">
+              <span>Target ID</span>
+              <span class="field-value" data-testid="target-id">{editingTarget.id}</span>
+            </div>
+          {/if}
         {/if}
 
         <label class="field">
@@ -327,7 +330,7 @@
           <CustomSelect
             bind:value={editingTarget.delivery}
             options={[
-              { value: "command", label: "Voice Command Router (Hey <name> / Vox Control keyword)" },
+              { value: "command", label: `Voice Command Router (${wake} / Vox Control keyword)` },
               { value: "inject", label: "Inject Text Directly (Simulate keyboard)" },
               { value: "clipboard", label: "Save to Clipboard" },
               { value: "exec", label: "Execute Command" },

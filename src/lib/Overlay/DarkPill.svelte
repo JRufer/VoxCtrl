@@ -12,7 +12,7 @@
    */
   import { onMount } from "svelte";
   import { onLevelFrame } from "./audio-level";
-  import { status, mcpRecording } from "../../stores/status";
+  import { status, mcpRecording, micSilent } from "../../stores/status";
   import { liveTranscript, liveTextShown } from "../../stores/liveTranscript";
   import OfflineMark from "./OfflineMark.svelte";
 
@@ -43,6 +43,7 @@
   style:--voxctrl-speaking={speaking ? 1 : 0}
   style:--voxctrl-mcp-recording={$mcpRecording ? 1 : 0}
   style:--voxctrl-audio-ready={$status.audio_ready !== false ? 1 : 0}
+  style:--voxctrl-mic-silent={$micSilent ? 1 : 0}
   style:--voxctrl-live-enabled={$liveTextShown ? 1 : 0}
   style:--voxctrl-has-live-text={hasLiveText ? 1 : 0}
 >
@@ -80,6 +81,7 @@
            can't swap text. -->
       <div class="dp-status">
         <span class="dp-status-label dp-s-init">Connecting…</span>
+        <span class="dp-status-label dp-s-silent">No sound from your mic. Check Settings → Audio.</span>
         <span class="dp-status-label dp-s-rec">Listening…</span>
         <span class="dp-status-label dp-s-proc">Transcribing…</span>
         <span class="dp-status-label dp-s-speak">Speaking…</span>
@@ -346,7 +348,10 @@
   transition: opacity 0.2s ease;
 }
 
-.dp-s-init  { opacity: var(--init); }
+.dp-s-init  { opacity: calc(var(--init) * (1 - var(--voxctrl-mic-silent, 0))); }
+/* The mic has sent only silence since the recording began: say so instead
+ * of "Connecting…", which never ends in that case. */
+.dp-s-silent { opacity: calc(var(--init) * var(--voxctrl-mic-silent, 0)); color: rgba(252, 211, 77, 0.9); }
 .dp-s-rec   { opacity: var(--rec); }
 .dp-s-proc  { opacity: var(--proc); }
 .dp-s-speak { opacity: var(--speak); }

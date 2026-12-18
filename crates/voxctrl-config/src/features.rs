@@ -30,6 +30,50 @@ pub struct FeaturesConfig {
     /// terminal on GNOME.
     #[serde(default = "default_paste_shortcut")]
     pub paste_shortcut: String,
+    /// Hands-free mode (Settings → Commands, "Keep listening after \"send\""):
+    /// during a toggle or double-tap recording, saying "send" on its own
+    /// after a finished thought delivers what was said so far and keeps
+    /// listening. Hold gestures are never hands-free. See
+    /// docs/voice-commands.md "Hands-free mode".
+    #[serde(default)]
+    pub hands_free: bool,
+    /// The words that end a hands-free part. Each is one or two words that
+    /// pass `voxctrl_commands::EndPhrases::check`; invalid ones are ignored.
+    #[serde(default = "default_hands_free_phrases")]
+    pub hands_free_phrases: Vec<String>,
+    /// A hands-free recording stops after this many seconds without speech.
+    #[serde(default = "default_hands_free_idle_secs")]
+    pub hands_free_idle_secs: u32,
+    /// In a hands-free conversation with the agent, a pause of
+    /// `hands_free_pause_ms` ends the turn as "send" would. Off: only "send"
+    /// does. See docs/voice-commands.md "Talking with the agent hands-free".
+    #[serde(default)]
+    pub hands_free_pause_end: bool,
+    /// The pause that ends a turn, in milliseconds (500 to 5000).
+    #[serde(default = "default_hands_free_pause_ms")]
+    pub hands_free_pause_ms: u32,
+    /// In a hands-free conversation with the agent, take the agent's voice out
+    /// of the microphone with PipeWire's echo canceller, so the person can
+    /// talk over a reply to stop it. Without it (off, or PipeWire can't), the
+    /// microphone is muted while the reply plays.
+    #[serde(default = "default_hands_free_echo_cancel")]
+    pub hands_free_echo_cancel: bool,
+}
+
+fn default_hands_free_pause_ms() -> u32 {
+    1_500
+}
+
+fn default_hands_free_echo_cancel() -> bool {
+    true
+}
+
+fn default_hands_free_phrases() -> Vec<String> {
+    vec!["send".into()]
+}
+
+fn default_hands_free_idle_secs() -> u32 {
+    180
 }
 
 fn default_paste_shortcut() -> String {
@@ -56,6 +100,24 @@ impl Default for FeaturesConfig {
             early_command_detection: true,
             paste_instead_of_typing: true,
             paste_shortcut: "auto".into(),
+            hands_free: false,
+            hands_free_phrases: default_hands_free_phrases(),
+            hands_free_idle_secs: default_hands_free_idle_secs(),
+            hands_free_pause_end: false,
+            hands_free_pause_ms: default_hands_free_pause_ms(),
+            hands_free_echo_cancel: default_hands_free_echo_cancel(),
+        }
+    }
+}
+
+impl FeaturesConfig {
+    /// The pause that ends a hands-free conversation turn, in milliseconds,
+    /// kept to 0.5 to 5 s; 0 when only "send" ends one.
+    pub fn hands_free_pause(&self) -> u32 {
+        if self.hands_free_pause_end {
+            self.hands_free_pause_ms.clamp(500, 5_000)
+        } else {
+            0
         }
     }
 }

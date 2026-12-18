@@ -170,6 +170,11 @@ await invoke('finish_setup_wizard', { openSettings: false });
 
 ---
 
+#### `echo_cancel_support() → { supported: boolean, reason: string | null }`
+Whether hands-free echo cancellation (PipeWire 0.3.60+, pipewire-pulse,
+`parec`) can run here; `reason` is the sentence Settings → Commands shows under
+**Let me talk over …**. See [Voice commands](./voice-commands.md#talking-with-the-agent-hands-free).
+
 #### `get_setup_status() → SetupStatusPayload`
 Everything first-run setup depends on, in one call: how global shortcuts are
 being delivered, whether text can be typed into other windows, and whether a
@@ -520,8 +525,10 @@ interface ServerTtsStatus {
 The names of this computer's own voice clips that a server can take (the
 `.wav` files in the cloned voices folder with uploadable names).
 
-#### `sync_server_voices(endpoint, apiKey) → { local, uploaded, removed }`
-Makes the server's copy of this computer's voice clips match the folder:
+#### `sync_server_voices(endpoint, apiKey, tlsFingerprint, voiceDir?) → { local, uploaded, removed }`
+Makes the server's copy of this computer's voice clips match the folder
+(`voiceDir`, an engine's voice folder setting; absent or blank is the default
+cloned voices folder):
 uploads new and changed clips, removes ones deleted here. `local` is every
 uploadable clip; `uploaded` and `removed` are what this call changed. Rejects
 with a message for the user when the server can't be reached or refuses.
@@ -669,7 +676,7 @@ interface VoiceIsolationStatus {
 See [Talking to an AI agent](./agents.md).
 
 #### `check_agent(config: AppConfig) → AgentCheck`
-Settings → AI Agent → Test connection, for the settings as they are on screen
+Settings → Vox AI Agent → Test connection, for the settings as they are on screen
 (saved or not). `AgentCheck` is `{ ok, name, message, warning }`: `message` is
 shown as is, and `warning` is set when the agent's address would carry its key
 unencrypted beyond a private network.
@@ -709,9 +716,11 @@ Saves the name to the account (shared with the user's other apps) and to `agent.
 
 #### `account_change_password(current: string, new: string)`
 
-#### `add_custom_voice(path: string, name: string, transcript: string | null) → string`
-Copies a `.wav` clip into the cloned voices folder as `<name>.wav` (and
-`<name>.txt`), for hosted mode's **Add a voice**.
+#### `add_custom_voice(path: string, name: string, transcript: string | null, voiceDir?: string | null) → string`
+Copies a `.wav` clip into the cloned voices folder (`voiceDir`, or the default
+one when absent or blank) as `<name>.wav` (and `<name>.txt`), for **Add a
+voice** in the VoxCtrl server panel and under every cloning engine. Returns
+the name, which is the voice's id in the pickers.
 
 Events: `account-changed` after a background check, and
 `account-hosted-ended` (payload: the account's status) when hosted mode was
@@ -1127,6 +1136,12 @@ interface FeaturesConfig {
   auto_format_lists: boolean;
   snippets: Record<string, string>;
   early_command_detection: boolean;
+  hands_free: boolean;
+  hands_free_phrases: string[];
+  hands_free_idle_secs: number;
+  hands_free_pause_end: boolean;
+  hands_free_pause_ms: number;
+  hands_free_echo_cancel: boolean;
 }
 
 interface OpenAiConfig {

@@ -48,6 +48,112 @@ After "Vox Control" the long forms work for any name: "tell Carl …", "reply
 to Carl …", "new Carl conversation …", "done with Carl". There the name must
 follow the command words, so "Vox Control, notes I emailed Carl" is a note.
 
+## Hands-free mode: "send"
+
+With **Keep listening after "send"** on (Settings → Commands, beta; off by
+default), a tap or toggle recording doesn't end when you've finished a
+message: say "send" on its own after a finished thought, then pause, and what
+you said so far is delivered while the microphone stays on. Hold gestures are
+not hands-free (on the desktop, KDE ends a held recording on any keystroke; on
+Keys, holding the pill means "for the agent until I lift"). Issue #191.
+
+On the desktop that means `toggle` and `double_tap` shortcuts, and recordings
+started from the settings window or over D-Bus without a binding; not MCP's
+`transcribe_voice`, which waits for one result. While a part waits out the
+quiet after "send", the overlay's command pill says **Send**; speaking again
+then cancels it. A part that is sent goes on exactly as a whole dictation
+would: the agent's wake phrase, output commands, cleanup, delivery and
+History all see it. The recording stops with the shortcut as usual, or after
+`hands_free_idle_secs` (default 3 minutes) without speech, and what was said
+since the last "send" is then delivered without needing one.
+
+**No extra audio leaves the device.** Listening for "send" happens on the
+device: the loudness of the recording finds the pauses, and the on-device
+speech model transcribes only the short island of speech between two of them
+(about a second). Each part of the recording is then transcribed where
+dictation already goes, once. On the desktop the island goes to the selected
+engine if it is local, or to the speech server's offline fallback; with a
+server and no fallback the setting is unavailable. The island request
+(`InferenceRequest::island`) is refused a route to the server.
+
+**When "send" counts.** All six gates, in order. A false send types half a
+sentence; a missed one costs nothing (the words go with the next "send" or
+when the recording stops), so every rule leans towards missing.
+
+| # | Gate | Where |
+|---|---|---|
+| 1 | A stretch of speech 0.2 to 1 s long, with at least 0.35 s of quiet before it and 0.7 s after it, and speech before it in the same part. Speech sooner than 0.7 s after it means it was mid-sentence | `voxctrl-segments` (`Segmenter`) |
+| 2 | The island's on-device transcript is exactly an end phrase (default only "send"). No fuzzy match: "sent", "sand", "spend" and "cent" are real words | `voxctrl-commands` (`EndPhrases::is_island`) |
+| 3 | At least one word before it since the last send. A "send" said again on its own, with nothing waiting, is dropped rather than typed | `end_part` |
+| 4 | The words before it are a finished thought: not ending on a preposition, article, auxiliary or modal, subject pronoun, conjunction, negation, "please" and the like ("I'll", "to", "did you", "let me", "did it", "will Sarah", "can the server", "now"); and not a condition ("when you're ready, send", "If it looks good. Send"), a hesitation ("I'll… send") or a phrase joined by a comma or colon ("okay, send") | `end_part` |
+| 5 | Not talking about the word: no quoting or naming word in the four words before it, within its own sentence ("says", "type", "word", "button", "hit", "press", "click", "tap", "called", …), and no quotation marks around it | `end_part` |
+| 6 | The part's own full transcript (after any text carried from earlier parts) ends with the phrase, and gates 3 to 5 hold on it. Otherwise the text is carried to the next part and nothing is delivered | `end_part` |
+
+`tests/hands_free_corpus.txt` in `voxctrl-commands` holds the cases: over 500
+ordinary sentences ending in "send" that must never send, and over 50 that
+must. The release bar is zero false sends there. A new rule or end phrase
+needs its cases in the corpus first; VoxCtrl Keys runs the same file through
+its JNI layer.
+
+`voxctrl-segments` also holds `InOrder`, which hands the parts' transcripts
+back in the order they were said when a server finishes them out of order.
+Both crates have no dependencies and no threads, and VoxCtrl Keys builds them
+behind the same JNI wrapper.
+
+## Talking with the agent hands-free
+
+A hands-free recording can be a conversation with the agent: press the
+shortcut once, say "Hey Carl, what's on tomorrow? Send.", hear the answer, and
+answer back, all without touching a key. Both apps, since VoxCtrl 1.0.42 and
+VoxCtrl Keys 0.32.0 (the Keys version is in its own release notes).
+
+**When it starts.** As soon as one part of a hands-free recording goes to the
+agent (by its wake phrase, or as a reply inside the reply window), the rest of
+that recording is a conversation with it. Every later part goes to the agent
+without "Hey Carl", whether the agent is still thinking, speaking, or done.
+A command said to something else by name ("Hey Carl, notes, buy milk") still
+goes there, and a yes or no still answers a waiting approval first.
+
+**How a turn ends.** "Send", as in any hands-free recording. With **End my
+turn after a pause** on (off by default), a pause of the chosen length (1.5 s
+by default, 0.5 to 5 s) after something has been said also ends the turn; a
+"send" said before the pause is taken off. Only inside a conversation: plain
+hands-free dictation still needs "send". The segmenter does this
+(`Segmenter::set_pause_end`, `Event::Paused`), so both apps measure the pause
+the same way.
+
+**How it ends.** "We're done", "goodbye", "that's all, thanks", "I'm
+finished" and the like, said as the whole turn, end the conversation and stop
+the recording (`parse_conversation_turn`); "Hey Carl, we're done" works too.
+"I'm done with the report, what's next?" is a message. "Stop" or "be quiet" on
+its own stops the reply being spoken. Stopping the recording also ends it; its
+last part still goes to the agent.
+
+**The agent's voice.** While a reply plays, the microphone hears it. Without
+help it would be heard as your next turn, so the microphone is silent while
+the agent speaks (the reply's audio is replaced by silence and the segmenter
+is muted). With echo cancellation the agent's voice is taken out of the
+microphone instead, so you can still be heard: talk over the reply for about
+0.4 s (`Config::barge_in_ms`, louder than the canceller's leftovers) and the
+reply stops (`Segmenter::hear_over_reply`, `Event::Interrupt`). The rest of
+that reply is not spoken; what you are saying is your next turn.
+
+- **Desktop:** **Let me talk over Carl** (Settings → Commands, on by
+  default) runs PipeWire's echo canceller for the length of the conversation:
+  VoxCtrl starts its own PipeWire client (`pipewire -c` with a config that
+  loads `libpipewire-module-echo-cancel` in monitor mode, so whatever the
+  default output plays is cancelled, with no change to your audio setup) and
+  records the cancelled microphone with `parec`. Both stop with the
+  recording. It listens through the system's default microphone. Needs
+  PipeWire 0.3.60 or newer with pipewire-pulse, and `parec`
+  (pulseaudio-utils); the setting says what is missing, and without it the
+  microphone is muted while the agent speaks. `src-tauri/src/echo_cancel.rs`.
+- **Keys:** the phone's own echo canceller, the one it uses for calls (see
+  that repository's docs/voice-commands.md).
+
+Nothing about the conversation is sent anywhere new: parts go where dictation
+already goes, and the echo canceller runs on the device.
+
 ## What else the crate holds
 
 - `recognition_opening`: the first sentence of the prompt given to speech
@@ -63,6 +169,7 @@ Keys) and the reply markers are not in the crate yet and still exist twice.
 
 ## Changing a rule
 
-Change the crate and its tests here. Then, in voxctrl-keys, move the pinned
+Change the crate and its tests here (for hands-free mode, also
+`voxctrl-segments`, which Keys checks out at the same commit). Then, in voxctrl-keys, move the pinned
 commit in `core/build.gradle.kts` (`voxctrlCommit`) and run its core tests.
 See that repository's `docs/sync-with-voxctrl.md`.

@@ -1616,7 +1616,9 @@ time went, in milliseconds:
 Server-Timing: isolate;dur=0.1, queue;dur=412.0, infer;dur=183
 ```
 
-`isolate` is voice isolation (about 0 when it is off), `queue` the wait for a
+`isolate` is voice isolation (about 0 when it is off; for a dictation
+isolated while it was uploaded, only the part left once the upload ended,
+see [Voice Isolation](./voice-isolation.md#gpu-acceleration)), `queue` the wait for a
 model worker, `infer` the model itself. The VoxCtrl dashboard's load test
 reads it to tell a server that is short of workers (long `queue`) from one
 whose model is slow (long `infer`). `/admin/v1/system` also names the
@@ -1942,6 +1944,8 @@ keyboard. Before changing an endpoint, see
 | `DELETE /v1/agent/voice` | Yes | Back to the server's default voice |
 | `GET /v1/agent/soul` | Yes (server's own key) | A hosted agent's soul.md: `{"soul", "default", "updated_at", "max_chars"}` (see [AI agents](./agents.md#get-v1agentsoul-put-v1agentsoul)) |
 | `PUT /v1/agent/soul` | Yes (server's own key) | Replace it: `{"soul"}`; blank goes back to the default. The agent's next turn uses it |
+| `GET /v1/agent/memory` | Yes (server's own key) | A hosted agent's memory file: `{"memory", "updated_at", "max_chars"}` (see [AI agents](./agents.md#get-v1agentmemory-put-v1agentmemory)) |
+| `PUT /v1/agent/memory` | Yes (server's own key) | Replace it: `{"memory"}`; blank empties it. The agent's next turn uses it |
 | `GET /v1/agent/skills` | Yes (server's own key) | The skills taught to a hosted agent: `{"skills", "limit"}` (see [AI agents](./agents.md#get-v1agentskills-post-v1agentskills-getput-v1agentskillsid)) |
 | `POST /v1/agent/skills` | Yes (server's own key) | Teach it a new one: `{"skill_md"}` |
 | `GET /v1/agent/skills/{id}` | Yes (server's own key) | One skill with its text: `{"skill", "skill_md"}` |

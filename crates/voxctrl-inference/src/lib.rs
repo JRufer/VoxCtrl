@@ -318,6 +318,12 @@ pub struct InferenceRequest {
     /// The hotkey binding that started the recording, for its per-hotkey
     /// OpenAI rewrite settings. `None` when no hotkey did.
     pub binding: Option<voxctrl_routing::HotkeyBinding>,
+    /// Hands-free mode: this is the short island of speech that may be the
+    /// end phrase, candidate `Some(id)` of the recording's segmenter
+    /// (`voxctrl-segments`). It is transcribed on the device and nowhere
+    /// else ([`island_route`]): no audio leaves the machine for it. Never an
+    /// interim pass, so it is not dropped for a newer one.
+    pub island: Option<u64>,
 }
 
 /// Final output after transcription + post-processing.
@@ -334,6 +340,8 @@ pub struct InferenceOutput {
     pub error: Option<String>,
     pub is_interim: bool,
     pub session_id: u64,
+    /// The hands-free island candidate this transcribes, from its request.
+    pub island: Option<u64>,
 }
 
 impl InferenceOutput {
@@ -349,6 +357,7 @@ impl InferenceOutput {
             error: None,
             is_interim,
             session_id,
+            island: None,
         }
     }
 
@@ -407,6 +416,16 @@ pub fn pass_route(config: &AppConfig, is_interim: bool, server_offline: bool) ->
     }
 }
 
+/// Where a hands-free island goes: the on-device engine (the selected one, or
+/// a remote backend's fallback), or nowhere. Never the server.
+pub fn island_route(config: &AppConfig) -> PassRoute {
+    if local_engine_choice(config).is_some() {
+        PassRoute::Local
+    } else {
+        PassRoute::Skip
+    }
+}
+
 /// A live pass is only useful while the user is still talking, so it gets far
 /// less time than a whole dictation: one that has not come back by then is
 /// stale, and waiting longer would hold up the passes behind it.
@@ -430,6 +449,16 @@ impl InferenceEngine {
     /// Where a pass would go right now. See [`pass_route`].
     pub fn route(&self, is_interim: bool) -> PassRoute {
         pass_route(&self.config, is_interim, remote_status::is_offline())
+    }
+
+    /// Where `req` would go right now: [`island_route`] for a hands-free
+    /// island, [`pass_route`] for anything else.
+    pub fn route_for(&self, req: &InferenceRequest) -> PassRoute {
+        if req.island.is_some() {
+            island_route(&self.config)
+        } else {
+            self.route(req.is_interim)
+        }
     }
 
     /// Load the selected backend model. Blocks until ready.
@@ -489,15 +518,24 @@ impl InferenceEngine {
 
     /// Transcribe and post-process. Returns the final text.
     pub fn process(&self, req: InferenceRequest) -> Result<InferenceOutput> {
-        let route = self.route(req.is_interim);
+        let route = self.route_for(&req);
         self.process_routed(req, route)
     }
 
     /// [`process`](Self::process) with the route already decided, for a caller
     /// that had to know it first (the worker, to decide whether to load a model).
     pub fn process_routed(&self, req: InferenceRequest, route: PassRoute) -> Result<InferenceOutput> {
+        let island = req.island;
+        let output = self.process_routed_inner(req, route)?;
+        Ok(InferenceOutput { island, ..output })
+    }
+
+    fn process_routed_inner(&self, req: InferenceRequest, route: PassRoute) -> Result<InferenceOutput> {
         let is_interim = req.is_interim;
         let session_id = req.session_id;
+        // An island goes to the on-device engine only; a route that says
+        // otherwise is a bug, and the audio must still not leave.
+        let route = if req.island.is_some() && route == PassRoute::Remote { PassRoute::Skip } else { route };
 
         if route == PassRoute::Skip {
             return Ok(InferenceOutput::failed(
@@ -588,7 +626,7 @@ impl InferenceEngine {
         // Interim passes only feed the voice-command trigger check and are
         // thrown away; running the hotkey's (billed, slow) OpenAI rewrite on
         // every one of them would cost a request per pass for nothing.
-        if !is_interim && !processed.is_empty() {
+        if !is_interim && req.island.is_none() && !processed.is_empty() {
             if let Some(client) = finalize::binding_llm_client(req.binding.as_ref(), app_config) {
                 processed = run_llm_rewrite(client, processed);
             }
@@ -604,6 +642,7 @@ impl InferenceEngine {
             error: None,
             is_interim,
             session_id,
+            island: None,
         })
     }
 }
@@ -746,6 +785,9 @@ pub fn run_worker_with_config(
             // longer needs. See the `ticker` arm below.
             let ticker = crossbeam_channel::tick(STANDBY_CHECK_INTERVAL);
             let mut last_used = std::time::Instant::now();
+            // When the fallback last transcribed a hands-free island: while
+            // hands-free mode uses it, it stays loaded though the server is up.
+            let mut last_island: Option<std::time::Instant> = None;
             // A load failure (typically: model not downloaded yet on a fresh
             // install) must NOT kill this thread. Keep consuming requests and
             // retry the load on each one — the user may download the model
@@ -782,6 +824,18 @@ pub fn run_worker_with_config(
                         // to prioritize fresher audio or the final release request.
                         if req.is_interim {
                             while let Ok(newer) = rx.try_recv() {
+                                // A hands-free island taking the place of a live
+                                // pass: say the pass was dropped, or the
+                                // pipeline waits on it and starts no more.
+                                if newer.island.is_some() {
+                                    let _ = tx.send(InferenceOutput::failed(
+                                        req.target_id.clone(),
+                                        req.binding_id.clone(),
+                                        &anyhow::anyhow!(CANCELLED),
+                                        true,
+                                        req.session_id,
+                                    ));
+                                }
                                 req = newer;
                                 if !req.is_interim {
                                     break;
@@ -791,6 +845,7 @@ pub fn run_worker_with_config(
 
                         let is_interim = req.is_interim;
                         let session_id = req.session_id;
+                        let island = req.island;
 
                         // A live pass for a recording that has already ended
                         // is not started at all: the final pass is next.
@@ -807,7 +862,10 @@ pub fn run_worker_with_config(
 
                         // A pass bound for the server needs no local model: a
                         // fallback on standby must stay unloaded for it.
-                        let route = engine.route(is_interim);
+                        let route = engine.route_for(&req);
+                        if island.is_some() && route == PassRoute::Local {
+                            last_island = Some(std::time::Instant::now());
+                        }
                         if !loaded && route == PassRoute::Local {
                             match engine.load() {
                                 Ok(()) => {
@@ -816,9 +874,10 @@ pub fn run_worker_with_config(
                                 }
                                 Err(e) => {
                                     error!("Inference backend still not loadable: {e:#}");
-                                    let _ = tx.send(InferenceOutput::failed(
-                                        req.target_id, req.binding_id, &e, is_interim, session_id,
-                                    ));
+                                    let _ = tx.send(InferenceOutput {
+                                        island,
+                                        ..InferenceOutput::failed(req.target_id, req.binding_id, &e, is_interim, session_id)
+                                    });
                                     continue;
                                 }
                             }
@@ -837,7 +896,7 @@ pub fn run_worker_with_config(
                         .unwrap_or_else(|_| Err(anyhow::anyhow!(ENGINE_PANICKED)));
                         let output = attempt.unwrap_or_else(|e| {
                             error!("Inference error: {e:?}");
-                            InferenceOutput::failed(target_id, binding_id, &e, is_interim, session_id)
+                            InferenceOutput { island, ..InferenceOutput::failed(target_id, binding_id, &e, is_interim, session_id) }
                         });
                         if route == PassRoute::Local {
                             last_used = std::time::Instant::now();
@@ -845,9 +904,10 @@ pub fn run_worker_with_config(
                         let _ = tx.send(output);
                     }
                     recv(ticker) -> _ => {
+                        let islands_need_it = last_island.is_some_and(|t| t.elapsed() < STANDBY_IDLE_UNLOAD);
                         if loaded
                             && engine.is_standby()
-                            && standby_should_unload(remote_status::is_online(), last_used.elapsed())
+                            && standby_should_unload(remote_status::is_online() && !islands_need_it, last_used.elapsed())
                         {
                             info!("Unloading the fallback speech engine: the server is reachable again, or it has been idle");
                             engine.unload();
@@ -966,6 +1026,29 @@ mod tests {
         let backed = remote_config(FallbackChoice::Parakeet);
         assert_eq!(local_engine_choice(&backed), Some(BackendChoice::Parakeet));
         assert!(is_standby_config(&backed));
+    }
+
+    #[test]
+    fn an_island_never_goes_to_the_server() {
+        use voxctrl_config::FallbackChoice;
+        // With the server up a live pass goes there; an island stays here.
+        let backed = remote_config(FallbackChoice::Parakeet);
+        assert_eq!(pass_route(&backed, true, false), PassRoute::Remote);
+        assert_eq!(island_route(&backed), PassRoute::Local);
+        // No on-device engine: an island isn't transcribed at all.
+        assert_eq!(island_route(&remote_config(FallbackChoice::None)), PassRoute::Skip);
+        let mut local = AppConfig::default();
+        local.engine.backend = BackendChoice::Moonshine;
+        assert_eq!(island_route(&local), PassRoute::Local);
+    }
+
+    #[test]
+    fn an_island_with_no_engine_fails_without_a_request() {
+        let (engine, requests) = recording_engine(remote_config(voxctrl_config::FallbackChoice::None), "send");
+        let out = engine.process(InferenceRequest { island: Some(3), ..request(speech()) }).unwrap();
+        assert!(out.error.is_some());
+        assert_eq!(out.island, Some(3));
+        assert!(requests.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -1176,6 +1259,7 @@ mod tests {
             session_id: 7,
             processing: Default::default(),
             binding: None,
+            island: None,
         }
     }
 

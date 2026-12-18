@@ -77,6 +77,7 @@ fn make_test_state() -> AppState {
         speaking: Arc::new(AtomicBool::new(false)),
         overlay_enabled: Arc::new(AtomicBool::new(true)),
         mcp_recording: Arc::new(AtomicBool::new(false)),
+        hands_free: Arc::new(crate::hands_free::Shared::default()),
         speech_feed: Arc::new(voxctrl_mcp::SpeechFeed::new()),
         speech_feed_on: Arc::new(AtomicBool::new(false)),
         command_overlay: Arc::new(std::sync::Mutex::new(None)),

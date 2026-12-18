@@ -5,8 +5,12 @@ import AgentTab from "../../src/lib/Settings/AgentTab.svelte";
 import { config, type AppConfig } from "../../src/stores/config";
 
 const invoke = vi.fn();
+/** What `account_status` answers: a subscriber with Vox Services on unless a test says otherwise. */
+const subscriber = { signed_in: true, account: { subscriber: true, status: "active" }, hosted_mode: true };
+let accountStatus: unknown = subscriber;
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (cmd: string, args?: unknown) => invoke(cmd, args),
+  invoke: (cmd: string, args?: unknown) =>
+    cmd === "account_status" ? Promise.resolve(accountStatus) : invoke(cmd, args),
 }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 
@@ -32,14 +36,29 @@ describe("AI Agent name and wake phrase", () => {
     expect(container.textContent).not.toContain("Hermes”");
   });
 
-  test("a name replaces Hey Vox everywhere on the page", () => {
+  test("a name replaces Hey Vox everywhere on the page", async () => {
     const { container } = render(AgentTab, { cfg: agentCfg({ name: "Carl" }) });
+    // The name is used once the account is known to be a subscriber.
+    await vi.waitFor(() => expect(container.textContent).toContain("Hey Carl"));
     const text = container.textContent ?? "";
     expect(text).toContain("Hey Carl");
     expect(text).toContain("Vox Control, tell Carl");
     expect(text).not.toContain("Hey Vox,");
     // Short names get a warning about mishearing.
     expect(text).toContain("Short names are easy to mishear");
+  });
+
+  test("signed out, the page says Hey Vox, not the agent's name", async () => {
+    accountStatus = { signed_in: false, account: null };
+    try {
+      const { container } = render(AgentTab, { cfg: agentCfg({ name: "Carl" }) });
+      await Promise.resolve();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(container.textContent).toContain("Hey Vox");
+      expect(container.textContent).not.toContain("Hey Carl");
+    } finally {
+      accountStatus = subscriber;
+    }
   });
 
   test("other spellings are saved as a list", async () => {
@@ -99,6 +118,53 @@ describe("AI Agent soul.md", () => {
     render(AgentTab, { cfg: agentCfg({ name: "Carl", kind: "hermes" }) });
     expect(screen.queryByTestId("agent-soul")).toBeNull();
     expect(invoke).not.toHaveBeenCalledWith("agent_soul", expect.anything());
+  });
+});
+
+/// Memory: the hosted agent's memory file, read, edited and saved back.
+describe("AI Agent memory", () => {
+  const stored = { text: "# Memory\n\n## Places\n- Home: Huntsville, Alabama", updated_at: null, max_chars: 6000 };
+
+  beforeEach(() => {
+    invoke.mockReset();
+    invoke.mockImplementation(async (cmd: string, args?: any) => {
+      if (cmd === "agent_soul") return { text: "", is_default: true, updated_at: null, max_chars: 4000 };
+      if (cmd === "agent_memory") return stored;
+      if (cmd === "save_agent_memory") {
+        return { text: args.text.trim(), updated_at: "2026-12-17T08:00:00Z", max_chars: 6000 };
+      }
+      return [];
+    });
+  });
+
+  test("the memory file fills the box; Save appears once it is edited and sends it", async () => {
+    render(AgentTab, { cfg: agentCfg({ name: "Carl", kind: "voxagent", url: "https://agent.example" }) });
+    const box = (await screen.findByDisplayValue("Huntsville", { exact: false })) as HTMLTextAreaElement;
+    expect(box.value).toBe(stored.text);
+    expect(screen.queryByTestId("agent-memory-save")).toBeNull();
+    // The card comes after Skills.
+    const cards = [...document.querySelectorAll(".vx-card-title")].map((t) => t.textContent?.trim());
+    expect(cards.indexOf("Memory")).toBeGreaterThan(cards.indexOf("Skills"));
+
+    const edited = `${stored.text}\n\n## Important dates\n- Josh's birthday: 3 May`;
+    await fireEvent.input(box, { target: { value: edited } });
+    await fireEvent.click(await screen.findByTestId("agent-memory-save"));
+    expect(invoke).toHaveBeenCalledWith("save_agent_memory", expect.objectContaining({ text: edited, maxChars: 6000 }));
+    expect(await screen.findByText(/Saved\. Your next question to Carl uses it\./)).toBeTruthy();
+    expect(screen.queryByTestId("agent-memory-save")).toBeNull();
+  });
+
+  test("too long cannot be saved", async () => {
+    render(AgentTab, { cfg: agentCfg({ name: "Carl", kind: "voxagent", url: "https://agent.example" }) });
+    const box = (await screen.findByDisplayValue("Huntsville", { exact: false })) as HTMLTextAreaElement;
+    await fireEvent.input(box, { target: { value: "x".repeat(6001) } });
+    expect(((await screen.findByTestId("agent-memory-save")) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  test("a Hermes reached directly has no memory box", () => {
+    render(AgentTab, { cfg: agentCfg({ name: "Carl", kind: "hermes" }) });
+    expect(screen.queryByTestId("agent-memory")).toBeNull();
+    expect(invoke).not.toHaveBeenCalledWith("agent_memory", expect.anything());
   });
 });
 
@@ -303,5 +369,66 @@ describe("Remote agent commands", () => {
     );
     expect(container.textContent).toContain("No targets are ticked yet");
     expect(container.textContent).toContain("Targets Vox may use on this computer");
+  });
+});
+
+/// The AI Agent is for subscribers: signed out or paused, the whole page is off.
+describe("AI Agent is locked without a subscription", () => {
+  beforeEach(() => {
+    invoke.mockReset();
+    invoke.mockResolvedValue([]);
+  });
+
+  test("signed out: banner, everything disabled, nothing asked of the agent", async () => {
+    accountStatus = { signed_in: false, account: null };
+    const onOpenAccount = vi.fn();
+    try {
+      render(AgentTab, { cfg: agentCfg({ kind: "voxagent" }), onOpenAccount });
+      const banner = await screen.findByTestId("agent-locked");
+      expect(banner.textContent).toContain("sign in to Vox Services under the Account tab");
+      const body = screen.getByTestId("agent-body") as HTMLFieldSetElement;
+      expect(body.disabled).toBe(true);
+      expect(body.inert || body.hasAttribute("inert")).toBe(true);
+      expect((screen.getByTestId("agent-enabled") as HTMLInputElement).matches(":disabled")).toBe(true);
+      await fireEvent.click(screen.getByTestId("agent-open-account"));
+      expect(onOpenAccount).toHaveBeenCalled();
+      const asked = invoke.mock.calls.map((c) => c[0]);
+      expect(asked).not.toContain("agent_soul");
+      expect(asked).not.toContain("agent_skills");
+    } finally {
+      accountStatus = subscriber;
+    }
+  });
+
+  test("paused account: says so, still disabled", async () => {
+    accountStatus = { signed_in: true, account: { subscriber: false, status: "paused" } };
+    try {
+      render(AgentTab, { cfg: agentCfg({}) });
+      const banner = await screen.findByTestId("agent-locked");
+      expect(banner.textContent).toContain("paused");
+      expect((screen.getByTestId("agent-body") as HTMLFieldSetElement).disabled).toBe(true);
+    } finally {
+      accountStatus = subscriber;
+    }
+  });
+
+  test("subscriber with Vox Services off: banner, everything disabled, Hey Vox", async () => {
+    accountStatus = { ...subscriber, hosted_mode: false };
+    try {
+      const { container } = render(AgentTab, { cfg: agentCfg({ name: "Carl" }) });
+      const banner = await screen.findByTestId("agent-locked");
+      expect(banner.textContent).toContain("Use the VoxCtrl service");
+      expect((screen.getByTestId("agent-body") as HTMLFieldSetElement).disabled).toBe(true);
+      expect(container.textContent).not.toContain("Hey Carl");
+    } finally {
+      accountStatus = subscriber;
+    }
+  });
+
+  test("subscriber: no banner, page usable", async () => {
+    render(AgentTab, { cfg: agentCfg({}) });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByTestId("agent-locked")).toBeNull();
+    expect((screen.getByTestId("agent-body") as HTMLFieldSetElement).disabled).toBe(false);
   });
 });

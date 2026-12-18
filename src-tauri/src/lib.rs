@@ -17,6 +17,8 @@ mod agent;
 mod bug_report;
 mod commands;
 mod custom_overlays;
+mod echo_cancel;
+mod hands_free;
 mod history;
 mod host_env;
 mod installer;
@@ -393,6 +395,7 @@ pub fn run() {
         speaking: Arc::new(AtomicBool::new(false)),
         overlay_enabled: Arc::new(AtomicBool::new(cfg_data.ui.show_overlay)),
         mcp_recording: Arc::new(AtomicBool::new(false)),
+        hands_free: Arc::new(crate::hands_free::Shared::default()),
         speech_feed: Arc::new(voxctrl_mcp::SpeechFeed::new()),
         speech_feed_on: Arc::new(AtomicBool::new(cfg_data.mcp.speech_feed)),
         command_overlay: Arc::new(std::sync::Mutex::new(None)),
@@ -431,6 +434,9 @@ pub fn run() {
     });
     // The wake phrases ("Hey Carl" for an agent called Carl) before the first
     // dictation, so early command detection and the speech prompt have them.
+    // The agent is for subscribers using the VoxCtrl service: whether this
+    // computer is signed in as one, with hosted mode on.
+    account::load_access(cfg_data.account.hosted_mode);
     app_state.agent.refresh_wake_words(&cfg_data.agent);
 
     // Bring history up to the saved settings off the main thread: loading a
@@ -739,10 +745,14 @@ pub fn run() {
             agent_usage,
             agent_soul,
             save_agent_soul,
+            agent_memory,
+            save_agent_memory,
             agent_skills,
             agent_skill,
             save_agent_skill,
             delete_agent_skill,
+            export_agent,
+            import_agent,
             agent_stop,
             agent_end,
             check_server_tts,
@@ -833,6 +843,7 @@ pub fn run() {
             run_benchmark,
             cancel_benchmark,
             paste_support,
+            echo_cancel_support,
             check_hotkey_status,
             check_hotkey_keys,
             retry_portal_shortcuts,

@@ -236,6 +236,17 @@ pub fn paste_support() -> PasteSupport {
     PasteSupport { supported: reason.is_none(), reason }
 }
 
+/// Whether hands-free echo cancellation (PipeWire) can run here, and if not,
+/// why. The Commands tab shows the reason under the setting.
+#[tauri::command]
+pub async fn echo_cancel_support() -> PasteSupport {
+    let reason = tokio::task::spawn_blocking(crate::echo_cancel::support)
+        .await
+        .unwrap_or_else(|_| Err("Couldn't check.".into()))
+        .err();
+    PasteSupport { supported: reason.is_none(), reason }
+}
+
 #[tauri::command]
 pub fn accelerator_support() -> AcceleratorSupport {
     AcceleratorSupport {
