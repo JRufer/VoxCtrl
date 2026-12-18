@@ -602,7 +602,8 @@ pub async fn account_set_hosted(app: tauri::AppHandle, on: bool) -> Result<Accou
 pub async fn account_set_offline_fallback(app: tauri::AppHandle, on: bool) -> Result<AccountStatus, String> {
     let mut cfg = current_config(&app).await;
     cfg.account.offline_fallback = on;
-    if cfg.account.hosted_mode {
+    // Only the service's dictation: the user's own engine keeps its own fallback.
+    if cfg.account.hosted_mode && !cfg.account.own_speech_engine {
         cfg.engine.remote_openai.fallback =
             if on { voxctrl_config::FallbackChoice::Parakeet } else { voxctrl_config::FallbackChoice::None };
     }

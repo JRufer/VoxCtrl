@@ -49,8 +49,11 @@ mode on or off. Full detail in [Your account and hosted mode](./account.md).
   paused** / **Not a subscriber** badge, Sign out, Change password, Refresh
 - Hosted mode (subscribers): **Use the VoxCtrl service** and **Dictate on
   this computer when offline**
-- In hosted mode the Engine and OpenAI API tabs are not listed, and the TTS,
-  Vox AI Agent and General tabs show only what is decided on this computer
+- In hosted mode the OpenAI API tab is not listed, and the TTS, Vox AI Agent
+  and General tabs show only what is decided on this computer. The Engine tab
+  stays, with **Vox Services** as its first choice; picking another engine
+  (such as Remote Speech Engine for your own VoxCtrl server) dictates with it
+  instead
 
 ### General Tab
 

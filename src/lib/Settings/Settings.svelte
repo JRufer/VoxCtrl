@@ -75,8 +75,9 @@
     },
   ];
 
-  /** Hosted mode: what the VoxCtrl service handles isn't shown. */
-  const hostedHidden = new Set<Tab>(["engine", "openai"]);
+  /** Hosted mode: what the VoxCtrl service handles isn't shown. Engine stays:
+   * dictation may use your own VoxCtrl server or a local model instead. */
+  const hostedHidden = new Set<Tab>(["openai"]);
   const hostedMode = $derived(!!$config.account?.hosted_mode);
   const navGroups = $derived(
     allNavGroups.map((g) => ({
