@@ -36,7 +36,7 @@ pub const PHASES_PER_STEP: usize = 2 + TIMED_RUNS;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct BenchStep {
-    /// `"whisper"`, `"moonshine"`, `"parakeet"` or `"s1_mini"`.
+    /// `"whisper"`, `"moonshine"`, `"parakeet"`, `"cohere"` or `"s1_mini"`.
     pub engine: &'static str,
     /// `"cpu"` or `"gpu"`.
     pub device: &'static str,
@@ -64,6 +64,7 @@ fn engine_title(engine: &str) -> &'static str {
         "whisper" => "Whisper.cpp",
         "moonshine" => "Moonshine",
         "parakeet" => "Parakeet",
+        "cohere" => "Cohere Transcribe",
         _ => "S1-mini",
     }
 }
@@ -108,6 +109,17 @@ fn estimate_secs(engine: &str, device: &str, model: &str) -> u32 {
                 8
             } else {
                 3
+            }
+        }
+        // Each step starts its own sidecar and loads the GGUF into it; the 2B
+        // model is about six times Nano's size on both devices.
+        "cohere" => {
+            let full = model.starts_with("2b");
+            match (gpu, full) {
+                (true, false) => 4,
+                (false, false) => 3,
+                (true, true) => 10,
+                (false, true) => 15,
             }
         }
         _ => {
@@ -191,6 +203,19 @@ pub fn plan_with_skips(cfg: &AppConfig) -> (Vec<BenchStep>, Vec<Skipped>) {
     }
     #[cfg(not(feature = "parakeet"))]
     skip("parakeet", "this build does not include it".into());
+
+    // Cohere runs in its own sidecar, so whether it is here and whether it
+    // has a GPU path are asked of that binary, not of this build's features.
+    let size = &cfg.engine.cohere.model_size;
+    if !crate::cohere::available() {
+        skip("cohere", "this install does not include it".into());
+    } else if crate::cohere::gpu_backend().is_none() {
+        skip("cohere", "this build has no GPU path for it".into());
+    } else if !crate::cohere::is_model_downloaded(size, "") {
+        skip("cohere", format!("the selected model ({size}) is not downloaded"));
+    } else {
+        add("cohere", size.clone());
+    }
 
     if crate::s1_mini::sidecar_gpu_backend().is_none() {
         skip("s1_mini", "this build has no GPU path for it".into());
@@ -327,6 +352,11 @@ fn measure(step: &BenchStep, cfg: &AppConfig, progress: &mut dyn FnMut(usize)) -
             c.device = device.into();
             Box::new(crate::parakeet::ParakeetBackend::new(c))
         }
+        "cohere" => {
+            let mut c = cfg.engine.cohere.clone();
+            c.device = device.into();
+            Box::new(crate::cohere::CohereBackend::new(c))
+        }
         other => bail!("{other} is not available in this build"),
     };
 
@@ -344,7 +374,7 @@ fn measure(step: &BenchStep, cfg: &AppConfig, progress: &mut dyn FnMut(usize)) -
 /// failed or missing half is left out rather than guessed at.
 pub fn recommend(results: &[BenchResult]) -> Vec<(&'static str, &'static str)> {
     let mut out = Vec::new();
-    for engine in ["whisper", "moonshine", "parakeet", "s1_mini"] {
+    for engine in ["whisper", "moonshine", "parakeet", "cohere", "s1_mini"] {
         let time_for =
             |device: &str| results.iter().find(|r| r.engine == engine && r.device == device).and_then(|r| r.median_ms);
         if let (Some(cpu), Some(gpu)) = (time_for("cpu"), time_for("gpu")) {
@@ -380,11 +410,14 @@ mod tests {
             // Within 10%: a tie goes to the CPU.
             r("parakeet", "cpu", Some(200.0)),
             r("parakeet", "gpu", Some(190.0)),
+            r("cohere", "cpu", Some(900.0)),
+            r("cohere", "gpu", Some(120.0)),
         ];
         let rec = recommend(&results);
         assert!(rec.contains(&("s1_mini", "gpu")));
         assert!(rec.contains(&("moonshine", "cpu")));
         assert!(rec.contains(&("parakeet", "cpu")));
+        assert!(rec.contains(&("cohere", "gpu")));
     }
 
     #[test]

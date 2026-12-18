@@ -348,7 +348,7 @@ Every engine uses the same **GPU acceleration** checkbox — whisper.cpp, Moonsh
 | Cohere Transcribe | ggml Vulkan (or CUDA / Metal) in the sidecar | `engine.cohere.device` (`auto` / `cpu`) |
 | S1-mini | Vulkan sidecar | `engine.s1_mini.gpu` |
 
-**Speed test.** Settings → Engine → Speed test times each downloaded engine that has a GPU path on the CPU and on the GPU (one untimed warm-up, then the median of three runs on a short bundled clip) and recommends the GPU only where it is more than 10% faster. It shows an estimated duration before it starts and a progress bar with time remaining while it runs, and "Apply fastest settings" sets each engine's checkbox. The measuring lives in `crates/voxctrl-inference/src/bench.rs`.
+**Speed test.** Settings → Engine → Speed test times each downloaded engine that has a GPU path (whisper.cpp, Moonshine, Parakeet, Cohere Transcribe and S1-mini cleanup) on the CPU and on the GPU (one untimed warm-up, then the median of three runs on a short bundled clip) and recommends the GPU only where it is more than 10% faster. It shows an estimated duration before it starts and a progress bar with time remaining while it runs, and "Apply fastest settings" sets each engine's checkbox. The measuring lives in `crates/voxctrl-inference/src/bench.rs`.
 
 Moonshine and Parakeet default to the CPU: they run part of their work on the CPU even with the GPU provider (Parakeet's INT8 operations have no GPU kernel) and pass data across on every decoding step, so on an RTX 4090 they measured 5–7× slower on WebGPU. Turn the GPU on if the Speed test says your machine behaves differently.
 

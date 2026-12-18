@@ -35,6 +35,7 @@
     whisper: "Whisper.cpp",
     moonshine: "Moonshine",
     parakeet: "Parakeet",
+    cohere: "Cohere Transcribe",
     s1_mini: "S1-mini cleanup",
   };
 
