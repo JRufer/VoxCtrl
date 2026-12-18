@@ -1616,7 +1616,9 @@ time went, in milliseconds:
 Server-Timing: isolate;dur=0.1, queue;dur=412.0, infer;dur=183
 ```
 
-`isolate` is voice isolation (about 0 when it is off), `queue` the wait for a
+`isolate` is voice isolation (about 0 when it is off; for a dictation
+isolated while it was uploaded, only the part left once the upload ended,
+see [Voice Isolation](./voice-isolation.md#gpu-acceleration)), `queue` the wait for a
 model worker, `infer` the model itself. The VoxCtrl dashboard's load test
 reads it to tell a server that is short of workers (long `queue`) from one
 whose model is slow (long `infer`). `/admin/v1/system` also names the

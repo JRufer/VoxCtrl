@@ -116,10 +116,30 @@ CPU and the startup log says so. In the app, the **Run on the GPU** switch (show
 provider) turns it off.
 
 On one CPU core, isolation takes about a third of the recording's length
-(a 12-second dictation adds about 4 seconds on a laptop-class CPU); the server
-and the app use up to 4 cores, which roughly halves that on 2 cores and more
-on 4. On a GPU,
-VoxLock's own measurements put it at about 40 times faster than real time.
+with the 8-bit model; the server and the app use up to 4 cores, which roughly
+halves that on 2 cores and more on 4. On a GPU, VoxLock's own measurements put
+it at about 40 times faster than real time.
+
+Since 1.0.43 almost none of that is waited for. The model only looks
+backwards (it carries a short memory from one slice of audio to the next), so
+a dictation is isolated **while you talk**, a slice of about 0.8 seconds at a
+time, and when you release the key only the last slice is left: well under a
+tenth of a second, however long you talked. The result is the same as
+isolating the finished recording. This happens:
+
+- **On the server**, for a dictation the app streams up while you talk (the
+  desktop app's normal upload). An upload that arrives in one piece, or in
+  another format than 16 kHz mono 16-bit PCM, is isolated once it has
+  arrived, as before. The server log says which: `took N ms after it ended`
+  for one isolated while it arrived.
+- **In the app**, for a dictation going to a local engine. A dictation the
+  fallback engine takes over from an unreachable server was not isolated while
+  recorded (the server was going to do it), so it is isolated whole, as
+  before.
+
+Measured with the full-precision model on one CPU thread (a 4-core cloud
+container): a 19-second recording took 12 s to isolate whole, and 69 ms after
+its end when isolated while it arrived, with an identical result.
 
 ## Server settings
 

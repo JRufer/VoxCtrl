@@ -106,7 +106,7 @@ async fn process_remote_transcription(
                     // and the result is delivered as any local dictation is.
                     tracing::warn!("Remote speech engine failed ({e:#}); transcribing with the fallback engine");
                     let cfg = state.config.lock().await.data.clone();
-                    send_final(cfg, &inference_tx, ctx.request(audio, false, session_id));
+                    send_final(cfg, &inference_tx, ctx.request(audio, false, session_id), None);
                 }
                 RemoteFailure::Report => {
                     let e = e.context(
@@ -173,23 +173,32 @@ async fn process_remote_transcription(
 /// Hand a finished recording to the local engine, with only the user's voice
 /// left in it when voice isolation is on (`crate::voice_isolation`).
 ///
-/// Isolation takes a moment (about a third of the recording's length on one
-/// CPU core, much less on a GPU), so it runs on a thread of its own: the
-/// audio thread goes straight back to listening for the next recording.
+/// A recording made for a local engine was isolated while it was recorded
+/// (`isolating`), so only its last moment is left. One that was not (the
+/// fallback engine taking over from the server) is isolated whole, which
+/// takes a moment: about a third of its length on one CPU core, much less on
+/// a GPU. Either runs on a thread of its own: the audio thread goes straight
+/// back to listening for the next recording.
 /// Live-text passes are not isolated here; with the speech server, the
 /// server isolates those too.
 fn send_final(
     cfg: voxctrl_config::AppConfig,
     inference_tx: &crossbeam_channel::Sender<voxctrl_inference::InferenceRequest>,
     mut req: voxctrl_inference::InferenceRequest,
+    isolating: Option<crate::voice_isolation::WhileRecording>,
 ) {
-    if !crate::voice_isolation::applies_locally(&cfg) {
+    if isolating.is_none() && !crate::voice_isolation::applies_locally(&cfg) {
         let _ = inference_tx.send(req);
         return;
     }
     let tx = inference_tx.clone();
     std::thread::spawn(move || {
-        req.audio = crate::voice_isolation::isolate_for_local(&cfg, std::mem::take(&mut req.audio));
+        let audio = std::mem::take(&mut req.audio);
+        req.audio = match isolating {
+            // Isolated while it was recorded: only its last moment is left.
+            Some(isolating) => isolating.end(&cfg, audio),
+            None => crate::voice_isolation::isolate_for_local(&cfg, audio),
+        };
         let _ = tx.send(req);
     });
 }
@@ -288,6 +297,7 @@ fn dispatch_final(
     text_tx: &crossbeam_channel::Sender<InferenceOutput>,
     rt_handle: &tokio::runtime::Handle,
     mark_processing: bool,
+    isolating: Option<crate::voice_isolation::WhileRecording>,
 ) {
     if audio.is_empty() {
         return;
@@ -317,7 +327,7 @@ fn dispatch_final(
         }
         None => {
             let cfg = state.config.blocking_lock().data.clone();
-            send_final(cfg, inference_tx, ctx.request(audio, false, session_id));
+            send_final(cfg, inference_tx, ctx.request(audio, false, session_id), isolating);
         }
     }
 }
@@ -390,6 +400,8 @@ pub fn spawn_audio_coordinator(
         let mut was_recording = false;
         let mut ctx = RecordingContext::default();
         let mut remote_session: Option<RemoteDictation> = None;
+        // A recording for a local engine, isolated while it is made.
+        let mut isolating: Option<crate::voice_isolation::WhileRecording> = None;
         let mut is_remote_backend = false;
         let mut interim_enabled = false;
         let mut live_text_enabled = false;
@@ -483,6 +495,8 @@ pub fn spawn_audio_coordinator(
                         is_remote_backend = false;
                         remote_session = None;
                     }
+                    isolating =
+                        if is_remote_backend { None } else { crate::voice_isolation::begin_while_recording(&cfg) };
                 }
 
                 // In a hands-free conversation the agent's reply must not be
@@ -502,6 +516,9 @@ pub fn spawn_audio_coordinator(
                 }
                 if let Some(ref session) = remote_session {
                     session.send_chunk(chunk.clone());
+                }
+                if let Some(isolating) = isolating.as_mut() {
+                    isolating.push(&chunk);
                 }
                 let chunk_from = accumulated_audio.len();
                 accumulated_audio.extend(chunk);
@@ -558,6 +575,7 @@ pub fn spawn_audio_coordinator(
                             &text_tx,
                             &rt_handle,
                             false,
+                            isolating.take(),
                         );
                         session_id = session_id.wrapping_add(1);
                         last_interim_sample_count = 0;
@@ -568,6 +586,10 @@ pub fn spawn_audio_coordinator(
                         {
                             let mut slot = state_for_audio.focused_app.lock().unwrap_or_else(|e| e.into_inner());
                             slot.0 = session_id;
+                        }
+                        if !is_remote_backend {
+                            let cfg = state_for_audio.config.blocking_lock().data.clone();
+                            isolating = crate::voice_isolation::begin_while_recording(&cfg);
                         }
                         if is_remote_backend {
                             let cfg = state_for_audio.config.blocking_lock().data.clone();
@@ -666,8 +688,10 @@ pub fn spawn_audio_coordinator(
                         &text_tx,
                         &rt_handle,
                         true,
+                        isolating.take(),
                     );
                 }
+                isolating = None;
                 was_recording = false;
             }
         }

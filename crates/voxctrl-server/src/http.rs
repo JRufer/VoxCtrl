@@ -77,7 +77,7 @@ use tracing::{info, warn};
 use crate::audio;
 use crate::cleanup::Cleaner;
 use crate::engine::{Purpose, TranscribeError};
-use crate::isolation::{Isolation, Outcome, SampleError};
+use crate::isolation::{IsolateStream, Isolation, Outcome, SampleError};
 use crate::keys::{self, Auth, KeyStore, Used};
 use crate::speech::{SpeakError, Speaker};
 use crate::voices::{self, VoiceStore};
@@ -659,6 +659,68 @@ impl Drop for LivePass {
     }
 }
 
+/// A dictation being isolated while it is uploaded: each piece of audio goes
+/// to the model as it arrives (`Isolation::begin`), on a blocking thread of
+/// its own, so that when the upload ends only its last moment is left.
+/// Anything other than the 16 kHz mono 16-bit PCM the VoxCtrl clients send is
+/// isolated whole once it has arrived, as before.
+struct IsolatingUpload {
+    /// Dropped when the upload ends, which lets the thread finish.
+    tx: Option<std::sync::mpsc::Sender<Vec<f32>>>,
+    worker: tokio::task::JoinHandle<Option<Box<dyn IsolateStream>>>,
+    /// Bytes of samples handed over, from the start of the data chunk.
+    fed: usize,
+    samples: usize,
+}
+
+impl IsolatingUpload {
+    /// `None` when the client has no voice sample here.
+    async fn start(isolation: Arc<Isolation>, client: Option<String>) -> Option<Self> {
+        let stream = tokio::task::spawn_blocking(move || isolation.begin(client.as_deref())).await.ok()??;
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<f32>>();
+        let worker = tokio::task::spawn_blocking(move || {
+            let mut stream = stream;
+            // Ends when the upload does, or when the request is dropped.
+            while let Ok(piece) = rx.recv() {
+                if let Err(e) = stream.push(&piece) {
+                    warn!("Voice isolation of the arriving audio failed ({e:#}); it will be isolated whole");
+                    return None;
+                }
+            }
+            Some(stream)
+        });
+        Some(Self { tx: Some(tx), worker, fed: 0, samples: 0 })
+    }
+
+    /// Hand over what the upload so far, `file`, adds to what was handed over
+    /// before. False once it is clear this upload cannot be isolated as it
+    /// arrives.
+    fn feed(&mut self, file: &[u8]) -> bool {
+        match audio::arriving(file) {
+            audio::Arriving::Pending => true,
+            audio::Arriving::Other => false,
+            audio::Arriving::Pcm16 { offset, declared } => {
+                let have = (file.len() - offset).min(declared) / 2 * 2;
+                if have > self.fed {
+                    let piece = audio::pcm16(&file[offset + self.fed..offset + have]);
+                    self.fed = have;
+                    self.samples += piece.len();
+                    return self.tx.as_ref().is_some_and(|tx| tx.send(piece).is_ok());
+                }
+                true
+            }
+        }
+    }
+
+    /// The upload has ended and decoded to `total` samples: the stream, if
+    /// it was given every one of them.
+    async fn end(mut self, total: usize) -> Option<Box<dyn IsolateStream>> {
+        self.tx = None;
+        let stream = self.worker.await.ok()??;
+        (self.samples == total).then_some(stream)
+    }
+}
+
 async fn transcriptions(
     State(state): State<Arc<AppState>>,
     Extension(caller): Extension<Caller>,
@@ -670,12 +732,28 @@ async fn transcriptions(
     let mut language: Option<String> = None;
     let mut prompt: Option<String> = None;
     let mut format = Ok(ResponseFormat::Json);
+    let client = caller_client(&headers, &caller);
+    // A dictation is isolated while it is uploaded, so that once its user
+    // stops talking only the last moment of it is left to isolate.
+    let mut upload: Option<IsolatingUpload> = None;
 
     // Every field is read before any of them is judged, so a request that is
     // going to be refused has been received in full first (see `require_key`).
-    while let Some(field) = multipart.next_field().await? {
+    while let Some(mut field) = multipart.next_field().await? {
         match field.name().unwrap_or_default() {
-            "file" => file = Some(field.bytes().await?),
+            "file" => {
+                if let (Some(isolation), Purpose::Dictation) = (state.isolation.clone(), purpose) {
+                    upload = IsolatingUpload::start(isolation, client.clone()).await;
+                }
+                let mut bytes = Vec::new();
+                while let Some(chunk) = field.chunk().await? {
+                    bytes.extend_from_slice(&chunk);
+                    if upload.as_mut().is_some_and(|up| !up.feed(&bytes)) {
+                        upload = None;
+                    }
+                }
+                file = Some(axum::body::Bytes::from(bytes));
+            }
             "language" => language = Some(field.text().await?),
             "prompt" => prompt = Some(field.text().await?),
             "response_format" => format = parse_response_format(&field.text().await?),
@@ -709,7 +787,10 @@ async fn transcriptions(
         finished: false,
     });
     let live_ticket = live_pass.as_ref().map(|pass| pass.ticket);
-    let client = caller_client(&headers, &caller);
+    let streamed = match upload {
+        Some(upload) => upload.end(samples.len()).await,
+        None => None,
+    };
     let queue_key = queue_key(&headers, &caller);
 
     // A live clip repeats the recording so far: transcribe it only from the
@@ -743,7 +824,11 @@ async fn transcriptions(
     let (samples, isolated) = match state.isolation.clone() {
         Some(isolation) => {
             let live = purpose == Purpose::Live;
-            match tokio::task::spawn_blocking(move || isolation.apply(client.as_deref(), samples, live)).await {
+            let isolate = move || match streamed {
+                Some(stream) => isolation.finish(client.as_deref(), stream, samples),
+                None => isolation.apply(client.as_deref(), samples, live),
+            };
+            match tokio::task::spawn_blocking(isolate).await {
                 Ok((samples, isolated)) => (samples, Some(isolated)),
                 Err(e) => {
                     warn!("Voice isolation task stopped unexpectedly: {e}");
@@ -4100,6 +4185,48 @@ mod tests {
         let res = app.oneshot(transcription_from(BOB, false)).await.unwrap();
         assert_eq!(res.headers()[ISOLATION_HEADER], "no-sample");
         assert_eq!(*model.isolated.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_dictation_is_isolated_while_it_is_uploaded() {
+        let (app, seen, model, _tmp) = app_with_isolation("only you");
+        let wav = crate::isolation::tests::wav(5.0, 0.3);
+        app.clone().oneshot(sample_request("PUT", Some(ALICE), Some(&wav))).await.unwrap();
+
+        // The desktop app's streamed form: unknown length, sent in pieces.
+        let mut audio = voxctrl_inference::remote_openai::create_streaming_wav_header().to_vec();
+        audio.extend_from_slice(&voxctrl_inference::remote_openai::samples_to_pcm16(&vec![0.2f32; 24_000]));
+        let body = multipart(&[("model", "whisper-1")], Some(&audio));
+        let pieces: Vec<Result<axum::body::Bytes, std::io::Error>> =
+            body.chunks(777).map(|c| Ok(axum::body::Bytes::copy_from_slice(c))).collect();
+        let mut req = post(Vec::new(), Some(KEY));
+        *req.body_mut() = Body::from_stream(futures_util::stream::iter(pieces));
+        req.headers_mut().insert(CLIENT_HEADER, ALICE.parse().unwrap());
+
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[ISOLATION_HEADER], "applied");
+        assert_eq!(*model.pushed.lock().unwrap(), 24_000, "every sample went to the model as it arrived");
+        assert_eq!(seen.lock().unwrap().samples, 24_000);
+
+        // A live pass is isolated whole, as before.
+        app.oneshot(transcription_from(ALICE, true)).await.unwrap();
+        assert_eq!(*model.pushed.lock().unwrap(), 24_000);
+    }
+
+    #[tokio::test]
+    async fn an_upload_in_another_format_is_isolated_once_it_has_arrived() {
+        let (app, seen, model, _tmp) = app_with_isolation("only you");
+        let wav = crate::isolation::tests::wav(5.0, 0.3);
+        app.clone().oneshot(sample_request("PUT", Some(ALICE), Some(&wav))).await.unwrap();
+        let stereo = crate::audio::tests::stereo_wav_for_tests(16_000);
+        let mut req = post(multipart(&[], Some(&stereo)), Some(KEY));
+        req.headers_mut().insert(CLIENT_HEADER, ALICE.parse().unwrap());
+        let res = app.oneshot(req).await.unwrap();
+        assert_eq!(res.headers()[ISOLATION_HEADER], "applied");
+        assert_eq!(*model.pushed.lock().unwrap(), 0);
+        assert_eq!(*model.isolated.lock().unwrap(), 1);
+        assert_eq!(seen.lock().unwrap().samples, 16_000);
     }
 
     #[tokio::test]

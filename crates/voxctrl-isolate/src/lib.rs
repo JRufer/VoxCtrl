@@ -123,34 +123,94 @@ impl Isolator {
     /// batches of frames, about every 0.8 s of audio, so a pass nobody needs
     /// any more (a live pass a dictation is waiting behind) ends quickly.
     pub fn isolate_until(&self, voice: &Voice, audio: &[f32], stop: impl Fn() -> bool) -> Result<Vec<f32>> {
+        let mut stream = self.stream();
+        stream.push(self, voice, audio, &stop)?;
+        stream.finish(self, voice, &stop)
+    }
+
+    /// Isolation for a recording that arrives in pieces, run as it arrives:
+    /// see [`Streaming`].
+    pub fn stream(&self) -> Streaming {
         let state_len: usize = self.state_shape.iter().product();
-        let mut h = vec![0.0f32; state_len];
-        let mut c = vec![0.0f32; state_len];
+        Streaming { h: vec![0.0; state_len], c: vec![0.0; state_len], frames: frames::Stream::default() }
+    }
+
+    /// One batch of frames through the chunk graph, carrying `h` and `c`. The
+    /// graph is held only for the batch, so recordings isolating at the same
+    /// time take turns batch by batch instead of one waiting for another to end.
+    fn run_frames(&self, voice: &Voice, h: &mut Vec<f32>, c: &mut Vec<f32>, wav: &[f32], k: usize) -> Result<Vec<f32>> {
+        let feed: Vec<(&str, SessionInputValue)> = vec![
+            ("wav", Tensor::from_array(([1_usize, wav.len()], wav.to_vec()))?.into()),
+            ("enroll_n", (&voice.enroll_n).into()),
+            ("k", (&voice.k).into()),
+            ("v", (&voice.v).into()),
+            ("h", Tensor::from_array((self.state_shape.clone(), std::mem::take(h)))?.into()),
+            ("c", Tensor::from_array((self.state_shape.clone(), std::mem::take(c)))?.into()),
+        ];
         let mut session = self.chunk.lock().unwrap_or_else(|p| p.into_inner());
-        frames::isolate_with(audio, |wav, k| {
+        let out = session.run(feed).context("run the isolation graph")?;
+        let (_, fr) = out["frames"].try_extract_tensor::<f32>().context("read the isolated frames")?;
+        let frames = fr.to_vec();
+        *h = out["h_out"].try_extract_tensor::<f32>().context("read h")?.1.to_vec();
+        *c = out["c_out"].try_extract_tensor::<f32>().context("read c")?.1.to_vec();
+        debug_assert_eq!(frames.len(), k * frames::NFFT);
+        Ok(frames)
+    }
+}
+
+/// One recording being isolated while it is still arriving: [`push`] each
+/// piece as it comes in, [`finish`] when it ends. The result is the same as
+/// [`Isolator::isolate`] on the whole recording, but only the last fraction of
+/// a second is left to run when the recording ends.
+///
+/// [`push`]: Streaming::push
+/// [`finish`]: Streaming::finish
+pub struct Streaming {
+    h: Vec<f32>,
+    c: Vec<f32>,
+    frames: frames::Stream,
+}
+
+impl std::fmt::Debug for Streaming {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Streaming({} samples)", self.frames.len())
+    }
+}
+
+impl Streaming {
+    /// Samples pushed so far.
+    pub fn len(&self) -> usize {
+        self.frames.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.frames.is_empty()
+    }
+
+    /// Add the next piece of the recording and isolate what it completes.
+    /// `iso` and `voice` must be the same on every call.
+    pub fn push(&mut self, iso: &Isolator, voice: &Voice, audio: &[f32], stop: &dyn Fn() -> bool) -> Result<()> {
+        let (h, c) = (&mut self.h, &mut self.c);
+        self.frames.push(audio, &mut |wav: &[f32], k: usize| {
             if stop() {
                 return Err(Stopped.into());
             }
-            let feed: Vec<(&str, SessionInputValue)> = vec![
-                ("wav", Tensor::from_array(([1_usize, wav.len()], wav.to_vec()))?.into()),
-                ("enroll_n", (&voice.enroll_n).into()),
-                ("k", (&voice.k).into()),
-                ("v", (&voice.v).into()),
-                ("h", Tensor::from_array((self.state_shape.clone(), std::mem::take(&mut h)))?.into()),
-                ("c", Tensor::from_array((self.state_shape.clone(), std::mem::take(&mut c)))?.into()),
-            ];
-            let out = session.run(feed).context("run the isolation graph")?;
-            let (_, fr) = out["frames"].try_extract_tensor::<f32>().context("read the isolated frames")?;
-            let frames = fr.to_vec();
-            h = out["h_out"].try_extract_tensor::<f32>().context("read h")?.1.to_vec();
-            c = out["c_out"].try_extract_tensor::<f32>().context("read c")?.1.to_vec();
-            debug_assert_eq!(frames.len(), k * frames::NFFT);
-            Ok(frames)
+            iso.run_frames(voice, h, c, wav, k)
+        })
+    }
+
+    /// The recording has ended: isolate the rest and return all of it.
+    pub fn finish(self, iso: &Isolator, voice: &Voice, stop: &dyn Fn() -> bool) -> Result<Vec<f32>> {
+        let Streaming { mut h, mut c, frames } = self;
+        frames.finish(&mut |wav: &[f32], k: usize| {
+            if stop() {
+                return Err(Stopped.into());
+            }
+            iso.run_frames(voice, &mut h, &mut c, wav, k)
         })
     }
 }
 
-/// Why [`Isolator::isolate_until`] returned early: its `stop` said so.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stopped;
 
@@ -232,7 +292,12 @@ mod tests {
 
     fn isolator() -> Option<Isolator> {
         let dir = std::env::var_os("VOXCTRL_ISOLATE_MODEL_DIR")?;
-        Some(Isolator::load(Path::new(&dir), Precision::Int8, 1, false).expect("load VoxLock"))
+        // VOXCTRL_ISOLATE_PRECISION picks another precision than int8 (the
+        // files of that precision must be in the folder).
+        let precision = std::env::var("VOXCTRL_ISOLATE_PRECISION")
+            .ok()
+            .map_or(Precision::Int8, |p| Precision::parse(&p).expect("a known precision"));
+        Some(Isolator::load(Path::new(&dir), precision, 1, false).expect("load VoxLock"))
     }
 
     fn rms(x: &[f32]) -> f32 {
@@ -271,6 +336,22 @@ mod tests {
         let voice = iso.enroll(&buzz(16_000 * 4, 120.0)).unwrap();
         let out = iso.isolate(&voice, &vec![0.0; 16_000 * 2]).unwrap();
         assert!(rms(&out) < 1e-3, "rms {}", rms(&out));
+    }
+
+    #[test]
+    fn isolating_while_the_audio_arrives_gives_the_whole_recording_result() {
+        let Some(iso) = isolator() else { return };
+        let voice = iso.enroll(&buzz(16_000 * 4, 120.0)).unwrap();
+        let audio = buzz(16_000 * 5 + 333, 120.0);
+        let whole = iso.isolate(&voice, &audio).unwrap();
+        let mut stream = iso.stream();
+        for chunk in audio.chunks(1_600) {
+            stream.push(&iso, &voice, chunk, &|| false).unwrap();
+        }
+        let streamed = stream.finish(&iso, &voice, &|| false).unwrap();
+        assert_eq!(streamed.len(), whole.len());
+        let worst = streamed.iter().zip(&whole).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        assert!(worst < 1e-5, "largest difference {worst}");
     }
 
     #[test]
