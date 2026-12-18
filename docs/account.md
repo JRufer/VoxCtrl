@@ -15,7 +15,9 @@ service is **invite only**.
 
 The account server is the same address as the hosted agent. If Settings → AI
 Agent already has the VoxCtrl hosted agent set up, the address is filled in
-for you. Otherwise type the address you were given.
+for you. Otherwise it starts as the VoxCtrl service's account server,
+`https://cachymeifyoucan.tail586ffa.ts.net:10000`
+(`DEFAULT_ACCOUNT_SERVER`); press **Change** to sign in to another one.
 
 ## Signing in
 
