@@ -158,12 +158,10 @@
       <div class="vx-row-copy">
         <span class="vx-row-label">Only transcribe my voice</span>
         <span class="vx-row-hint">
-          Removes other people's voices, and most background noise, before your speech is transcribed. Someone can
-          talk nearby, or a TV can play, and only what you say is typed. It learns your voice from a short
-          recording, so the switch turns on once you have recorded a good sample below.
+          Types only what you say, ignoring other voices and most background noise. Record a sample of your voice
+          below to turn it on.
           {#if status?.uses_server}
-            With the speech server, the server does the isolating: your sample is sent to it when you turn this on,
-            and removed from it when you turn this off.
+            Your speech server does this, so your sample is sent to it while this is on.
           {/if}
         </span>
       </div>

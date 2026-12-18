@@ -92,7 +92,7 @@ export const micSilent = writable(false);
 let micSilentTimer: ReturnType<typeof setTimeout> | null = null;
 
 status.subscribe(($s) => {
-  const waiting = $s.recording && $s.audio_ready === false;
+  const waiting = !!$s?.recording && $s.audio_ready === false;
   if (!waiting) {
     if (micSilentTimer !== null) {
       clearTimeout(micSilentTimer);
