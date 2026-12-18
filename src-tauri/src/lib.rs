@@ -17,6 +17,7 @@ mod agent;
 mod bug_report;
 mod commands;
 mod custom_overlays;
+mod echo_cancel;
 mod hands_free;
 mod history;
 mod host_env;
@@ -395,6 +396,8 @@ pub fn run() {
         overlay_enabled: Arc::new(AtomicBool::new(cfg_data.ui.show_overlay)),
         mcp_recording: Arc::new(AtomicBool::new(false)),
         hands_free: Arc::new(crate::hands_free::Shared::default()),
+        speech_feed: Arc::new(voxctrl_mcp::SpeechFeed::new()),
+        speech_feed_on: Arc::new(AtomicBool::new(cfg_data.mcp.speech_feed)),
         command_overlay: Arc::new(std::sync::Mutex::new(None)),
         released_at: Arc::new(std::sync::Mutex::new(None)),
         hotkeys_inhibited: Arc::new(AtomicBool::new(false)),
@@ -840,6 +843,7 @@ pub fn run() {
             run_benchmark,
             cancel_benchmark,
             paste_support,
+            echo_cancel_support,
             check_hotkey_status,
             check_hotkey_keys,
             retry_portal_shortcuts,

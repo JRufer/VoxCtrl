@@ -12,6 +12,14 @@
 //! where dictation already goes. [`InOrder`] hands the parts' transcripts back
 //! in the order they were said.
 //!
+//! In a conversation with the agent two more things happen here. A pause can
+//! end the turn without "send" ([`Segmenter::set_pause_end`],
+//! [`Event::Paused`]). And while the agent's reply plays through an echo
+//! canceller, the person can still be heard: speaking over the reply for a
+//! moment asks the app to stop it ([`Segmenter::hear_over_reply`],
+//! [`Event::Interrupt`]). Without an echo canceller the reply is muted
+//! ([`Segmenter::mute`]), because the microphone would hear the speakers.
+//!
 //! No threads, clocks or models: time is counted in samples (16 kHz mono), so
 //! a test feeds synthetic audio and gets the same answer every run. No
 //! dependencies, so the crate builds for the phone too.
@@ -29,6 +37,10 @@ const MIN_SPEECH_RMS: f32 = 0.004;
 const SPEECH_RATIO: f32 = 3.2;
 /// ...and stays speech, once started, while over this many times the floor.
 const KEEP_SPEECH_RATIO: f32 = 2.2;
+/// Over an echo-cancelled reply, speech must start this much louder (about
+/// 14 dB): what the canceller leaves of the reply must not sound like the
+/// person.
+const OVER_REPLY_SPEECH_RATIO: f32 = 5.0;
 
 /// The tunable values. They change only here, so both apps behave the same.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +65,10 @@ pub struct Config {
     pub idle_stop_ms: u32,
     /// Loudness is measured over frames this long.
     pub frame_ms: u32,
+    /// Speech over an echo-cancelled reply this long asks for the reply to
+    /// stop ([`Event::Interrupt`]). Long enough that a cough or a click
+    /// doesn't.
+    pub barge_in_ms: u32,
 }
 
 impl Default for Config {
@@ -67,6 +83,7 @@ impl Default for Config {
             island_pad_ms: 150,
             idle_stop_ms: 180_000,
             frame_ms: 20,
+            barge_in_ms: 400,
         }
     }
 }
@@ -98,6 +115,14 @@ pub enum Event {
     Cut { id: u64, part: Range<usize> },
     /// No speech for [`Config::idle_stop_ms`]: end the recording.
     Idle,
+    /// A pause as long as [`Segmenter::set_pause_end`] asks for ended the
+    /// turn: send `part` as one dictation, delivered whatever it ends with (a
+    /// "send" at its end is still taken off). The next part starts at
+    /// `part.end`.
+    Paused { part: Range<usize> },
+    /// The person has been speaking over an echo-cancelled reply
+    /// ([`Segmenter::hear_over_reply`]): stop the reply. Once per reply.
+    Interrupt,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -143,6 +168,12 @@ pub struct Segmenter {
     muted: bool,
     last_speech: usize,
     idle_sent: bool,
+    /// Quiet that ends a turn, in samples; 0 when only "send" does.
+    pause_end: usize,
+    /// A reply is playing through an echo canceller.
+    over_reply: bool,
+    /// [`Event::Interrupt`] was sent for this reply.
+    interrupted: bool,
 }
 
 impl Segmenter {
@@ -164,6 +195,9 @@ impl Segmenter {
             muted: false,
             last_speech: 0,
             idle_sent: false,
+            pause_end: 0,
+            over_reply: false,
+            interrupted: false,
         }
     }
 
@@ -210,6 +244,27 @@ impl Segmenter {
         if on {
             self.speaking = false;
             self.run = None;
+        }
+    }
+
+    /// A pause of `ms` after speech ends the turn ([`Event::Paused`]); 0
+    /// turns it off, leaving only the end phrase. Used in a conversation with
+    /// the agent, where a person who stops talking is waiting for an answer.
+    pub fn set_pause_end(&mut self, ms: u32) {
+        self.pause_end = Config::samples(ms);
+    }
+
+    /// A reply is playing (`on`) and the microphone's audio has had it taken
+    /// out by an echo canceller: keep listening, and say when the person
+    /// talks over it ([`Event::Interrupt`]). Call [`Segmenter::mute`] instead
+    /// when there is no echo canceller.
+    pub fn hear_over_reply(&mut self, on: bool) {
+        if on && !self.over_reply {
+            self.interrupted = false;
+        }
+        self.over_reply = on;
+        if on {
+            self.muted = false;
         }
     }
 
@@ -267,6 +322,15 @@ impl Segmenter {
                     self.run = Some(Run { start, end: self.pos, speech_frames: 1 });
                 }
             }
+            // Talking over the reply: long enough to be meant, not a cough.
+            let barge_in = Config::samples(self.cfg.barge_in_ms);
+            if self.over_reply
+                && !self.interrupted
+                && self.run.is_some_and(|run| run.speech_frames * self.frame >= barge_in)
+            {
+                self.interrupted = true;
+                events.push(Event::Interrupt);
+            }
         } else {
             if let Some(run) = self.run {
                 if self.pos >= run.end + Config::samples(self.cfg.join_gap_ms) {
@@ -284,6 +348,15 @@ impl Segmenter {
                 if p.heard == Some(true) {
                     events.push(self.cut());
                 }
+            }
+            if self.pause_ended() {
+                // A "send" still being heard loses to the pause; the app takes
+                // a "send" off the end of the part all the same.
+                if let Some(old) = self.pending.take() {
+                    events.push(Event::Withdrawn { id: old.id });
+                }
+                let at = (self.last_speech + Config::samples(self.cfg.island_pad_ms)).min(self.pos);
+                events.push(Event::Paused { part: self.cut_at(at, 0) });
             }
         }
 
@@ -332,16 +405,35 @@ impl Segmenter {
     fn cut(&mut self) -> Event {
         let p = self.pending.take().expect("a cut needs a candidate");
         let at = p.island.end.min(self.pos);
+        Event::Cut { id: p.id, part: self.cut_at(at, p.speech_after) }
+    }
+
+    /// End the part at `at`; `speech_after` speech frames already belong to
+    /// the next one.
+    fn cut_at(&mut self, at: usize, speech_after: usize) -> Range<usize> {
         let part = self.part_start..at;
         self.part_start = at;
-        self.part_speech_frames = p.speech_after;
+        self.part_speech_frames = speech_after;
         self.last_run_end = self.last_run_end.filter(|&end| end > at);
-        Event::Cut { id: p.id, part }
+        part
+    }
+
+    /// The pause that ends a turn has lasted, after enough speech in this part.
+    fn pause_ended(&self) -> bool {
+        self.pause_end > 0
+            && self.run.is_none()
+            && self.last_speech > self.part_start
+            && self.part_speech_frames * self.frame >= Config::samples(self.cfg.min_part_speech_ms)
+            && self.pos >= self.last_speech + self.pause_end
     }
 
     fn is_speech(&mut self, rms: f32) -> bool {
         let floor = *self.floor.get_or_insert(rms.max(1e-5));
-        let ratio = if self.speaking { KEEP_SPEECH_RATIO } else { SPEECH_RATIO };
+        let ratio = match (self.speaking, self.over_reply) {
+            (true, _) => KEEP_SPEECH_RATIO,
+            (false, true) => OVER_REPLY_SPEECH_RATIO,
+            (false, false) => SPEECH_RATIO,
+        };
         let speech = rms >= (floor * ratio).max(MIN_SPEECH_RMS);
         // The floor follows quiet quickly and rises slowly, much more slowly
         // through speech, so a fan or a car becomes the new quiet in a few

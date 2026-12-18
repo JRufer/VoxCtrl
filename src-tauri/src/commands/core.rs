@@ -102,6 +102,7 @@ pub async fn save_config(
     state.set_gain(new_config.audio.gain);
     state.set_noise_suppression(new_config.audio.noise_suppression);
     state.set_overlay_enabled(new_config.ui.show_overlay);
+    state.set_speech_feed_on(new_config.mcp.speech_feed);
     state.set_live_text_capable(crate::pipeline::live_text_capable(&new_config));
     voxctrl_inject::set_paste_mode(new_config.features.paste_instead_of_typing);
     voxctrl_inject::set_paste_shortcut(&new_config.features.paste_shortcut);
@@ -232,6 +233,17 @@ pub struct PasteSupport {
 #[tauri::command]
 pub fn paste_support() -> PasteSupport {
     let reason = voxctrl_inject::paste_unsupported_reason().map(str::to_string);
+    PasteSupport { supported: reason.is_none(), reason }
+}
+
+/// Whether hands-free echo cancellation (PipeWire) can run here, and if not,
+/// why. The Commands tab shows the reason under the setting.
+#[tauri::command]
+pub async fn echo_cancel_support() -> PasteSupport {
+    let reason = tokio::task::spawn_blocking(crate::echo_cancel::support)
+        .await
+        .unwrap_or_else(|_| Err("Couldn't check.".into()))
+        .err();
     PasteSupport { supported: reason.is_none(), reason }
 }
 

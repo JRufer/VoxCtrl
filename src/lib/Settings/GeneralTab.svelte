@@ -168,7 +168,8 @@
     </div>
   </div>
 
-  {#if !cfg.account?.hosted_mode}
+  <!-- Shown in hosted mode too: the MCP server runs on this computer and
+       nothing about it is managed by the account. -->
   <div class="vx-card">
     <div class="vx-card-head">
       <h3 class="vx-card-title"><VxIcon name="route" size={14} /> MCP Server</h3>
@@ -199,6 +200,19 @@
 
       <label class="vx-row">
         <div class="vx-row-copy">
+          <span class="vx-row-label">Share what the agent says</span>
+          <span class="vx-row-hint">
+            Lets MCP clients follow the agent's spoken replies with the read-only <code>wait_for_speech</code> tool,
+            for a display that shows or animates them. Any program you run can then read those replies. Also
+            offered on the observe-only socket <code>$XDG_RUNTIME_DIR/voxctrl-mcp-observe.sock</code>, which
+            can't record, speak or change anything.
+          </span>
+        </div>
+        <input type="checkbox" bind:checked={cfg.mcp.speech_feed} onchange={markDirty} />
+      </label>
+
+      <label class="vx-row">
+        <div class="vx-row-copy">
           <span class="vx-row-label">Record timeout (seconds)</span>
           <span class="vx-row-hint">
             How long <code>transcribe_voice</code> listens when the calling agent does not ask for a
@@ -223,7 +237,6 @@
       </div>
     </div>
   </div>
-  {/if}
 </section>
 
 <style>

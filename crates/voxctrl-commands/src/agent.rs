@@ -281,6 +281,42 @@ fn parse_after(after: &str, wake: &WakeWords, garbled: bool) -> Option<AgentComm
     Some(AgentCommand::Send { text: payload, new_conversation: false })
 }
 
+/// Endings said without the agent's name inside a hands-free conversation,
+/// besides the [`END_WORDS`] with their companions ("we're done", "goodbye").
+const CONVERSATION_ENDINGS: &[&str] =
+    &["that's all", "thats all", "that is all", "that'll be all", "thatll be all", "nothing else"];
+
+/// What a turn of a hands-free conversation with the agent means when it isn't
+/// said to the agent by name: [`AgentCommand::End`] for "we're done",
+/// "goodbye", "that's all, thanks"; [`AgentCommand::Stop`] for "stop", "be
+/// quiet"; `None` for everything else, which is the next thing said to the
+/// agent. Only the whole turn counts: "I'm done with the report, what's next?"
+/// is a message.
+pub fn parse_conversation_turn(text: &str) -> Option<AgentCommand> {
+    let spoken = bare_words(text);
+    if spoken.is_empty() {
+        return None;
+    }
+    let said = spoken.join(" ");
+    if is_in(&said, STOP_PHRASES) {
+        return Some(AgentCommand::Stop);
+    }
+    let polite = |w: &String| is_in(w, END_COMPANIONS) || is_in(w, &["bye", "goodbye", "good", "please"]);
+    let ending = CONVERSATION_ENDINGS.iter().find(|e| said.starts_with(*e) || said.ends_with(*e));
+    if let Some(e) = ending {
+        let rest = said.replacen(e, " ", 1);
+        if rest.split_whitespace().all(|w| polite(&w.to_string())) {
+            return Some(AgentCommand::End);
+        }
+    }
+    if spoken.iter().any(|w| is_in(w, END_WORDS))
+        && spoken.iter().all(|w| is_in(w, END_WORDS) || is_in(w, CONVERSATION_WORDS) || polite(w))
+    {
+        return Some(AgentCommand::End);
+    }
+    None
+}
+
 /// What a dictation inside the reply window, or while the agent waits for an
 /// approval, means as a yes or no. `None` when it is neither.
 pub fn parse_yes_no(text: &str) -> Option<bool> {
@@ -539,6 +575,39 @@ mod tests {
         }
         for neither in ["", "yes and also delete the logs", "what does that do", "maybe"] {
             assert_eq!(parse_yes_no(neither), None, "{neither}");
+        }
+    }
+
+    #[test]
+    fn a_conversation_ends_or_stops_without_the_name() {
+        for end in [
+            "We're done.",
+            "Done",
+            "Goodbye!",
+            "OK, bye.",
+            "That's all, thanks.",
+            "Thanks, that's all",
+            "I'm finished.",
+            "Nothing else.",
+            "We're done with this conversation",
+        ] {
+            assert_eq!(parse_conversation_turn(end), Some(AgentCommand::End), "{end}");
+        }
+        for stop in ["Stop.", "Be quiet", "stop talking"] {
+            assert_eq!(parse_conversation_turn(stop), Some(AgentCommand::Stop), "{stop}");
+        }
+        for message in [
+            "",
+            "I'm done with the report, what's next?",
+            "Is that all of them?",
+            "That's all I had for the list, add milk too",
+            "Finish the email",
+            "End it at five",
+            "Thanks",
+            "Move it to Friday",
+            "Close the door",
+        ] {
+            assert_eq!(parse_conversation_turn(message), None, "{message}");
         }
     }
 }

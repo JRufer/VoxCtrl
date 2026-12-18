@@ -413,6 +413,10 @@ pub fn spawn_audio_coordinator(
         // Hands-free mode (`crate::hands_free`): set for a recording that
         // keeps listening after "send".
         let mut hands_free: Option<crate::hands_free::Recording> = None;
+        // Its echo canceller, once it is in a conversation with the agent
+        // (`crate::echo_cancel`), and whether the settings want one.
+        let mut echo = crate::echo_cancel::Session::Off;
+        let mut echo_wanted = false;
         let mut realtime = false;
         let mut live_text_enabled_for_parts = false;
 
@@ -476,6 +480,8 @@ pub fn spawn_audio_coordinator(
                     if hands_free.is_some() {
                         tracing::info!("Hands-free recording: a lone \"send\" delivers what was said so far");
                     }
+                    echo = crate::echo_cancel::Session::Off;
+                    echo_wanted = cfg.features.hands_free_echo_cancel;
                     let commands_enabled = commands_enabled && !realtime;
                     interim_enabled = !realtime && (commands_enabled || live_text_enabled);
                     state_for_audio.interim_for_commands.store(commands_enabled, std::sync::atomic::Ordering::SeqCst);
@@ -493,6 +499,21 @@ pub fn spawn_audio_coordinator(
                         if is_remote_backend { None } else { crate::voice_isolation::begin_while_recording(&cfg) };
                 }
 
+                // In a hands-free conversation the agent's reply must not be
+                // heard as the person: the echo-cancelled microphone replaces
+                // the chunk once the canceller runs, and without one the
+                // microphone is silent while the reply plays.
+                let mut chunk = chunk;
+                let mut echo_cancelled = false;
+                if hands_free.as_ref().is_some_and(|hf| hf.in_conversation(&state_for_audio.hands_free)) {
+                    if echo_wanted {
+                        echo.start();
+                    }
+                    (chunk, echo_cancelled) = echo.audio(chunk);
+                    if !echo_cancelled && state_for_audio.is_speaking() {
+                        chunk.iter_mut().for_each(|s| *s = 0.0);
+                    }
+                }
                 if let Some(ref session) = remote_session {
                     session.send_chunk(chunk.clone());
                 }
@@ -504,13 +525,14 @@ pub fn spawn_audio_coordinator(
 
                 // Hands-free: find the island after a pause, have it heard on
                 // the device, and cut the part when "send" ended it.
-                let mut cut_now = false;
+                let mut cut_now = None;
                 if let Some(hf) = hands_free.as_mut() {
                     let steps = hf.push(
                         &state_for_audio.hands_free,
                         &accumulated_audio,
                         chunk_from,
                         state_for_audio.is_speaking(),
+                        echo_cancelled,
                         session_id,
                     );
                     for step in steps {
@@ -519,7 +541,12 @@ pub fn spawn_audio_coordinator(
                                 let audio = accumulated_audio[range].to_vec();
                                 let _ = inference_tx.send(ctx.island_request(audio, id, session_id));
                             }
-                            crate::hands_free::Step::Cut => cut_now = true,
+                            crate::hands_free::Step::Cut(ending) => cut_now = Some(ending),
+                            crate::hands_free::Step::Interrupt => {
+                                tracing::info!("Hands-free: spoken over the agent's reply; stopping it");
+                                let state = state_for_audio.clone();
+                                rt_handle.spawn(async move { crate::agent::interrupt(&state).await });
+                            }
                             crate::hands_free::Step::Stop => {
                                 tracing::info!("Hands-free recording stopped: no speech for the idle time");
                                 state_for_audio.end_recording_from_audio_thread();
@@ -528,7 +555,7 @@ pub fn spawn_audio_coordinator(
                         }
                     }
                 }
-                if cut_now && is_recording {
+                if let (Some(ending), true) = (cut_now, is_recording) {
                     if let Some(hf) = hands_free.as_mut() {
                         // This part is done: stop its live passes, send it
                         // where dictation goes, and carry on with a new part
@@ -537,7 +564,7 @@ pub fn spawn_audio_coordinator(
                         // app, interim cancelling) starts afresh.
                         voxctrl_inference::cancel_interim_passes(session_id);
                         let audio = std::mem::take(&mut accumulated_audio);
-                        hf.cut(&state_for_audio.hands_free, session_id, audio.len());
+                        hf.cut(&state_for_audio.hands_free, session_id, audio.len(), ending);
                         dispatch_final(
                             &state_for_audio,
                             remote_session.take(),
@@ -634,6 +661,7 @@ pub fn spawn_audio_coordinator(
                 // any carried text without needing "send". With nothing left
                 // to transcribe, an empty result still has to reach the
                 // delivery thread to let the carried text go.
+                echo = crate::echo_cancel::Session::Off;
                 if let Some(mut hf) = hands_free.take() {
                     hf.finish(&state_for_audio.hands_free, session_id);
                     let sends_nothing = accumulated_audio.is_empty() || (is_remote_backend && remote_session.is_none());
@@ -717,6 +745,9 @@ pub fn spawn_text_delivery_worker(
 
         while let Ok(output) = text_rx.recv() {
             for output in hands_free.route(&state.hands_free, output) {
+                // A part of a hands-free recording, maybe in a conversation
+                // with the agent (`crate::hands_free`).
+                let handed = hands_free.recording_of(output.session_id);
                 if output.is_interim {
                     state.set_interim_in_flight(false);
                     // A pass that finished after its recording ended (an engine
@@ -875,8 +906,37 @@ pub fn spawn_text_delivery_worker(
                 // and nowhere else: it is never typed. "Hey Carl, notes, …" names
                 // a target and is left for the match below.
                 let agent_cfg = rt_handle.block_on(async { state.config.lock().await.data.agent.clone() });
-                if let Some(action) = state.agent.intercept(&agent_cfg, state.is_speaking(), &output.text, &targets) {
+                let conversing = handed.is_some_and(|h| state.hands_free.in_conversation(h.recording));
+                let action = if conversing {
+                    state.agent.conversation_turn(&agent_cfg, state.is_speaking(), &output.text, &targets)
+                } else {
+                    state.agent.intercept(&agent_cfg, state.is_speaking(), &output.text, &targets, false)
+                };
+                if let Some(h) = handed {
+                    if h.last {
+                        state.hands_free.end_conversation(h.recording);
+                    }
+                }
+                if let Some(action) = action {
                     withdraw_early_command();
+                    if let Some(h) = handed {
+                        match &action {
+                            // A turn for the agent from a hands-free recording:
+                            // the rest of it is a conversation.
+                            crate::agent::Action::Send { .. } if !h.last => {
+                                state.hands_free.start_conversation(h.recording)
+                            }
+                            // "We're done": the conversation and its recording end.
+                            crate::agent::Action::End if conversing && !h.last => {
+                                state.hands_free.end_conversation(h.recording);
+                                if state.is_recording() {
+                                    tracing::info!("Hands-free: the conversation is over; stopping the recording");
+                                    state.set_recording(false);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
                     crate::agent::act(state.clone(), &rt_handle, action);
                     continue;
                 }

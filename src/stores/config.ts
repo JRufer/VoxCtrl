@@ -197,6 +197,12 @@ export interface FeaturesConfig {
   hands_free_phrases: string[];
   /** A hands-free recording stops after this many seconds without speech. */
   hands_free_idle_secs: number;
+  /** In a hands-free conversation with the agent, a pause ends the turn too. */
+  hands_free_pause_end: boolean;
+  /** That pause, in milliseconds (500 to 5000). */
+  hands_free_pause_ms: number;
+  /** In a hands-free conversation, PipeWire echo cancellation, so talking over a reply stops it. */
+  hands_free_echo_cancel: boolean;
 }
 
 export interface OpenAiConfig {
@@ -354,6 +360,8 @@ export interface McpConfig {
   server_enabled: boolean;
   record_timeout: number;
   visual_feedback: boolean;
+  /** Let MCP clients follow what the agent says aloud (`wait_for_speech`). Off by default. */
+  speech_feed: boolean;
 }
 
 /** Dictation history. Private by default: in memory only, closed to MCP. */
@@ -438,6 +446,9 @@ const defaultConfig: AppConfig = {
     hands_free: false,
     hands_free_phrases: ["send"],
     hands_free_idle_secs: 180,
+    hands_free_pause_end: false,
+    hands_free_pause_ms: 1500,
+    hands_free_echo_cancel: true,
   },
   openai: {
     enabled: false,
@@ -532,7 +543,7 @@ const defaultConfig: AppConfig = {
       "VoxCtrl": "Vox Control"
     },
   },
-  mcp: { server_enabled: false, record_timeout: 15.0, visual_feedback: true },
+  mcp: { server_enabled: false, record_timeout: 15.0, visual_feedback: true, speech_feed: false },
   history: { enabled: true, persist: false, max_entries: 50, max_age_hours: 24, mcp_access: false },
   updates: { check_automatically: false, skipped_version: null },
   agent: {

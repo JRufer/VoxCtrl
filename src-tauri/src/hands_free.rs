@@ -17,6 +17,14 @@
 //!   [`Deliveries`]: it answers islands back to the audio thread, puts parts'
 //!   transcripts in order and hands on only what `end_part` says to send.
 //!
+//! A conversation with the agent: once a part of a hands-free recording has
+//! gone to the agent, the recording is in a conversation with it
+//! ([`Shared::start_conversation`]). Every later part goes to the agent
+//! without its name, a pause can end a turn (`features.hands_free_pause_end`),
+//! and while a reply plays the microphone is either echo-cancelled
+//! (`crate::echo_cancel`, so talking over the reply stops it) or muted. "We're
+//! done" or "goodbye" ends the conversation and the recording.
+//!
 //! No audio leaves the machine for this: an island is transcribed on the
 //! device or not at all, and each part is sent once, where the whole
 //! recording would have gone.
@@ -57,15 +65,25 @@ pub(crate) fn phrases(cfg: &voxctrl_config::AppConfig) -> EndPhrases {
     EndPhrases::new(&phrases)
 }
 
+/// How a part ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PartEnding {
+    /// By the end phrase: `end_part` decides whether it is sent.
+    Phrase,
+    /// By a pause in a conversation: delivered whatever it ends with, a
+    /// "send" at its end taken off.
+    Pause,
+    /// By the recording stopping: delivered whatever it ends with.
+    Last,
+}
+
 /// A part of a hands-free recording, filed under the `session_id` its final
 /// transcript will carry.
 #[derive(Debug, Clone)]
 struct Part {
     recording: u64,
     index: u64,
-    /// Cut by the end phrase (`end_part` decides), or the last part, cut by
-    /// the recording stopping (delivered whatever it ends with).
-    by_phrase: bool,
+    ending: PartEnding,
 }
 
 /// What the audio thread and the delivery thread share.
@@ -78,6 +96,8 @@ pub struct Shared {
     phrases: Mutex<EndPhrases>,
     /// The candidate whose "sending" hint is up, if any.
     hint: Mutex<Option<(u64, u64)>>,
+    /// The recording (its first `session_id`) in a conversation with the agent.
+    conversation: Mutex<Option<u64>>,
 }
 
 impl Default for Shared {
@@ -89,11 +109,36 @@ impl Default for Shared {
             parts: Mutex::new(HashMap::new()),
             phrases: Mutex::new(EndPhrases::default()),
             hint: Mutex::new(None),
+            conversation: Mutex::new(None),
         }
     }
 }
 
 impl Shared {
+    /// A part of `recording` went to the agent: the rest of the recording is
+    /// a conversation with it.
+    pub(crate) fn start_conversation(&self, recording: u64) {
+        let mut slot = self.conversation.lock().unwrap_or_else(|e| e.into_inner());
+        if *slot != Some(recording) {
+            tracing::info!("Hands-free: in a conversation with the agent until \"done\" or the recording stops");
+            *slot = Some(recording);
+        }
+    }
+
+    /// `recording`'s conversation is over: "we're done", or its last part
+    /// has been delivered.
+    pub(crate) fn end_conversation(&self, recording: u64) {
+        let mut slot = self.conversation.lock().unwrap_or_else(|e| e.into_inner());
+        if *slot == Some(recording) {
+            *slot = None;
+        }
+    }
+
+    /// Whether `recording` is in a conversation with the agent.
+    pub(crate) fn in_conversation(&self, recording: u64) -> bool {
+        *self.conversation.lock().unwrap_or_else(|e| e.into_inner()) == Some(recording)
+    }
+
     fn file_part(&self, session_id: u64, part: Part) {
         self.parts.lock().unwrap_or_else(|e| e.into_inner()).insert(session_id, part);
     }
@@ -117,6 +162,10 @@ pub(crate) struct Recording {
     /// buffer index + `offset` = the segmenter's sample index.
     offset: usize,
     next_part: u64,
+    /// The pause that ends a turn in a conversation (ms, 0 = off).
+    pause_ms: u32,
+    /// The pause is switched on in the segmenter: the conversation began.
+    pause_on: bool,
 }
 
 /// What the audio thread must do after a chunk.
@@ -125,7 +174,9 @@ pub(crate) enum Step {
     /// Transcribe these buffer samples on the device as island `id`.
     Island { id: u64, range: std::ops::Range<usize> },
     /// Send everything buffered as one part, then start a new part.
-    Cut,
+    Cut(PartEnding),
+    /// The person spoke over the agent's echo-cancelled reply: stop it.
+    Interrupt,
     /// Nobody has spoken for the idle time: stop the recording.
     Stop,
 }
@@ -140,20 +191,45 @@ impl Recording {
             id: session_id,
             offset: 0,
             next_part: 0,
+            pause_ms: cfg.features.hands_free_pause(),
+            pause_on: false,
         }
     }
 
+    /// The recording's name: the `session_id` of its first part.
+    #[cfg(test)]
+    pub(crate) fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Whether this recording is in a conversation with the agent.
+    pub(crate) fn in_conversation(&self, shared: &Shared) -> bool {
+        shared.in_conversation(self.id)
+    }
+
     /// Feed the newest samples (`buffer[from..]`); `speaking` is true while a
-    /// reply is being read aloud, which must not be heard as the user.
+    /// reply is being read aloud, which must not be heard as the user unless
+    /// `echo_cancelled` took it out of the microphone's audio.
     pub(crate) fn push(
         &mut self,
         shared: &Shared,
         buffer: &[f32],
         from: usize,
         speaking: bool,
+        echo_cancelled: bool,
         session_id: u64,
     ) -> Vec<Step> {
-        self.seg.mute(speaking);
+        let conversing = shared.in_conversation(self.id);
+        if conversing != self.pause_on {
+            self.pause_on = conversing;
+            self.seg.set_pause_end(if conversing { self.pause_ms } else { 0 });
+        }
+        if speaking && echo_cancelled {
+            self.seg.hear_over_reply(true);
+        } else {
+            self.seg.hear_over_reply(false);
+            self.seg.mute(speaking);
+        }
         let mut events = self.seg.push_f32(&buffer[from..]);
         while let Ok((session, id, heard)) = shared.island_rx.try_recv() {
             if session == session_id {
@@ -175,17 +251,19 @@ impl Recording {
                         voxctrl_routing::targets::notify_command_withdrawn();
                     }
                 }
-                voxctrl_segments::Event::Cut { .. } => steps.push(Step::Cut),
+                voxctrl_segments::Event::Cut { .. } => steps.push(Step::Cut(PartEnding::Phrase)),
+                voxctrl_segments::Event::Paused { .. } => steps.push(Step::Cut(PartEnding::Pause)),
+                voxctrl_segments::Event::Interrupt => steps.push(Step::Interrupt),
                 voxctrl_segments::Event::Idle => steps.push(Step::Stop),
             }
         }
         steps
     }
 
-    /// The buffer is about to be sent as part of `session_id`, cut by "send",
-    /// and emptied.
-    pub(crate) fn cut(&mut self, shared: &Shared, session_id: u64, buffered: usize) {
-        shared.file_part(session_id, Part { recording: self.id, index: self.next_part, by_phrase: true });
+    /// The buffer is about to be sent as part of `session_id`, cut by "send"
+    /// or a pause, and emptied.
+    pub(crate) fn cut(&mut self, shared: &Shared, session_id: u64, buffered: usize, ending: PartEnding) {
+        shared.file_part(session_id, Part { recording: self.id, index: self.next_part, ending });
         self.next_part += 1;
         self.offset += buffered;
     }
@@ -194,7 +272,7 @@ impl Recording {
     /// part, delivered with any carried text without needing "send".
     pub(crate) fn finish(&mut self, shared: &Shared, session_id: u64) {
         self.seg.finish();
-        shared.file_part(session_id, Part { recording: self.id, index: self.next_part, by_phrase: false });
+        shared.file_part(session_id, Part { recording: self.id, index: self.next_part, ending: PartEnding::Last });
         self.next_part += 1;
     }
 }
@@ -210,6 +288,18 @@ struct Delivering {
 #[derive(Default)]
 pub(crate) struct Deliveries {
     recordings: HashMap<u64, Delivering>,
+    /// The recording of each part just handed on, by `session_id`, for
+    /// [`Deliveries::recording_of`].
+    handed_on: HashMap<u64, Handed>,
+}
+
+/// Which hands-free recording a delivered part came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Handed {
+    /// The recording's first `session_id`.
+    pub recording: u64,
+    /// The recording's last part: a conversation it was in ends with it.
+    pub last: bool,
 }
 
 impl Deliveries {
@@ -217,6 +307,12 @@ impl Deliveries {
     /// should handle as usual now: the output unchanged when it is not
     /// hands-free, nothing for an island or a part that was carried, and the
     /// text to send for a part that ended with "send" or the last part.
+    /// The hands-free recording a part [`Deliveries::route`] handed on belongs
+    /// to; `None` for any other output. Asked once per output.
+    pub(crate) fn recording_of(&mut self, session_id: u64) -> Option<Handed> {
+        self.handed_on.remove(&session_id)
+    }
+
     pub(crate) fn route(&mut self, shared: &Shared, output: InferenceOutput) -> Vec<InferenceOutput> {
         if let Some(id) = output.island {
             let heard = output.error.is_none() && {
@@ -251,14 +347,25 @@ impl Deliveries {
             if output.error.is_some() {
                 // A failed part is reported as any failed dictation is; what
                 // was carried waits for the next part.
-                if !part.by_phrase && !entry.carry.trim().is_empty() {
+                if part.ending == PartEnding::Last && !entry.carry.trim().is_empty() {
                     out.push(with_text(&output, std::mem::take(&mut entry.carry)));
                     finished = true;
                 }
                 out.push(output);
                 continue;
             }
-            if part.by_phrase {
+            if part.ending == PartEnding::Pause {
+                // The turn is over whatever it ends with; a "send" said
+                // before the pause is still taken off.
+                let text = match end_part(&std::mem::take(&mut entry.carry), &output.text, &phrases) {
+                    PartEnd::Send { text } => text,
+                    PartEnd::Carry { carry } => carry,
+                };
+                if hinted {
+                    voxctrl_routing::targets::notify_command_withdrawn();
+                }
+                out.push(with_text(&output, text));
+            } else if part.ending == PartEnding::Phrase {
                 match end_part(&entry.carry, &output.text, &phrases) {
                     PartEnd::Send { text } => {
                         entry.carry.clear();
@@ -282,6 +389,9 @@ impl Deliveries {
         }
         if finished {
             self.recordings.remove(&recording);
+        }
+        for o in &out {
+            self.handed_on.insert(o.session_id, Handed { recording, last: finished });
         }
         out
     }
@@ -358,9 +468,9 @@ mod tests {
         let mut d = Deliveries::default();
         let cfg = voxctrl_config::AppConfig::default();
         let mut rec = Recording::start(&shared, &cfg, 10);
-        rec.cut(&shared, 10, 100);
-        rec.cut(&shared, 11, 100);
-        rec.cut(&shared, 12, 100);
+        rec.cut(&shared, 10, 100, PartEnding::Phrase);
+        rec.cut(&shared, 11, 100, PartEnding::Phrase);
+        rec.cut(&shared, 12, 100, PartEnding::Phrase);
         rec.finish(&shared, 13);
 
         // Part 1 finishes first: held back for part 0.
@@ -383,11 +493,56 @@ mod tests {
         let mut d = Deliveries::default();
         let cfg = voxctrl_config::AppConfig::default();
         let mut rec = Recording::start(&shared, &cfg, 20);
-        rec.cut(&shared, 20, 100);
+        rec.cut(&shared, 20, 100, PartEnding::Phrase);
         rec.finish(&shared, 21);
         assert!(d.route(&shared, final_output(20, "Press the button that says send")).is_empty());
         let out = d.route(&shared, final_output(21, ""));
         assert_eq!(texts(&out), ["Press the button that says send"]);
+    }
+
+    #[test]
+    fn a_pause_delivers_the_turn_whatever_it_ends_with() {
+        let shared = Shared::default();
+        let mut d = Deliveries::default();
+        let cfg = voxctrl_config::AppConfig::default();
+        let mut rec = Recording::start(&shared, &cfg, 40);
+        rec.cut(&shared, 40, 100, PartEnding::Phrase);
+        rec.cut(&shared, 41, 100, PartEnding::Pause);
+        rec.cut(&shared, 42, 100, PartEnding::Pause);
+        rec.finish(&shared, 43);
+        // Carried by "send" (it dangles)...
+        assert!(d.route(&shared, final_output(40, "What did you")).is_empty());
+        // ...then the pause hands it on with this turn.
+        let out = d.route(&shared, final_output(41, "find for Friday"));
+        assert_eq!(texts(&out), ["What did you find for Friday"]);
+        assert_eq!(d.recording_of(41), Some(Handed { recording: 40, last: false }));
+        assert_eq!(d.recording_of(41), None, "asked once");
+        // A "send" before the pause is taken off.
+        let out = d.route(&shared, final_output(42, "Move it to Monday. Send."));
+        assert_eq!(texts(&out), ["Move it to Monday."]);
+        assert!(d.recording_of(42).is_some());
+        let out = d.route(&shared, final_output(43, ""));
+        assert_eq!(texts(&out), [""]);
+        assert_eq!(d.recording_of(43), Some(Handed { recording: 40, last: true }));
+        assert!(d.handed_on.is_empty());
+    }
+
+    #[test]
+    fn a_conversation_lasts_until_the_recording_stops() {
+        let shared = Shared::default();
+        let cfg = voxctrl_config::AppConfig::default();
+        let mut rec = Recording::start(&shared, &cfg, 50);
+        assert!(!rec.in_conversation(&shared));
+        shared.start_conversation(rec.id());
+        assert!(rec.in_conversation(&shared));
+        assert!(!shared.in_conversation(51));
+        // The last part still goes to the agent; then it ends.
+        rec.finish(&shared, 50);
+        assert!(rec.in_conversation(&shared));
+        shared.end_conversation(51);
+        assert!(rec.in_conversation(&shared));
+        shared.end_conversation(50);
+        assert!(!rec.in_conversation(&shared));
     }
 
     #[test]

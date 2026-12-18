@@ -91,6 +91,11 @@ pub struct AppState {
     /// Hands-free mode: what the audio and delivery threads share about
     /// the recording under way (`crate::hands_free`).
     pub hands_free: Arc<crate::hands_free::Shared>,
+    /// What the agent says aloud, for MCP's `wait_for_speech`.
+    pub speech_feed: Arc<voxctrl_mcp::SpeechFeed>,
+    /// Live mirror of `mcp.speech_feed`, read by the TTS thread, which can't
+    /// wait on the config lock.
+    pub speech_feed_on: Arc<AtomicBool>,
     /// The command-executed overlay pill that should currently be showing, if
     /// any. Set by `services::register_command_trigger_target` and read by
     /// `tray::spawn_status_ticker`'s overlay-visibility decision — see that
@@ -362,6 +367,34 @@ impl AppState {
 
     pub fn set_overlay_enabled(&self, v: bool) {
         self.overlay_enabled.store(v, Ordering::SeqCst);
+    }
+
+    pub fn is_speech_feed_on(&self) -> bool {
+        self.speech_feed_on.load(Ordering::SeqCst)
+    }
+
+    pub fn set_speech_feed_on(&self, v: bool) {
+        self.speech_feed_on.store(v, Ordering::SeqCst);
+    }
+
+    /// An utterance started playing. Only the agent's replies go to the speech
+    /// feed (they carry the agent's name as their source), and only while the
+    /// user has it turned on.
+    /// `length` is how long it will play for, when the engine knows.
+    pub fn speech_started(&self, utterance: &voxctrl_tts::Utterance, length: Option<std::time::Duration>) {
+        if !self.is_speech_feed_on() {
+            return;
+        }
+        if let Some(agent) = utterance.source_label.as_deref().filter(|s| !s.is_empty() && *s != "prewarm") {
+            self.speech_feed.started(&utterance.text, agent, length);
+        }
+    }
+
+    /// Whatever was playing ended.
+    pub fn speech_ended(&self) {
+        if self.is_speech_feed_on() {
+            self.speech_feed.ended();
+        }
     }
 
     /// Mark the command-executed overlay pill active for `duration` from now,
