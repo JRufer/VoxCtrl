@@ -17,6 +17,13 @@ GGML_FMA = "ON"
 GGML_F16C = "ON"
 GGML_AVX512 = "OFF"
 
+# transcribe.cpp (the Cohere Transcribe sidecar) vendors its own ggml, and its
+# build script ignores the GGML_* variables above: off Apple it reads only
+# TRANSCRIBE_CMAKE_ARGS. Without this its ggml built with GGML_NATIVE=ON, and
+# 1.0.43's sidecar, built on a runner with AVX-512, died with SIGILL on load on
+# a Ryzen 5800X3D. Same baseline as whisper.cpp; ignored on non-x86 targets.
+TRANSCRIBE_CMAKE_ARGS = "-DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_AVX512=OFF -DGGML_AVX512_VBMI=OFF -DGGML_AVX512_VNNI=OFF -DGGML_AVX512_BF16=OFF -DGGML_AVX_VNNI=OFF"
+
 # The same baseline for Rust code that picks its SIMD kernels at compile time,
 # above all `xn` under the Phonon TTS engine: without these it builds its
 # scalar fallback, about four times slower. Not `target-cpu=native`, for the
