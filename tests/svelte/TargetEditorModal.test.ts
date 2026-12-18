@@ -149,3 +149,23 @@ describe("TargetEditorModal file timestamp format", () => {
     expect(input, "the invalid format field should be marked").not.toBeNull();
   });
 });
+
+describe("TargetEditorModal Target ID", () => {
+  test("is a text field for a new target", () => {
+    const { getByPlaceholderText, queryByTestId } = renderModal();
+    expect(getByPlaceholderText("e.g. obsidian_vault")).toBeTruthy();
+    expect(queryByTestId("target-id")).toBeNull();
+  });
+
+  test("is plain text, not a field, for an existing target", () => {
+    const { getByTestId, queryByPlaceholderText } = render(TargetEditorModal, {
+      editingTarget: { ...newTarget(), id: "obsidian" },
+      isNew: false,
+      existingTargets: [],
+      onSave: () => {},
+      onCancel: () => {},
+    });
+    expect(getByTestId("target-id").textContent).toBe("obsidian");
+    expect(queryByPlaceholderText("e.g. obsidian_vault")).toBeNull();
+  });
+});

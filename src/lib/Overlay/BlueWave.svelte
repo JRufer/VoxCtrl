@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { onLevelFrame } from "./audio-level";
-  import { status } from "../../stores/status";
+  import { status, micSilent } from "../../stores/status";
   import { liveTextShown } from "../../stores/liveTranscript";
   import LiveText from "./LiveText.svelte";
   import OfflineMark from "./OfflineMark.svelte";
@@ -66,7 +66,7 @@
     {#if $status.processing}
       deep current — processing
     {:else if recording && !isReady}
-      low tide — preparing
+      {$micSilent ? "no sound from mic" : "low tide — preparing"}
     {:else}
       high tide — listening
     {/if}
@@ -77,7 +77,7 @@
     <LiveText
       class="sky"
       lines={3}
-      placeholder={$status.processing ? "the current is carrying your words…" : recording && !isReady ? "waiting for the tide…" : "speak, and the words drift in…"}
+      placeholder={$status.processing ? "the current is carrying your words…" : recording && !isReady ? ($micSilent ? "No sound from your mic. Check Settings → Audio." : "waiting for the tide…") : "speak, and the words drift in…"}
     />
   {/if}
 
@@ -101,7 +101,7 @@
       {#if $status.processing}
         Sounding the depths…
       {:else if recording && !isReady}
-        Casting off…
+        {$micSilent ? "No sound from mic" : "Casting off…"}
       {:else}
         {targetLabel}
       {/if}

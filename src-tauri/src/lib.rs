@@ -431,8 +431,9 @@ pub fn run() {
     });
     // The wake phrases ("Hey Carl" for an agent called Carl) before the first
     // dictation, so early command detection and the speech prompt have them.
-    // The agent is for subscribers: whether this computer is signed in as one.
-    account::load_access();
+    // The agent is for subscribers using the VoxCtrl service: whether this
+    // computer is signed in as one, with hosted mode on.
+    account::load_access(cfg_data.account.hosted_mode);
     app_state.agent.refresh_wake_words(&cfg_data.agent);
 
     // Bring history up to the saved settings off the main thread: loading a

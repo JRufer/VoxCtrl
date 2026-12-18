@@ -261,11 +261,20 @@ label). Everything that changes afterward — recording/processing/speaking
 state, the live audio level — has to be read from CSS: VoxCtrl continuously
 writes it onto custom properties on the page root (`--voxctrl-recording`,
 `--voxctrl-processing`, `--voxctrl-speaking`, `--voxctrl-mcp-recording`,
-`--voxctrl-audio-ready`, `--voxctrl-offline`, all 0/1, plus `--voxctrl-audio-level` 0..1), for
+`--voxctrl-audio-ready`, `--voxctrl-mic-silent`, `--voxctrl-offline`, all 0/1, plus `--voxctrl-audio-level` 0..1), for
 `var()`/`calc()` to consume directly — see the shipped `Custom/index.html`
 and `style.css` for a fully commented, working example (the on/off flip,
 the status-stamp text swap, and the audio-reactive LED matrix are all
 driven this way, with no script).
+
+`--voxctrl-audio-ready` is 0 from the start of a recording until the
+microphone delivers its first sound. `--voxctrl-mic-silent` turns 1 once a
+recording has gone 1.5 seconds with `--voxctrl-audio-ready` still 0: the input
+device is muted, switched off or the wrong one, and waiting longer will not
+help. Every built-in style then replaces its "connecting" or "warming up" text
+with a message saying the mic is silent and pointing at Settings → Audio, and a
+custom overlay should do the same. The `voxctrl-status` event carries it as
+`mic_silent`.
 
 ### Live transcript text
 

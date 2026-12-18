@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { onLevelFrame } from "./audio-level";
-  import { status } from "../../stores/status";
+  import { status, micSilent } from "../../stores/status";
   import { liveTextShown } from "../../stores/liveTranscript";
   import LiveText from "./LiveText.svelte";
   import OfflineMark from "./OfflineMark.svelte";
@@ -73,7 +73,7 @@
       {#if $status.processing}
         ANALOG // PROCESSING
       {:else if recording && !isReady}
-        ANALOG // WARMING UP
+        {$micSilent ? "ANALOG // NO MIC SOUND" : "ANALOG // WARMING UP"}
       {:else}
         ANALOG // INPUT LEVEL
       {/if}
@@ -107,7 +107,7 @@
       <LiveText
         class="typed"
         lines={2}
-        placeholder={$status.processing ? "processing tape…" : recording && !isReady ? "warming up the valves…" : "rolling…"}
+        placeholder={$status.processing ? "processing tape…" : recording && !isReady ? ($micSilent ? "No sound from your mic. Check Settings → Audio." : "warming up the valves…") : "rolling…"}
       />
     </div>
   {/if}

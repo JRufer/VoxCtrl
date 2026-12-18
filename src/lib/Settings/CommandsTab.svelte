@@ -8,6 +8,7 @@
   import TargetEditorModal from "./TargetEditorModal.svelte";
   import CustomSelect from "./CustomSelect.svelte";
   import VxIcon from "../ui/VxIcon.svelte";
+  import { agentUnlocked, wakeName } from "../../stores/agentAccess";
 
   let { cfg = $bindable() } = $props<{ cfg?: AppConfig }>();
 
@@ -18,9 +19,9 @@
     activeCfg.engine.backend !== "remote-openai" ||
       (activeCfg.engine.remote_openai.fallback ?? "none") !== "none",
   );
-  /** The wake phrase: "Hey" and the agent's name while the agent is on, else "Hey Vox". */
+  /** The wake phrase: "Hey" and the agent's name while the agent is on and unlocked, else "Hey Vox". */
   const wake = $derived(
-    "Hey " + ((activeCfg?.agent?.enabled && activeCfg.agent.name?.trim()) || "Vox"),
+    "Hey " + wakeName(activeCfg?.agent, $agentUnlocked),
   );
 
   function markDirty() {

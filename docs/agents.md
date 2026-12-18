@@ -35,22 +35,27 @@ decisions behind it, is in the
 
 ## Who can use the agent
 
-Only subscribers: signed in under **Settings → Account** to a VoxCtrl account
-whose access is active (every approved tester, during the beta). Signed out,
-or with access paused:
+Only subscribers using Vox Services: signed in under **Settings → Account**
+to a VoxCtrl account whose access is active (every approved tester, during the
+beta), with **Use the VoxCtrl service** (hosted mode) switched on. Signed out,
+with access paused, or with the service switched off:
 
-- **Settings → Vox AI Agent** says why at the top, with a button to **Account**,
-  and everything on the page is off: the switches, the connection, soul.md,
+- **Settings → Vox AI Agent** says at the top that these settings are turned
+  on when you sign in to Vox Services under the Account tab (or that the
+  account is paused), with a button to **Account**, and everything on the page is off: the switches, the connection, soul.md,
   skills and the usage meter. Your settings are kept as they were and come
-  back when you sign in.
+  back when you sign in and switch the service on.
 - Nothing is sent to any agent: the hosted one, a Hermes of your own, or the
   one behind your VoxCtrl server. "Hey <name>" is not listened for (the
   name falls back to Vox, as with Agent commands off, so target commands
   such as "Hey Vox, notes, …" still work). Remote agent commands, reminders
   and the History sync of turns from other devices stop too.
+- Every wake phrase shown in Settings (Commands, target editor, Audio, Visual
+  and this page) says "Hey Vox", never the agent's name, so the app never
+  suggests a phrase it is not listening for.
 - A turn that gets through anyway (say, the account was paused a moment
-  ago) is answered on the overlay with "The Vox AI Agent is for VoxCtrl
-  subscribers".
+  ago) is answered on the overlay with "The Vox AI Agent is part of Vox
+  Services".
 
 The app learns whether you are a subscriber when you sign in and at each
 account check (at start and every 6 hours), and keeps the answer with the

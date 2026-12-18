@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
-  import { recording, speaking, mcpRecording, status } from "../../stores/status";
+  import { recording, speaking, mcpRecording, status, micSilent } from "../../stores/status";
   import { config } from "../../stores/config";
   import { get } from "svelte/store";
   import {
@@ -234,6 +234,7 @@
           processing: $status.processing,
           speaking: $speaking,
           audio_ready: $status.audio_ready !== false,
+          mic_silent: $micSilent,
           active_target_label: $status.active_target_label || "Focused Window",
           audio_level: currentVolume,
         }
@@ -318,6 +319,9 @@
     root.style.setProperty("--voxctrl-speaking", $speaking ? "1" : "0");
     root.style.setProperty("--voxctrl-mcp-recording", $mcpRecording ? "1" : "0");
     root.style.setProperty("--voxctrl-audio-ready", $status.audio_ready !== false ? "1" : "0");
+    // 1 once a recording has run a moment on a microphone that sends only
+    // silence (muted, switched off, or the wrong input device).
+    root.style.setProperty("--voxctrl-mic-silent", $micSilent ? "1" : "0");
     // 1 while a remote speech engine's server is unreachable, so an overlay
     // can say that this dictation is running on the fallback (or will fail).
     root.style.setProperty("--voxctrl-offline", $status.remote_offline ? "1" : "0");

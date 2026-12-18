@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { onLevelFrame } from "./audio-level";
-  import { status } from "../../stores/status";
+  import { status, micSilent } from "../../stores/status";
   import { liveTextShown } from "../../stores/liveTranscript";
   import LiveText from "./LiveText.svelte";
   import OfflineMark from "./OfflineMark.svelte";
@@ -70,7 +70,7 @@
       {#if $status.processing}
         · ANALYZING
       {:else if recording && !isReady}
-        · WARMING UP
+        {$micSilent ? "· NO MIC SOUND" : "· WARMING UP"}
       {:else}
         · LIVE
       {/if}
@@ -96,7 +96,7 @@
       <LiveText
         class="lyric-text"
         lines={2}
-        placeholder={$status.processing ? "analyzing…" : recording && !isReady ? "warming up…" : "listening…"}
+        placeholder={$status.processing ? "analyzing…" : recording && !isReady ? ($micSilent ? "No sound from your mic. Check Settings → Audio." : "warming up…") : "listening…"}
       />
     </div>
   {/if}

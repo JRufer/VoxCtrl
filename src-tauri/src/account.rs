@@ -151,27 +151,31 @@ fn delete_session() {
 }
 
 /// Signed in to a VoxCtrl account that is a subscriber (paid plan, not
-/// paused). Settings → Vox AI Agent is for them only; see [`agent_unlocked`].
+/// paused), with the VoxCtrl service (hosted mode) switched on. Settings →
+/// Vox AI Agent is for them only; see [`agent_unlocked`].
 static PAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Whether the AI Agent may be used: only while signed in as a subscriber.
-/// Signed out, or with a paused account, everything under Settings → AI
-/// Agent is off (docs/agents.md, "Who can use the agent").
+/// Whether the AI Agent may be used: only while signed in as a subscriber
+/// with the VoxCtrl service on. Signed out, with a paused account, or with
+/// the service off, everything under Settings → Vox AI Agent is off
+/// (docs/agents.md, "Who can use the agent").
 pub fn agent_unlocked() -> bool {
     PAID.load(std::sync::atomic::Ordering::SeqCst)
 }
 
-/// Read the saved session once at start, before the first dictation.
-pub fn load_access() {
-    let paid = load_session().is_some_and(|s| s.account.subscriber);
+/// Read the saved session once at start, before the first dictation, and
+/// again whenever the session or hosted mode changes. `hosted_mode` is the
+/// setting (`cfg.account.hosted_mode`).
+pub fn load_access(hosted_mode: bool) {
+    let paid = hosted_mode && load_session().is_some_and(|s| s.account.subscriber);
     PAID.store(paid, std::sync::atomic::Ordering::SeqCst);
 }
 
 /// After the session changed: remember whether the agent is unlocked, and
 /// put this computer's wake phrases in line ("Hey Carl" only while unlocked).
 async fn access_changed(app: &tauri::AppHandle) {
-    load_access();
     let cfg = current_config(app).await;
+    load_access(cfg.account.hosted_mode);
     app.state::<Arc<AppState>>().agent.refresh_wake_words(&cfg.agent);
     let _ = app.emit("account-changed", ());
 }
@@ -588,6 +592,8 @@ pub async fn account_set_hosted(app: tauri::AppHandle, on: bool) -> Result<Accou
         cfg.account.hosted_mode = false;
         save_session(&session)?;
         save(&app, cfg).await?;
+        // The agent is for the service: switching it off locks the agent.
+        access_changed(&app).await;
     }
     Ok(status(&app).await)
 }

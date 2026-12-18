@@ -75,6 +75,19 @@ h3 {
   color: var(--vx-txt-0);
 }
 
+/* A value that can't be changed (an id fixed once it was created): shown as
+ * plain text, not in a box that looks like it takes typing. */
+.field.readonly {
+  cursor: default;
+}
+
+.field-value {
+  font-family: var(--vx-mono);
+  font-size: 13px;
+  color: var(--vx-txt-1);
+  user-select: text;
+}
+
 .field select {
   font-size: 13px;
   min-width: 190px;

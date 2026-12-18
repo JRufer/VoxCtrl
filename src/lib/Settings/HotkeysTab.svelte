@@ -601,15 +601,17 @@
       recordingTarget = null;
     }}
   >
-        <label class="field">
-          <span>Binding Identifier</span>
-          <input
-            type="text"
-            bind:value={editingBinding.id}
-            placeholder="e.g. dictation_shortcut"
-            disabled={!isEditingBindingNew}
-          />
-        </label>
+        {#if isEditingBindingNew}
+          <label class="field">
+            <span>Binding Identifier</span>
+            <input type="text" bind:value={editingBinding.id} placeholder="e.g. dictation_shortcut" />
+          </label>
+        {:else}
+          <div class="field readonly">
+            <span>Binding Identifier</span>
+            <span class="field-value" data-testid="binding-id">{editingBinding.id}</span>
+          </div>
+        {/if}
 
         <label class="field">
           <span>Display Label</span>

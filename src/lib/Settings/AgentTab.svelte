@@ -63,15 +63,17 @@
   let remote = $state<RemoteStatus | null>(null);
   const signedIn = $derived(!!cfg.account?.username);
 
-  /** The AI Agent is for subscribers: signed in to a VoxCtrl account that is
-   * one. Until the account says so, everything on this page is off (the app
-   * refuses agent turns too). */
+  /** The AI Agent is for subscribers using Vox Services: signed in to a VoxCtrl
+   * account that is one, with "Use the VoxCtrl service" (hosted mode) on under
+   * Account. Until then, everything on this page is off (the app refuses agent
+   * turns too). */
   interface AccountAccess {
     signed_in: boolean;
     account: { subscriber: boolean; status: string } | null;
+    hosted_mode?: boolean;
   }
   let access = $state<AccountAccess | null>(null);
-  const locked = $derived(!(access?.signed_in && access.account?.subscriber));
+  const locked = $derived(!(access?.signed_in && access.account?.subscriber && access.hosted_mode));
   const paused = $derived(!!access?.signed_in && !access.account?.subscriber);
   $effect(() => {
     const load = () =>
@@ -132,9 +134,11 @@
     };
   }
 
-  /** The agent's name: what you say after "Hey", and what it is told it is called. No name = "Vox". */
+  /** The agent's name: what you say after "Hey", and what it is told it is called. No name = "Vox".
+   * Signed out or without a subscription the agent is locked and only "Hey Vox" works, so the
+   * page says that rather than a name that would not wake anything. */
   const name = $derived(
-    (cfg.agent.on_server && !cfg.account?.hosted_mode && check?.ok && check.name ? check.name : cfg.agent.name)?.trim() ||
+    (!locked && cfg.agent.on_server && !cfg.account?.hosted_mode && check?.ok && check.name ? check.name : !locked ? cfg.agent.name : "")?.trim() ||
       "Vox",
   );
   /** Short names are easy for speech recognition to mishear. */
@@ -295,7 +299,8 @@
         {#if paused}
           Your VoxCtrl account is paused, so the Vox AI Agent is off. It comes back when your subscription is active again.
         {:else}
-          The Vox AI Agent is part of a VoxCtrl subscription. Sign in to your VoxCtrl account to use it.
+          These settings are turned on when you sign in to Vox Services under the Account tab and switch on
+          <strong>Use the VoxCtrl service</strong>.
         {/if}
       </span>
       {#if onOpenAccount}

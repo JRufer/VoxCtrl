@@ -13,12 +13,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::{AgentConfig, AppConfig, BackendChoice, FallbackChoice, RemoteOpenAiConfig, RemoteProtocol, TtsEngine};
 
+/// The VoxCtrl account server Settings → Account offers when nothing else
+/// names one (signed out, no server set, no hosted agent address).
+pub const DEFAULT_ACCOUNT_SERVER: &str = "https://cachymeifyoucan.tail586ffa.ts.net:10000";
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AccountConfig {
     /// The account server's address (`https://…`, without `/account`).
     /// Empty: the hosted agent's address under Settings → Vox AI Agent, when the
-    /// agent type there is the VoxCtrl hosted agent.
+    /// agent type there is the VoxCtrl hosted agent, else [`DEFAULT_ACCOUNT_SERVER`].
     pub server: String,
     /// Who is signed in (shown in Settings). Empty when signed out.
     pub username: String,
@@ -35,7 +39,7 @@ pub struct AccountConfig {
 
 impl AccountConfig {
     /// The account server to use: `server`, or the origin of a hosted agent's
-    /// address. Empty when neither is known.
+    /// address, or [`DEFAULT_ACCOUNT_SERVER`] when neither is set.
     pub fn effective_server(&self, agent: &AgentConfig) -> String {
         let explicit = self.server.trim();
         if !explicit.is_empty() {
@@ -44,7 +48,7 @@ impl AccountConfig {
         if agent.kind == "voxagent" && !agent.url.trim().is_empty() {
             return origin(agent.url.trim());
         }
-        String::new()
+        DEFAULT_ACCOUNT_SERVER.to_string()
     }
 }
 
@@ -246,7 +250,11 @@ mod tests {
         assert_eq!(origin("nonsense"), "");
         let mut agent = AgentConfig::default();
         let acct = AccountConfig::default();
-        assert_eq!(acct.effective_server(&agent), "", "a Hermes agent is not an account server");
+        assert_eq!(
+            acct.effective_server(&agent),
+            DEFAULT_ACCOUNT_SERVER,
+            "a Hermes agent is not an account server: the default is offered"
+        );
         agent.kind = "voxagent".into();
         agent.url = "https://agent.example.net/v1".into();
         assert_eq!(acct.effective_server(&agent), "https://agent.example.net");

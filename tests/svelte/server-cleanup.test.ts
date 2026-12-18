@@ -152,4 +152,16 @@ describe("Features tab: cleanup on the server", () => {
     expect(await screen.findByText(/Model files missing/)).toBeTruthy();
     expect(screen.queryByTestId("cleanup-on-server-note")).toBeNull();
   });
+
+  test("Basic Text Cleanup is shown with S1-mini off and hidden with it on", async () => {
+    const off = render(FeaturesTab, { cfg: config({ cleanupOnServer: true, s1Enabled: false }) });
+    expect(await screen.findByText("Basic Text Cleanup")).toBeTruthy();
+    expect(screen.getByText(/Remove filler words/)).toBeTruthy();
+    off.unmount();
+
+    render(FeaturesTab, { cfg: config({ cleanupOnServer: true, s1Enabled: true }) });
+    await screen.findByTestId("cleanup-on-server-note");
+    expect(screen.queryByText("Basic Text Cleanup")).toBeNull();
+    expect(screen.queryByText(/Remove filler words/)).toBeNull();
+  });
 });
