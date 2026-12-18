@@ -395,6 +395,8 @@ pub fn run() {
         overlay_enabled: Arc::new(AtomicBool::new(cfg_data.ui.show_overlay)),
         mcp_recording: Arc::new(AtomicBool::new(false)),
         hands_free: Arc::new(crate::hands_free::Shared::default()),
+        speech_feed: Arc::new(voxctrl_mcp::SpeechFeed::new()),
+        speech_feed_on: Arc::new(AtomicBool::new(cfg_data.mcp.speech_feed)),
         command_overlay: Arc::new(std::sync::Mutex::new(None)),
         released_at: Arc::new(std::sync::Mutex::new(None)),
         hotkeys_inhibited: Arc::new(AtomicBool::new(false)),

@@ -112,10 +112,11 @@ describe("Account tab", () => {
 describe("hosted mode simplifies Settings", () => {
   beforeEach(() => invoke.mockReset());
 
-  test("General hides the setup wizard and MCP server", () => {
+  test("General hides the setup wizard but keeps the MCP server", () => {
     invoke.mockResolvedValue(true);
     render(GeneralTab, { cfg: cfgWith(true) });
-    expect(screen.queryByText("MCP Server")).toBeNull();
+    // The MCP server runs on this computer; hosted mode manages none of it.
+    expect(screen.getByText("MCP Server")).toBeTruthy();
     expect(screen.queryByText(/setup wizard again/)).toBeNull();
     expect(screen.getByText("Updates")).toBeTruthy();
   });

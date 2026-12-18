@@ -17,7 +17,10 @@ The [Model Context Protocol](https://modelcontextprotocol.io/) is an open standa
 | Platform | Socket |
 |---|---|
 | Linux | `$XDG_RUNTIME_DIR/voxctrl-mcp.sock` (Unix domain socket), also reachable as `/tmp/voxctrl-mcp.sock` |
+| Linux, observe-only | `$XDG_RUNTIME_DIR/voxctrl-mcp-observe.sock`: only `get_status` and `wait_for_speech`; every other tool is refused |
 | Windows | `\\.\pipe\voxctrl-mcp` (named pipe) |
+
+Both Linux sockets are `0600`, so only your own account can connect.
 
 ### Protocol
 
@@ -89,13 +92,28 @@ Response:
 2. Poll `get_status` until `speaking = false`
 3. Call `transcribe_voice`
 
+#### `wait_for_speech`
+Waits for the agent to start or finish saying something aloud and returns the text, for a display that shows or animates it. Read-only, and **off by default**: it is listed only after Settings → General → MCP → *Share what the agent says* (`mcp.speech_feed`) is turned on. Only the agent's replies are shared.
+
+```json
+{"method": "tools/call", "params": {"name": "wait_for_speech", "arguments": {"after": 40, "timeout_seconds": 25}}}
+```
+
+Response (the `text` is JSON):
+```json
+{"content": [{"type": "text", "text": "{\"events\":[{\"seq\":41,\"kind\":\"start\",\"text\":\"It is 72 and sunny.\",\"source\":\"Vox\",\"duration_seconds\":1.84}],\"next\":41,\"missed\":false}"}]}
+```
+
+Pass `next` back as `after` to keep following along. Use the observe-only socket for this: a client there can't open the microphone. Each `start` carries `duration_seconds` when the engine knows the sentence's length ahead of time. Details in [MCP → `wait_for_speech`](mcp_documentation.md#wait_for_speech); the event format is described engine-neutrally in [Speech events](speech-events.md).
+
 ### Enabling the MCP Server
 
 In `config.json`:
 ```json
 "mcp": {
   "server_enabled": true,
-  "record_timeout": 15.0
+  "record_timeout": 15.0,
+  "speech_feed": false
 }
 ```
 

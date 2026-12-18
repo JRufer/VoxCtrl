@@ -28,7 +28,7 @@ use crate::audiocpp::{
     self, resolve_hf_reference_blocking, resolve_model_dir, AudioCppRuntime, AudioCppSession, SpeakRequest, SpeakerRef,
 };
 use crate::pocket::resolve_wav_reference_clip;
-use crate::utterance::{PlaybackCallback, Utterance};
+use crate::utterance::{PlaybackStartCallback, Utterance};
 
 pub const REVERB_SAMPLE_RATE: u32 = 24_000;
 const REVERB_GGUF_REPO: &str = "JRufer/Reverb-TTS-GGUF";
@@ -283,7 +283,7 @@ pub(crate) fn speak_reverb(
     config: &TtsConfig,
     u: &Utterance,
     session: &mut Option<AudioCppSession>,
-    on_playback_start: &Option<PlaybackCallback>,
+    on_playback_start: &Option<PlaybackStartCallback>,
     sink: &rodio::Sink,
     _generation_counter: &Arc<std::sync::atomic::AtomicU32>,
     _generation: u32,
@@ -293,10 +293,7 @@ pub(crate) fn speak_reverb(
     if is_prewarm {
         return Ok(());
     }
-    if let Some(ref cb) = on_playback_start {
-        cb();
-    }
-    audiocpp::play_wav_bytes(sink, audio)
+    audiocpp::play_wav_bytes(sink, audio, on_playback_start)
 }
 
 #[cfg(test)]

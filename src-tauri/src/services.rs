@@ -99,6 +99,21 @@ impl McpCallbacks for AppState {
         )
     }
 
+    async fn wait_for_speech(
+        &self,
+        after: Option<u64>,
+        timeout: std::time::Duration,
+    ) -> Option<voxctrl_mcp::SpeechBatch> {
+        if !self.is_speech_feed_on() {
+            return None;
+        }
+        Some(self.speech_feed.wait(after, timeout).await)
+    }
+
+    async fn speech_feed_enabled(&self) -> bool {
+        self.is_speech_feed_on()
+    }
+
     async fn list_targets(&self) -> Vec<voxctrl_mcp::TargetInfo> {
         self.targets
             .lock()
@@ -284,12 +299,14 @@ pub fn start_tts_worker(
         cfg.tts.clone(),
         tts_server_link(cfg),
         cfg.features.custom_vocabulary.clone(),
-        Some(Arc::new(move || {
+        Some(Arc::new(move |utterance: &voxctrl_tts::Utterance, length: Option<std::time::Duration>| {
             state_start.set_speaking(true);
+            state_start.speech_started(utterance, length);
             let _ = app_start.emit("tts-playback-start", ());
         })),
         Some(Arc::new(move || {
             state_end.set_speaking(false);
+            state_end.speech_ended();
             let _ = app_end.emit("tts-playback-end", ());
         })),
         Some(Arc::new(move |msg: String| {

@@ -354,6 +354,8 @@ export interface McpConfig {
   server_enabled: boolean;
   record_timeout: number;
   visual_feedback: boolean;
+  /** Let MCP clients follow what the agent says aloud (`wait_for_speech`). Off by default. */
+  speech_feed: boolean;
 }
 
 /** Dictation history. Private by default: in memory only, closed to MCP. */
@@ -532,7 +534,7 @@ const defaultConfig: AppConfig = {
       "VoxCtrl": "Vox Control"
     },
   },
-  mcp: { server_enabled: false, record_timeout: 15.0, visual_feedback: true },
+  mcp: { server_enabled: false, record_timeout: 15.0, visual_feedback: true, speech_feed: false },
   history: { enabled: true, persist: false, max_entries: 50, max_age_hours: 24, mcp_access: false },
   updates: { check_automatically: false, skipped_version: null },
   agent: {

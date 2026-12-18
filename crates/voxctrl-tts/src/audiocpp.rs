@@ -875,12 +875,67 @@ impl AudioCppSession {
     }
 }
 
-/// Decodes WAV bytes audio.cpp's server returned and queues them onto
-/// `sink`, blocking until playback ends.
+/// Where the voice is in interleaved `samples`: the index to play from, and the
+/// index its last sound ends at.
+///
+/// Models often open a clip with silence or a faint breath, up to nearly a
+/// second of it and different every time (Qwen3-TTS). Played as is, it is a
+/// pause before the sentence, and the start event, which should come as the
+/// sound begins, comes that much too early. The whole clip when it is silent
+/// throughout.
 #[cfg(feature = "playback")]
-pub fn play_wav_bytes(sink: &rodio::Sink, bytes: Vec<u8>) -> Result<()> {
-    let source = rodio::Decoder::new(std::io::Cursor::new(bytes)).context("decode audio.cpp response")?;
-    sink.append(source);
+fn voice_span(samples: &[i16], channels: u16, sample_rate: u32) -> (usize, usize) {
+    /// About -40 dBFS: above a breath, below speech.
+    const LOUD_RMS: f64 = 0.01;
+    /// Loudness for a quiet voice, as a share of its loudest moment.
+    const LOUD_SHARE: f64 = 0.05;
+    /// 10 ms windows in a row that must be loud, so a click doesn't count.
+    const LOUD_WINDOWS: usize = 3;
+    /// 10 ms windows kept before the voice, for soft first sounds (f, h, s).
+    const KEPT_WINDOWS: usize = 8;
+
+    let window = (sample_rate / 100).max(1) as usize * usize::from(channels.max(1));
+    let rms: Vec<f64> = samples
+        .chunks_exact(window)
+        .map(|w| (w.iter().map(|&s| (f64::from(s) / 32768.0).powi(2)).sum::<f64>() / window as f64).sqrt())
+        .collect();
+    let loud = LOUD_RMS.min(rms.iter().copied().fold(0.0, f64::max) * LOUD_SHARE);
+    let is_voice = |w: &[f64]| w.iter().all(|&r| r > loud);
+    let first = rms.windows(LOUD_WINDOWS).position(is_voice);
+    let last = rms.windows(LOUD_WINDOWS).rposition(is_voice);
+    match (first, last) {
+        (Some(first), Some(last)) => (first.saturating_sub(KEPT_WINDOWS) * window, (last + LOUD_WINDOWS) * window),
+        _ => (0, samples.len()),
+    }
+}
+
+/// How long `samples` interleaved samples last.
+#[cfg(feature = "playback")]
+fn clip_length(samples: usize, channels: u16, sample_rate: u32) -> Duration {
+    let frames = samples / usize::from(channels.max(1));
+    Duration::from_secs_f64(frames as f64 / f64::from(sample_rate.max(1)))
+}
+
+/// Plays a WAV file on `sink` from where the voice starts (see
+/// [`voice_span`]), blocking until playback ends. Calls `on_start` as it
+/// starts, with how long the voice lasts: silence after it still plays but isn't
+/// counted, so a display finishes with the voice.
+#[cfg(feature = "playback")]
+pub fn play_wav_bytes(
+    sink: &rodio::Sink,
+    bytes: Vec<u8>,
+    on_start: &Option<crate::utterance::PlaybackStartCallback>,
+) -> Result<()> {
+    use rodio::Source;
+    let decoder = rodio::Decoder::new(std::io::Cursor::new(bytes)).context("decode audio.cpp response")?;
+    let (channels, sample_rate) = (decoder.channels(), decoder.sample_rate());
+    let mut samples: Vec<i16> = decoder.collect();
+    let (start, end) = voice_span(&samples, channels, sample_rate);
+    if let Some(cb) = on_start {
+        cb(Some(crate::utterance::playing_time(clip_length(end - start, channels, sample_rate), sink.speed())));
+    }
+    samples.drain(..start);
+    sink.append(rodio::buffer::SamplesBuffer::new(channels, sample_rate, samples));
     sink.sleep_until_end();
     Ok(())
 }
@@ -888,6 +943,96 @@ pub fn play_wav_bytes(sink: &rodio::Sink, bytes: Vec<u8>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A 16-bit PCM WAV of `frames` silent frames.
+    #[cfg(feature = "playback")]
+    fn silent_wav(sample_rate: u32, channels: u16, frames: u32) -> Vec<u8> {
+        let data_len = frames * u32::from(channels) * 2;
+        let mut w = Vec::new();
+        w.extend_from_slice(b"RIFF");
+        w.extend_from_slice(&(36 + data_len).to_le_bytes());
+        w.extend_from_slice(b"WAVEfmt ");
+        w.extend_from_slice(&16u32.to_le_bytes());
+        w.extend_from_slice(&1u16.to_le_bytes());
+        w.extend_from_slice(&channels.to_le_bytes());
+        w.extend_from_slice(&sample_rate.to_le_bytes());
+        w.extend_from_slice(&(sample_rate * u32::from(channels) * 2).to_le_bytes());
+        w.extend_from_slice(&(channels * 2).to_le_bytes());
+        w.extend_from_slice(&16u16.to_le_bytes());
+        w.extend_from_slice(b"data");
+        w.extend_from_slice(&data_len.to_le_bytes());
+        w.resize(w.len() + data_len as usize, 0);
+        w
+    }
+
+    /// `ms` of a tone at `amplitude` (0 to 1), in `channels` at 24 kHz.
+    #[cfg(feature = "playback")]
+    fn tone(ms: usize, amplitude: f64, channels: u16) -> Vec<i16> {
+        (0..ms * 24)
+            .flat_map(|i| {
+                let v = ((i as f64 * 0.1).sin() * amplitude * 32767.0) as i16;
+                std::iter::repeat_n(v, usize::from(channels))
+            })
+            .collect()
+    }
+
+    /// Milliseconds skipped at the start of these clips played back to back.
+    #[cfg(feature = "playback")]
+    fn skipped_ms(parts: &[(usize, f64)], channels: u16) -> usize {
+        let clip: Vec<i16> = parts.iter().flat_map(|&(ms, amplitude)| tone(ms, amplitude, channels)).collect();
+        voice_span(&clip, channels, 24_000).0 / (24 * usize::from(channels))
+    }
+
+    #[cfg(feature = "playback")]
+    #[test]
+    fn silence_before_the_voice_is_skipped_but_for_a_moment() {
+        for channels in [1, 2] {
+            assert_eq!(skipped_ms(&[(600, 0.0), (500, 0.3)], channels), 520, "{channels} channel(s)");
+        }
+        // A faint breath and a click are not the voice.
+        assert_eq!(skipped_ms(&[(800, 0.005), (500, 0.3)], 1), 720);
+        assert_eq!(skipped_ms(&[(300, 0.0), (10, 0.5), (290, 0.0), (500, 0.3)], 1), 520);
+    }
+
+    #[cfg(feature = "playback")]
+    #[test]
+    fn speech_is_never_skipped() {
+        assert_eq!(skipped_ms(&[(500, 0.3)], 1), 0);
+        assert_eq!(skipped_ms(&[(50, 0.0), (500, 0.3)], 1), 0);
+        // A quiet voice is judged against itself.
+        assert_eq!(skipped_ms(&[(200, 0.0), (500, 0.01)], 1), 120);
+        // Nothing to find: play it all.
+        assert_eq!(skipped_ms(&[(500, 0.0)], 1), 0);
+        assert_eq!(voice_span(&[], 1, 24_000), (0, 0));
+    }
+
+    #[cfg(feature = "playback")]
+    #[test]
+    fn silence_after_the_voice_is_not_counted() {
+        for channels in [1, 2] {
+            let clip: Vec<i16> = [(300, 0.0), (500, 0.3), (400, 0.0)]
+                .iter()
+                .flat_map(|&(ms, amplitude)| tone(ms, amplitude, channels))
+                .collect();
+            let (start, end) = voice_span(&clip, channels, 24_000);
+            // 80 ms kept before the voice, then the 500 ms of it.
+            assert_eq!(clip_length(end - start, channels, 24_000), Duration::from_millis(580), "{channels} channel(s)");
+        }
+    }
+
+    /// A decoded clip keeps its real length, mono or stereo.
+    #[cfg(feature = "playback")]
+    #[test]
+    fn a_wav_clip_knows_its_length() {
+        use rodio::Source;
+        for channels in [1, 2] {
+            let wav = silent_wav(24_000, channels, 36_000);
+            let decoder = rodio::Decoder::new(std::io::Cursor::new(wav)).unwrap();
+            let (channels, sample_rate) = (decoder.channels(), decoder.sample_rate());
+            let (start, end) = voice_span(&decoder.collect::<Vec<i16>>(), channels, sample_rate);
+            assert_eq!(clip_length(end - start, channels, sample_rate), Duration::from_millis(1500));
+        }
+    }
 
     #[cfg(unix)]
     #[test]
