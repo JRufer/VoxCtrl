@@ -120,7 +120,7 @@ with the 8-bit model; the server and the app use up to 4 cores, which roughly
 halves that on 2 cores and more on 4. On a GPU, VoxLock's own measurements put
 it at about 40 times faster than real time.
 
-Since 1.0.42 almost none of that is waited for. The model only looks
+Since 1.0.43 almost none of that is waited for. The model only looks
 backwards (it carries a short memory from one slice of audio to the next), so
 a dictation is isolated **while you talk**, a slice of about 0.8 seconds at a
 time, and when you release the key only the last slice is left: well under a
