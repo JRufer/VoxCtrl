@@ -78,6 +78,14 @@ window, which the overlay shows. The examples use an agent named Carl.
 | "Hey Carl, we're done" (also "goodbye", "end the conversation") | Closes the reply window and ends the conversation |
 | "Vox Control, tell Carl …" (also "ask Carl", "reply to Carl …", "new Carl conversation …", "done with Carl") | The long form. "Vox Control" always works, whatever the agent is called |
 
+**Hands-free.** With **Keep listening after "send"** on (Settings → Commands),
+one toggle or double-tap recording can hold a whole conversation: once a part
+of it goes to Carl, everything else you say in it goes to Carl without "Hey
+Carl", you hear each reply with the microphone still on, a pause can end your
+turn instead of "send", you can talk over a reply to stop it (echo
+cancellation), and "we're done" ends the conversation and the recording. See
+[Voice commands](voice-commands.md#talking-with-the-agent-hands-free).
+
 "Hey Carl" counts only at the start of what you say, after at most a word
 like "okay" or "so": "I said hey Carl to him" is dictation. A bare "Carl, …"
 without "hey" is dictation too. Anything after "Hey Carl" that is not one of

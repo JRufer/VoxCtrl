@@ -18,8 +18,8 @@ use voxctrl_agent::{
     Agent, AgentLink, Deliver, FieldAccess, LocalTarget, Marked, MarkerState, RemoteAgent, SentenceBuffer, TurnEvent,
 };
 use voxctrl_routing::{
-    parse_agent_command, parse_field_command, parse_field_command_after_wake_word, parse_yes_no, AgentCommand,
-    FieldCommand, OutputTarget, WakeWords,
+    parse_agent_command, parse_conversation_turn, parse_field_command, parse_field_command_after_wake_word,
+    parse_yes_no, AgentCommand, FieldCommand, OutputTarget, WakeWords,
 };
 
 use crate::state::AppState;
@@ -104,6 +104,9 @@ struct Inner {
     last_reply: Option<String>,
     card: Option<AgentCard>,
     stops: u8,
+    /// The turn whose reply the person talked over: nothing more of it is
+    /// spoken (`interrupt`).
+    silenced_turn: Option<u64>,
 }
 
 #[derive(Default)]
@@ -170,13 +173,16 @@ impl AgentService {
 
     /// What `transcript` means for the agent, or `None` when it is ordinary
     /// dictation or a command for something else, such as one of `targets`
-    /// ("Hey Carl, notes, buy milk").
+    /// ("Hey Carl, notes, buy milk"). `conversing`: it is a turn of a
+    /// hands-free conversation with the agent, so without a wake phrase it is
+    /// a reply even when the reply window is closed.
     pub fn intercept(
         &self,
         cfg: &voxctrl_config::AgentConfig,
         speaking: bool,
         transcript: &str,
         targets: &[OutputTarget],
+        conversing: bool,
     ) -> Option<Action> {
         let wake = self.refresh_wake_words(cfg);
         if !in_use(cfg) || transcript.trim().is_empty() {
@@ -207,13 +213,40 @@ impl AgentService {
                     None
                 } else if inner.approval.is_some() {
                     Some(Action::ApprovalUnclear)
-                } else if inner.reply_open {
+                } else if inner.reply_open || conversing {
                     Some(for_agent(transcript.trim().to_string(), false, &name))
                 } else {
                     None
                 }
             }
         }
+    }
+
+    /// What a turn of a hands-free conversation with the agent means
+    /// (`crate::hands_free`): anything not said to something else by a wake
+    /// phrase is for the agent, "we're done" or "goodbye" ends the
+    /// conversation, and "stop" stops the reply. A yes or no still answers a
+    /// waiting approval first.
+    pub fn conversation_turn(
+        &self,
+        cfg: &voxctrl_config::AgentConfig,
+        speaking: bool,
+        transcript: &str,
+        targets: &[OutputTarget],
+    ) -> Option<Action> {
+        let wake = self.refresh_wake_words(cfg);
+        if !in_use(cfg) || transcript.trim().is_empty() {
+            return None;
+        }
+        let plain = voxctrl_routing::after_wake_word(transcript, &wake).is_none();
+        if plain && self.lock().approval.is_none() {
+            match parse_conversation_turn(transcript) {
+                Some(AgentCommand::End) => return Some(Action::End),
+                Some(AgentCommand::Stop) => return Some(Action::Stop),
+                _ => {}
+            }
+        }
+        self.intercept(cfg, speaking, transcript, targets, true)
     }
 
     /// The connection for these settings, built on first use and again when
@@ -344,6 +377,12 @@ async fn speak(state: &AppState, speak_replies: bool, agent: &str, text: &str) {
     if !speak_replies || text.trim().is_empty() {
         return;
     }
+    {
+        let inner = state.agent.lock();
+        if inner.silenced_turn == Some(inner.turn) {
+            return;
+        }
+    }
     if let Some(tts) = state.tts_handle.lock().await.as_ref() {
         tts.speak_utterance(voxctrl_tts::Utterance {
             text: text.to_string(),
@@ -392,6 +431,18 @@ pub fn act(state: Arc<AppState>, rt: &tokio::runtime::Handle, action: Action) {
             Action::End => end(&state).await,
         }
     });
+}
+
+/// The person talked over the reply in a hands-free conversation
+/// (`crate::echo_cancel`): stop speaking it, and say none of the rest. The run
+/// goes on, so the reply is still on the overlay; what the person is saying
+/// is their next turn.
+pub async fn interrupt(state: &AppState) {
+    {
+        let mut inner = state.agent.lock();
+        inner.silenced_turn = Some(inner.turn);
+    }
+    stop_speech(state).await;
 }
 
 /// Stop the reply being spoken; asked again, or with nothing being spoken,
@@ -1105,10 +1156,10 @@ mod tests {
         let service = AgentService::default();
         let off = voxctrl_config::AgentConfig::default();
         let t = notes();
-        assert_eq!(service.intercept(&off, false, "Hey Vox, what time is it?", &t), None);
-        assert_eq!(service.intercept(&on(), false, "tell Hermes hello", &t), None);
-        assert_eq!(service.intercept(&on(), false, "an ordinary sentence", &t), None);
-        assert_eq!(service.intercept(&on(), false, "Hey Vox, notes buy milk", &t), None);
+        assert_eq!(service.intercept(&off, false, "Hey Vox, what time is it?", &t, false), None);
+        assert_eq!(service.intercept(&on(), false, "tell Hermes hello", &t, false), None);
+        assert_eq!(service.intercept(&on(), false, "an ordinary sentence", &t, false), None);
+        assert_eq!(service.intercept(&on(), false, "Hey Vox, notes buy milk", &t, false), None);
     }
 
     #[test]
@@ -1116,17 +1167,17 @@ mod tests {
         let service = AgentService::default();
         let t = notes();
         // No name: "Hey Vox".
-        assert_eq!(service.intercept(&on(), false, "Hey Vox, what time is it?", &t), send("what time is it?"));
+        assert_eq!(service.intercept(&on(), false, "Hey Vox, what time is it?", &t, false), send("what time is it?"));
         // A name replaces "Hey Vox"; "Vox Control" still works.
         let carl = named("Carl");
-        assert_eq!(service.intercept(&carl, false, "Hey Carl, what time is it?", &t), send("what time is it?"));
-        assert_eq!(service.intercept(&carl, false, "Hey Vox, what time is it?", &t), None);
-        assert_eq!(service.intercept(&carl, false, "Vox Control, tell Carl hello", &t), send("hello"));
-        assert_eq!(service.intercept(&carl, false, "Hey Carl, notes buy milk", &t), None);
-        assert_eq!(service.intercept(&carl, false, "Carl, what time is it?", &t), None);
+        assert_eq!(service.intercept(&carl, false, "Hey Carl, what time is it?", &t, false), send("what time is it?"));
+        assert_eq!(service.intercept(&carl, false, "Hey Vox, what time is it?", &t, false), None);
+        assert_eq!(service.intercept(&carl, false, "Vox Control, tell Carl hello", &t, false), send("hello"));
+        assert_eq!(service.intercept(&carl, false, "Hey Carl, notes buy milk", &t, false), None);
+        assert_eq!(service.intercept(&carl, false, "Carl, what time is it?", &t, false), None);
         // Other spellings the user added.
         let karl = voxctrl_config::AgentConfig { also_heard_as: vec!["Karl".into()], ..named("Carl") };
-        assert_eq!(service.intercept(&karl, false, "Hey Karl, what time is it?", &t), send("what time is it?"));
+        assert_eq!(service.intercept(&karl, false, "Hey Karl, what time is it?", &t, false), send("what time is it?"));
         assert_eq!(service.wake_words(&karl).name(), "Carl");
         assert_eq!(service.wake_words(&voxctrl_config::AgentConfig { enabled: false, ..karl }).name(), "Vox");
     }
@@ -1136,54 +1187,75 @@ mod tests {
         let service = AgentService::default();
         let (hermes, t) = (named("Hermes"), notes());
         assert_eq!(
-            service.intercept(&hermes, false, "Vox Control, send this to Hermes: did the backup run?", &t),
+            service.intercept(&hermes, false, "Vox Control, send this to Hermes: did the backup run?", &t, false),
             send("did the backup run?")
         );
         assert_eq!(
-            service.intercept(&hermes, false, "Hey Hermes, new conversation, hello", &t),
+            service.intercept(&hermes, false, "Hey Hermes, new conversation, hello", &t, false),
             Some(Action::Send { text: "hello".into(), new_conversation: true })
         );
-        assert_eq!(service.intercept(&hermes, false, "Vox Control, done with Hermes", &t), Some(Action::End));
-        assert_eq!(service.intercept(&hermes, false, "Hey Hermes, we're done", &t), Some(Action::End));
+        assert_eq!(service.intercept(&hermes, false, "Vox Control, done with Hermes", &t, false), Some(Action::End));
+        assert_eq!(service.intercept(&hermes, false, "Hey Hermes, we're done", &t, false), Some(Action::End));
         // Stop is the agent's only while it is on screen or speaking.
-        assert_eq!(service.intercept(&hermes, false, "Hey Hermes, stop", &t), None);
-        assert_eq!(service.intercept(&hermes, true, "Hey Hermes, stop", &t), Some(Action::Stop));
+        assert_eq!(service.intercept(&hermes, false, "Hey Hermes, stop", &t, false), None);
+        assert_eq!(service.intercept(&hermes, true, "Hey Hermes, stop", &t, false), Some(Action::Stop));
 
         // Inside the reply window, plain speech is a reply; a command for
         // something else still goes where it was meant to.
         service.lock().reply_open = true;
-        assert_eq!(service.intercept(&hermes, false, "Great, how big was it?", &t), send("Great, how big was it?"));
-        assert_eq!(service.intercept(&hermes, false, "Hey Hermes, notes buy milk", &t), None);
+        assert_eq!(
+            service.intercept(&hermes, false, "Great, how big was it?", &t, false),
+            send("Great, how big was it?")
+        );
+        assert_eq!(service.intercept(&hermes, false, "Hey Hermes, notes buy milk", &t, false), None);
+    }
+
+    #[test]
+    fn a_hands_free_conversation_needs_no_name() {
+        let service = AgentService::default();
+        let (carl, t) = (named("Carl"), notes());
+        // Plain speech is for the agent although no reply window is open.
+        assert_eq!(service.conversation_turn(&carl, false, "Move it to Friday.", &t), send("Move it to Friday."));
+        assert_eq!(service.intercept(&carl, false, "Move it to Friday.", &t, false), None);
+        // A command for something else still goes there.
+        assert_eq!(service.conversation_turn(&carl, false, "Hey Carl, notes buy milk", &t), None);
+        // Endings and stops need no name.
+        assert_eq!(service.conversation_turn(&carl, false, "Thanks, that's all.", &t), Some(Action::End));
+        assert_eq!(service.conversation_turn(&carl, true, "Stop.", &t), Some(Action::Stop));
+        assert_eq!(service.conversation_turn(&carl, false, "", &t), None);
+        // A waiting approval hears its yes or no first.
+        service.lock().approval = Some(PendingApproval { run_id: "r".into(), request_id: None, generation: None });
+        assert_eq!(service.conversation_turn(&carl, false, "Cancel", &t), Some(Action::Approve(false)));
     }
 
     #[test]
     fn type_that_and_type_requests_are_recognised() {
         let service = AgentService::default();
         let (hermes, t) = (named("Hermes"), notes());
-        assert_eq!(service.intercept(&hermes, false, "Hey Hermes, type that.", &t), Some(Action::TypeLast));
+        assert_eq!(service.intercept(&hermes, false, "Hey Hermes, type that.", &t, false), Some(Action::TypeLast));
         assert_eq!(
-            service.intercept(&hermes, false, "Vox Control, tell Hermes to type that", &t),
+            service.intercept(&hermes, false, "Vox Control, tell Hermes to type that", &t, false),
             Some(Action::TypeLast)
         );
         assert_eq!(
-            service.intercept(&hermes, false, "Vox Control, ask Hermes to type a shorter version", &t),
+            service.intercept(&hermes, false, "Vox Control, ask Hermes to type a shorter version", &t, false),
             Some(Action::Type { request: "to type a shorter version".into(), new_conversation: false })
         );
         assert_eq!(
-            service.intercept(&hermes, false, "Hey Hermes, type a shorter version", &t),
+            service.intercept(&hermes, false, "Hey Hermes, type a shorter version", &t, false),
             Some(Action::Type { request: "type a shorter version".into(), new_conversation: false })
         );
         // Without the wake phrase or the reply window, "type that" is dictation.
-        assert_eq!(service.intercept(&hermes, false, "type that", &t), None);
+        assert_eq!(service.intercept(&hermes, false, "type that", &t, false), None);
         service.lock().reply_open = true;
-        assert_eq!(service.intercept(&hermes, false, "Type that out.", &t), Some(Action::TypeLast));
+        assert_eq!(service.intercept(&hermes, false, "Type that out.", &t, false), Some(Action::TypeLast));
         assert_eq!(
-            service.intercept(&hermes, false, "type just the engine names", &t),
+            service.intercept(&hermes, false, "type just the engine names", &t, false),
             Some(Action::Type { request: "type just the engine names".into(), new_conversation: false })
         );
         // This app cannot read the field, so a rewrite is an ordinary message.
         assert_eq!(
-            service.intercept(&hermes, false, "Rewrite my text to sound formal", &t),
+            service.intercept(&hermes, false, "Rewrite my text to sound formal", &t, false),
             send("Rewrite my text to sound formal")
         );
     }
@@ -1200,9 +1272,12 @@ mod tests {
     fn an_approval_takes_yes_or_no_and_nothing_else() {
         let service = AgentService::default();
         service.lock().approval = Some(PendingApproval { run_id: "run_1".into(), request_id: None, generation: None });
-        assert_eq!(service.intercept(&on(), false, "Yes.", &[]), Some(Action::Approve(true)));
-        assert_eq!(service.intercept(&on(), false, "no, don't", &[]), Some(Action::Approve(false)));
-        assert_eq!(service.intercept(&on(), false, "what would that delete?", &[]), Some(Action::ApprovalUnclear));
+        assert_eq!(service.intercept(&on(), false, "Yes.", &[], false), Some(Action::Approve(true)));
+        assert_eq!(service.intercept(&on(), false, "no, don't", &[], false), Some(Action::Approve(false)));
+        assert_eq!(
+            service.intercept(&on(), false, "what would that delete?", &[], false),
+            Some(Action::ApprovalUnclear)
+        );
     }
 
     #[test]

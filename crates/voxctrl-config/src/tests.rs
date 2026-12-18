@@ -696,6 +696,9 @@ fn hands_free_defaults_off_for_older_configs() {
     assert!(!features.hands_free);
     assert_eq!(features.hands_free_phrases, ["send"]);
     assert_eq!(features.hands_free_idle_secs, 180);
+    assert!(!features.hands_free_pause_end);
+    assert_eq!(features.hands_free_pause_ms, 1_500);
+    assert!(features.hands_free_echo_cancel);
 }
 
 #[test]
