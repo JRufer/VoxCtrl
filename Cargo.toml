@@ -30,7 +30,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "1.0.47"
+version = "1.0.48"
 edition = "2021"
 authors = ["VoxCtrl Contributors"]
 license = "MIT"

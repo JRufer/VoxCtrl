@@ -471,7 +471,14 @@ one. The scheduling is the same; only where each pass runs differs:
   have said) is sent to it as an ordinary transcription request, with a short
   timeout of its own. The dictation's final transcript still comes from the
   separate upload that streams while you speak, so a slow or failed live pass
-  costs the overlay one update and never the dictation.
+  costs the overlay one update and never the dictation. A live pass for the
+  server is sent from a thread of its own, not queued for the inference
+  thread, so it never waits behind work for the device engine (a hands-free
+  check of a short pause, or the fallback model loading for one, which takes
+  seconds). The next pass may start 0.4 s after the last one, as soon as it
+  has come back: a pass out to the server costs this machine nothing, so the
+  "twice as long as the last pass" spacing that protects a local engine's CPU
+  does not apply. The connection to the server is kept between passes.
 - With the server unreachable, live passes run on the fallback engine, if one
   is set and is fast enough for live text (not a CPU-only medium or large
   Whisper model).

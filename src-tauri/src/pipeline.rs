@@ -612,7 +612,8 @@ pub fn spawn_audio_coordinator(
                         total,
                         last_interim_sample_count,
                         last_interim_instant.elapsed().as_millis(),
-                        crate::live_text::pass_interval_ms(
+                        crate::live_text::pass_interval_ms_for(
+                            is_remote_backend && !voxctrl_inference::remote_status::is_offline(),
                             state_for_audio.last_interim_ms.load(std::sync::atomic::Ordering::Relaxed),
                         ),
                         state_for_audio.is_interim_in_flight(),
