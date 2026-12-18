@@ -24,11 +24,19 @@ describe("wakeName", () => {
 });
 
 describe("agentUnlocked", () => {
-  test("follows the account: a signed-in subscriber unlocks it", async () => {
-    invokeMock.mockResolvedValueOnce({ signed_in: true, account: { subscriber: true } });
+  test("follows the account: a signed-in subscriber with Vox Services on unlocks it", async () => {
+    invokeMock.mockResolvedValueOnce({ signed_in: true, account: { subscriber: true }, hosted_mode: true });
     const seen: boolean[] = [];
     const stop = agentUnlocked.subscribe((v) => seen.push(v));
     await vi.waitFor(() => expect(seen.at(-1)).toBe(true));
+    stop();
+  });
+
+  test("stays locked for a subscriber with Vox Services off", async () => {
+    invokeMock.mockResolvedValueOnce({ signed_in: true, account: { subscriber: true }, hosted_mode: false });
+    const stop = agentUnlocked.subscribe(() => {});
+    await new Promise((r) => setTimeout(r, 0));
+    expect(get(agentUnlocked)).toBe(false);
     stop();
   });
 

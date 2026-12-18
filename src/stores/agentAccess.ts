@@ -4,16 +4,17 @@ import { listen } from "@tauri-apps/api/event";
 
 /**
  * Whether the Vox AI Agent may be used: signed in to a VoxCtrl account that
- * is a subscriber. The app only listens for "Hey <agent name>" then
+ * is a subscriber, with Vox Services (hosted mode) on. The app only listens for "Hey <agent name>" then
  * (src-tauri/src/agent.rs `in_use`); otherwise the wake phrase is "Hey Vox".
  * Starts false and follows `account-changed`.
  */
 export const agentUnlocked = readable(false, (set) => {
   const load = () =>
-    invoke<{ signed_in: boolean; account: { subscriber: boolean } | null } | null>("account_status", {
-      refresh: false,
-    })
-      .then((s) => set(!!(s?.signed_in && s.account?.subscriber)))
+    invoke<{ signed_in: boolean; account: { subscriber: boolean } | null; hosted_mode?: boolean } | null>(
+      "account_status",
+      { refresh: false },
+    )
+      .then((s) => set(!!(s?.signed_in && s.account?.subscriber && s.hosted_mode)))
       .catch(() => set(false));
   load();
   let stop: (() => void) | undefined;

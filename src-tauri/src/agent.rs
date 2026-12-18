@@ -271,7 +271,7 @@ impl AgentService {
 }
 
 /// What the agent says, and Settings shows, while it is locked.
-pub const LOCKED: &str = "The Vox AI Agent is for VoxCtrl subscribers. Sign in under Settings → Account to use it.";
+pub const LOCKED: &str = "The Vox AI Agent is part of Vox Services. Sign in under Settings → Account and switch on Use the VoxCtrl service to use it.";
 
 /// The AI Agent is for subscribers: signed out, or with a paused account,
 /// nothing reaches any agent (hosted, Hermes or a server's) and its wake

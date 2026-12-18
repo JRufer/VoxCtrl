@@ -5,8 +5,8 @@ import AgentTab from "../../src/lib/Settings/AgentTab.svelte";
 import { config, type AppConfig } from "../../src/stores/config";
 
 const invoke = vi.fn();
-/** What `account_status` answers: a subscriber unless a test says otherwise. */
-const subscriber = { signed_in: true, account: { subscriber: true, status: "active" } };
+/** What `account_status` answers: a subscriber with Vox Services on unless a test says otherwise. */
+const subscriber = { signed_in: true, account: { subscriber: true, status: "active" }, hosted_mode: true };
 let accountStatus: unknown = subscriber;
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args?: unknown) =>
@@ -385,7 +385,7 @@ describe("AI Agent is locked without a subscription", () => {
     try {
       render(AgentTab, { cfg: agentCfg({ kind: "voxagent" }), onOpenAccount });
       const banner = await screen.findByTestId("agent-locked");
-      expect(banner.textContent).toContain("Sign in to your VoxCtrl account");
+      expect(banner.textContent).toContain("sign in to Vox Services under the Account tab");
       const body = screen.getByTestId("agent-body") as HTMLFieldSetElement;
       expect(body.disabled).toBe(true);
       expect(body.inert || body.hasAttribute("inert")).toBe(true);
@@ -407,6 +407,19 @@ describe("AI Agent is locked without a subscription", () => {
       const banner = await screen.findByTestId("agent-locked");
       expect(banner.textContent).toContain("paused");
       expect((screen.getByTestId("agent-body") as HTMLFieldSetElement).disabled).toBe(true);
+    } finally {
+      accountStatus = subscriber;
+    }
+  });
+
+  test("subscriber with Vox Services off: banner, everything disabled, Hey Vox", async () => {
+    accountStatus = { ...subscriber, hosted_mode: false };
+    try {
+      const { container } = render(AgentTab, { cfg: agentCfg({ name: "Carl" }) });
+      const banner = await screen.findByTestId("agent-locked");
+      expect(banner.textContent).toContain("Use the VoxCtrl service");
+      expect((screen.getByTestId("agent-body") as HTMLFieldSetElement).disabled).toBe(true);
+      expect(container.textContent).not.toContain("Hey Carl");
     } finally {
       accountStatus = subscriber;
     }

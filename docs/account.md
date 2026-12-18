@@ -22,8 +22,8 @@ for you. Otherwise type the address you were given.
 **Settings → Account** shows who you are signed in as and whether you are a
 **subscriber**. During the beta every approved tester is one. A tester whose
 access is paused sees **Access paused** and keeps using VoxCtrl with their own
-settings. The **Vox AI Agent** is for subscribers only: signed out or paused,
-Settings → Vox AI Agent is locked and nothing is sent to any agent (see
+settings. The **Vox AI Agent** is for subscribers with **Use the VoxCtrl service**
+on: signed out, paused or with the service off, Settings → Vox AI Agent is locked and nothing is sent to any agent (see
 [Who can use the agent](./agents.md#who-can-use-the-agent)).
 
 - Your password goes to the account server once, over HTTPS, and is never
