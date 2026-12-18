@@ -40,6 +40,18 @@
   let newPw = $state("");
   let pwNote = $state<{ ok: boolean; text: string } | null>(null);
 
+  /** Where someone asks to join the beta of the VoxCtrl service. */
+  const BETA_SIGNUP_URL = "https://cachymeifyoucan.tail586ffa.ts.net:10000/account";
+
+  async function openBetaSignup(e: MouseEvent) {
+    e.preventDefault();
+    try {
+      await invoke("open_external_url", { url: BETA_SIGNUP_URL });
+    } catch (err) {
+      error = String(err);
+    }
+  }
+
   const account = $derived(status?.account ?? null);
   const subscriber = $derived(!!account?.subscriber);
 
@@ -113,12 +125,22 @@
   <div class="vx-page-head">
     <div>
       <span class="vx-eyebrow">// system · account</span>
-      <h2 class="vx-page-title">Account</h2>
+      <h2 class="vx-page-title">Account <span class="vx-pill warn beta-pill" data-testid="account-beta">Beta</span></h2>
       <p class="vx-page-sub">
         Sign in to your VoxCtrl account. Subscribers can switch on hosted mode, where dictation, voices and the agent
         run on the VoxCtrl service and there is nothing to set up here.
       </p>
     </div>
+  </div>
+
+  <div class="vx-banner warn beta-note" role="note" data-testid="account-beta-note">
+    <VxIcon name="alert" size={15} />
+    <span>
+      <strong>Beta.</strong> Accounts, Vox Services and the Vox AI Agent are a pre-release feature: they may change,
+      and the service may sometimes be down. Everything else in VoxCtrl works on this computer without an account.
+      Want to be a beta tester? Ask for access at
+      <a href={BETA_SIGNUP_URL} onclick={openBetaSignup} data-testid="account-beta-link">{BETA_SIGNUP_URL}</a>.
+    </span>
   </div>
 
   {#if !status}
@@ -168,9 +190,8 @@
           </button>
         </div>
         <p class="hint">
-          The VoxCtrl service is invite only during the beta. Ask for access on the account server's page
-          (<code>{server ? `${server.replace(/\/+$/, "")}/account` : "…/account"}</code>); you'll get a link to choose
-          your username and password. Everything in VoxCtrl keeps working on this computer without an account.
+          The VoxCtrl service is invite only during the beta. Once you're accepted, you'll get a link to choose your
+          username and password.
         </p>
       </form>
     </div>
@@ -310,6 +331,19 @@
 </section>
 
 <style>
+  .beta-pill {
+    vertical-align: middle;
+    margin-left: 8px;
+    font-size: 11px;
+  }
+  .beta-note {
+    margin-bottom: 14px;
+  }
+  .beta-note a {
+    color: inherit;
+    text-decoration: underline;
+    word-break: break-all;
+  }
   .form {
     display: flex;
     flex-direction: column;

@@ -49,6 +49,18 @@ describe("Account tab", () => {
     expect(invoke).toHaveBeenCalledWith("account_status", { refresh: true });
   });
 
+  test("the whole page is marked beta, with the beta tester link", async () => {
+    invoke.mockImplementation(async (cmd: string) => (cmd === "account_status" ? signedOut : null));
+    render(AccountTab, { cfg: cfgWith(false) });
+    expect(screen.getByTestId("account-beta").textContent).toBe("Beta");
+    expect(screen.getByTestId("account-beta-note").textContent).toContain("pre-release feature");
+    const link = screen.getByTestId("account-beta-link");
+    const url = "https://cachymeifyoucan.tail586ffa.ts.net:10000/account";
+    expect(link.textContent).toBe(url);
+    await fireEvent.click(link);
+    expect(invoke).toHaveBeenCalledWith("open_external_url", { url });
+  });
+
   test("signing in sends the username and password, then shows the subscriber", async () => {
     invoke.mockImplementation(async (cmd: string) => {
       if (cmd === "account_status") return signedOut;

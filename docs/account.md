@@ -19,6 +19,11 @@ for you. Otherwise it starts as the VoxCtrl service's account server,
 `https://cachymeifyoucan.tail586ffa.ts.net:10000`
 (`DEFAULT_ACCOUNT_SERVER`); press **Change** to sign in to another one.
 
+The Account page is marked **Beta**: a note at the top says accounts, Vox
+Services and the Vox AI Agent are a pre-release feature, and links to
+`https://cachymeifyoucan.tail586ffa.ts.net:10000/account`, where you ask to be
+a beta tester.
+
 ## Signing in
 
 **Settings → Account** shows who you are signed in as and whether you are a
