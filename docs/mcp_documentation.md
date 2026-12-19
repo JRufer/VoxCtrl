@@ -83,7 +83,7 @@ Add the `mcp` config block to your active `config.json` configuration file locat
 }
 ```
 
-The server starts automatically when the app launches if `server_enabled` is `true`.
+The server starts automatically when the app launches if `server_enabled` is `true`. Switching it on or off in **Settings → General** applies straight away: switched on, the sockets open; switched off, they stay in place but answer nothing, and an open connection is closed at its next request.
 
 ---
 
@@ -495,7 +495,7 @@ All TTS settings live in `~/.config/voxctrl/config.json` under the `tts` key (**
 | `tts.voice` | `string` | `"en-us-lessac-medium"` | Voice ID from the catalog |
 | `tts.stop_key` | `string[]` | `["KEY_ESCAPE"]` | Hotkeys to stop TTS playback |
 | `tts.response_overlay` | `bool` | `true` | Show speaking overlay while TTS plays |
-| `mcp.server_enabled` | `bool` | `false` | Start the MCP server on launch |
+| `mcp.server_enabled` | `bool` | `false` | Run the MCP server. Applies without a restart |
 | `mcp.record_timeout` | `number` | `15.0` | Timeout used by `transcribe_voice` when the caller passes no `timeout_seconds`. Read per call, so it applies without a restart; a non-positive value falls back to `15.0` |
 | `mcp.visual_feedback` | `bool` | `true` | Show overlay indicator while MCP server is listening to microphone |
 
@@ -550,6 +550,10 @@ Download voices in **Settings → TTS → Voice Picker → ⬇ Download**.
 **Socket does not exist**
 
 VoxCtrl is not running, or the MCP server is disabled. Enable it in **Settings → General** or set `"mcp": { "server_enabled": true }` in `config.json` and restart.
+
+**Connection closes straight away**
+
+The MCP server is switched off in **Settings → General**. Since 1.0.53 the socket can still exist after it has been switched off; switch it on again and reconnect.
 
 **`socat` connection refused**
 

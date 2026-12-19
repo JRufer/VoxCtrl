@@ -80,6 +80,7 @@ fn make_test_state() -> AppState {
         hands_free: Arc::new(crate::hands_free::Shared::default()),
         speech_feed: Arc::new(voxctrl_mcp::SpeechFeed::new()),
         speech_feed_on: Arc::new(AtomicBool::new(false)),
+        mcp_enabled: Arc::new(AtomicBool::new(false)),
         command_overlay: Arc::new(std::sync::Mutex::new(None)),
         released_at: Arc::new(std::sync::Mutex::new(None)),
         hotkeys_inhibited: Arc::new(AtomicBool::new(false)),

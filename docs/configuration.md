@@ -387,7 +387,7 @@ text) and the **user prompt** (the message itself). The user prompt must contain
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `enabled` | bool | `false` | Enable TTS subsystem |
+| `enabled` | bool | `false` | Enable TTS subsystem. Turning it off stops the TTS worker straight away, so nothing (agent replies, MCP `speak_text`, Speak targets, response pipes) is spoken until it is on again |
 | `engine` | string | `"espeak"` | Synthesis engine: `"phonon"`, `"kitten_tts_2"`, `"reverb"`, `"qwen3_tts"`, `"breeze_tts_2"`, `"vox_cpm_2"`, `"piper"`, `"pocket_tts"`, `"inflect_micro"`, `"espeak"`, or `"server"`. `"server"` has the VoxCtrl server at `engine.remote_openai.endpoint` synthesize with its own engine and voice, and plays the result here; see [VoxCtrl server](./tts.md#voxctrl-server) |
 | `voice` | string | `"en-us-lessac-medium"` | Active Piper voice name (hyphen-delimited, e.g. `"en-us-ryan-high"`) |
 | `voice_dir` | string | `""` | Directory for Piper voice files; empty = `~/.local/share/voxctrl/piper-voices/`. Supports `~` expansion. |
@@ -526,7 +526,7 @@ shared `tts.speed`. See [tts.md](tts.md) for the full engine notes.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `server_enabled` | bool | `false` | Start the MCP socket server on launch |
+| `server_enabled` | bool | `false` | Run the MCP socket server. Applies without a restart: off, the socket answers nothing |
 | `record_timeout` | float | `15.0` | How long `transcribe_voice` listens when the MCP client passes no `timeout_seconds`. Read per call, so a change applies without restarting the server; a non-positive value falls back to `15.0` |
 | `visual_feedback` | bool | `true` | Show overlay indicator while MCP server is listening to microphone |
 | `speech_feed` | bool | `false` | Let MCP clients follow what the agent says aloud through the read-only `wait_for_speech` tool. While off, the tool isn't listed. See [MCP → `wait_for_speech`](mcp_documentation.md#wait_for_speech). |
