@@ -320,7 +320,8 @@ impl AgentService {
 }
 
 /// What the agent says, and Settings shows, while Vox AI is locked.
-pub const LOCKED: &str = "Vox AI is part of Vox Services. Sign in under Settings → Account and switch on Use the VoxCtrl service to use it.";
+pub const LOCKED: &str =
+    "Vox AI is part of Vox Services. Sign in under Settings → Account and switch on Use the VoxCtrl service to use it.";
 
 /// Whether the agent may be used. Your own agent (Hermes, your own VoxCtrl
 /// server's, any address you entered) always may; Vox AI, the agent hosted
