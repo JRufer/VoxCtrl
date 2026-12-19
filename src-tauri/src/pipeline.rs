@@ -745,7 +745,17 @@ pub fn spawn_text_delivery_worker(
         let mut hands_free = crate::hands_free::Deliveries::default();
 
         while let Ok(output) = text_rx.recv() {
-            for output in hands_free.route(&state.hands_free, output) {
+            // Text a pause ended outside a conversation goes on now if it is
+            // for the agent ("Hey Carl, …", the reply window, talking straight
+            // to it); dictation waits for "send".
+            let for_agent = |target_id: &str, text: &str| {
+                let agent_cfg = rt_handle.block_on(async { state.config.lock().await.data.agent.clone() });
+                let targets = state.targets.blocking_lock().clone();
+                is_vox_ai_chat(&targets, target_id)
+                    || voxctrl_routing::after_wake_word(text, &state.agent.wake_words(&agent_cfg)).is_some()
+                    || state.agent.intercept(&agent_cfg, false, text, &targets, false).is_some()
+            };
+            for output in hands_free.route(&state.hands_free, output, &for_agent) {
                 // A part of a hands-free recording, maybe in a conversation
                 // with the agent (`crate::hands_free`).
                 let handed = hands_free.recording_of(output.session_id);
@@ -908,10 +918,14 @@ pub fn spawn_text_delivery_worker(
                 // a target and is left for the match below.
                 let agent_cfg = rt_handle.block_on(async { state.config.lock().await.data.agent.clone() });
                 let conversing = handed.is_some_and(|h| state.hands_free.in_conversation(h.recording));
+                // A hands-free recording bound to a Vox AI chat target ("Chat
+                // with Carl") talks to the agent from its first part, so it
+                // becomes a conversation as "Hey Carl, …" would.
+                let to_agent = handed.is_some() && is_vox_ai_chat(&targets, &output.target_id);
                 let action = if conversing {
                     state.agent.conversation_turn(&agent_cfg, state.is_speaking(), &output.text, &targets)
                 } else {
-                    state.agent.intercept(&agent_cfg, state.is_speaking(), &output.text, &targets, false)
+                    state.agent.intercept(&agent_cfg, state.is_speaking(), &output.text, &targets, to_agent)
                 };
                 if let Some(h) = handed {
                     if h.last {
@@ -1357,4 +1371,9 @@ pub fn spawn_audio_level_forwarder(
             }
         }
     });
+}
+
+/// Whether `target_id` is a `chat` target the Vox AI Agent answers.
+fn is_vox_ai_chat(targets: &[voxctrl_routing::OutputTarget], target_id: &str) -> bool {
+    targets.iter().any(|t| t.id == target_id && t.is_vox_ai_chat())
 }

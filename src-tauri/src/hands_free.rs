@@ -321,7 +321,17 @@ impl Deliveries {
         self.handed_on.remove(&session_id)
     }
 
-    pub(crate) fn route(&mut self, shared: &Shared, output: InferenceOutput) -> Vec<InferenceOutput> {
+    /// `for_agent(target_id, text)`: whether text that a pause ended outside
+    /// a conversation is for the agent (or a command for something else) all
+    /// the same, so the pause ends that turn: a wake phrase, the reply
+    /// window, "talk straight to the agent", a binding to a Vox AI chat
+    /// target. Anything else is dictation, which waits for "send".
+    pub(crate) fn route(
+        &mut self,
+        shared: &Shared,
+        output: InferenceOutput,
+        for_agent: &dyn Fn(&str, &str) -> bool,
+    ) -> Vec<InferenceOutput> {
         if let Some(id) = output.island {
             let heard = output.error.is_none() && {
                 let phrases = shared.phrases.lock().unwrap_or_else(|e| e.into_inner());
@@ -369,7 +379,9 @@ impl Deliveries {
                 let conversing = shared.in_conversation(recording);
                 match end_part(&std::mem::take(&mut entry.carry), &output.text, &phrases) {
                     PartEnd::Send { text } => out.push(with_text(&output, text)),
-                    PartEnd::Carry { carry } if conversing || addressed(&carry) => out.push(with_text(&output, carry)),
+                    PartEnd::Carry { carry } if conversing || for_agent(&output.target_id, &carry) => {
+                        out.push(with_text(&output, carry))
+                    }
                     PartEnd::Carry { carry } => entry.carry = carry,
                 }
                 if hinted {
@@ -407,11 +419,6 @@ impl Deliveries {
     }
 }
 
-/// Whether `text` is said to the agent or a target by its wake phrase.
-fn addressed(text: &str) -> bool {
-    voxctrl_routing::after_wake_word(text, &voxctrl_routing::targets::wake_words()).is_some()
-}
-
 fn with_text(output: &InferenceOutput, text: String) -> InferenceOutput {
     InferenceOutput { text, error: None, ..output.clone() }
 }
@@ -426,6 +433,11 @@ mod tests {
             raw_text: text.into(),
             ..InferenceOutput::empty("default".into(), None, false, session_id)
         }
+    }
+
+    /// Said to the agent by a wake phrase, as the app decides by default.
+    fn woken(_target: &str, text: &str) -> bool {
+        voxctrl_routing::after_wake_word(text, &voxctrl_routing::targets::wake_words()).is_some()
     }
 
     fn texts(outputs: &[InferenceOutput]) -> Vec<&str> {
@@ -471,8 +483,8 @@ mod tests {
         let shared = Shared::default();
         let mut d = Deliveries::default();
         let island = |text: &str, id| InferenceOutput { island: Some(id), ..final_output(4, text) };
-        assert!(d.route(&shared, island("Send.", 1)).is_empty());
-        assert!(d.route(&shared, island("sent", 2)).is_empty());
+        assert!(d.route(&shared, island("Send.", 1), &woken).is_empty());
+        assert!(d.route(&shared, island("sent", 2), &woken).is_empty());
         assert_eq!(shared.island_rx.try_recv().unwrap(), (4, 1, true));
         assert_eq!(shared.island_rx.try_recv().unwrap(), (4, 2, false));
     }
@@ -489,15 +501,15 @@ mod tests {
         rec.finish(&shared, 13);
 
         // Part 1 finishes first: held back for part 0.
-        assert!(d.route(&shared, final_output(11, "Tell him I'll send")).is_empty());
+        assert!(d.route(&shared, final_output(11, "Tell him I'll send"), &woken).is_empty());
         // Part 0 sends; then part 1 is released and carried (gate 6).
-        let out = d.route(&shared, final_output(10, "Book the table for eight. Send."));
+        let out = d.route(&shared, final_output(10, "Book the table for eight. Send."), &woken);
         assert_eq!(texts(&out), ["Book the table for eight."]);
         // Part 2 ends a thought: the carried text goes with it.
-        let out = d.route(&shared, final_output(12, "Be there at six. Send."));
+        let out = d.route(&shared, final_output(12, "Be there at six. Send."), &woken);
         assert_eq!(texts(&out), ["Tell him I'll send Be there at six."]);
         // The last part needs no "send".
-        let out = d.route(&shared, final_output(13, "See you then"));
+        let out = d.route(&shared, final_output(13, "See you then"), &woken);
         assert_eq!(texts(&out), ["See you then"]);
         assert!(d.recordings.is_empty());
     }
@@ -510,8 +522,8 @@ mod tests {
         let mut rec = Recording::start(&shared, &cfg, 20);
         rec.cut(&shared, 20, 100, PartEnding::Phrase);
         rec.finish(&shared, 21);
-        assert!(d.route(&shared, final_output(20, "Press the button that says send")).is_empty());
-        let out = d.route(&shared, final_output(21, ""));
+        assert!(d.route(&shared, final_output(20, "Press the button that says send"), &woken).is_empty());
+        let out = d.route(&shared, final_output(21, ""), &woken);
         assert_eq!(texts(&out), ["Press the button that says send"]);
     }
 
@@ -527,17 +539,17 @@ mod tests {
         rec.cut(&shared, 42, 100, PartEnding::Pause);
         rec.finish(&shared, 43);
         // Carried by "send" (it dangles)...
-        assert!(d.route(&shared, final_output(40, "What did you")).is_empty());
+        assert!(d.route(&shared, final_output(40, "What did you"), &woken).is_empty());
         // ...then the pause hands it on with this turn.
-        let out = d.route(&shared, final_output(41, "find for Friday"));
+        let out = d.route(&shared, final_output(41, "find for Friday"), &woken);
         assert_eq!(texts(&out), ["What did you find for Friday"]);
         assert_eq!(d.recording_of(41), Some(Handed { recording: 40, last: false }));
         assert_eq!(d.recording_of(41), None, "asked once");
         // A "send" before the pause is taken off.
-        let out = d.route(&shared, final_output(42, "Move it to Monday. Send."));
+        let out = d.route(&shared, final_output(42, "Move it to Monday. Send."), &woken);
         assert_eq!(texts(&out), ["Move it to Monday."]);
         assert!(d.recording_of(42).is_some());
-        let out = d.route(&shared, final_output(43, ""));
+        let out = d.route(&shared, final_output(43, ""), &woken);
         assert_eq!(texts(&out), [""]);
         assert_eq!(d.recording_of(43), Some(Handed { recording: 40, last: true }));
         assert!(d.handed_on.is_empty());
@@ -553,10 +565,10 @@ mod tests {
         rec.cut(&shared, 61, 100, PartEnding::Pause);
         rec.cut(&shared, 62, 100, PartEnding::Pause);
         // Ordinary dictation: a pause is only a breath, carried...
-        assert!(d.route(&shared, final_output(60, "Dear Sam")).is_empty());
+        assert!(d.route(&shared, final_output(60, "Dear Sam"), &woken).is_empty());
         // ...until the wake phrase is said, which a pause then sends.
-        assert!(d.route(&shared, final_output(61, "thanks for the notes")).is_empty());
-        let out = d.route(&shared, final_output(62, "Vox Control, what time is it?"));
+        assert!(d.route(&shared, final_output(61, "thanks for the notes"), &woken).is_empty());
+        let out = d.route(&shared, final_output(62, "Vox Control, what time is it?"), &woken);
         assert_eq!(texts(&out), ["Dear Sam thanks for the notes Vox Control, what time is it?"]);
         assert_eq!(d.recording_of(62), Some(Handed { recording: 60, last: false }));
     }
@@ -568,8 +580,20 @@ mod tests {
         let cfg = voxctrl_config::AppConfig::default();
         let mut rec = Recording::start(&shared, &cfg, 70);
         rec.cut(&shared, 70, 100, PartEnding::Pause);
-        let out = d.route(&shared, final_output(70, "Vox Control, what's on my calendar"));
+        let out = d.route(&shared, final_output(70, "Vox Control, what's on my calendar"), &woken);
         assert_eq!(texts(&out), ["Vox Control, what's on my calendar"]);
+    }
+
+    #[test]
+    fn talking_straight_to_the_agent_a_pause_ends_every_turn() {
+        let shared = Shared::default();
+        let mut d = Deliveries::default();
+        let cfg = voxctrl_config::AppConfig::default();
+        let mut rec = Recording::start(&shared, &cfg, 90);
+        rec.cut(&shared, 90, 100, PartEnding::Pause);
+        let out = d.route(&shared, final_output(90, "what's on my calendar"), &|_, _| true);
+        assert_eq!(texts(&out), ["what's on my calendar"]);
+        assert_eq!(d.recording_of(90), Some(Handed { recording: 90, last: false }));
     }
 
     /// `seconds` of a loud tone (or silence), pushed 20 ms at a time.
@@ -628,9 +652,9 @@ mod tests {
     fn other_outputs_pass_through() {
         let shared = Shared::default();
         let mut d = Deliveries::default();
-        let out = d.route(&shared, final_output(30, "hello send"));
+        let out = d.route(&shared, final_output(30, "hello send"), &woken);
         assert_eq!(texts(&out), ["hello send"]);
         let interim = InferenceOutput { is_interim: true, ..final_output(30, "x") };
-        assert_eq!(d.route(&shared, interim).len(), 1);
+        assert_eq!(d.route(&shared, interim, &woken).len(), 1);
     }
 }
