@@ -167,6 +167,7 @@ pub async fn save_config(
 
     // Keep the tray checkbox in step with the TTS memory setting.
     crate::tray::update_tray_tts_memory(&app, new_config.tts.unloads_when_idle());
+    crate::tray::update_tray_agent_direct(&app, new_config.agent.direct);
 
     // Emit config-changed event to all windows to enable instant reactivity
     let _ = app.emit("config-changed", new_config);

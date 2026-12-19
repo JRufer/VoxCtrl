@@ -69,6 +69,8 @@ struct RawTarget {
     mcp_path: Option<String>,
     mcp_tool: Option<String>,
     mcp_args: Option<toml::Value>,
+    #[serde(default = "default_chat_provider")]
+    chat_provider: String,
     chat_url: Option<String>,
     chat_model: Option<String>,
     chat_api_key: Option<String>,
@@ -139,7 +141,9 @@ fn default_post() -> String {
 fn default_file_mode() -> String {
     "append".into()
 }
-use crate::models::{default_chat_max_history, default_chat_reply_mode, default_chat_timeout_secs};
+use crate::models::{
+    default_chat_max_history, default_chat_provider, default_chat_reply_mode, default_chat_timeout_secs,
+};
 fn default_tap_ms() -> u32 {
     // Keep in sync with models::default_tap_ms.
     300
@@ -215,6 +219,7 @@ fn raw_to_target(r: RawTarget) -> OutputTarget {
         mcp_path: r.mcp_path,
         mcp_tool: r.mcp_tool,
         mcp_args,
+        chat_provider: r.chat_provider,
         chat_url: r.chat_url,
         chat_model: r.chat_model,
         chat_api_key: r.chat_api_key,
@@ -287,6 +292,7 @@ fn target_to_raw(t: &OutputTarget) -> RawTarget {
         mcp_path: t.mcp_path.clone(),
         mcp_tool: t.mcp_tool.clone(),
         mcp_args: t.mcp_args.as_ref().and_then(|v| serde_json::from_value(v.clone()).ok()),
+        chat_provider: t.chat_provider.clone(),
         chat_url: t.chat_url.clone(),
         chat_model: t.chat_model.clone(),
         chat_api_key: t.chat_api_key.clone(),

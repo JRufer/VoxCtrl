@@ -65,6 +65,11 @@ pub enum Action {
         request: String,
         new_conversation: bool,
     },
+    /// "Write …": type `text` at the cursor as a dictation, exactly as said.
+    /// Nothing is sent to the agent. The pipeline delivers it (`pipeline.rs`).
+    Write {
+        text: String,
+    },
     Approve(bool),
     /// Something other than yes or no was said while an approval waits.
     ApprovalUnclear,
@@ -202,9 +207,12 @@ impl AgentService {
                 return Some(Action::Approve(yes));
             }
         }
-        // "Hey Carl, type that": the last reply, at the cursor.
-        if parse_field_command_after_wake_word(transcript, &wake).is_some() {
-            return Some(Action::TypeLast);
+        // "Hey Carl, type that": the last reply, at the cursor. "Hey Carl,
+        // write …": the rest, as dictation.
+        match parse_field_command_after_wake_word(transcript, &wake) {
+            Some(FieldCommand::Write { text }) => return Some(Action::Write { text }),
+            Some(_) => return Some(Action::TypeLast),
+            None => {}
         }
         let names = voxctrl_routing::target_names(targets);
         match parse_agent_command(transcript, &wake, &names) {
@@ -214,13 +222,14 @@ impl AgentService {
             Some(AgentCommand::Send { text, new_conversation }) => Some(for_agent(text, new_conversation, &name)),
             Some(AgentCommand::Reply { text }) => Some(for_agent(text, false, &name)),
             None => {
-                // No wake phrase at all: inside the reply window that is a reply.
+                // No wake phrase at all: inside the reply window, or talking
+                // straight to the agent, that is for the agent.
                 let plain = voxctrl_routing::after_wake_word(transcript, &wake).is_none();
                 if !plain {
                     None
                 } else if inner.approval.is_some() {
                     Some(Action::ApprovalUnclear)
-                } else if inner.reply_open || conversing {
+                } else if inner.reply_open || conversing || cfg.direct {
                     Some(for_agent(transcript.trim().to_string(), false, &name))
                 } else {
                     None
@@ -333,12 +342,13 @@ fn agent_key_dir() -> std::path::PathBuf {
 }
 
 /// A message for the agent, unless it asks for text at the cursor ("type
-/// that", "type a shorter version"). This app cannot read the focused field,
+/// that", "type a shorter version", "write …"). This app cannot read the focused field,
 /// so rewrites of it are not recognised here: VoxCtrl Keys has them.
 fn for_agent(text: String, new_conversation: bool, name: &str) -> Action {
     match parse_field_command(&text, name, false, false) {
         Some(FieldCommand::TypeLast) => Action::TypeLast,
         Some(FieldCommand::Type { request }) => Action::Type { request, new_conversation },
+        Some(FieldCommand::Write { text }) => Action::Write { text },
         _ => Action::Send { text, new_conversation },
     }
 }
@@ -421,23 +431,57 @@ async fn speech_finished(state: &AppState, turn: u64) -> bool {
 
 /// Carry out what a dictation meant. Returns at once; the work runs on `rt`.
 pub fn act(state: Arc<AppState>, rt: &tokio::runtime::Handle, action: Action) {
-    rt.spawn(async move {
-        match action {
-            Action::Send { text, new_conversation } => run_turn(state, text, new_conversation, Deliver::Speak).await,
-            Action::Type { request, new_conversation } => {
-                run_turn(state, request, new_conversation, Deliver::Type).await
-            }
-            Action::TypeLast => type_last(&state).await,
-            Action::Approve(yes) => answer_approval(&state, yes, "").await,
-            Action::ApprovalUnclear => {
-                let cfg = state.config.lock().await.data.agent.clone();
-                let name = state.agent.lock().name.clone().unwrap_or(cfg.name);
-                speak(&state, cfg.speak_replies, &name, "Say yes to approve, or no to deny.").await;
-            }
-            Action::Stop => stop(&state).await,
-            Action::End => end(&state).await,
+    rt.spawn(perform(state, action));
+}
+
+/// A dictation sent to a `chat` target whose provider is Vox AI ("Chat with
+/// LLM"): a message for the agent, as if said after "Hey Carl" ("write …"
+/// and "type that" included). `Err` when the agent is locked or turned off.
+pub fn send_from_target(state: Arc<AppState>, text: &str) -> Result<(), String> {
+    if !unlocked() {
+        return Err(LOCKED.to_string());
+    }
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(());
+    }
+    let name = state.agent.lock().name.clone().unwrap_or_default();
+    let action = for_agent(text.to_string(), false, WakeWords::named(&name).name());
+    tauri::async_runtime::spawn(async move {
+        if !state.config.lock().await.data.agent.enabled {
+            tracing::warn!("Chat target: Vox AI was asked but Agent commands are off");
+            voxctrl_inject::show_notification(
+                "VoxCtrl",
+                "Turn on Agent commands under Settings → Vox AI Agent to chat with Vox AI.",
+            );
+            return;
         }
+        perform(state, action).await;
     });
+    Ok(())
+}
+
+async fn perform(state: Arc<AppState>, action: Action) {
+    match action {
+        Action::Send { text, new_conversation } => run_turn(state, text, new_conversation, Deliver::Speak).await,
+        Action::Type { request, new_conversation } => run_turn(state, request, new_conversation, Deliver::Type).await,
+        Action::TypeLast => type_last(&state).await,
+        // A dictation's "write …" is typed by the pipeline and never comes
+        // here; one sent to a Vox AI chat target does.
+        Action::Write { text } => {
+            if let Err(e) = voxctrl_inject::inject_text(&text).await {
+                tracing::warn!("Agent: the text to write could not be typed: {e:#}");
+            }
+        }
+        Action::Approve(yes) => answer_approval(&state, yes, "").await,
+        Action::ApprovalUnclear => {
+            let cfg = state.config.lock().await.data.agent.clone();
+            let name = state.agent.lock().name.clone().unwrap_or(cfg.name);
+            speak(&state, cfg.speak_replies, &name, "Say yes to approve, or no to deny.").await;
+        }
+        Action::Stop => stop(&state).await,
+        Action::End => end(&state).await,
+    }
 }
 
 /// Stop what VoxCtrl is saying and say none of the rest of the agent's reply.
@@ -1159,6 +1203,47 @@ mod tests {
     }
     fn send(text: &str) -> Option<Action> {
         Some(Action::Send { text: text.into(), new_conversation: false })
+    }
+
+    #[test]
+    fn talking_straight_to_the_agent_needs_no_wake_phrase() {
+        let service = AgentService::default();
+        let t = notes();
+        let direct = voxctrl_config::AgentConfig { direct: true, ..named("Carl") };
+        assert_eq!(
+            service.intercept(&direct, false, "What's on my calendar?", &t, false),
+            send("What's on my calendar?")
+        );
+        // A wake phrase still reaches a target, and the agent still by name.
+        assert_eq!(service.intercept(&direct, false, "Hey Carl, notes buy milk", &t, false), None);
+        assert_eq!(
+            service.intercept(&direct, false, "Hey Carl, what time is it?", &t, false),
+            send("what time is it?")
+        );
+        // "Write …" is dictation, typed exactly.
+        let write = |text: &str| Some(Action::Write { text: text.into() });
+        assert_eq!(service.intercept(&direct, false, "Write see you at five.", &t, false), write("See you at five."));
+        // Off, or with the agent off, nothing changes.
+        assert_eq!(service.intercept(&named("Carl"), false, "What's on my calendar?", &t, false), None);
+        let off = voxctrl_config::AgentConfig { direct: true, ..Default::default() };
+        assert_eq!(service.intercept(&off, false, "What's on my calendar?", &t, false), None);
+    }
+
+    #[test]
+    fn write_types_exactly_after_the_name_and_in_the_reply_window() {
+        let service = AgentService::default();
+        let t = notes();
+        let carl = named("Carl");
+        let write = |text: &str| Some(Action::Write { text: text.into() });
+        assert_eq!(
+            service.intercept(&carl, false, "Hey Carl, write lunch is at noon.", &t, false),
+            write("Lunch is at noon.")
+        );
+        // Without a wake phrase or the reply window it is ordinary dictation.
+        assert_eq!(service.intercept(&carl, false, "Write lunch is at noon.", &t, false), None);
+        service.lock().reply_open = true;
+        assert_eq!(service.intercept(&carl, false, "Write lunch is at noon.", &t, false), write("Lunch is at noon."));
+        assert_eq!(service.intercept(&carl, false, "Write that down.", &t, false), Some(Action::TypeLast));
     }
 
     #[test]

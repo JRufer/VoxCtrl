@@ -432,3 +432,27 @@ describe("AI Agent is locked without a subscription", () => {
     expect((screen.getByTestId("agent-body") as HTMLFieldSetElement).disabled).toBe(false);
   });
 });
+
+/// Talk straight to the agent: no wake phrase, "Write …" types.
+describe("AI Agent talk straight to the agent", () => {
+  beforeEach(() => {
+    invoke.mockReset();
+    invoke.mockResolvedValue([]);
+  });
+
+  test("the switch is off by default and turns direct on", async () => {
+    const cfg = agentCfg({ name: "Carl" });
+    const { container } = render(AgentTab, { cfg });
+    const box = container.querySelector('[data-testid="agent-direct"]') as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(container.querySelector('[data-testid="agent-direct-hint"]')?.textContent).toContain("Write");
+    await fireEvent.click(box);
+    expect(cfg.agent.direct).toBe(true);
+  });
+
+  test("it can't be turned on while Agent commands are off", () => {
+    const { container } = render(AgentTab, { cfg: agentCfg({ enabled: false }) });
+    const box = container.querySelector('[data-testid="agent-direct"]') as HTMLInputElement;
+    expect(box.disabled).toBe(true);
+  });
+});
