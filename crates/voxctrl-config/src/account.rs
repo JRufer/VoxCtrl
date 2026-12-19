@@ -152,7 +152,6 @@ impl HostedBackup {
         }
         cfg.agent = self.agent.clone();
         cfg.agent.reply_window_secs = in_hosted.reply_window_secs;
-        cfg.agent.direct = in_hosted.direct;
         cfg.agent.speak_replies = in_hosted.speak_replies;
         cfg.agent.keep_card_pinned = in_hosted.keep_card_pinned;
         cfg.agent.local_targets = in_hosted.local_targets;

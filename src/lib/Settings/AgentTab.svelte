@@ -272,7 +272,6 @@
   function toggle(
     key:
       | "enabled"
-      | "direct"
       | "on_server"
       | "speak_replies"
       | "keep_card_pinned"
@@ -342,24 +341,6 @@
           </span>
         </div>
         <input type="checkbox" checked={cfg.agent.enabled} onchange={toggle("enabled")} data-testid="agent-enabled" />
-      </label>
-
-      <label class="vx-row">
-        <div class="vx-row-copy">
-          <span class="vx-row-label">Talk straight to the agent</span>
-          <span class="vx-row-hint" data-testid="agent-direct-hint">
-            Everything you say goes to {name}, with no “Hey {name}”. Start with <strong>“Write …”</strong> to type the
-            rest at your cursor exactly as you said it. “Hey {name}, notes, …” still goes to your targets. Also in the
-            tray menu.
-          </span>
-        </div>
-        <input
-          type="checkbox"
-          checked={cfg.agent.direct ?? false}
-          disabled={!cfg.agent.enabled}
-          onchange={toggle("direct")}
-          data-testid="agent-direct"
-        />
       </label>
 
       {#if signedIn}

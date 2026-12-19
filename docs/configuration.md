@@ -606,7 +606,6 @@ Voice conversations with an AI agent. See [Talking to an AI agent](./agents.md).
 | `timeout_secs` | number | `300` | Longest one turn may run. Direct connection only. |
 | `idle_minutes` | number | `30` | Minutes without a turn before the next one starts a new conversation. Direct connection only. |
 | `reply_window_secs` | number | `15` | Seconds after a reply in which the next dictation goes back to the agent with no wake word. `0` = off. |
-| `direct` | bool | `false` | Talk straight to the agent: every dictation goes to it with no wake word; "Write …" types the rest at the cursor. Also in the tray menu. See [Agents](agents.md#talking-straight-to-the-agent). |
 | `speak_replies` | bool | `true` | Read replies aloud with the text-to-speech engine (which must be enabled). |
 | `keep_card_pinned` | bool | `false` | Keep the reply on the overlay until the next dictation. |
 | `kind` | string | `"hermes"` | Which agent's API: `hermes`, or `voxagent` for the hosted VoxCtrl agent. Direct connection only; with `on_server` the server's `[agent] kind` decides. |
