@@ -2179,6 +2179,12 @@ fn cut(text: &str, max: usize) -> String {
     }
 }
 
+/// Whether a turn failed because the agent refused its key or token (HTTP 401 or 403), in
+/// the words this crate puts it. A hosted account renews its token and tries once more.
+pub fn key_refused(message: &str) -> bool {
+    message.contains(" did not accept the key") || message.contains(" did not accept the agent key")
+}
+
 /// Run ids go into URL paths, so only plain ones are passed on.
 pub fn valid_run_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
@@ -2763,6 +2769,14 @@ id: 5\ndata: {\"event\": \"run.completed\", \"seq\": 5, \"output\": \"Added.\"}\
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_refused_key_is_recognised_in_both_wordings() {
+        assert!(key_refused("Vox did not accept the agent key."));
+        assert!(key_refused("Vox did not accept the key: token expired"));
+        assert!(!key_refused("Vox is busy with other runs. Try again in a moment."));
+    }
+
     use super::*;
 
     /// A Hermes turn's instructions without the local time at their end.

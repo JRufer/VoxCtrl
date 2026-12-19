@@ -28,8 +28,20 @@ use voxctrl_config::{origin, AppConfig, HostedAgent, HostedBackup, HostedCredent
 
 use crate::state::AppState;
 
+/// How old the account's credentials may get before they are renewed. Agent tokens last a
+/// day, so this leaves room for a server that is briefly unreachable.
 const RENEW_EVERY: Duration = Duration::from_secs(6 * 3600);
 const FIRST_RENEW_AFTER: Duration = Duration::from_secs(20);
+/// How often the renewal loop looks at the clock. It goes by the wall clock, so a laptop
+/// that slept past [`RENEW_EVERY`] renews within this long of waking.
+const RENEW_CHECK: Duration = Duration::from_secs(10 * 60);
+
+/// One renewal at a time (the loop, a refused token and Settings can all ask).
+static RENEWING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
 
 /// The account as the service describes it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,6 +99,9 @@ struct Session {
     /// The user's own settings, while hosted mode has replaced them.
     #[serde(default)]
     backup: Option<HostedBackup>,
+    /// When the credentials were last renewed (Unix seconds; 0 = not yet).
+    #[serde(default)]
+    renewed_at: u64,
 }
 
 /// What Settings → Account shows.
@@ -331,6 +346,7 @@ async fn save(app: &tauri::AppHandle, cfg: AppConfig) -> Result<(), String> {
 /// hosted mode, or leave hosted mode when the account no longer allows it.
 async fn reconcile(app: &tauri::AppHandle, session: &mut Session, reply: &MeReply) -> Result<(), String> {
     session.account = reply.account.clone();
+    session.renewed_at = unix_now();
     let mut cfg = current_config(app).await;
     let before = cfg.clone();
     cfg.account.username = reply.account.username.clone().unwrap_or_default();
@@ -457,8 +473,39 @@ async fn status(app: &tauri::AppHandle) -> AccountStatus {
     }
 }
 
+/// Whether a renewal is due by the wall clock: [`RENEW_EVERY`] since the last one.
+fn renewal_due(session: &Session) -> bool {
+    unix_now().saturating_sub(session.renewed_at) >= RENEW_EVERY.as_secs()
+}
+
+/// Renew now if it is due, before the agent is used: after a laptop sleeps for a day the
+/// old token has run out, and this gets a fresh one before the first turn needs it.
+pub async fn renew_if_due(app: &tauri::AppHandle) {
+    // One is already running: it will bring the fresh token.
+    if RENEWING.try_lock().is_err() {
+        return;
+    }
+    if load_session().is_some_and(|s| renewal_due(&s)) {
+        if let Err(e) = renew(app).await {
+            tracing::warn!("Account: could not renew: {e}");
+        }
+    }
+}
+
+/// The hosted agent refused its token: renew at once (a fresh token, or a clear sign-out
+/// when the session itself has ended).
+pub async fn token_refused(app: &tauri::AppHandle) {
+    if load_session().is_none() {
+        return;
+    }
+    if let Err(e) = renew(app).await {
+        tracing::warn!("Account: could not renew after a refused token: {e}");
+    }
+}
+
 /// Ask the account for fresh details and credentials, and apply them.
 async fn renew(app: &tauri::AppHandle) -> Result<(), String> {
+    let _one = RENEWING.lock().await;
     let Some(mut session) = load_session() else {
         return Ok(());
     };
@@ -511,17 +558,18 @@ async fn end_session(app: &tauri::AppHandle, tell_server: bool) -> Result<(), St
     Ok(())
 }
 
-/// Renew the agent token at start and every few hours while signed in.
+/// Renew the agent token at start and every few hours (by the wall clock) while signed in.
 pub fn spawn_renewal(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(FIRST_RENEW_AFTER).await;
-        loop {
-            if load_session().is_some() {
-                if let Err(e) = renew(&app).await {
-                    tracing::warn!("Account: could not renew: {e}");
-                }
+        if load_session().is_some() {
+            if let Err(e) = renew(&app).await {
+                tracing::warn!("Account: could not renew: {e}");
             }
-            tokio::time::sleep(RENEW_EVERY).await;
+        }
+        loop {
+            tokio::time::sleep(RENEW_CHECK).await;
+            renew_if_due(&app).await;
         }
     });
 }
@@ -566,7 +614,8 @@ pub async fn account_sign_in(
     if load_session().is_some() {
         end_session(&app, true).await?;
     }
-    let mut session = Session { server: server.clone(), token, account: reply.account.clone(), backup: None };
+    let mut session =
+        Session { server: server.clone(), token, account: reply.account.clone(), backup: None, renewed_at: 0 };
     let mut cfg = current_config(&app).await;
     cfg.account.server = server;
     save(&app, cfg).await?;

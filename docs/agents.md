@@ -644,7 +644,8 @@ offers spoken replies only. `field_access` (1.0.4) lists what a turn may say
 the device can do with the user's text field.
 
 `{"available": false}` when no agent is set up. `GET /health` also has
-`"agent": "Hermes"` (or `null`).
+`"agent": true` (or `false`) since 1.0.55; earlier servers gave the agent's
+name there (or `null`). The name is no longer given without a key.
 
 ### `POST /v1/agent/check`
 

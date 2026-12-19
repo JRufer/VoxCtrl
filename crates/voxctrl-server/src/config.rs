@@ -32,6 +32,12 @@ pub struct ServerConfig {
     /// has only the one key above, as before.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub admin_token: String,
+    /// Where the admin API, `/metrics` and the `/status` page listen, e.g.
+    /// `127.0.0.1:8789` or a tailnet address. Set, they are no longer served
+    /// on `bind`, so the public port answers only clients. Empty = on `bind`
+    /// as before (the server warns at start).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub admin_bind: String,
     /// The address clients reach this server at when it is behind a proxy
     /// that does HTTPS for it (Tailscale serve, Caddy), e.g.
     /// `https://vox.example.ts.net`. Given to clients with each key the admin
@@ -453,6 +459,7 @@ impl Default for ServerConfig {
             api_key: String::new(),
             require_api_key: true,
             admin_token: String::new(),
+            admin_bind: String::new(),
             public_url: String::new(),
             max_upload_mb: 256,
             engine: ServerEngineConfig::default(),
@@ -515,6 +522,9 @@ impl ServerConfig {
         }
         if let Some(v) = var("VOXCTRL_SERVER_ADMIN_TOKEN") {
             self.admin_token = v;
+        }
+        if let Some(v) = var("VOXCTRL_SERVER_ADMIN_BIND") {
+            self.admin_bind = v;
         }
         if let Some(v) = var("VOXCTRL_SERVER_PUBLIC_URL") {
             self.public_url = v;
@@ -747,6 +757,14 @@ impl ServerConfig {
         self.bind
             .parse::<std::net::SocketAddr>()
             .with_context(|| format!("bind must be an address and port such as {DEFAULT_BIND}, got '{}'", self.bind))?;
+        if !self.admin_bind.trim().is_empty() {
+            let admin = self.admin_bind.trim().parse::<std::net::SocketAddr>().with_context(|| {
+                format!("admin_bind must be an address and port such as 127.0.0.1:8789, got '{}'", self.admin_bind)
+            })?;
+            if self.bind.parse::<std::net::SocketAddr>().is_ok_and(|b| b.port() == admin.port()) {
+                bail!("admin_bind must use another port than bind");
+            }
+        }
         Ok(())
     }
 
@@ -1213,6 +1231,18 @@ mod tests {
         assert!(err.to_string().contains("VOXCTRL_SERVER_BACKEND"), "{err}");
         let err = cfg.apply_env(env(&[("VOXCTRL_SERVER_REQUIRE_API_KEY", "maybe")])).unwrap_err();
         assert!(err.to_string().contains("VOXCTRL_SERVER_REQUIRE_API_KEY"), "{err}");
+    }
+
+    #[test]
+    fn admin_bind_comes_from_the_environment_and_needs_its_own_port() {
+        let mut cfg = ServerConfig::default();
+        cfg.apply_env(|n| (n == "VOXCTRL_SERVER_ADMIN_BIND").then(|| "127.0.0.1:8789".to_string())).unwrap();
+        assert_eq!(cfg.admin_bind, "127.0.0.1:8789");
+        cfg.validate().unwrap();
+        cfg.admin_bind = "nonsense".into();
+        assert!(cfg.validate().is_err());
+        cfg.admin_bind = format!("127.0.0.1:{}", cfg.bind.rsplit(':').next().unwrap());
+        assert!(cfg.validate().is_err());
     }
 
     #[test]

@@ -59,8 +59,12 @@ is on, VoxCtrl:
   background; until it is here, the service's speech server speaks. You can
   pick another engine instead (see [Your own TTS engine](#your-own-tts-engine));
 - talks to the hosted agent directly with a short-lived token from your
-  account (`agent.kind = "voxagent"`). The token is renewed in the background
-  about every 6 hours, and lasts 7 days;
+  account (`agent.kind = "voxagent"`). The token lasts a day and is renewed in
+  the background about every 6 hours, going by the clock, so a computer that
+  slept longer renews as it wakes and before its first agent turn. If the
+  service still refuses the token (a password changed on another device), the
+  app renews at once and tries the turn again; a session that has ended signs
+  you out with a message;
 - turns AI post-processing (Settings → OpenAI API) off, since the account
   offers no language model for it.
 

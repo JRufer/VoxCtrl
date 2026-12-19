@@ -545,7 +545,23 @@ async fn run(cli: Cli) -> Result<()> {
     if state.speech.is_some() {
         monitor.watch(&state.speech_pool.0);
     }
-    let app = http::router(state);
+    // With admin_bind set, the admin API, /metrics and /status move to their own
+    // address, so the public port answers only clients.
+    let admin_bind = effective.admin_bind.trim().to_string();
+    let (app, admin_app) = if admin_bind.is_empty() {
+        (http::router(state), None)
+    } else {
+        (http::client_router(state.clone()), Some(http::admin_router(state)))
+    };
+    let admin_listener = match &admin_app {
+        Some(_) => {
+            let l = std::net::TcpListener::bind(&admin_bind)
+                .with_context(|| format!("Could not listen on {admin_bind} (admin_bind)"))?;
+            l.set_nonblocking(true).context("Could not prepare the admin socket")?;
+            Some(l)
+        }
+        None => None,
+    };
 
     let listener = std::net::TcpListener::bind(&effective.bind)
         .with_context(|| format!("Could not listen on {}", effective.bind))?;
@@ -569,10 +585,20 @@ async fn run(cli: Cli) -> Result<()> {
         effective.capacity.max_waiting_per_key
     );
     info!("  Endpoint: {scheme}://{addr}/v1  (use this machine's address from a client)");
+    let admin_addr = admin_listener.as_ref().and_then(|l| l.local_addr().ok()).map_or(addr, |a| a);
     if effective.admin_token.trim().is_empty() {
         info!("  Live load page: off (set admin_token to watch CPU, GPU and queues at /status)");
     } else {
-        info!("  Live load page: {scheme}://{addr}/status  (sign in with the admin token)");
+        info!("  Live load page: {scheme}://{admin_addr}/status  (sign in with the admin token)");
+        if admin_listener.is_some() {
+            info!("  Admin API: {scheme}://{admin_addr}/admin/v1  (only there, not on the public port)");
+        } else {
+            warn!(
+                "  Admin API: on the public port. Set admin_bind (or VOXCTRL_SERVER_ADMIN_BIND), e.g. \
+                 127.0.0.1:8789 or a tailnet address, so /admin, /metrics and /status are not reachable \
+                 where clients are."
+            );
+        }
     }
     match &identity {
         Some(identity) => info!(
@@ -606,25 +632,19 @@ async fn run(cli: Cli) -> Result<()> {
         shutdown_signal().await;
         stop.graceful_shutdown(Some(std::time::Duration::from_secs(10)));
     });
-    match identity {
-        Some(identity) => {
-            let tls = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(identity.server_config()?));
-            // A client that speaks plain HTTP to this port is answered with
-            // how to pair, rather than a connection that just closes.
-            plain_http::https_server(listener, tls)
-                .handle(handle)
-                .serve(app.into_make_service())
-                .await
-                .context("The HTTPS server stopped with an error")?;
-        }
-        None => {
-            limits::apply(axum_server::from_tcp(listener))
-                .handle(handle)
-                .serve(app.into_make_service())
-                .await
-                .context("The HTTP server stopped with an error")?;
-        }
+    let tls = match &identity {
+        Some(identity) => Some(axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(identity.server_config()?))),
+        None => None,
+    };
+    if let (Some(admin_app), Some(admin_listener)) = (admin_app, admin_listener) {
+        let (tls, handle) = (tls.clone(), handle.clone());
+        tokio::spawn(async move {
+            if let Err(e) = serve_on(admin_listener, admin_app, tls, handle).await {
+                tracing::error!("The admin listener stopped: {e:#}");
+            }
+        });
     }
+    serve_on(listener, app, tls, handle).await?;
     if let Some(store) = &key_store {
         if let Err(e) = store.flush() {
             warn!("Could not save per-user key usage: {e:#}");
@@ -632,6 +652,28 @@ async fn run(cli: Cli) -> Result<()> {
     }
     info!("voxctrl-server stopped");
     Ok(())
+}
+
+/// Serve `app` on `listener` until `handle` shuts it down: HTTPS when `tls` is
+/// given (a plain-HTTP client is told how to pair), plain HTTP otherwise.
+async fn serve_on(
+    listener: std::net::TcpListener,
+    app: axum::Router,
+    tls: Option<axum_server::tls_rustls::RustlsConfig>,
+    handle: axum_server::Handle,
+) -> Result<()> {
+    match tls {
+        Some(tls) => plain_http::https_server(listener, tls)
+            .handle(handle)
+            .serve(app.into_make_service())
+            .await
+            .context("The HTTPS server stopped with an error"),
+        None => limits::apply(axum_server::from_tcp(listener))
+            .handle(handle)
+            .serve(app.into_make_service())
+            .await
+            .context("The HTTP server stopped with an error"),
+    }
 }
 
 /// `--healthcheck`: ask the server listening on `bind` for `/health`.
