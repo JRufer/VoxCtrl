@@ -151,16 +151,40 @@ fn delete_session() {
 }
 
 /// Signed in to a VoxCtrl account that is a subscriber (paid plan, not
-/// paused), with the VoxCtrl service (hosted mode) switched on. Settings →
-/// Vox AI Agent is for them only; see [`agent_unlocked`].
+/// paused), with the VoxCtrl service (hosted mode) switched on: Vox AI, the
+/// account's hosted agent, may be used. See [`vox_ai_unlocked`].
 static PAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Whether the AI Agent may be used: only while signed in as a subscriber
-/// with the VoxCtrl service on. Signed out, with a paused account, or with
-/// the service off, everything under Settings → Vox AI Agent is off
+/// Whether the agent set up under Settings → Vox AI Agent may be used. Your
+/// own agent (a Hermes you run, your own VoxCtrl server's agent, an agent at
+/// an address you entered) needs no account. Only Vox AI does: in hosted
+/// mode the agent is the account's, so it needs a signed-in subscriber
 /// (docs/agents.md, "Who can use the agent").
+static AGENT_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Whether the agent may be used: always outside hosted mode (your own
+/// agent), and in hosted mode (Vox AI) only while signed in as a subscriber.
 pub fn agent_unlocked() -> bool {
+    AGENT_OK.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Whether Vox AI itself may be used: signed in as a subscriber with the
+/// VoxCtrl service on. Things only Vox AI does (a "Chat with LLM" target set
+/// to Vox AI, commands from the account's phone) check this.
+pub fn vox_ai_unlocked() -> bool {
     PAID.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Signed in to a VoxCtrl account that is a subscriber, whether or not hosted
+/// mode is on (commands from the account's phone need only this).
+pub fn signed_in_subscriber() -> bool {
+    load_session().is_some_and(|s| s.account.subscriber)
+}
+
+/// Whether the agent is unlocked, given hosted mode and whether this computer
+/// is signed in as a subscriber with hosted mode on.
+fn agent_ok(hosted_mode: bool, paid: bool) -> bool {
+    !hosted_mode || paid
 }
 
 /// Read the saved session once at start, before the first dictation, and
@@ -169,6 +193,7 @@ pub fn agent_unlocked() -> bool {
 pub fn load_access(hosted_mode: bool) {
     let paid = hosted_mode && load_session().is_some_and(|s| s.account.subscriber);
     PAID.store(paid, std::sync::atomic::Ordering::SeqCst);
+    AGENT_OK.store(agent_ok(hosted_mode, paid), std::sync::atomic::Ordering::SeqCst);
 }
 
 /// After the session changed: remember whether the agent is unlocked, and
@@ -764,6 +789,16 @@ pub async fn account_set_reply_voice(app: tauri::AppHandle, voice: String) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_agent_needs_no_account_vox_ai_does() {
+        // Hosted mode off: your own Hermes, VoxCtrl server or agent address,
+        // signed in or not.
+        assert!(agent_ok(false, false));
+        // Hosted mode on: the agent is Vox AI, for a signed-in subscriber.
+        assert!(agent_ok(true, true));
+        assert!(!agent_ok(true, false));
+    }
 
     #[test]
     fn only_encrypted_servers_take_a_password() {

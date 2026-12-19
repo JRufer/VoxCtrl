@@ -10,6 +10,7 @@
   import AgentMemory from "./AgentMemory.svelte";
   import AgentBackup from "./AgentBackup.svelte";
   import type { OutputTarget } from "./routing-types";
+  import { agentAllowed } from "../../stores/agentAccess";
 
   let { cfg = $bindable(), onOpenAccount } = $props<{ cfg: AppConfig; onOpenAccount?: () => void }>();
   function markDirty() {
@@ -63,23 +64,24 @@
   let remote = $state<RemoteStatus | null>(null);
   const signedIn = $derived(!!cfg.account?.username);
 
-  /** The AI Agent is for subscribers using Vox Services: signed in to a VoxCtrl
-   * account that is one, with "Use the VoxCtrl service" (hosted mode) on under
-   * Account. Until then, everything on this page is off (the app refuses agent
-   * turns too). */
+  /** Your own agent (a Hermes you run, your own VoxCtrl server's agent) needs no
+   * account. Only Vox AI does: with "Use the VoxCtrl service" (hosted mode) on
+   * under Account the agent is the account's, so it is for a signed-in
+   * subscriber, and otherwise everything on this page is off (the app refuses
+   * agent turns too). See stores/agentAccess.ts `agentAllowed`. */
   interface AccountAccess {
     signed_in: boolean;
     account: { subscriber: boolean; status: string } | null;
     hosted_mode?: boolean;
   }
   let access = $state<AccountAccess | null>(null);
-  const locked = $derived(!(access?.signed_in && access.account?.subscriber && access.hosted_mode));
+  const locked = $derived(!access || !agentAllowed(access));
   const paused = $derived(!!access?.signed_in && !access.account?.subscriber);
   $effect(() => {
     const load = () =>
       invoke<AccountAccess>("account_status", { refresh: false })
-        .then((s) => (access = s ?? null))
-        .catch(() => (access = null));
+        .then((s) => (access = s ?? { signed_in: false, account: null }))
+        .catch(() => (access = { signed_in: false, account: null }));
     load();
     let stop: (() => void) | undefined;
     listen("account-changed", load).then((u) => (stop = u));
@@ -135,7 +137,7 @@
   }
 
   /** The agent's name: what you say after "Hey", and what it is told it is called. No name = "Vox".
-   * Signed out or without a subscription the agent is locked and only "Hey Vox" works, so the
+   * While Vox AI is locked (Vox Services on, no subscription) only "Hey Vox" works, so the
    * page says that rather than a name that would not wake anything. */
   const name = $derived(
     (!locked && cfg.agent.on_server && !cfg.account?.hosted_mode && check?.ok && check.name ? check.name : !locked ? cfg.agent.name : "")?.trim() ||
@@ -298,15 +300,16 @@
     </div>
   </div>
 
-  {#if locked}
+  {#if locked && access}
     <div class="vx-banner warn" role="status" data-testid="agent-locked">
       <VxIcon name="lock" size={15} />
       <span>
         {#if paused}
-          Your VoxCtrl account is paused, so the Vox AI Agent is off. It comes back when your subscription is active again.
+          Your VoxCtrl account is paused, so Vox AI is off. It comes back when your subscription is active again. To use
+          your own Hermes or VoxCtrl server meanwhile, switch off <strong>Use the VoxCtrl service</strong> under Account.
         {:else}
-          These settings are turned on when you sign in to Vox Services under the Account tab and switch on
-          <strong>Use the VoxCtrl service</strong>.
+          Vox AI is part of Vox Services: sign in under the Account tab to use it. To use your own Hermes or VoxCtrl
+          server instead, switch off <strong>Use the VoxCtrl service</strong> under Account; that needs no account.
         {/if}
       </span>
       {#if onOpenAccount}

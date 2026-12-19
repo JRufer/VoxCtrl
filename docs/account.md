@@ -29,9 +29,10 @@ a beta tester.
 **Settings → Account** shows who you are signed in as and whether you are a
 **subscriber**. During the beta every approved tester is one. A tester whose
 access is paused sees **Access paused** and keeps using VoxCtrl with their own
-settings. The **Vox AI Agent** is for subscribers with **Use the VoxCtrl service**
-on: signed out, paused or with the service off, Settings → Vox AI Agent is locked and nothing is sent to any agent (see
-[Who can use the agent](./agents.md#who-can-use-the-agent)).
+settings. **Vox AI**, the hosted agent, is for subscribers with **Use the VoxCtrl
+service** on. Your own agent (Hermes, or your own VoxCtrl server's) needs no
+account: with the service off, or signed out, Settings → Vox AI Agent is yours
+to set up (see [Who can use the agent](./agents.md#who-can-use-the-agent)).
 
 - Your password goes to the account server once, over HTTPS, and is never
   stored on this computer. VoxCtrl refuses to send it to a plain `http://`
