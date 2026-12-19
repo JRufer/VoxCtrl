@@ -17,8 +17,8 @@ use std::time::Duration;
 use futures_util::stream::BoxStream;
 use futures_util::StreamExt;
 use serde_json::{json, Value};
-use voxagent_client::voxagent_crypto::{self as crypto, wrap};
-use voxagent_client::{Config, Error, QuotePolicy, SealedClient};
+use voxagent_client::voxagent_crypto::{self as crypto, devices, wrap};
+use voxagent_client::{tdx::TdxPolicy, Config, Error, QuotePolicy, SealedClient};
 
 /// The file, in the agent's key folder, that holds this device's key.
 pub const DEVICE_KEY_FILE: &str = "voxagent-device-key.json";
@@ -26,10 +26,19 @@ pub const DEVICE_KEY_FILE: &str = "voxagent-device-key.json";
 /// What a sealed call may take, end to end.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Said when a sealed session would need hardware attestation checked.
-pub(crate) const NO_ATTESTATION: &str = "can only be reached through an end-to-end encrypted session, and this \
-version of VoxCtrl cannot yet check the hardware proof (attestation) that production servers send. For a \
-development server, turn on \"Trust test attestation\".";
+/// How long a new device's request to be approved lasts on the service.
+const APPROVAL_MINUTES: u32 = 15;
+
+/// What the account's encrypted data keys look like from this device.
+#[derive(Debug, Clone, Default, serde::Serialize, PartialEq, Eq)]
+pub struct DeviceKeys {
+    /// Whether a recovery copy of the data key is stored.
+    pub has_recovery: bool,
+    /// How many devices hold a copy (this one included).
+    pub devices: usize,
+    /// How many new devices are waiting to be approved.
+    pub waiting: usize,
+}
 
 /// This device's key for the account's data key: an X-Wing key pair derived
 /// from a seed kept in [`DEVICE_KEY_FILE`].
@@ -66,6 +75,11 @@ impl DeviceKey {
         }
         let (sk, pk) = wrap::derive_keypair(&seed);
         Ok(Self { holder: format!("device:{}", file.device_id), sk, pk })
+    }
+
+    /// The code this device shows so another device can approve it.
+    pub(crate) fn pairing_code(&self) -> String {
+        devices::pairing_code(&wrap::public_key_bytes(&self.pk))
     }
 }
 
@@ -114,6 +128,120 @@ fn from_hex(text: &str) -> Option<Vec<u8>> {
 /// An open sealed session.
 pub(crate) struct SealedLink {
     client: SealedClient,
+    user: uuid::Uuid,
+    /// The data keys this session holds, to wrap to a new device or a recovery code.
+    keys: Vec<(u16, crypto::Dek)>,
+    name: String,
+}
+
+/// How the service's attestation is checked: a production server's Intel TDX
+/// quote against Intel's root and the published images, or (developer servers
+/// only, when the person turned it on) a test quote that proves nothing.
+fn policy(allow_test_attestation: bool) -> QuotePolicy {
+    if allow_test_attestation {
+        QuotePolicy::DevelopmentTestQuote { measurement: None }
+    } else {
+        QuotePolicy::Tdx(TdxPolicy::default())
+    }
+}
+
+fn config(base: &str, token: &str, policy: &QuotePolicy, keys: Vec<(u16, crypto::Dek)>) -> Config {
+    Config { base_url: base.to_string(), access_token: token.to_string(), keys, quote_policy: policy.clone() }
+}
+
+/// A session without the data key, to read and store wrapped keys; and the account it is for.
+async fn probe(
+    base: &str,
+    token: &str,
+    policy: &QuotePolicy,
+    name: &str,
+) -> Result<(SealedClient, uuid::Uuid), String> {
+    let probe = SealedClient::connect(config(base, token, policy, Vec::new())).await.map_err(|e| said(&e, name))?;
+    let user = uuid::Uuid::parse_str(&probe.user_id())
+        .map_err(|_| format!("{name} named the account in a form this VoxCtrl cannot read."))?;
+    Ok((probe, user))
+}
+
+/// `GET` a `/v1` list as JSON.
+async fn get_json(client: &SealedClient, path: &str, what: &str, name: &str) -> Result<Value, String> {
+    let answer = client.request("GET", path, &[], "").await.map_err(|e| said(&e, name))?;
+    if answer.status != 200 {
+        return Err(format!("{name} would not list {what} (HTTP {}).", answer.status));
+    }
+    Ok(serde_json::from_str(&answer.body).unwrap_or(Value::Null))
+}
+
+/// Store one wrapped data key.
+async fn put_wrapped(
+    client: &SealedClient,
+    holder: &str,
+    version: u16,
+    wrapped: &[u8],
+    name: &str,
+) -> Result<(), String> {
+    let body = json!({ "alg": wrap::ALG, "wrapped": b64_encode(wrapped) }).to_string();
+    let path = format!("/v1/keys/{holder}/{version}");
+    let stored = client
+        .request("PUT", &path, &[("content-type", "application/json")], &body)
+        .await
+        .map_err(|e| said(&e, name))?;
+    if !(200..300).contains(&stored.status) {
+        return Err(format!("{name} would not store the key (HTTP {}).", stored.status));
+    }
+    Ok(())
+}
+
+fn entries(listed: &Value) -> Vec<Value> {
+    listed.get("data").and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+fn holder_of(entry: &Value) -> &str {
+    entry.get("holder").and_then(Value::as_str).unwrap_or("")
+}
+
+fn version_and_wrapped(entry: &Value) -> Option<(u16, Vec<u8>)> {
+    let version = entry.get("key_version").and_then(Value::as_u64).and_then(|v| u16::try_from(v).ok())?;
+    let wrapped = entry.get("wrapped").and_then(Value::as_str).and_then(b64_decode)?;
+    Some((version, wrapped))
+}
+
+/// The code this computer shows to be approved by another device.
+pub(crate) fn this_device_code(key_dir: Option<&Path>, name: &str) -> Result<String, String> {
+    let dir = key_dir.ok_or_else(|| format!("{name} needs a folder for this device's key, and none is set."))?;
+    Ok(DeviceKey::load_or_create(dir)?.pairing_code())
+}
+
+/// Give this computer the account's data key with the recovery code: unwrap the
+/// recovery copy and keep it wrapped to this device's key.
+pub(crate) async fn use_recovery_code(
+    base: &str,
+    token: &str,
+    key_dir: Option<&Path>,
+    allow_test_attestation: bool,
+    name: &str,
+    typed: &str,
+) -> Result<(), String> {
+    let (rsk, _) = devices::recovery_keypair(typed)
+        .map_err(|_| "That is not a recovery code: it has 26 letters and digits.".to_string())?;
+    let dir = key_dir.ok_or_else(|| format!("{name} needs a folder for this device's key, and none is set."))?;
+    let device = DeviceKey::load_or_create(dir)?;
+    let (client, user) = probe(base, token, &policy(allow_test_attestation), name).await?;
+    let listed = get_json(&client, "/v1/keys", "your account's keys", name).await?;
+    let copies: Vec<(u16, Vec<u8>)> = entries(&listed)
+        .iter()
+        .filter(|e| holder_of(e) == devices::RECOVERY_HOLDER)
+        .filter_map(version_and_wrapped)
+        .collect();
+    if copies.is_empty() {
+        return Err(format!("Your {name} account has no recovery code yet."));
+    }
+    for (version, wrapped) in copies {
+        let dek = wrap::unwrap(&rsk, user, version, devices::RECOVERY_HOLDER, &wrapped)
+            .map_err(|_| "That recovery code does not open your data key. Check it and try again.".to_string())?;
+        let mine = wrap::wrap(&device.pk, user, version, &device.holder, &dek).map_err(|e| e.to_string())?;
+        put_wrapped(&client, &device.holder, version, &mine, name).await?;
+    }
+    Ok(())
 }
 
 impl SealedLink {
@@ -126,31 +254,74 @@ impl SealedLink {
         allow_test_attestation: bool,
         name: &str,
     ) -> Result<Self, String> {
-        if !allow_test_attestation {
-            return Err(format!("{name} {NO_ATTESTATION}"));
-        }
         let dir = key_dir.ok_or_else(|| format!("{name} needs a folder for this device's key, and none is set."))?;
         let device = DeviceKey::load_or_create(dir)?;
-        let policy = QuotePolicy::DevelopmentTestQuote { measurement: None };
-        let config = |keys| Config {
-            base_url: base.to_string(),
-            access_token: token.to_string(),
-            keys,
-            quote_policy: policy.clone(),
-        };
+        let policy = policy(allow_test_attestation);
         // A first session without the data key, to fetch it.
-        let probe = SealedClient::connect(config(Vec::new())).await.map_err(|e| said(&e, name))?;
-        let user = uuid::Uuid::parse_str(&probe.user_id())
-            .map_err(|_| format!("{name} named the account in a form this VoxCtrl cannot read."))?;
-        let listed = probe.request("GET", "/v1/keys", &[], "").await.map_err(|e| said(&e, name))?;
-        if listed.status != 200 {
-            return Err(format!("{name} would not list your account's keys (HTTP {}).", listed.status));
-        }
-        let listed: Value = serde_json::from_str(&listed.body).unwrap_or(Value::Null);
+        let (probe, user) = probe(base, token, &policy, name).await?;
+        let listed = get_json(&probe, "/v1/keys", "your account's keys", name).await?;
         let keys = account_keys(&probe, &listed, &device, user, name).await?;
         drop(probe);
-        let client = SealedClient::connect(config(keys)).await.map_err(|e| said(&e, name))?;
-        Ok(Self { client })
+        let client =
+            SealedClient::connect(config(base, token, &policy, keys.clone())).await.map_err(|e| said(&e, name))?;
+        Ok(Self { client, user, keys, name: name.to_string() })
+    }
+
+    /// The account's keys and waiting devices, as this device sees them.
+    pub(crate) async fn device_keys(&self) -> Result<DeviceKeys, String> {
+        let name = &self.name;
+        let listed = get_json(&self.client, "/v1/keys", "your account's keys", name).await?;
+        let entries = entries(&listed);
+        let mut holders: Vec<&str> = entries.iter().map(holder_of).filter(|h| h.starts_with("device:")).collect();
+        holders.sort_unstable();
+        holders.dedup();
+        let pending = get_json(&self.client, "/v1/devices/pending", "devices waiting for approval", name).await?;
+        Ok(DeviceKeys {
+            has_recovery: entries.iter().any(|e| holder_of(e) == devices::RECOVERY_HOLDER),
+            devices: holders.len(),
+            waiting: self::entries(&pending).len(),
+        })
+    }
+
+    /// Make a new recovery code and keep the data key wrapped to it, replacing
+    /// any earlier code. Shown to the person once.
+    pub(crate) async fn new_recovery_code(&self) -> Result<String, String> {
+        let code = zeroize::Zeroizing::new(devices::new_recovery_code().map_err(|e| e.to_string())?);
+        let (_, rpk) = devices::recovery_keypair(&code).map_err(|e| e.to_string())?;
+        for (version, dek) in &self.keys {
+            let wrapped =
+                wrap::wrap(&rpk, self.user, *version, devices::RECOVERY_HOLDER, dek).map_err(|e| e.to_string())?;
+            put_wrapped(&self.client, devices::RECOVERY_HOLDER, *version, &wrapped, &self.name).await?;
+        }
+        Ok(code.to_string())
+    }
+
+    /// Approve the new device that shows `typed`: wrap the data key to the
+    /// public key whose pairing code matches. A key the service swapped in
+    /// would show a different code, so it is never given the data key.
+    pub(crate) async fn approve_device(&self, typed: &str) -> Result<(), String> {
+        let name = &self.name;
+        let pending = get_json(&self.client, "/v1/devices/pending", "devices waiting for approval", name).await?;
+        let matching: Vec<(String, Vec<u8>)> = entries(&pending)
+            .iter()
+            .filter_map(|e| {
+                let holder = holder_of(e).to_string();
+                let pk = e.get("public_key").and_then(Value::as_str).and_then(b64_decode)?;
+                (holder.starts_with("device:") && devices::pairing_code_matches(typed, &pk)).then_some((holder, pk))
+            })
+            .collect();
+        let [(holder, pk)] = matching.as_slice() else {
+            return Err(format!(
+                "No device waiting for approval shows that code. Check the code on the new device; it asks again \
+                 when {name} is opened there, and each request lasts {APPROVAL_MINUTES} minutes."
+            ));
+        };
+        let pk = wrap::public_key(pk).map_err(|_| "The new device sent a damaged key.".to_string())?;
+        for (version, dek) in &self.keys {
+            let wrapped = wrap::wrap(&pk, self.user, *version, holder, dek).map_err(|e| e.to_string())?;
+            put_wrapped(&self.client, holder, *version, &wrapped, name).await?;
+        }
+        Ok(())
     }
 
     /// One `/v1/*` request: its status and JSON body (`Null` when there is none).
@@ -214,23 +385,30 @@ async fn account_keys(
         // The account's first device: make the data key and keep it wrapped to this device.
         let dek = crypto::new_dek().map_err(|e| e.to_string())?;
         let wrapped = wrap::wrap(&device.pk, user, 1, &device.holder, &dek).map_err(|e| e.to_string())?;
-        let body = json!({ "alg": wrap::ALG, "wrapped": b64_encode(&wrapped) }).to_string();
-        let path = format!("/v1/keys/{}/1", device.holder);
-        let stored = probe
-            .request("PUT", &path, &[("content-type", "application/json")], &body)
-            .await
-            .map_err(|e| said(&e, name))?;
-        if !(200..300).contains(&stored.status) {
-            return Err(format!("{name} would not store this computer's key (HTTP {}).", stored.status));
-        }
+        put_wrapped(probe, &device.holder, 1, &wrapped, name).await?;
         return Ok(vec![(1, dek)]);
     }
     let has_current = current.is_none_or(|c| keys.iter().any(|(v, _)| *v == c));
     if keys.is_empty() || !has_current {
-        return Err(format!(
-            "Your {name} account's data key is held by another device, and this computer has not been given a \
-             copy. Adding a device is not in this version of VoxCtrl yet."
-        ));
+        // Ask to be approved: only this device's public key goes to the service.
+        let body = json!({ "public_key": b64_encode(&wrap::public_key_bytes(&device.pk)) }).to_string();
+        let path = format!("/v1/devices/pending/{}", device.holder);
+        let asked = probe.request("PUT", &path, &[("content-type", "application/json")], &body).await;
+        let asked = matches!(asked, Ok(ref a) if (200..300).contains(&a.status));
+        let code = device.pairing_code();
+        return Err(if asked {
+            format!(
+                "This computer needs your approval before it can open your {name} data. On a computer or phone \
+                 that already uses {name}, open Account settings and approve a new device with this code: {code}. \
+                 No other device? Enter your recovery code under Settings → Account on this computer."
+            )
+        } else {
+            format!(
+                "Your {name} account's data key is held by another device, and this computer has not been given a \
+                 copy. Enter your recovery code under Settings → Account, or approve this computer from a device \
+                 that has the key (code {code})."
+            )
+        });
     }
     Ok(keys)
 }
@@ -253,7 +431,9 @@ fn said(e: &Error, name: &str) -> String {
         }
         Error::Server { status: 401 | 403, .. } => format!("{name} did not accept the key."),
         Error::Server { message, .. } if !message.is_empty() => format!("{name}: {message}"),
-        Error::Attestation(why) => format!("{name} could not prove what it runs, so nothing was sent ({why})."),
+        Error::Attestation(why) => {
+            format!("{name} could not prove what it runs (hardware attestation), so nothing was sent ({why}).")
+        }
         other => format!("{name} could not be reached securely ({}).", transport(other)),
     }
 }

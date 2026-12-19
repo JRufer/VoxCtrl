@@ -24,6 +24,8 @@ pub mod hosted;
 pub mod reminders;
 #[cfg(feature = "sealed")]
 mod sealed;
+#[cfg(feature = "sealed")]
+pub use sealed::DeviceKeys;
 pub mod speech;
 pub use clock::Clock;
 pub use hosted::{
@@ -614,6 +616,61 @@ impl Agent {
             let _ = (&self.key_dir, self.allow_test_attestation);
             Err(format!("{} needs end-to-end encrypted sessions, and this build of VoxCtrl has none.", self.name))
         }
+    }
+
+    /// The sealed session, opening it if needed; `Err` when this agent is used
+    /// plainly (Hermes, or a hosted agent in developer mode).
+    #[cfg(feature = "sealed")]
+    async fn sealed_link(&self) -> std::result::Result<Arc<sealed::SealedLink>, String> {
+        match self.transport().await? {
+            Transport::Sealed(link) => Ok(link),
+            Transport::Plain => Err(format!(
+                "{} keeps no encrypted data key here: this server does not use end-to-end encryption.",
+                self.name
+            )),
+        }
+    }
+
+    /// Settings → Account → Devices: the account's encrypted data keys as this
+    /// computer sees them.
+    #[cfg(feature = "sealed")]
+    pub async fn device_keys(&self) -> std::result::Result<DeviceKeys, String> {
+        self.sealed_link().await?.device_keys().await
+    }
+
+    /// The code this computer shows so another device can approve it.
+    #[cfg(feature = "sealed")]
+    pub fn this_device_code(&self) -> std::result::Result<String, String> {
+        sealed::this_device_code(self.key_dir.as_deref(), &self.name)
+    }
+
+    /// Make a new recovery code (replacing any earlier one). Shown once.
+    #[cfg(feature = "sealed")]
+    pub async fn new_recovery_code(&self) -> std::result::Result<String, String> {
+        self.sealed_link().await?.new_recovery_code().await
+    }
+
+    /// Approve the new device that shows `code`.
+    #[cfg(feature = "sealed")]
+    pub async fn approve_device(&self, code: &str) -> std::result::Result<(), String> {
+        self.sealed_link().await?.approve_device(code).await
+    }
+
+    /// Give this computer the data key with the recovery code; the next
+    /// request opens a session that holds it.
+    #[cfg(feature = "sealed")]
+    pub async fn use_recovery_code(&self, code: &str) -> std::result::Result<(), String> {
+        sealed::use_recovery_code(
+            &self.base,
+            &self.api_key,
+            self.key_dir.as_deref(),
+            self.allow_test_attestation,
+            &self.name,
+            code,
+        )
+        .await?;
+        *self.transport.lock().await = None;
+        self.transport().await.map(|_| ())
     }
 
     /// Whether requests go through a sealed session.
@@ -1975,6 +2032,44 @@ impl AgentLink {
         }
     }
 
+    /// The hosted agent this link reaches directly, for its encrypted-data
+    /// device settings; a VoxCtrl server's agent keeps no data key here.
+    #[cfg(feature = "sealed")]
+    fn sealed_agent(&self) -> std::result::Result<&Agent, String> {
+        match self {
+            AgentLink::Direct(a) => Ok(a),
+            AgentLink::Server(a) => Err(format!(
+                "{} runs through your VoxCtrl server, so this computer keeps no data key for it.",
+                a.name()
+            )),
+        }
+    }
+
+    #[cfg(feature = "sealed")]
+    pub async fn device_keys(&self) -> std::result::Result<DeviceKeys, String> {
+        self.sealed_agent()?.device_keys().await
+    }
+
+    #[cfg(feature = "sealed")]
+    pub fn this_device_code(&self) -> std::result::Result<String, String> {
+        self.sealed_agent()?.this_device_code()
+    }
+
+    #[cfg(feature = "sealed")]
+    pub async fn new_recovery_code(&self) -> std::result::Result<String, String> {
+        self.sealed_agent()?.new_recovery_code().await
+    }
+
+    #[cfg(feature = "sealed")]
+    pub async fn approve_device(&self, code: &str) -> std::result::Result<(), String> {
+        self.sealed_agent()?.approve_device(code).await
+    }
+
+    #[cfg(feature = "sealed")]
+    pub async fn use_recovery_code(&self, code: &str) -> std::result::Result<(), String> {
+        self.sealed_agent()?.use_recovery_code(code).await
+    }
+
     pub async fn save_soul(&self, text: &str, max_chars: usize) -> std::result::Result<Soul, String> {
         match self {
             AgentLink::Direct(a) => a.save_soul(text, max_chars).await,
@@ -2289,6 +2384,8 @@ pub mod testing {
         pub idempotency_keys: Mutex<Vec<String>>,
         /// Wrapped data keys stored through `/v1/keys`: holder, version, value.
         pub wrapped_keys: Mutex<Vec<(String, u64, String)>>,
+        /// New devices waiting for approval (`/v1/devices/pending`): holder, public key.
+        pub pending_devices: Mutex<Vec<(String, String)>>,
         /// Sealed sessions opened: how many data keys each released.
         pub sessions: Mutex<Vec<usize>>,
         /// The soul.md saved through `PUT /v1/me/soul`; none is the default.
@@ -2386,7 +2483,35 @@ pub mod testing {
                      Path((holder, version)): Path<(String, u64)>,
                      Json(body): Json<Value>| async move {
                         let wrapped = body["wrapped"].as_str().unwrap_or("").to_string();
-                        seen.wrapped_keys.lock().unwrap().push((holder, version, wrapped));
+                        seen.pending_devices.lock().unwrap().retain(|(h, _)| *h != holder);
+                        let mut keys = seen.wrapped_keys.lock().unwrap();
+                        keys.retain(|(h, v, _)| !(*h == holder && *v == version));
+                        keys.push((holder, version, wrapped));
+                        StatusCode::NO_CONTENT
+                    },
+                ),
+            )
+            .route(
+                "/v1/devices/pending",
+                get(|State(seen): State<Arc<Seen>>| async move {
+                    let data: Vec<Value> = seen
+                        .pending_devices
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .map(|(holder, pk)| json!({"holder": holder, "public_key": pk}))
+                        .collect();
+                    Json(json!({"object": "list", "data": data}))
+                }),
+            )
+            .route(
+                "/v1/devices/pending/{holder}",
+                axum::routing::put(
+                    |State(seen): State<Arc<Seen>>, Path(holder): Path<String>, Json(body): Json<Value>| async move {
+                        let pk = body["public_key"].as_str().unwrap_or("").to_string();
+                        let mut pending = seen.pending_devices.lock().unwrap();
+                        pending.retain(|(h, _)| *h != holder);
+                        pending.push((holder, pk));
                         StatusCode::NO_CONTENT
                     },
                 ),
@@ -3398,10 +3523,36 @@ mod tests {
         assert!(again.check().await.problem.is_none());
         assert_eq!(seen.wrapped_keys.lock().unwrap().len(), 1);
 
-        // Another computer has no copy of the key, and is told so.
+        // Another computer has no copy of the key: it asks to be approved and shows its code.
         let elsewhere = tempfile::tempdir().unwrap();
         let other = Agent::prepare(&sealed(&url, elsewhere.path())).await.unwrap();
-        assert!(other.check().await.problem.unwrap().contains("held by another device"));
+        let problem = other.check().await.problem.unwrap();
+        let code = other.this_device_code().unwrap();
+        assert!(problem.contains("approval") && problem.contains(&code), "{problem}");
+        assert_eq!(seen.pending_devices.lock().unwrap().len(), 1, "only its public key was posted");
+        assert_eq!(agent.device_keys().await.unwrap(), DeviceKeys { has_recovery: false, devices: 1, waiting: 1 });
+        // A wrong code approves nothing; the right one (typed loosely) does.
+        let wrong = if code.starts_with('0') { "1111-1111-1111" } else { "0000-0000-0000" };
+        assert!(agent.approve_device(wrong).await.unwrap_err().contains("No device"));
+        agent.approve_device(&code.to_lowercase().replace('-', " ")).await.unwrap();
+        assert!(seen.pending_devices.lock().unwrap().is_empty());
+        let other = Agent::prepare(&sealed(&url, elsewhere.path())).await.unwrap();
+        assert!(other.check().await.problem.is_none());
+
+        // A recovery code lets a third computer in without another device.
+        let recovery = agent.new_recovery_code().await.unwrap();
+        assert_eq!(recovery.len(), 26 + 6);
+        assert!(agent.device_keys().await.unwrap().has_recovery);
+        let third_dir = tempfile::tempdir().unwrap();
+        let third = Agent::prepare(&sealed(&url, third_dir.path())).await.unwrap();
+        assert!(third.check().await.problem.is_some());
+        let mut typo = recovery.clone();
+        typo.replace_range(0..1, if typo.starts_with('Z') { "Y" } else { "Z" });
+        assert!(third.use_recovery_code(&typo).await.unwrap_err().contains("does not open"));
+        assert!(third.use_recovery_code("hello").await.unwrap_err().contains("not a recovery code"));
+        third.use_recovery_code(&recovery).await.unwrap();
+        assert!(third.check().await.problem.is_none());
+        assert_eq!(agent.device_keys().await.unwrap().devices, 3);
     }
 
     #[cfg(feature = "sealed")]

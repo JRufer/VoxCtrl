@@ -1147,6 +1147,40 @@ pub async fn usage(cfg: &voxctrl_config::AppConfig) -> Result<voxctrl_agent::Usa
     service.link(cfg).await?.usage().await
 }
 
+/// Settings → Account → Devices: the account's encrypted data keys as this
+/// computer sees them, or why they can't be read (such as this computer
+/// waiting to be approved), and the code this computer shows to be approved.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AgentDevices {
+    pub keys: Option<voxctrl_agent::DeviceKeys>,
+    pub problem: Option<String>,
+    pub this_code: Option<String>,
+}
+
+pub async fn devices(cfg: &voxctrl_config::AppConfig) -> Result<AgentDevices, String> {
+    let link = AgentService::default().link(cfg).await?;
+    let this_code = link.this_device_code().ok();
+    Ok(match link.device_keys().await {
+        Ok(keys) => AgentDevices { keys: Some(keys), problem: None, this_code },
+        Err(problem) => AgentDevices { keys: None, problem: Some(problem), this_code },
+    })
+}
+
+/// Make a new recovery code (replacing any earlier one), to show once.
+pub async fn new_recovery_code(cfg: &voxctrl_config::AppConfig) -> Result<String, String> {
+    AgentService::default().link(cfg).await?.new_recovery_code().await
+}
+
+/// Approve the new device that shows `code`.
+pub async fn approve_device(cfg: &voxctrl_config::AppConfig, code: &str) -> Result<(), String> {
+    AgentService::default().link(cfg).await?.approve_device(code).await
+}
+
+/// Give this computer the data key with the recovery code.
+pub async fn use_recovery_code(cfg: &voxctrl_config::AppConfig, code: &str) -> Result<(), String> {
+    AgentService::default().link(cfg).await?.use_recovery_code(code).await
+}
+
 /// Settings → Vox AI Agent → soul.md: the one the hosted agent uses now.
 pub async fn soul(cfg: &voxctrl_config::AppConfig) -> Result<voxctrl_agent::Soul, String> {
     let service = AgentService::default();

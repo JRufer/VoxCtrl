@@ -124,6 +124,26 @@ signing out, puts them back exactly as they were. Changes you made while in
 hosted mode to things it doesn't manage stay: your microphone, hotkeys, agent
 reply settings and allowed targets.
 
+## Devices
+
+In hosted mode, what you keep with Vox AI (history, memory, soul.md, skills)
+is encrypted with a data key only your devices hold; the service stores it
+only wrapped to each device's own key. **Settings → Account → Devices**
+(1.0.55) shows how many devices hold it and:
+
+- **Recovery code.** **Make a recovery code** shows a 26-character code once.
+  Write it down: on a computer with no other device at hand, **Use recovery
+  code** there gives it the key. Making a new one replaces the old one.
+- **Approve a new device.** A new computer or phone that has no copy yet asks
+  to be approved and shows a 12-character code (on a computer, in this same
+  card). Enter it here on a device that has the key. Only the device showing
+  that code receives the key; requests last 15 minutes and are made again
+  when the new device tries again.
+
+Lose every device and the recovery code, and your Vox AI data can't be opened
+again, by you or by the service. Details in
+[agents.md](agents.md#keys).
+
 ## For developers
 
 The account API is served by the hosted service under `/account/v1` (in the

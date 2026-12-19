@@ -106,6 +106,78 @@
     run(() => invoke<AccountStatus>("account_set_offline_fallback", { on }));
   }
 
+  // Settings → Account → Devices: Vox AI's end-to-end encrypted data key on
+  // each device (recovery code, approving a new device). See docs/account.md.
+  interface DeviceKeys {
+    has_recovery: boolean;
+    devices: number;
+    waiting: number;
+  }
+  interface AgentDevices {
+    keys: DeviceKeys | null;
+    problem: string | null;
+    this_code: string | null;
+  }
+  let devices = $state<AgentDevices | null>(null);
+  let devicesBusy = $state(false);
+  let devicesNote = $state<{ ok: boolean; text: string } | null>(null);
+  let shownRecovery = $state<string | null>(null);
+  let approveCode = $state("");
+  let recoveryInput = $state("");
+
+  const showDevices = $derived(!!status?.hosted_mode && subscriber && !cfg.agent.on_server);
+
+  async function loadDevices() {
+    try {
+      devices = await invoke<AgentDevices>("agent_devices", { config: cfg });
+    } catch (e) {
+      devices = { keys: null, problem: String(e), this_code: null };
+    }
+  }
+
+  $effect(() => {
+    if (showDevices && devices === null) loadDevices();
+  });
+
+  async function deviceAction(f: () => Promise<string | null>) {
+    devicesBusy = true;
+    devicesNote = null;
+    try {
+      const note = await f();
+      if (note) devicesNote = { ok: true, text: note };
+    } catch (e) {
+      devicesNote = { ok: false, text: String(e) };
+    } finally {
+      devicesBusy = false;
+      await loadDevices();
+    }
+  }
+
+  function makeRecoveryCode() {
+    deviceAction(async () => {
+      shownRecovery = await invoke<string>("agent_new_recovery_code", { config: cfg });
+      return null;
+    });
+  }
+
+  function approveDevice(e: Event) {
+    e.preventDefault();
+    deviceAction(async () => {
+      await invoke("agent_approve_device", { config: cfg, code: approveCode });
+      approveCode = "";
+      return "Approved. The new device can open your Vox AI data now.";
+    });
+  }
+
+  function useRecoveryCode(e: Event) {
+    e.preventDefault();
+    deviceAction(async () => {
+      await invoke("agent_use_recovery_code", { config: cfg, code: recoveryInput });
+      recoveryInput = "";
+      return "This computer can open your Vox AI data now.";
+    });
+  }
+
   async function changePassword(e: Event) {
     e.preventDefault();
     pwNote = null;
@@ -327,6 +399,124 @@
         </div>
       </div>
     {/if}
+
+    {#if showDevices}
+      <div class="vx-card" data-testid="account-devices">
+        <div class="vx-card-head">
+          <h3 class="vx-card-title"><VxIcon name="lock" size={14} /> Devices</h3>
+          {#if devices?.keys}
+            <span class="vx-pill">{devices.keys.devices} {devices.keys.devices === 1 ? "device" : "devices"}</span>
+          {/if}
+        </div>
+        <div class="vx-card-body padded">
+          <p class="hint">
+            What you keep with Vox AI is encrypted with a key that only your devices hold. The service keeps that key
+            only as locked copies.
+          </p>
+          {#if devices === null}
+            <p class="hint">Checking…</p>
+          {:else if devices.keys}
+            {#if shownRecovery}
+              <div class="vx-banner warn recovery" role="status" data-testid="recovery-code">
+                <div>
+                  <div class="label">Your recovery code</div>
+                  <div class="code mono">{shownRecovery}</div>
+                  <p class="hint">
+                    Write it down and keep it somewhere safe. It is shown only this once. If you lose every device and
+                    this code, your Vox AI data can't be opened again, by you or by us.
+                  </p>
+                  <button type="button" class="vx-btn vx-sm" onclick={() => (shownRecovery = null)}>I've saved it</button>
+                </div>
+              </div>
+            {/if}
+            <div class="vx-row">
+              <div class="vx-row-copy">
+                <span class="vx-row-label">Recovery code</span>
+                <span class="vx-row-hint">
+                  {#if devices.keys.has_recovery}
+                    Set. It opens your data on a new device when no other device is at hand. Making a new one replaces
+                    the old one.
+                  {:else}
+                    Not set yet. Make one so you can still open your data if you lose this computer.
+                  {/if}
+                </span>
+              </div>
+              <button type="button" class="vx-btn vx-sm" onclick={makeRecoveryCode} disabled={devicesBusy}>
+                {devices.keys.has_recovery ? "Make a new code" : "Make a recovery code"}
+              </button>
+            </div>
+            <form class="form approve" onsubmit={approveDevice}>
+              <label class="col-field">
+                <span class="label">
+                  Approve a new device{devices.keys.waiting ? ` (${devices.keys.waiting} waiting)` : ""}
+                </span>
+                <span class="vx-row-hint">
+                  Enter the 12-character code the new computer or phone shows. Only the device showing that code gets
+                  your key.
+                </span>
+                <input
+                  type="text"
+                  class="full mono"
+                  bind:value={approveCode}
+                  placeholder="XXXX-XXXX-XXXX"
+                  autocapitalize="characters"
+                  spellcheck="false"
+                  autocomplete="off"
+                />
+              </label>
+              <div class="actions">
+                <button type="submit" class="vx-btn vx-primary vx-sm" disabled={devicesBusy || approveCode.trim().length < 12}>
+                  Approve
+                </button>
+              </div>
+            </form>
+          {:else}
+            {#if devices.problem}
+              <div class="vx-banner warn" role="status">
+                <VxIcon name="alert" size={15} />
+                <span>{devices.problem}</span>
+              </div>
+            {/if}
+            {#if devices.this_code && devices.problem?.includes(devices.this_code)}
+              <div class="vx-row">
+                <div class="vx-row-copy">
+                  <span class="vx-row-label">This computer's code</span>
+                  <span class="vx-row-hint">Enter it on a device that already uses Vox AI, under Account → Devices.</span>
+                </div>
+                <span class="code mono" data-testid="this-device-code">{devices.this_code}</span>
+              </div>
+              <form class="form approve" onsubmit={useRecoveryCode}>
+                <label class="col-field">
+                  <span class="label">Or use your recovery code</span>
+                  <input
+                    type="text"
+                    class="full mono"
+                    bind:value={recoveryInput}
+                    placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX"
+                    autocapitalize="characters"
+                    spellcheck="false"
+                    autocomplete="off"
+                  />
+                </label>
+                <div class="actions">
+                  <button type="submit" class="vx-btn vx-primary vx-sm" disabled={devicesBusy || recoveryInput.trim().length < 26}>
+                    Use recovery code
+                  </button>
+                </div>
+              </form>
+            {/if}
+          {/if}
+          <div class="actions">
+            <button type="button" class="vx-btn vx-sm" onclick={() => deviceAction(async () => null)} disabled={devicesBusy}>
+              <VxIcon name="refresh" size={13} /> Check again
+            </button>
+          </div>
+          {#if devicesNote}
+            <span class="hint" class:bad-text={!devicesNote.ok} role="status">{devicesNote.text}</span>
+          {/if}
+        </div>
+      </div>
+    {/if}
   {/if}
 </section>
 
@@ -384,6 +574,18 @@
     color: var(--vx-cyan, #4cc9f0);
     cursor: pointer;
     font: inherit;
+  }
+  .approve {
+    margin-top: 10px;
+  }
+  .recovery {
+    margin-bottom: 10px;
+  }
+  .code {
+    font-size: 15px;
+    letter-spacing: 0.06em;
+    color: var(--vx-txt-0);
+    user-select: all;
   }
   .bad-text {
     color: var(--vx-bad);
