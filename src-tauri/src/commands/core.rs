@@ -187,10 +187,8 @@ pub async fn save_config(
 #[tauri::command]
 pub async fn stop_tts(state: State<'_, Arc<AppState>>) -> Result<(), String> {
     info!("TTS stop requested via command");
-    let handle = state.tts_handle.lock().await;
-    if let Some(ref tts) = *handle {
-        tts.stop();
-    }
+    // Also silences the rest of an agent reply, like the stop key.
+    crate::agent::interrupt(&state).await;
     Ok(())
 }
 

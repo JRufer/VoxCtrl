@@ -54,7 +54,7 @@ export interface AgentConfig {
   idle_minutes: number;
   /** Seconds after a reply in which the next dictation goes back to the agent. */
   reply_window_secs: number;
-  /** Talk straight to the agent: every dictation goes to it without "Hey <name>". Absent before 1.0.49. */
+  /** Talk straight to the agent: every dictation goes to it without "Hey <name>". Absent before 1.0.50. */
   direct?: boolean;
   speak_replies: boolean;
   keep_card_pinned: boolean;

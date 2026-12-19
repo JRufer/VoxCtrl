@@ -1145,13 +1145,14 @@ async fn run_gesture_loop(
         // channel (that would kill the thread and break all future TTS).
         if event.binding_id == voxctrl_routing::TTS_STOP_BINDING_ID {
             if event.kind == GestureKind::Start {
-                // Use the handle's stop() (not the raw stop_current_playback())
-                // so the generation counter is bumped too — otherwise a
-                // streaming engine like Pocket-TTS keeps appending the
-                // frames it already had in flight and audio resumes.
-                if let Some(tts) = state_for_gesture.tts_handle.lock().await.as_ref() {
-                    tts.stop();
-                }
+                // Through the handle's stop() (not the raw
+                // stop_current_playback()) so the generation counter is bumped
+                // too — otherwise a streaming engine like Pocket-TTS keeps
+                // appending the frames it already had in flight and audio
+                // resumes. `agent::interrupt` also silences the rest of an
+                // agent reply, whose later sentences are still to be queued.
+                tracing::info!("TTS stop key pressed: stopping playback");
+                crate::agent::interrupt(&state_for_gesture).await;
             }
             continue;
         }

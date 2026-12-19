@@ -133,7 +133,7 @@
   /** A Chat target answered by the Vox AI Agent: no server, model or key of its own. */
   let chatVoxAi = $derived(editingTarget?.delivery === "chat" && editingTarget?.chat_provider === "voxai");
 
-  // Chat targets saved before 1.0.49 have no provider: they talk to a server.
+  // Chat targets saved before 1.0.50 have no provider: they talk to a server.
   $effect(() => {
     if (editingTarget?.delivery === "chat" && !editingTarget.chat_provider) editingTarget.chat_provider = "openai";
   });

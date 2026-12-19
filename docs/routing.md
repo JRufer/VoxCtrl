@@ -283,7 +283,7 @@ target is added, with no re-binding.
 
 Sends each dictation as a turn in an ongoing conversation to an OpenAI-compatible
 `/v1/chat/completions` endpoint — Hermes, Ollama, llama.cpp, LM Studio, vLLM, or a
-remote provider — and surfaces the model's reply. Before 1.0.49 the editor called
+remote provider — and surfaces the model's reply. Before 1.0.50 the editor called
 it "Chat with a Local LLM"; the model need not be local.
 
 **Vox AI.** With `chat_provider = "voxai"` ("Who answers: Vox AI" in the editor)

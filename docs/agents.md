@@ -209,7 +209,7 @@ server.
 
 **In any other words, the agent decides.** Every spoken turn tells the agent
 that this app can type at your cursor, so "draft Sam a reply saying I'm
-running late" works too (since 1.0.49 a request that starts with "write" is
+running late" works too (since 1.0.50 a request that starts with "write" is
 typed as you said it instead): the agent starts its reply with `[[type]]`, and
 VoxCtrl types the rest instead of speaking it. Nothing is spoken until the
 reply's first characters show which kind it is. VoxCtrl Keys also tells it
