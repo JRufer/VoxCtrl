@@ -290,7 +290,9 @@ it "Chat with a Local LLM"; the model need not be local.
 the dictation goes to your [Vox AI Agent](agents.md) instead, in the same
 conversation as "Hey Carl", and the agent's own settings decide how the reply is
 spoken or shown; every other `chat_*` field is ignored and the editor hides them.
-Like the agent itself it needs a signed-in subscriber with Agent commands on;
+Vox AI is the account's agent, so this needs a signed-in subscriber with **Use
+the VoxCtrl service** on, and Agent commands on, even though your own agent
+needs no account (pick "Hermes or another OpenAI-compatible server" for that);
 otherwise the delivery fails and a notification says what to turn on. "Write …"
 said to such a target types the rest at the cursor, as it does for the agent.
 A tap (toggle or double-tap) binding to such a target, with **Keep listening

@@ -319,15 +319,24 @@ impl AgentService {
     }
 }
 
-/// What the agent says, and Settings shows, while it is locked.
-pub const LOCKED: &str = "The Vox AI Agent is part of Vox Services. Sign in under Settings → Account and switch on Use the VoxCtrl service to use it.";
+/// What the agent says, and Settings shows, while Vox AI is locked.
+pub const LOCKED: &str =
+    "Vox AI is part of Vox Services. Sign in under Settings → Account and switch on Use the VoxCtrl service to use it.";
 
-/// The AI Agent is for subscribers: signed out, or with a paused account,
-/// nothing reaches any agent (hosted, Hermes or a server's) and its wake
-/// phrase is not listened for. See docs/agents.md, "Who can use the agent".
+/// Whether the agent may be used. Your own agent (Hermes, your own VoxCtrl
+/// server's, any address you entered) always may; Vox AI, the agent hosted
+/// mode sets up, only for a signed-in subscriber. While locked nothing
+/// reaches the agent and its wake phrase is not listened for. See
+/// docs/agents.md, "Who can use the agent".
 fn unlocked() -> bool {
     // Unit tests here sign in to nothing: they test the agent itself.
     cfg!(test) || crate::account::agent_unlocked()
+}
+
+/// Whether Vox AI itself may be used (signed-in subscriber, hosted mode on):
+/// for a "Chat with LLM" target set to Vox AI.
+fn vox_ai_unlocked() -> bool {
+    cfg!(test) || crate::account::vox_ai_unlocked()
 }
 
 /// The agent is switched on and may be used.
@@ -436,9 +445,12 @@ pub fn act(state: Arc<AppState>, rt: &tokio::runtime::Handle, action: Action) {
 
 /// A dictation sent to a `chat` target whose provider is Vox AI ("Chat with
 /// LLM"): a message for the agent, as if said after "Hey Carl" ("write …"
-/// and "type that" included). `Err` when the agent is locked or turned off.
+/// and "type that" included). `Err` when Vox AI is locked or the agent is
+/// turned off. Vox AI is the account's agent, so this needs Vox Services even
+/// though your own agent does not ("Hermes or another OpenAI-compatible
+/// server" is the target for that).
 pub fn send_from_target(state: Arc<AppState>, text: &str) -> Result<(), String> {
-    if !unlocked() {
+    if !vox_ai_unlocked() {
         return Err(LOCKED.to_string());
     }
     let text = text.trim();
@@ -616,7 +628,9 @@ async fn run_local_action(state: &AppState, link: &AgentLink, action: &PendingLo
 /// agent, and returns whether it worked and what to tell the phone.
 pub async fn run_for_phone(state: &Arc<AppState>, target: &str, text: &str, from: &str) -> (bool, String) {
     let cfg = state.config.lock().await.data.agent.clone();
-    let (ok, output) = if !unlocked() {
+    // The phone's Vox AI asks through the account, so this computer must be
+    // signed in to it as a subscriber; its own agent settings don't matter.
+    let (ok, output) = if !cfg!(test) && !crate::account::signed_in_subscriber() {
         (false, LOCKED.to_string())
     } else if !cfg.remote_commands {
         (false, "Remote agent commands are turned off on the PC.".to_string())

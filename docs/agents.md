@@ -7,8 +7,9 @@ VoxCtrl agent). Its reply is spoken back to you and shown on the overlay,
 never typed into the app you were in. You can answer by voice and the agent
 keeps the thread. An agent you have not named is called Vox: "Hey Vox, …".
 
-The Vox AI Agent is part of a **VoxCtrl subscription**: it works only while
-you are signed in to a VoxCtrl account that is a subscriber. See
+Your own agent (a Hermes you run, or the agent behind your own VoxCtrl
+server) needs no account. Only **Vox AI**, the hosted agent that comes with
+Vox Services, needs a signed-in VoxCtrl account that is a subscriber. See
 [Who can use the agent](#who-can-use-the-agent).
 
 It works two ways. Through a **VoxCtrl server**, which holds the agent's
@@ -35,27 +36,47 @@ decisions behind it, is in the
 
 ## Who can use the agent
 
-Only subscribers using Vox Services: signed in under **Settings → Account**
-to a VoxCtrl account whose access is active (every approved tester, during the
-beta), with **Use the VoxCtrl service** (hosted mode) switched on. Signed out,
-with access paused, or with the service switched off:
+**Your own agent needs no account.** With **Use the VoxCtrl service** (hosted
+mode) off under **Settings → Account**, which is how VoxCtrl starts and how it
+is whenever you are signed out, Settings → Vox AI Agent is yours to set up: a
+Hermes you run, the agent behind your own VoxCtrl server (**Use the VoxCtrl
+server**), or any agent address and key you enter. Signing in is not needed
+and makes no difference to it.
 
-- **Settings → Vox AI Agent** says at the top that these settings are turned
-  on when you sign in to Vox Services under the Account tab (or that the
-  account is paused), with a button to **Account**, and everything on the page is off: the switches, the connection, soul.md,
-  skills and the usage meter. Your settings are kept as they were and come
-  back when you sign in and switch the service on.
-- Nothing is sent to any agent: the hosted one, a Hermes of your own, or the
-  one behind your VoxCtrl server. "Hey <name>" is not listened for (the
-  name falls back to Vox, as with Agent commands off, so target commands
-  such as "Hey Vox, notes, …" still work). Remote agent commands, reminders
-  and the History sync of turns from other devices stop too.
-- Every wake phrase shown in Settings (Commands, target editor, Audio, Visual
-  and this page) says "Hey Vox", never the agent's name, so the app never
-  suggests a phrase it is not listening for.
-- A turn that gets through anyway (say, the account was paused a moment
-  ago) is answered on the overlay with "The Vox AI Agent is part of Vox
-  Services".
+**Vox AI needs a subscription.** Turning on **Use the VoxCtrl service** makes
+the agent Vox AI, the account's hosted agent, and that is for subscribers:
+signed in to a VoxCtrl account whose access is active (every approved tester,
+during the beta). Turning the service off, or signing out, gives you back the
+agent settings you had before.
+
+If the service is on but the account is not a subscriber (for a moment, say,
+before the app's next account check notices a paused account and switches the
+service off):
+
+- **Settings → Vox AI Agent** says at the top that Vox AI is part of Vox
+  Services (or that the account is paused), with a button to **Account**, and
+  everything on the page is off. To use your own agent, switch off **Use the
+  VoxCtrl service**.
+- Nothing is sent to the agent. "Hey <name>" is not listened for (the name
+  falls back to Vox, as with Agent commands off, so target commands such as
+  "Hey Vox, notes, …" still work), and every wake phrase shown in Settings
+  says "Hey Vox". Reminders and the History sync of turns from other devices
+  stop too.
+- A turn that gets through anyway is answered on the overlay with "Vox AI is
+  part of Vox Services".
+
+Two things belong to Vox AI whatever agent is set up here:
+
+- A **Chat with LLM** target whose **Who answers** is **Vox AI** needs a
+  signed-in subscriber with the service on. For your own Hermes, pick
+  **Hermes or another OpenAI-compatible server** there instead.
+- **Remote agent commands** come from the Vox AI agent on your phone through
+  your account, so they need this computer signed in to that account as a
+  subscriber (the service may be off).
+
+From 1.0.36 to 1.0.53 every agent, your own included, needed a signed-in
+subscriber (and from 1.0.40, the service on); 1.0.54 put back the own-agent
+use that earlier versions allowed.
 
 The app learns whether you are a subscriber when you sign in and at each
 account check (at start and every 6 hours), and keeps the answer with the
