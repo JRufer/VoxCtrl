@@ -481,7 +481,7 @@
               <div class="vx-row">
                 <div class="vx-row-copy">
                   <span class="vx-row-label">This computer's code</span>
-                  <span class="vx-row-hint">Enter it on a device that already uses Vox AI, under Account → Devices.</span>
+                  <span class="vx-row-hint">Enter it on a device that already uses Vox AI: Settings → Account → Devices on a computer, Vox AI Agent → Devices on a phone.</span>
                 </div>
                 <span class="code mono" data-testid="this-device-code">{devices.this_code}</span>
               </div>

@@ -399,8 +399,9 @@ async fn account_keys(
         return Err(if asked {
             format!(
                 "This computer needs your approval before it can open your {name} data. On a computer or phone \
-                 that already uses {name}, open Account settings and approve a new device with this code: {code}. \
-                 No other device? Enter your recovery code under Settings → Account on this computer."
+                 that already uses {name}, open Devices (Settings → Account on a computer, Vox AI Agent on a \
+                 phone) and approve a new device with this code: {code}. No other device? Enter your recovery \
+                 code under Settings → Account → Devices on this computer."
             )
         } else {
             format!(
