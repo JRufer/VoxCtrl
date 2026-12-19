@@ -103,19 +103,29 @@ pub async fn save_config(
     state.set_noise_suppression(new_config.audio.noise_suppression);
     state.set_overlay_enabled(new_config.ui.show_overlay);
     state.set_speech_feed_on(new_config.mcp.speech_feed);
+    crate::services::set_mcp_server_enabled(state.inner(), new_config.mcp.server_enabled);
     state.set_live_text_capable(crate::pipeline::live_text_capable(&new_config));
     voxctrl_inject::set_paste_mode(new_config.features.paste_instead_of_typing);
     voxctrl_inject::set_paste_shortcut(&new_config.features.paste_shortcut);
     voxctrl_hotkeys::set_longest_recording(new_config.audio.max_recording_secs);
 
     // Dynamic TTS engine lifecycle management: a running worker takes the new
-    // settings live; one is started only when TTS was off until now.
+    // settings live; one is started only when TTS was off until now, and
+    // switching TTS off stops it. Everything that speaks (MCP, Speak targets,
+    // response pipes, agent replies, History) treats "no worker" as "TTS is
+    // off", so a worker left running would keep talking after the switch
+    // was turned off.
     {
         let mut handle = state.tts_handle.lock().await;
-        if let Some(ref tts) = *handle {
+        if !new_config.tts.enabled {
+            if let Some(tts) = handle.take() {
+                tts.stop();
+                tts.shutdown();
+            }
+        } else if let Some(ref tts) = *handle {
             tts.update_config(new_config.tts.clone());
             tts.set_server(crate::services::tts_server_link(&new_config));
-        } else if new_config.tts.enabled {
+        } else {
             *handle = Some(crate::services::start_tts_worker(&app, state.inner(), &new_config));
         }
     }

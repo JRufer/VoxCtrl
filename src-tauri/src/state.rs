@@ -96,6 +96,9 @@ pub struct AppState {
     /// Live mirror of `mcp.speech_feed`, read by the TTS thread, which can't
     /// wait on the config lock.
     pub speech_feed_on: Arc<AtomicBool>,
+    /// Live mirror of `mcp.server_enabled`. The MCP sockets stay bound once
+    /// opened; this decides whether they still answer.
+    pub mcp_enabled: Arc<AtomicBool>,
     /// The command-executed overlay pill that should currently be showing, if
     /// any. Set by `services::register_command_trigger_target` and read by
     /// `tray::spawn_status_ticker`'s overlay-visibility decision — see that
@@ -375,6 +378,10 @@ impl AppState {
 
     pub fn set_speech_feed_on(&self, v: bool) {
         self.speech_feed_on.store(v, Ordering::SeqCst);
+    }
+
+    pub fn is_mcp_enabled(&self) -> bool {
+        self.mcp_enabled.load(Ordering::SeqCst)
     }
 
     /// An utterance started playing. Only the agent's replies go to the speech

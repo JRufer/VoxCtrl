@@ -206,6 +206,14 @@ pub trait McpCallbacks: Send + Sync + 'static {
     /// Whether the speech feed is on, so `tools/list` can leave
     /// `wait_for_speech` out when it isn't.
     fn speech_feed_enabled(&self) -> impl std::future::Future<Output = bool> + Send;
+
+    /// Whether the user still has the MCP server switched on (Settings →
+    /// General → MCP). The sockets stay bound once opened, so turning the
+    /// switch off closes every connection at its next request instead, and
+    /// turns new ones away. On unless an implementation says otherwise.
+    fn server_enabled(&self) -> impl std::future::Future<Output = bool> + Send {
+        async { true }
+    }
 }
 
 // ── Server ────────────────────────────────────────────────────────────────────
@@ -306,10 +314,18 @@ where
     let (reader, mut writer) = tokio::io::split(stream);
     let mut lines = BufReader::new(reader).lines();
 
+    if !callbacks.server_enabled().await {
+        debug!("MCP server is switched off; closing a new connection");
+        return Ok(());
+    }
     while let Ok(Some(line)) = lines.next_line().await {
         let line = line.trim().to_string();
         if line.is_empty() {
             continue;
+        }
+        if !callbacks.server_enabled().await {
+            debug!("MCP server was switched off; closing the connection");
+            break;
         }
         debug!("MCP ← {line}");
         if let Some(response) = dispatch_on(&line, &callbacks, tools).await {
@@ -619,6 +635,8 @@ mod tests {
         target: std::sync::Mutex<String>,
         /// `None`: speech feed off, as by default.
         speech: Option<SpeechFeed>,
+        /// The Settings switch for the whole server.
+        enabled: std::sync::atomic::AtomicBool,
     }
 
     impl FakeApp {
@@ -629,6 +647,7 @@ mod tests {
                 history: None,
                 target: std::sync::Mutex::new("default".into()),
                 speech: None,
+                enabled: std::sync::atomic::AtomicBool::new(true),
             })
         }
 
@@ -698,6 +717,46 @@ mod tests {
         async fn speech_feed_enabled(&self) -> bool {
             self.speech.is_some()
         }
+
+        async fn server_enabled(&self) -> bool {
+            self.enabled.load(Ordering::SeqCst)
+        }
+    }
+
+    /// Send `requests` (one per line) over a fresh connection and return
+    /// everything the server wrote back.
+    async fn converse(app: Arc<FakeApp>, requests: &[String]) -> String {
+        use tokio::io::AsyncReadExt;
+        let (mut client, server) = tokio::io::duplex(64 * 1024);
+        let task = tokio::spawn(handle_connection(server, app, ToolSet::Full));
+        for r in requests {
+            client.write_all(format!("{r}\n").as_bytes()).await.unwrap();
+        }
+        client.shutdown().await.unwrap();
+        let mut out = String::new();
+        client.read_to_string(&mut out).await.unwrap();
+        task.await.unwrap().unwrap();
+        out
+    }
+
+    fn list_request() -> String {
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }).to_string()
+    }
+
+    #[tokio::test]
+    async fn a_switched_on_server_answers() {
+        let out = converse(FakeApp::new(15.0), &[list_request()]).await;
+        assert!(out.contains("transcribe_voice"), "{out}");
+    }
+
+    #[tokio::test]
+    async fn switching_the_server_off_takes_effect_without_a_restart() {
+        // Settings → General → MCP can be turned off while VoxCtrl runs: the
+        // socket is still bound, but nothing is answered any more.
+        let app = FakeApp::new(15.0);
+        app.enabled.store(false, Ordering::SeqCst);
+        let out = converse(app, &[list_request()]).await;
+        assert!(out.is_empty(), "a switched-off server answered: {out}");
     }
 
     fn call(name: &str, arguments: Value) -> String {
