@@ -45,10 +45,6 @@ pub struct AgentConfig {
     /// Seconds after a reply during which your next dictation goes back to
     /// the agent without a trigger phrase. 0 turns the reply window off.
     pub reply_window_secs: u32,
-    /// Talk straight to the agent: every dictation goes to it without "Hey
-    /// Carl", as if the reply window never closed. "Write …" still types the
-    /// rest at the cursor, and "Hey Carl, notes, …" still reaches a target.
-    pub direct: bool,
     /// Read replies aloud with the text-to-speech engine.
     pub speak_replies: bool,
     /// Keep the reply on the overlay until the next dictation instead of
@@ -84,7 +80,6 @@ impl Default for AgentConfig {
             timeout_secs: 300,
             idle_minutes: 30,
             reply_window_secs: 15,
-            direct: false,
             speak_replies: true,
             keep_card_pinned: false,
             local_targets: Vec::new(),

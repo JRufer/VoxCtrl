@@ -324,8 +324,7 @@ impl Deliveries {
     /// `for_agent(target_id, text)`: whether text that a pause ended outside
     /// a conversation is for the agent (or a command for something else) all
     /// the same, so the pause ends that turn: a wake phrase, the reply
-    /// window, "talk straight to the agent", a binding to a Vox AI chat
-    /// target. Anything else is dictation, which waits for "send".
+    /// window, a binding to a Vox AI chat target. Anything else is dictation, which waits for "send".
     pub(crate) fn route(
         &mut self,
         shared: &Shared,

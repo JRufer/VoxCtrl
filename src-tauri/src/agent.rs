@@ -222,14 +222,14 @@ impl AgentService {
             Some(AgentCommand::Send { text, new_conversation }) => Some(for_agent(text, new_conversation, &name)),
             Some(AgentCommand::Reply { text }) => Some(for_agent(text, false, &name)),
             None => {
-                // No wake phrase at all: inside the reply window, or talking
-                // straight to the agent, that is for the agent.
+                // No wake phrase at all: inside the reply window, that is for
+                // the agent.
                 let plain = voxctrl_routing::after_wake_word(transcript, &wake).is_none();
                 if !plain {
                     None
                 } else if inner.approval.is_some() {
                     Some(Action::ApprovalUnclear)
-                } else if inner.reply_open || conversing || cfg.direct {
+                } else if inner.reply_open || conversing {
                     Some(for_agent(transcript.trim().to_string(), false, &name))
                 } else {
                     None
@@ -1203,30 +1203,6 @@ mod tests {
     }
     fn send(text: &str) -> Option<Action> {
         Some(Action::Send { text: text.into(), new_conversation: false })
-    }
-
-    #[test]
-    fn talking_straight_to_the_agent_needs_no_wake_phrase() {
-        let service = AgentService::default();
-        let t = notes();
-        let direct = voxctrl_config::AgentConfig { direct: true, ..named("Carl") };
-        assert_eq!(
-            service.intercept(&direct, false, "What's on my calendar?", &t, false),
-            send("What's on my calendar?")
-        );
-        // A wake phrase still reaches a target, and the agent still by name.
-        assert_eq!(service.intercept(&direct, false, "Hey Carl, notes buy milk", &t, false), None);
-        assert_eq!(
-            service.intercept(&direct, false, "Hey Carl, what time is it?", &t, false),
-            send("what time is it?")
-        );
-        // "Write …" is dictation, typed exactly.
-        let write = |text: &str| Some(Action::Write { text: text.into() });
-        assert_eq!(service.intercept(&direct, false, "Write see you at five.", &t, false), write("See you at five."));
-        // Off, or with the agent off, nothing changes.
-        assert_eq!(service.intercept(&named("Carl"), false, "What's on my calendar?", &t, false), None);
-        let off = voxctrl_config::AgentConfig { direct: true, ..Default::default() };
-        assert_eq!(service.intercept(&off, false, "What's on my calendar?", &t, false), None);
     }
 
     #[test]
