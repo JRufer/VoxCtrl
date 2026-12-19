@@ -7723,7 +7723,7 @@ dependencies = [
 
 [[package]]
 name = "voxctrl-agent"
-version = "1.0.50"
+version = "1.0.52"
 dependencies = [
  "anyhow",
  "axum",
@@ -7747,7 +7747,7 @@ dependencies = [
 
 [[package]]
 name = "voxctrl-app"
-version = "1.0.50"
+version = "1.0.52"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7795,7 +7795,7 @@ dependencies = [
 
 [[package]]
 name = "voxctrl-audio"
-version = "1.0.50"
+version = "1.0.52"
 dependencies = [
  "anyhow",
  "cpal",
@@ -7810,7 +7810,7 @@ dependencies = [
 
 [[package]]
 name = "voxctrl-bugreport"
-version = "1.0.50"
+version = "1.0.52"
 dependencies = [
  "chrono",
  "dirs 5.0.1",
@@ -7829,7 +7829,7 @@ dependencies = [
 
 [[package]]
 name = "voxctrl-clipboard"
-version = "1.0.50"
+version = "1.0.52"
 dependencies = [
  "anyhow",
  "tracing",
@@ -7840,7 +7840,7 @@ dependencies = [
 
 [[package]]
 name = "voxctrl-cohere-sidecar"
-version = "1.0.50"
+version = "1.0.52"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -7856,7 +7856,7 @@ version = "1.0.0"
 
 [[package]]
 name = "voxctrl-config"
-version = "1.0.50"
+version = "1.0.52"
 dependencies = [
  "dirs 5.0.1",
  "serde",
@@ -7869,7 +7869,7 @@ dependencies = [
 
 [[package]]
 name = "voxctrl-dbus"
-version = "1.0.50"
+version = "1.0.52"
 dependencies = [
  "anyhow",
  "serde",
@@ -7881,7 +7881,7 @@ dependencies = [
 
 [[package]]
 name = "voxctrl-history"
-version = "1.0.50"
+version = "1.0.52"
 dependencies = [
  "anyhow",
  "chacha20poly1305 0.10.1",
@@ -7896,7 +7896,7 @@ dependencies = [
 
 [[package]]
 name = "voxctrl-hotkeys"
-version = "1.0.50"
+version = "1.0.52"
 dependencies = [
  "anyhow",
  "ashpd",
@@ -7918,7 +7918,7 @@ dependencies = [
 
 [[package]]
 name = "voxctrl-inference"
-version = "1.0.50"
+version = "1.0.52"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -7954,7 +7954,7 @@ dependencies = [
 
 [[package]]
 name = "voxctrl-inject"
-version = "1.0.50"
+version = "1.0.52"
 dependencies = [
  "anyhow",
  "ashpd",
@@ -7974,7 +7974,7 @@ dependencies = [
 
 [[package]]
 name = "voxctrl-isolate"
-version = "1.0.50"
+version = "1.0.52"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -7991,7 +7991,7 @@ dependencies = [
 
 [[package]]
 name = "voxctrl-llm"
-version = "1.0.50"
+version = "1.0.52"
 dependencies = [
  "anyhow",
  "reqwest 0.12.28",
@@ -8006,7 +8006,7 @@ dependencies = [
 
 [[package]]
 name = "voxctrl-llm-sidecar"
-version = "1.0.50"
+version = "1.0.52"
 dependencies = [
  "encoding_rs",
  "llama-cpp-2",
@@ -8018,7 +8018,7 @@ dependencies = [
 
 [[package]]
 name = "voxctrl-mcp"
-version = "1.0.50"
+version = "1.0.52"
 dependencies = [
  "anyhow",
  "libc",
@@ -8032,14 +8032,14 @@ dependencies = [
 
 [[package]]
 name = "voxctrl-ort"
-version = "1.0.50"
+version = "1.0.52"
 dependencies = [
  "ort",
 ]
 
 [[package]]
 name = "voxctrl-pairing"
-version = "1.0.50"
+version = "1.0.52"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -8053,7 +8053,7 @@ dependencies = [
 
 [[package]]
 name = "voxctrl-routing"
-version = "1.0.50"
+version = "1.0.52"
 dependencies = [
  "anyhow",
  "arboard",
@@ -8085,7 +8085,7 @@ version = "1.0.0"
 
 [[package]]
 name = "voxctrl-server"
-version = "1.0.50"
+version = "1.0.52"
 dependencies = [
  "anyhow",
  "axum",
@@ -8125,14 +8125,14 @@ dependencies = [
 
 [[package]]
 name = "voxctrl-text"
-version = "1.0.50"
+version = "1.0.52"
 dependencies = [
  "regex",
 ]
 
 [[package]]
 name = "voxctrl-tts"
-version = "1.0.50"
+version = "1.0.52"
 dependencies = [
  "anyhow",
  "cc",
@@ -8162,7 +8162,7 @@ dependencies = [
 
 [[package]]
 name = "voxctrl-update"
-version = "1.0.50"
+version = "1.0.52"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -8180,7 +8180,7 @@ dependencies = [
 
 [[package]]
 name = "voxctrl-winput"
-version = "1.0.50"
+version = "1.0.52"
 dependencies = [
  "anyhow",
  "tracing",

@@ -119,7 +119,8 @@ turn after a pause** on (off by default), a pause of the chosen length (1.5 s
 by default, 0.5 to 5 s) after something has been said also ends the turn; a
 "send" said before the pause is taken off. That includes the turn that starts
 the conversation, when it was said to the agent ("Hey Carl, what's on
-tomorrow?" and a pause). Plain hands-free dictation still needs "send": a
+tomorrow?" and a pause), said in the reply window, or into a tap binding whose target is a Vox AI chat ("Chat
+with Carl", which is a conversation from its first turn). Plain hands-free dictation still needs "send": a
 pause in it is carried, as a part that doesn't end a thought is. The segmenter does this
 (`Segmenter::set_pause_end`, `Event::Paused`), so both apps measure the pause
 the same way.

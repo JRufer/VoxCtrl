@@ -293,6 +293,10 @@ spoken or shown; every other `chat_*` field is ignored and the editor hides them
 Like the agent itself it needs a signed-in subscriber with Agent commands on;
 otherwise the delivery fails and a notification says what to turn on. "Write …"
 said to such a target types the rest at the cursor, as it does for the agent.
+A tap (toggle or double-tap) binding to such a target, with **Keep listening
+after "send"** on, is a hands-free conversation from its first word: "send" or
+(with **End my turn after a pause**) a pause sends each turn while the mic
+stays on, as "Hey Carl, …" does ([Voice commands](voice-commands.md#talking-with-the-agent-hands-free)).
 
 ```toml
 [[target]]
