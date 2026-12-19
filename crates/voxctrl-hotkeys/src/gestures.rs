@@ -166,6 +166,36 @@ impl GestureEngine {
         self.index = self.states.iter().enumerate().map(|(i, s)| (s.binding.id.clone(), i)).collect();
     }
 
+    /// Replace the bindings, keeping every gesture whose binding is unchanged.
+    ///
+    /// Only a binding that is gone or different is abandoned (its recording
+    /// stopped, as `reset` would). The rest keep their state, so adding or
+    /// dropping the transient TTS stop key while a toggle or hold recording is
+    /// open does not end that recording: a hands-free agent conversation is one
+    /// long recording, and its replies are exactly when the stop key is wanted.
+    pub fn reload_keeping(&mut self, bindings: Vec<HotkeyBinding>, tx: &GestureSender) {
+        let mut kept: HashMap<String, BindingState> = HashMap::new();
+        for mut state in std::mem::take(&mut self.states) {
+            if bindings.iter().any(|b| *b == state.binding) {
+                kept.insert(state.binding.id.clone(), state);
+            } else {
+                state.abort(tx);
+            }
+        }
+        self.index.clear();
+        self.reload(bindings);
+        for state in &mut self.states {
+            if let Some(old) = kept.remove(&state.binding.id) {
+                // `reload` worked out `contended` against the new set; a kept
+                // state carries the old one, which only a change to a sibling
+                // double-tap-hold could alter. Take the fresh one in that case.
+                if old.contended == state.contended {
+                    *state = old;
+                }
+            }
+        }
+    }
+
     /// Bindings currently loaded, in configuration order.
     pub fn bindings(&self) -> impl Iterator<Item = &HotkeyBinding> {
         self.states.iter().map(|s| &s.binding)
@@ -1178,6 +1208,40 @@ mod tests {
         assert_eq!(rx.try_recv().unwrap().kind, GestureKind::Start);
 
         engine.reset(&tx); // keyboard unplugged mid-hold
+        assert_eq!(rx.try_recv().unwrap().kind, GestureKind::Stop);
+    }
+
+    /// The TTS stop key is added and removed around playback. In a hands-free
+    /// agent conversation that happens mid-recording, which must go on.
+    #[tokio::test]
+    async fn reload_keeping_leaves_an_unchanged_toggle_recording() {
+        let (tx, mut rx) = crate::channel();
+        let dictate = binding("t", GestureType::Toggle, &["KEY_LEFTCTRL"]);
+        let stop = binding("__tts_stop__", GestureType::Hold, &["KEY_ESC"]);
+        let mut engine = GestureEngine::new(vec![dictate.clone()]);
+
+        engine.apply("t", Transition::Activated, &tx);
+        assert_eq!(rx.try_recv().unwrap().kind, GestureKind::Start);
+
+        engine.reload_keeping(vec![dictate.clone(), stop], &tx);
+        assert!(rx.try_recv().is_err(), "the recording was ended by the stop key arriving");
+        engine.reload_keeping(vec![dictate], &tx);
+        assert!(rx.try_recv().is_err(), "the recording was ended by the stop key leaving");
+
+        // Still the same toggle: the next press ends it.
+        engine.apply("t", Transition::Released, &tx);
+        engine.apply("t", Transition::Activated, &tx);
+        assert_eq!(rx.try_recv().unwrap().kind, GestureKind::Stop);
+    }
+
+    #[tokio::test]
+    async fn reload_keeping_abandons_a_binding_that_changed() {
+        let (tx, mut rx) = crate::channel();
+        let mut engine = GestureEngine::new(vec![binding("t", GestureType::Toggle, &["KEY_LEFTCTRL"])]);
+        engine.apply("t", Transition::Activated, &tx);
+        assert_eq!(rx.try_recv().unwrap().kind, GestureKind::Start);
+
+        engine.reload_keeping(vec![binding("t", GestureType::Toggle, &["KEY_LEFTALT"])], &tx);
         assert_eq!(rx.try_recv().unwrap().kind, GestureKind::Stop);
     }
 

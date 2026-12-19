@@ -375,7 +375,9 @@ however long the dictation). Because each pass runs the speech model on every
 core, the next pass also waits at least twice as long as the last one took
 (`live_text::pass_interval_ms`): a CPU-only engine is busy at most about half
 the time, leaving the rest of the machine (the overlay's own rendering
-included) room to run, while a fast GPU engine still updates every 0.4 s. Each *live* pass transcribes only the tail; words
+included) room to run, while a fast GPU engine still updates every 0.4 s.
+Passes sent to a speech server skip that spacing (`live_text::pass_interval_ms_for`):
+they cost this machine nothing while they are out. Each *live* pass transcribes only the tail; words
 that two passes in a row agree on (ignoring case and punctuation) are shown as
 committed, the rest as tentative. Once the tail is 6 s long it is cut at its
 quietest 100 ms (a pause between words), or at 12 s regardless, and the piece
@@ -387,7 +389,11 @@ recording, as before.
 **When the key is released**, live passes for that recording stop
 (`voxctrl_inference::cancel_interim_passes`, called from the audio coordinator
 before it queues the final pass). There is only one inference thread, so a pass
-still running would otherwise make the final transcription wait for it. A
+still running would otherwise make the final transcription wait for it. (Live
+passes for a speech server are the exception: the inference worker's front
+thread sends each from a thread of its own, so they neither wait behind the
+device engine nor hold it up; see "Live text with a remote engine" in
+speech-recognition.md.) A
 queued pass is skipped; a whisper.cpp pass that is already running stops
 part-way through its abort callback; with other engines a running pass
 finishes, but its result is discarded. The overlay keeps the words it is

@@ -33,20 +33,40 @@ pub fn support() -> Result<(), String> {
 
 /// A running echo canceller and the recording of its output.
 pub struct EchoCancel {
-    inner: imp::Running,
+    inner: Inner,
+}
+
+enum Inner {
+    Running(imp::Running),
+    /// Stand-in canceller for tests: gives what is sent, `None` once dropped.
+    #[cfg(test)]
+    Fake(crossbeam_channel::Receiver<Vec<f32>>),
 }
 
 impl EchoCancel {
     /// Start the canceller and wait (up to a few seconds) for its microphone
     /// to be there. Blocking: call it off the audio thread.
     pub fn start() -> anyhow::Result<Self> {
-        Ok(EchoCancel { inner: imp::Running::start()? })
+        Ok(EchoCancel { inner: Inner::Running(imp::Running::start()?) })
     }
 
     /// Echo-cancelled samples (16 kHz mono) recorded since the last call.
     /// `None` once the canceller has stopped by itself.
     pub fn take(&self) -> Option<Vec<f32>> {
-        self.inner.take()
+        match &self.inner {
+            Inner::Running(running) => running.take(),
+            #[cfg(test)]
+            Inner::Fake(rx) => {
+                let mut out = Vec::new();
+                loop {
+                    match rx.try_recv() {
+                        Ok(samples) => out.extend(samples),
+                        Err(crossbeam_channel::TryRecvError::Empty) => return Some(out),
+                        Err(crossbeam_channel::TryRecvError::Disconnected) => return (!out.is_empty()).then_some(out),
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -58,10 +78,21 @@ pub(crate) enum Session {
     #[default]
     Off,
     Starting(crossbeam_channel::Receiver<anyhow::Result<EchoCancel>>),
-    Live(EchoCancel),
-    /// It could not start, or stopped: the reply is muted instead.
+    Live {
+        ec: EchoCancel,
+        /// The microphone's own audio since the canceller last gave any, kept
+        /// so that nothing said is lost if it has stalled.
+        held: Vec<f32>,
+    },
+    /// It could not start, stopped or stalled: the reply is muted instead.
     Failed,
 }
+
+/// How long (samples at 16 kHz) the canceller may give no audio before it is
+/// taken for stalled and the microphone is used as it is. PipeWire's canceller
+/// only runs when the microphone and the output it listens to run together,
+/// and some setups never do; a stalled one must not leave the person unheard.
+const STALL_SAMPLES: usize = 8_000;
 
 impl Session {
     /// Start the canceller in the background, once per recording.
@@ -89,7 +120,7 @@ impl Session {
                     tracing::info!("Echo cancellation on: talking over the agent's reply stops it");
                     // What it recorded while starting is older than `chunk`.
                     let _ = ec.take();
-                    *self = Session::Live(ec);
+                    *self = Session::Live { ec, held: Vec::new() };
                 }
                 Ok(Err(e)) => {
                     tracing::warn!("Echo cancellation could not start ({e:#}); the reply mutes the microphone");
@@ -99,14 +130,31 @@ impl Session {
                 Err(crossbeam_channel::TryRecvError::Disconnected) => *self = Session::Failed,
             }
         }
-        if let Session::Live(ec) = self {
+        if let Session::Live { ec, held } = self {
             match ec.take() {
-                Some(samples) => return (samples, true),
+                Some(samples) if !samples.is_empty() => {
+                    held.clear();
+                    return (samples, true);
+                }
+                Some(_) => {
+                    held.extend_from_slice(&chunk);
+                    if held.len() <= STALL_SAMPLES {
+                        return (Vec::new(), true);
+                    }
+                    tracing::warn!(
+                        "Echo cancellation gave no audio for half a second; stopped it, and the reply mutes the microphone"
+                    );
+                }
                 None => {
+                    held.extend_from_slice(&chunk);
                     tracing::warn!("Echo cancellation stopped; the reply mutes the microphone");
-                    *self = Session::Failed;
                 }
             }
+            // Dropping the canceller stops it; what the microphone heard
+            // meanwhile is the recording's.
+            let held = std::mem::take(held);
+            *self = Session::Failed;
+            return (held, false);
         }
         (chunk, false)
     }
@@ -126,6 +174,9 @@ fn parse_pipewire_version(out: &str) -> Option<(u32, u32, u32)> {
 
 /// The client config that loads the canceller. Monitor mode: the reference is
 /// the default output's monitor, so nothing has to be played to a special sink.
+/// The canceller only runs in a cycle where both the microphone and that
+/// monitor ran, so neither stream is passive (PipeWire's default for them):
+/// a passive monitor lets an idle output sleep, and nothing comes out.
 fn client_config() -> String {
     format!(
         r#"# Written by VoxCtrl for a hands-free conversation; removed when it ends.
@@ -149,6 +200,7 @@ context.modules = [
             capture.props = {{
                 node.name = "voxctrl_echo_cancel_capture"
                 node.description = "VoxCtrl echo cancel (microphone)"
+                node.passive = false
             }}
             source.props = {{
                 node.name = "{SOURCE_NAME}"
@@ -159,6 +211,7 @@ context.modules = [
             sink.props = {{
                 node.name = "voxctrl_echo_cancel_reference"
                 node.description = "VoxCtrl echo cancel (what is playing)"
+                node.passive = false
             }}
         }}
     }}
@@ -351,5 +404,51 @@ mod tests {
         assert!(conf.contains("libpipewire-module-echo-cancel"));
         assert!(conf.contains("monitor.mode = true"));
         assert!(conf.contains(SOURCE_NAME));
+        assert_eq!(conf.matches("node.passive = false").count(), 2, "both inputs keep running");
+    }
+
+    fn live() -> (Session, crossbeam_channel::Sender<Vec<f32>>) {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        (Session::Live { ec: EchoCancel { inner: Inner::Fake(rx) }, held: Vec::new() }, tx)
+    }
+
+    #[test]
+    fn a_working_canceller_replaces_the_microphone() {
+        let (mut session, tx) = live();
+        tx.send(vec![0.5; 320]).unwrap();
+        assert_eq!(session.audio(vec![0.1; 320]), (vec![0.5; 320], true));
+        // A late block is waited for, briefly.
+        assert_eq!(session.audio(vec![0.1; 320]), (Vec::new(), true));
+        tx.send(vec![0.5; 640]).unwrap();
+        assert_eq!(session.audio(vec![0.1; 320]), (vec![0.5; 640], true));
+        assert!(matches!(session, Session::Live { .. }));
+    }
+
+    #[test]
+    fn a_stalled_canceller_gives_the_microphone_back_with_nothing_lost() {
+        let (mut session, _tx) = live();
+        let mut heard = Vec::new();
+        let mut chunks = 0;
+        while matches!(session, Session::Live { .. }) {
+            let (audio, cancelled) = session.audio(vec![0.1; 320]);
+            heard.extend(audio);
+            chunks += 1;
+            assert!(chunks < 100, "a stall is noticed");
+            if matches!(session, Session::Failed) {
+                assert!(!cancelled);
+            }
+        }
+        assert_eq!(heard.len(), chunks * 320, "every chunk the microphone heard is kept");
+        assert!(chunks * 320 > STALL_SAMPLES && chunks * 320 <= STALL_SAMPLES + 320);
+        // From then on, the microphone as it is.
+        assert_eq!(session.audio(vec![0.1; 320]), (vec![0.1; 320], false));
+    }
+
+    #[test]
+    fn a_canceller_that_stops_gives_the_microphone_back() {
+        let (mut session, tx) = live();
+        drop(tx);
+        assert_eq!(session.audio(vec![0.1; 320]), (vec![0.1; 320], false));
+        assert!(matches!(session, Session::Failed));
     }
 }

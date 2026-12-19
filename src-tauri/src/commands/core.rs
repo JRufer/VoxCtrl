@@ -167,6 +167,7 @@ pub async fn save_config(
 
     // Keep the tray checkbox in step with the TTS memory setting.
     crate::tray::update_tray_tts_memory(&app, new_config.tts.unloads_when_idle());
+    crate::tray::update_tray_agent_direct(&app, new_config.agent.direct);
 
     // Emit config-changed event to all windows to enable instant reactivity
     let _ = app.emit("config-changed", new_config);
@@ -186,10 +187,8 @@ pub async fn save_config(
 #[tauri::command]
 pub async fn stop_tts(state: State<'_, Arc<AppState>>) -> Result<(), String> {
     info!("TTS stop requested via command");
-    let handle = state.tts_handle.lock().await;
-    if let Some(ref tts) = *handle {
-        tts.stop();
-    }
+    // Also silences the rest of an agent reply, like the stop key.
+    crate::agent::interrupt(&state).await;
     Ok(())
 }
 

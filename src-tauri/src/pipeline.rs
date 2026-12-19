@@ -612,7 +612,8 @@ pub fn spawn_audio_coordinator(
                         total,
                         last_interim_sample_count,
                         last_interim_instant.elapsed().as_millis(),
-                        crate::live_text::pass_interval_ms(
+                        crate::live_text::pass_interval_ms_for(
+                            is_remote_backend && !voxctrl_inference::remote_status::is_offline(),
                             state_for_audio.last_interim_ms.load(std::sync::atomic::Ordering::Relaxed),
                         ),
                         state_for_audio.is_interim_in_flight(),
@@ -917,6 +918,12 @@ pub fn spawn_text_delivery_worker(
                         state.hands_free.end_conversation(h.recording);
                     }
                 }
+                // "Write …" (said to the agent): the rest is typed as a
+                // dictation, exactly as said, and never reaches the agent.
+                let (action, written) = match action {
+                    Some(crate::agent::Action::Write { text }) => (None, Some(text)),
+                    other => (other, None),
+                };
                 if let Some(action) = action {
                     withdraw_early_command();
                     if let Some(h) = handed {
@@ -943,15 +950,17 @@ pub fn spawn_text_delivery_worker(
                 // An ordinary dictation takes a pinned reply off the overlay.
                 state.agent.dismiss_pinned();
 
-                let (target_id, raw_text) =
-                    if let Some(parsed) = voxctrl_routing::targets::parse_voice_command(&output.text, &targets) {
-                        let matched_label = voxctrl_routing::targets_display_label(&parsed.matched_target_id, &targets);
-                        voxctrl_routing::targets::notify_command_trigger(&matched_label, &parsed.payload);
-                        (parsed.matched_target_id, parsed.payload)
-                    } else {
-                        withdraw_early_command();
-                        (output.target_id.clone(), output.text.clone())
-                    };
+                let (target_id, raw_text) = if let Some(text) = written {
+                    withdraw_early_command();
+                    (output.target_id.clone(), text)
+                } else if let Some(parsed) = voxctrl_routing::targets::parse_voice_command(&output.text, &targets) {
+                    let matched_label = voxctrl_routing::targets_display_label(&parsed.matched_target_id, &targets);
+                    voxctrl_routing::targets::notify_command_trigger(&matched_label, &parsed.payload);
+                    (parsed.matched_target_id, parsed.payload)
+                } else {
+                    withdraw_early_command();
+                    (output.target_id.clone(), output.text.clone())
+                };
 
                 // Text bound for a Speak target is read aloud verbatim: S1-mini
                 // would add latency before the first word and may rewrite what
@@ -1136,13 +1145,14 @@ async fn run_gesture_loop(
         // channel (that would kill the thread and break all future TTS).
         if event.binding_id == voxctrl_routing::TTS_STOP_BINDING_ID {
             if event.kind == GestureKind::Start {
-                // Use the handle's stop() (not the raw stop_current_playback())
-                // so the generation counter is bumped too — otherwise a
-                // streaming engine like Pocket-TTS keeps appending the
-                // frames it already had in flight and audio resumes.
-                if let Some(tts) = state_for_gesture.tts_handle.lock().await.as_ref() {
-                    tts.stop();
-                }
+                // Through the handle's stop() (not the raw
+                // stop_current_playback()) so the generation counter is bumped
+                // too — otherwise a streaming engine like Pocket-TTS keeps
+                // appending the frames it already had in flight and audio
+                // resumes. `agent::interrupt` also silences the rest of an
+                // agent reply, whose later sentences are still to be queued.
+                tracing::info!("TTS stop key pressed: stopping playback");
+                crate::agent::interrupt(&state_for_gesture).await;
             }
             continue;
         }

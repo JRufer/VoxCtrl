@@ -113,6 +113,11 @@ pub fn stop_key_grab(backend: Backend, stop_key: &[String]) -> StopKeyGrab {
     StopKeyGrab::WhileSpeaking
 }
 
+/// Can the listener take the stop key on or off without ending a recording?
+pub fn reload_keeps_recordings(backend: Backend) -> bool {
+    backend == Backend::Portal
+}
+
 /// Should the stop binding be in the set handed to the listener right now?
 pub fn stop_key_wanted(grab: StopKeyGrab, speaking: bool) -> bool {
     match grab {
@@ -223,6 +228,18 @@ pub fn spawn(state: Arc<AppState>) {
                 },
                 _ = tokio::time::sleep(TICK) => state.is_speaking(),
             };
+            let stop_key = match state.config.try_lock() {
+                Ok(cfg) => (cfg.data.tts.stop_key.clone(), cfg.data.agent.speak_replies),
+                // Someone is mid-save. Whatever they are writing, they reload
+                // the listener themselves; this tick has nothing to add.
+                Err(_) => continue,
+            };
+            let (stop_key, speak_replies) = stop_key;
+            // An agent reply speaks a sentence at a time, with gaps while the
+            // next one is written that can outlast `RELEASE_AFTER`. The key is
+            // held for the whole reply, so a press in a gap still silences the
+            // rest of it.
+            let speaking = speaking || (speak_replies && state.agent.reply_pending());
 
             // Speech ending does not release the key immediately; the next
             // utterance of the same response is usually a moment away. There is
@@ -236,23 +253,21 @@ pub fn spawn(state: Arc<AppState>) {
             };
             let wanted_now = speaking || release_at.is_some_and(|deadline| tokio::time::Instant::now() < deadline);
 
-            let stop_key = match state.config.try_lock() {
-                Ok(cfg) => cfg.data.tts.stop_key.clone(),
-                // Someone is mid-save. Whatever they are writing, they reload
-                // the listener themselves; this tick has nothing to add.
-                Err(_) => continue,
-            };
-            let grab = stop_key_grab(state.hotkey_health.backend(), &stop_key);
+            let backend = state.hotkey_health.backend();
+            let grab = stop_key_grab(backend, &stop_key);
             let wanted = stop_key_wanted(grab, wanted_now);
             if wanted == held {
                 continue;
             }
 
-            // Re-registering restarts the listener's gesture engine, which
-            // cancels whatever it is tracking. Doing that under a held dictation
-            // key would drop the user's recording mid-sentence, and nothing here
-            // is urgent enough to be worth that — the next tick will take it.
-            if state.is_recording() {
+            // On most backends re-registering restarts the listener's gesture
+            // engine, which cancels whatever it is tracking: doing that under a
+            // held dictation key would drop the user's recording mid-sentence,
+            // so the next tick takes it instead. The portal keeps the gestures
+            // of unchanged bindings (`GestureEngine::reload_keeping`), and it
+            // has to: a hands-free agent conversation is one long recording,
+            // and its replies are when the stop key matters most.
+            if state.is_recording() && !reload_keeps_recordings(backend) {
                 continue;
             }
 

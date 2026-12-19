@@ -339,7 +339,7 @@ The `.en` variants are English-only but slightly faster. `large-v3-turbo` is a d
 | `hands_free` | bool | `false` | Keep listening after "send" (Settings → Commands): during a `toggle` or `double_tap` recording, a lone "send" after a finished sentence delivers what was said so far and the recording carries on. Needs an on-device engine (the selected one, or the speech server's fallback), because "send" is only listened for on this computer. See [Voice commands](voice-commands.md#hands-free-mode-send) |
 | `hands_free_phrases` | string[] | `["send"]` | The end phrases: one or two words each, checked by `EndPhrases::check`; invalid ones are ignored. Settings offers only "send" for now |
 | `hands_free_idle_secs` | int | `180` | A hands-free recording stops after this many seconds without speech (at least 10) |
-| `hands_free_pause_end` | bool | `false` | In a hands-free conversation with the agent, a pause of `hands_free_pause_ms` ends the turn as "send" does. See [Voice commands](voice-commands.md#talking-with-the-agent-hands-free) |
+| `hands_free_pause_end` | bool | `false` | In a hands-free conversation with the agent, and in a turn said to it ("Hey Carl, …"), a pause of `hands_free_pause_ms` ends the turn as "send" does; plain dictation still needs "send". See [Voice commands](voice-commands.md#talking-with-the-agent-hands-free) |
 | `hands_free_pause_ms` | int | `1500` | That pause, in milliseconds (kept to 500 to 5000) |
 | `hands_free_echo_cancel` | bool | `true` | In a hands-free conversation, take the agent's voice out of the microphone with PipeWire's echo canceller so talking over a reply stops it. Without it (off, or PipeWire can't), the microphone is muted while the agent speaks |
 | `paste_shortcut` | string | `"auto"` | `auto` (Ctrl+V, or what the focused window needs), `ctrl+v`, `ctrl+shift+v` or `shift+insert`. Force one only for a window automatic detection cannot identify, such as a native Wayland terminal on GNOME |
@@ -583,6 +583,7 @@ Voice conversations with an AI agent. See [Talking to an AI agent](./agents.md).
   "timeout_secs": 300,
   "idle_minutes": 30,
   "reply_window_secs": 15,
+  "direct": false,
   "speak_replies": true,
   "keep_card_pinned": false,
   "kind": "hermes",
@@ -605,6 +606,7 @@ Voice conversations with an AI agent. See [Talking to an AI agent](./agents.md).
 | `timeout_secs` | number | `300` | Longest one turn may run. Direct connection only. |
 | `idle_minutes` | number | `30` | Minutes without a turn before the next one starts a new conversation. Direct connection only. |
 | `reply_window_secs` | number | `15` | Seconds after a reply in which the next dictation goes back to the agent with no wake word. `0` = off. |
+| `direct` | bool | `false` | Talk straight to the agent: every dictation goes to it with no wake word; "Write …" types the rest at the cursor. Also in the tray menu. See [Agents](agents.md#talking-straight-to-the-agent). |
 | `speak_replies` | bool | `true` | Read replies aloud with the text-to-speech engine (which must be enabled). |
 | `keep_card_pinned` | bool | `false` | Keep the reply on the overlay until the next dictation. |
 | `kind` | string | `"hermes"` | Which agent's API: `hermes`, or `voxagent` for the hosted VoxCtrl agent. Direct connection only; with `on_server` the server's `[agent] kind` decides. |
@@ -724,9 +726,10 @@ delivery = "command"
 ```
 See [Output Routing](routing.md#command--voice-command-router) for dynamic keyword parsing rules and conversational lead-in examples.
 
-**`chat`** — conversational LLM over an OpenAI-compatible API, with history:
+**`chat`** — Chat with LLM: Hermes or another OpenAI-compatible API, with history, or the Vox AI Agent (`chat_provider = "voxai"`, no other `chat_*` fields):
 ```toml
 delivery = "chat"
+chat_provider = "openai"               # openai (Hermes / OpenAI-compatible) | voxai
 chat_url = "http://localhost:8080"     # /v1 suffix optional
 chat_model = "hermes-4-14b"
 chat_system_prompt = "You are a concise voice assistant."
@@ -736,7 +739,7 @@ chat_timeout_secs = 120
 chat_reset_phrase = "new conversation" # optional spoken phrase that clears history
 # chat_api_key = "sk-..."              # optional bearer token
 ```
-See [Output Routing](routing.md#chat--conversational-llm-openai-compatible) for details.
+See [Output Routing](routing.md#chat--chat-with-llm-hermes-openai-compatible-vox-ai) for details.
 
 **TTS response pipe:**
 ```toml

@@ -15,7 +15,7 @@ pub enum GestureType {
 
 // ── Hotkey binding ────────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HotkeyBinding {
     pub id: String,
     pub keys: Vec<String>,
@@ -208,6 +208,11 @@ pub struct OutputTarget {
     pub mcp_args: Option<serde_json::Value>,
 
     // Chat (OpenAI-compatible /v1/chat/completions, with conversation history)
+    /// Who answers: `openai` (Hermes or any OpenAI-compatible server, at
+    /// `chat_url`) or `voxai` (the Vox AI Agent, reached by the app the way
+    /// "Hey Carl" is; the other chat fields are not used).
+    #[serde(default = "default_chat_provider")]
+    pub chat_provider: String,
     /// Base URL of the OpenAI-compatible server, with or without a `/v1` suffix.
     pub chat_url: Option<String>,
     pub chat_model: Option<String>,
@@ -269,11 +274,19 @@ pub(crate) fn default_chat_timeout_secs() -> u64 {
     // fire-and-forget HTTP target.
     120
 }
+pub(crate) fn default_chat_provider() -> String {
+    "openai".into()
+}
 pub(crate) fn default_chat_reply_mode() -> String {
     "speak".into()
 }
 
 impl OutputTarget {
+    /// A `chat` target answered by the Vox AI Agent rather than a server of its own.
+    pub fn is_vox_ai_chat(&self) -> bool {
+        self.delivery == DeliveryType::Chat && self.chat_provider == "voxai"
+    }
+
     pub fn default_inject() -> Self {
         Self {
             id: "default".into(),
@@ -299,6 +312,7 @@ impl OutputTarget {
             mcp_path: None,
             mcp_tool: None,
             mcp_args: None,
+            chat_provider: default_chat_provider(),
             chat_url: None,
             chat_model: None,
             chat_api_key: None,

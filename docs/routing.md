@@ -279,11 +279,28 @@ target is added, with no re-binding.
 
 ---
 
-#### `chat` — Conversational LLM (OpenAI-compatible)
+#### `chat` — Chat with LLM (Hermes, OpenAI-compatible, Vox AI)
 
 Sends each dictation as a turn in an ongoing conversation to an OpenAI-compatible
 `/v1/chat/completions` endpoint — Hermes, Ollama, llama.cpp, LM Studio, vLLM, or a
-remote provider — and surfaces the model's reply.
+remote provider — and surfaces the model's reply. Before 1.0.50 the editor called
+it "Chat with a Local LLM"; the model need not be local.
+
+**Vox AI.** With `chat_provider = "voxai"` ("Who answers: Vox AI" in the editor)
+the dictation goes to your [Vox AI Agent](agents.md) instead, in the same
+conversation as "Hey Carl", and the agent's own settings decide how the reply is
+spoken or shown; every other `chat_*` field is ignored and the editor hides them.
+Like the agent itself it needs a signed-in subscriber with Agent commands on;
+otherwise the delivery fails and a notification says what to turn on. "Write …"
+said to such a target types the rest at the cursor, as it does for the agent.
+
+```toml
+[[target]]
+id = "vox"
+label = "Vox"
+delivery = "chat"
+chat_provider = "voxai"
+```
 
 Unlike `http`, this target **reads the response** and **remembers the exchange**, so the
 model keeps its context across turns. This makes VoxCtrl a voice front end for the same
@@ -306,6 +323,7 @@ chat_reset_phrase = "new conversation"       # optional; clears history instead 
 
 | Field | Type | Default | Description |
 |---|---|---|---|
+| `chat_provider` | string | `"openai"` | `openai` (Hermes or any OpenAI-compatible server) or `voxai` (the Vox AI Agent; the fields below are not used) |
 | `chat_url` | string | required | Server base URL. A missing `/v1` suffix is added automatically |
 | `chat_model` | string | required | Model id as reported by `GET /v1/models` |
 | `chat_api_key` | string | null | Sent as `Authorization: Bearer …` when set |

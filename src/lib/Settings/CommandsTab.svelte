@@ -276,8 +276,8 @@
             <div class="vx-row-copy">
               <span class="vx-row-label">End my turn after a pause</span>
               <span class="vx-row-hint">
-                In a conversation with {agentName}, stopping talking for this long sends what you said, as “send”
-                does. “Send” still works either way.
+                When you're talking to {agentName} (“Hey {agentName}, …” or in a conversation), stopping talking for
+                this long sends what you said, as “send” does. “Send” still works either way.
               </span>
             </div>
             <div class="pause-controls">

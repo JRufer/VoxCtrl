@@ -243,7 +243,7 @@ async fn apply_dbus_binding(state: &Arc<AppState>, binding_id: &str) {
     }
     let bindings = voxctrl_routing::load_bindings(&voxctrl_routing::config_dir()).unwrap_or_default();
     let Some(binding) = bindings.into_iter().find(|b| b.id == binding_id) else {
-        tracing::warn!("D-Bus asked for unknown binding '{binding_id}'; using the current target");
+        tracing::warn!(binding = %binding_id, "D-Bus asked for an unknown binding; using the current target");
         return;
     };
 
@@ -340,6 +340,14 @@ pub fn setup_tts_and_fifos(app_handle: &tauri::AppHandle, state: Arc<AppState>) 
     tauri::async_runtime::spawn(async move {
         state.spawn_fifo_responders().await;
     });
+}
+
+/// `chat` targets set to Vox AI hand their text to the agent ("Chat with LLM").
+pub fn register_vox_ai_target(app_handle: &tauri::AppHandle) {
+    let state = app_handle.state::<Arc<AppState>>().inner().clone();
+    voxctrl_routing::targets::set_vox_ai_callback(std::sync::Arc::new(move |text| {
+        crate::agent::send_from_target(state.clone(), text)
+    }));
 }
 
 pub fn register_speak_target(app_handle: &tauri::AppHandle) {

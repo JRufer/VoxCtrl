@@ -80,7 +80,7 @@ describe("TargetEditorModal delivery selector", () => {
       "Send Webhook Event",
       "Call MCP Server Tool",
       "Speak Text Aloud",
-      "Chat with a Local LLM",
+      "Chat with LLM (Hermes, OpenAI-compatible, Vox AI)",
     ]) {
       expect(labels.some(l => l.includes(expected))).toBe(true);
     }
@@ -95,6 +95,37 @@ describe("TargetEditorModal delivery selector", () => {
     const { menu } = await deliveryOptions(container);
 
     expect(menu.style.position).toBe("fixed");
+  });
+});
+
+describe("TargetEditorModal Chat with LLM", () => {
+  test("asks for a server and model when a server answers", () => {
+    const { container } = renderModal({ delivery: "chat", chat_provider: "openai" });
+
+    expect(container.textContent).toContain("Server Base URL");
+    expect(container.textContent).toContain("Model");
+    expect(container.querySelector('[data-testid="chat-voxai-hint"]')).toBeNull();
+  });
+
+  test("hides the server fields when Vox AI answers", () => {
+    const { container } = renderModal({ delivery: "chat", chat_provider: "voxai" });
+
+    expect(container.textContent).not.toContain("Server Base URL");
+    expect(container.textContent).not.toContain("API Key");
+    expect(container.querySelector('[data-testid="chat-voxai-hint"]')?.textContent).toContain("Vox AI Agent");
+  });
+
+  test("a chat target saved before providers existed talks to a server", async () => {
+    const target = { ...newTarget(), delivery: "chat" };
+    render(TargetEditorModal, {
+      editingTarget: target,
+      isNew: true,
+      existingTargets: [],
+      onSave: () => {},
+      onCancel: () => {},
+    });
+    await tick();
+    expect(target.chat_provider).toBe("openai");
   });
 });
 

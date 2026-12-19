@@ -17,6 +17,16 @@ pub fn set_speak_callback(callback: SpeakCallback) {
     let _ = SPEAK_CALLBACK.set(callback);
 }
 
+/// Hands a message to the Vox AI Agent (the app's "Hey Carl" path), for
+/// `chat` targets whose provider is `voxai`. The agent speaks, types or shows
+/// its own reply. `Err` says why it could not take it (locked, turned off).
+pub type VoxAiCallback = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync + 'static>;
+static VOX_AI_CALLBACK: OnceLock<VoxAiCallback> = OnceLock::new();
+
+pub fn set_vox_ai_callback(callback: VoxAiCallback) {
+    let _ = VOX_AI_CALLBACK.set(callback);
+}
+
 pub type CommandTriggerCallback = Arc<dyn Fn(&str, &str) + Send + Sync + 'static>;
 static COMMAND_TRIGGER_CALLBACK: OnceLock<CommandTriggerCallback> = OnceLock::new();
 
@@ -892,6 +902,15 @@ impl ChatTarget {
 #[async_trait::async_trait]
 impl DeliveryTarget for ChatTarget {
     async fn deliver(&self, text: &str) -> DeliveryResult {
+        if self.0.is_vox_ai_chat() {
+            return match VOX_AI_CALLBACK.get() {
+                Some(callback) => match callback(text) {
+                    Ok(()) => DeliveryResult::ok("Sent to the Vox AI Agent".to_string()),
+                    Err(e) => DeliveryResult::err(e),
+                },
+                None => DeliveryResult::err("The Vox AI Agent is not available here"),
+            };
+        }
         let Some(endpoint) = self.0.chat_url.as_deref().filter(|u| !u.trim().is_empty()) else {
             return DeliveryResult::err("No chat_url configured");
         };
@@ -990,6 +1009,12 @@ impl DeliveryTarget for ChatTarget {
     }
 
     async fn test(&self) -> TestResult {
+        if self.0.is_vox_ai_chat() {
+            return TestResult {
+                reachable: VOX_AI_CALLBACK.get().is_some(),
+                detail: "Uses the Vox AI Agent: test it under Settings → Vox AI Agent".into(),
+            };
+        }
         let Some(endpoint) = self.0.chat_url.as_deref().filter(|u| !u.trim().is_empty()) else {
             return TestResult { reachable: false, detail: "No chat_url configured".into() };
         };
