@@ -130,8 +130,16 @@
     return null;
   });
 
+  /** A Chat target answered by the Vox AI Agent: no server, model or key of its own. */
+  let chatVoxAi = $derived(editingTarget?.delivery === "chat" && editingTarget?.chat_provider === "voxai");
+
+  // Chat targets saved before 1.0.49 have no provider: they talk to a server.
+  $effect(() => {
+    if (editingTarget?.delivery === "chat" && !editingTarget.chat_provider) editingTarget.chat_provider = "openai";
+  });
+
   let chatUrlError = $derived.by(() => {
-    if (!editingTarget || editingTarget.delivery !== "chat") return null;
+    if (!editingTarget || editingTarget.delivery !== "chat" || chatVoxAi) return null;
     const url = (editingTarget.chat_url || "").trim();
     if (!url) return "A server base URL is required.";
     if (!/^https?:\/\//i.test(url)) return "URL must start with http:// or https://";
@@ -139,7 +147,7 @@
   });
 
   let chatModelError = $derived.by(() => {
-    if (!editingTarget || editingTarget.delivery !== "chat") return null;
+    if (!editingTarget || editingTarget.delivery !== "chat" || chatVoxAi) return null;
     if (!(editingTarget.chat_model || "").trim()) return "A model name is required.";
     return null;
   });
@@ -342,7 +350,7 @@
               { value: "webhook", label: "Send Webhook Event" },
               { value: "mcp", label: "Call MCP Server Tool" },
               { value: "speak", label: "Speak Text Aloud (TTS)" },
-              { value: "chat", label: "Chat with a Local LLM (Hermes / OpenAI-compatible)" },
+              { value: "chat", label: "Chat with LLM (Hermes, OpenAI-compatible, Vox AI)" },
             ]}
           />
         </label>
@@ -627,11 +635,37 @@
 
         {#if editingTarget.delivery === "chat"}
           <div class="morph-section mcp-container">
-            <h5>Conversational LLM settings</h5>
+            <h5>Chat with LLM settings</h5>
+            <div class="field col">
+              <div class="field-label-row">
+                <span class="field-title">Who answers</span>
+              </div>
+              <CustomSelect
+                bind:value={editingTarget.chat_provider}
+                options={[
+                  { value: "openai", label: "Hermes or another OpenAI-compatible server" },
+                  { value: "voxai", label: "Vox AI (your Vox AI Agent)" }
+                ]}
+              />
+            </div>
+            {#if chatVoxAi}
+              <p class="hint" data-testid="chat-voxai-hint">
+                Sends each dictation to your Vox AI Agent, in the same conversation as
+                &ldquo;{wake}&rdquo;. Its name, voice and reply settings are under
+                <strong>Settings &rarr; Vox AI Agent</strong>. Saying &ldquo;Write &hellip;&rdquo; types
+                the rest at your cursor instead.
+              </p>
+              {#if !$agentUnlocked}
+                <div class="vx-banner warn" role="status" data-testid="chat-voxai-locked">
+                  <VxIcon name="lock" size={15} />
+                  <span>Vox AI is part of Vox Services. Sign in under <strong>Account</strong> and turn on Agent commands to use it.</span>
+                </div>
+              {/if}
+            {:else}
             <p class="hint">
               Sends each dictation to an OpenAI-compatible
-              <code>/v1/chat/completions</code> endpoint — Hermes, Ollama, llama.cpp —
-              carrying the running conversation so the model keeps its context between turns.
+              <code>/v1/chat/completions</code> endpoint — Hermes, Ollama, llama.cpp, a hosted
+              API — carrying the running conversation so the model keeps its context between turns.
             </p>
 
             <div class="field col">
@@ -782,6 +816,7 @@
                   thread. History is in-memory only and is never written to disk.
                 </p>
               </div>
+            {/if}
             {/if}
           </div>
         {/if}

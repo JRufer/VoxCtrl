@@ -81,7 +81,7 @@ VoxCtrl turns your voice into a programmable router via `targets.toml`:
 | **`http`** | Dispatches HTTP POST/GET requests formatted with JSON payloads. | Webhooks, database ingestion pipelines, and REST service integration. |
 | **`webhook`** | Dispatches HMAC-SHA256 signed HTTP POST requests. | Secure smart home automation triggers (e.g., Home Assistant) and secure APIs. |
 | **`speak`** | Synthesizes speech aloud via the configured neural TTS engine. | Hearing spoken confirmation or audio feedback loopback. |
-| **`chat`** | Multi-turn conversation with an OpenAI-compatible `/v1/chat/completions` API. | Conversational voice assistant talking directly to local LLMs (Ollama, llama.cpp). |
+| **`chat`** | Chat with LLM: multi-turn conversation with Hermes or any OpenAI-compatible `/v1/chat/completions` API, or with your Vox AI Agent. | Conversational voice assistant talking to local or hosted LLMs (Ollama, llama.cpp, Hermes, Vox AI). |
 
 ---
 

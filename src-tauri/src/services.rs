@@ -342,6 +342,14 @@ pub fn setup_tts_and_fifos(app_handle: &tauri::AppHandle, state: Arc<AppState>) 
     });
 }
 
+/// `chat` targets set to Vox AI hand their text to the agent ("Chat with LLM").
+pub fn register_vox_ai_target(app_handle: &tauri::AppHandle) {
+    let state = app_handle.state::<Arc<AppState>>().inner().clone();
+    voxctrl_routing::targets::set_vox_ai_callback(std::sync::Arc::new(move |text| {
+        crate::agent::send_from_target(state.clone(), text)
+    }));
+}
+
 pub fn register_speak_target(app_handle: &tauri::AppHandle) {
     let state = app_handle.state::<Arc<AppState>>().inner().clone();
     voxctrl_routing::targets::set_speak_callback(std::sync::Arc::new(move |text| {

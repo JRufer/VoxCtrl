@@ -5,6 +5,7 @@
 //! window, agent mode on the phone, or the payload of "Hey Carl, …"), plus a
 //! few exact phrases right after the wake phrase ("Hey Carl, type that").
 
+use crate::text::{bare, fold_case, trim_opening, words_with_offsets};
 use crate::wake::{after_wake_word, WakeWords};
 
 /// What a request asks of the text field.
@@ -18,6 +19,9 @@ pub enum FieldCommand {
     /// entire field; otherwise just what the agent typed last. The rewrite is
     /// spoken and only goes into the field after a yes.
     Rewrite { request: String, whole: bool },
+    /// "Write …": type the rest at the cursor exactly as it was said, like a
+    /// dictation. Nothing is sent to the agent.
+    Write { text: String },
 }
 
 const FILLERS: &[&str] = &[
@@ -210,7 +214,8 @@ fn is_type_last(w: &[String], name: &[String]) -> bool {
     }
     match verb.as_str() {
         v if is_in(v, TYPE_VERBS) => true,
-        "write" => tail.iter().any(|t| t == "down" || t == "out"),
+        // "Write that" alone is the last reply; "write that I'm late" is dictation ([`write_text`]).
+        "write" => true,
         "put" => tail.iter().any(|t| t == "in" || t == "into" || is_in(t, FIELD_WORDS)),
         _ => false,
     }
@@ -233,6 +238,9 @@ pub fn parse_field_command(text: &str, agent_name: &str, has_typed: bool, can_re
     if is_type_last(w, &name) {
         return Some(FieldCommand::TypeLast);
     }
+    if let Some(text) = write_text(text, &name) {
+        return Some(FieldCommand::Write { text });
+    }
     let request = text.trim().to_string();
     if is_in(verb, TYPE_VERBS) && w.len() > 1 {
         return Some(FieldCommand::Type { request });
@@ -254,12 +262,47 @@ pub fn parse_field_command(text: &str, agent_name: &str, has_typed: bool, can_re
     rewrite.then_some(FieldCommand::Rewrite { request, whole: whole || !has_typed })
 }
 
-/// "Hey Carl, type that": only the exact type-it-as-it-is phrases, right after the wake phrase.
+/// "Write hello world": the words after "write", as they were said, with a
+/// capital to start them as a dictation would have. Only fillers, "can you"
+/// and the agent's name may come before "write". `None` when the text does
+/// not start that way or nothing follows "write".
+fn write_text(text: &str, name: &[String]) -> Option<String> {
+    let folded = fold_case(text);
+    let spans = words_with_offsets(&folded);
+    let w: Vec<String> = spans.iter().map(|(_, s)| bare(s).replace('’', "'")).collect();
+    let mut at = 0;
+    while at < w.len() {
+        if w[at].is_empty() || is_in(&w[at], FILLERS) {
+            at += 1;
+        } else if is_in(&w[at], MODALS) && w.get(at + 1).is_some_and(|n| n == "you") {
+            at += 2;
+        } else if !name.is_empty() && at + name.len() <= w.len() && w[at..at + name.len()] == *name {
+            at += name.len();
+        } else {
+            break;
+        }
+    }
+    if w.get(at).map(String::as_str) != Some("write") {
+        return None;
+    }
+    // "Write: …" and "write, …" lose the punctuation that joined them.
+    let (offset, word) = spans[at];
+    let rest = trim_opening(&text[offset + word.len()..]);
+    let mut chars = rest.chars();
+    let first = chars.next()?;
+    Some(first.to_uppercase().chain(chars).collect())
+}
+
+/// "Hey Carl, type that" and "Hey Carl, write …": only the type-it-as-it-is
+/// phrases and exact dictation, right after the wake phrase.
 pub fn parse_field_command_after_wake_word(text: &str, wake: &WakeWords) -> Option<FieldCommand> {
     let after = after_wake_word(text, wake)?.rest;
     let all = words(after);
     let name = wake.name_words();
-    is_type_last(core(&all, name), name).then_some(FieldCommand::TypeLast)
+    if is_type_last(core(&all, name), name) {
+        return Some(FieldCommand::TypeLast);
+    }
+    write_text(after, name).map(|text| FieldCommand::Write { text })
 }
 
 #[cfg(test)]
@@ -318,11 +361,33 @@ mod tests {
             "Change the thermostat to seventy",
             "make a reminder for Tuesday",
             "type",
-            "Write a poem about cats",
             "put the kettle on",
         ] {
             assert_eq!(parse(said, true, true), None, "{said}");
         }
+    }
+
+    #[test]
+    fn write_types_the_rest_exactly() {
+        let write = |text: &str| Some(FieldCommand::Write { text: text.into() });
+        assert_eq!(parse("Write I'll be there at five.", false, true), write("I'll be there at five."));
+        assert_eq!(parse("write: see you soon", false, true), write("See you soon"));
+        assert_eq!(parse("Okay, write, Thanks for the update!", false, true), write("Thanks for the update!"));
+        assert_eq!(
+            parse("Hermes, write the meeting moved to Friday.", false, true),
+            write("The meeting moved to Friday.")
+        );
+        assert_eq!(parse("Can you write a poem about cats", false, true), write("A poem about cats"));
+        assert_eq!(parse("Write Sam a reply saying I'm late", false, true), write("Sam a reply saying I'm late"));
+        assert_eq!(parse("Write that I'm running late", false, true), write("That I'm running late"));
+        // Nothing after it, or the last reply: not dictation.
+        assert_eq!(parse("Write.", false, true), None);
+        assert_eq!(parse("write that", false, true), Some(FieldCommand::TypeLast));
+        assert_eq!(parse("Write that down.", false, true), Some(FieldCommand::TypeLast));
+        // "Write" later in the sentence is a message.
+        assert_eq!(parse("How do I write a cover letter?", false, true), None);
+        assert_eq!(parse("Rewrite it shorter", false, false), None);
+        assert_eq!(parse("Writer's block is real", false, true), None);
     }
 
     #[test]
@@ -369,6 +434,11 @@ mod tests {
         assert_eq!(after("Vox Control, paste Hermes's answer"), Some(FieldCommand::TypeLast));
         assert_eq!(after("Hey Hermes, type that"), Some(FieldCommand::TypeLast));
         assert_eq!(after("Vox Control, type a shorter version"), None);
+        assert_eq!(
+            after("Hey Hermes, write lunch is at noon."),
+            Some(FieldCommand::Write { text: "Lunch is at noon.".into() })
+        );
+        assert_eq!(after("write lunch is at noon"), None);
         assert_eq!(after("type that"), None);
         assert_eq!(after("Vox Control, notes buy milk"), None);
         let vox = WakeWords::default();

@@ -582,6 +582,7 @@ pub fn run() {
 
             // Register Speak target callback
             services::register_speak_target(app.handle());
+            services::register_vox_ai_target(app.handle());
 
             // Register Command trigger target callback
             services::register_command_trigger_target(app.handle());

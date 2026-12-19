@@ -270,7 +270,14 @@
   }
 
   function toggle(
-    key: "enabled" | "on_server" | "speak_replies" | "keep_card_pinned" | "allow_test_attestation" | "remote_commands",
+    key:
+      | "enabled"
+      | "direct"
+      | "on_server"
+      | "speak_replies"
+      | "keep_card_pinned"
+      | "allow_test_attestation"
+      | "remote_commands",
   ) {
     return (e: Event) => {
       cfg.agent[key] = (e.currentTarget as HTMLInputElement).checked;
@@ -335,6 +342,24 @@
           </span>
         </div>
         <input type="checkbox" checked={cfg.agent.enabled} onchange={toggle("enabled")} data-testid="agent-enabled" />
+      </label>
+
+      <label class="vx-row">
+        <div class="vx-row-copy">
+          <span class="vx-row-label">Talk straight to the agent</span>
+          <span class="vx-row-hint" data-testid="agent-direct-hint">
+            Everything you say goes to {name}, with no “Hey {name}”. Start with <strong>“Write …”</strong> to type the
+            rest at your cursor exactly as you said it. “Hey {name}, notes, …” still goes to your targets. Also in the
+            tray menu.
+          </span>
+        </div>
+        <input
+          type="checkbox"
+          checked={cfg.agent.direct ?? false}
+          disabled={!cfg.agent.enabled}
+          onchange={toggle("direct")}
+          data-testid="agent-direct"
+        />
       </label>
 
       {#if signedIn}
@@ -789,7 +814,9 @@
         <dt>“Hey {name}, …”</dt>
         <dd>Sends the rest to {name}, unless it names a command (“Hey {name}, notes, …”).</dd>
         <dt>Just speak, while the reply window is open</dt>
-        <dd>Replies in the same conversation.</dd>
+        <dd>Replies in the same conversation. With <strong>Talk straight to the agent</strong> on, always.</dd>
+        <dt>“Write …” (also “Hey {name}, write …”)</dt>
+        <dd>Types the rest at your cursor exactly as you said it, like a dictation. {name} never sees it.</dd>
         <dt>“Vox Control, tell {name} …”</dt>
         <dd>The long form, which always works. Also “ask {name}” and “reply to {name}”.</dd>
         <dt>“Hey {name}, new conversation …”</dt>

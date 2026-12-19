@@ -918,6 +918,12 @@ pub fn spawn_text_delivery_worker(
                         state.hands_free.end_conversation(h.recording);
                     }
                 }
+                // "Write …" (said to the agent): the rest is typed as a
+                // dictation, exactly as said, and never reaches the agent.
+                let (action, written) = match action {
+                    Some(crate::agent::Action::Write { text }) => (None, Some(text)),
+                    other => (other, None),
+                };
                 if let Some(action) = action {
                     withdraw_early_command();
                     if let Some(h) = handed {
@@ -944,15 +950,17 @@ pub fn spawn_text_delivery_worker(
                 // An ordinary dictation takes a pinned reply off the overlay.
                 state.agent.dismiss_pinned();
 
-                let (target_id, raw_text) =
-                    if let Some(parsed) = voxctrl_routing::targets::parse_voice_command(&output.text, &targets) {
-                        let matched_label = voxctrl_routing::targets_display_label(&parsed.matched_target_id, &targets);
-                        voxctrl_routing::targets::notify_command_trigger(&matched_label, &parsed.payload);
-                        (parsed.matched_target_id, parsed.payload)
-                    } else {
-                        withdraw_early_command();
-                        (output.target_id.clone(), output.text.clone())
-                    };
+                let (target_id, raw_text) = if let Some(text) = written {
+                    withdraw_early_command();
+                    (output.target_id.clone(), text)
+                } else if let Some(parsed) = voxctrl_routing::targets::parse_voice_command(&output.text, &targets) {
+                    let matched_label = voxctrl_routing::targets_display_label(&parsed.matched_target_id, &targets);
+                    voxctrl_routing::targets::notify_command_trigger(&matched_label, &parsed.payload);
+                    (parsed.matched_target_id, parsed.payload)
+                } else {
+                    withdraw_early_command();
+                    (output.target_id.clone(), output.text.clone())
+                };
 
                 // Text bound for a Speak target is read aloud verbatim: S1-mini
                 // would add latency before the first word and may rewrite what

@@ -30,6 +30,8 @@ export interface OutputTarget {
   mcp_path?: string;
   mcp_tool?: string;
   mcp_args?: Record<string, any>;
+  /** "openai" (Hermes or any OpenAI-compatible server) or "voxai" (the Vox AI Agent). */
+  chat_provider?: string;
   chat_url?: string;
   chat_model?: string;
   chat_api_key?: string;
@@ -77,6 +79,7 @@ export function newOutputTarget(): OutputTarget {
     webhook_json_template: { text: "{text}" },
     mcp_tool: "speak_text",
     mcp_args: { text: "{text}" },
+    chat_provider: "openai",
     chat_max_history: 20,
     chat_timeout_secs: 120,
     chat_reply_mode: "speak",

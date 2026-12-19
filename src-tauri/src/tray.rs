@@ -157,6 +157,62 @@ fn toggle_tts_memory_mode(app: &tauri::AppHandle) {
     });
 }
 
+/// The tray entry that mirrors (and toggles) "Talk straight to the agent".
+static AGENT_DIRECT_MENU_ITEM: OnceLock<tauri::menu::CheckMenuItem<tauri::Wry>> = OnceLock::new();
+
+pub const TRAY_AGENT_DIRECT: &str = "🗣  Talk straight to the agent";
+
+/// Keep the tray checkbox in step with `agent.direct`, whichever side changed
+/// it (the tray item itself, or Settings → Vox AI Agent).
+pub fn update_tray_agent_direct(app: &tauri::AppHandle, direct: bool) {
+    let app = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(item) = AGENT_DIRECT_MENU_ITEM.get() {
+            let _ = item.set_checked(direct);
+        }
+    });
+}
+
+/// Flip "Talk straight to the agent" from the tray, save it and show the new
+/// state in Settings. Without the agent in use there is nothing to talk to:
+/// the item stays off and a notification says why.
+fn toggle_agent_direct(app: &tauri::AppHandle) {
+    use tauri::Manager;
+
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<Arc<AppState>>().inner().clone();
+        let new_data = {
+            let mut guard = state.config.lock().await;
+            if !guard.data.agent.enabled || !crate::account::agent_unlocked() {
+                drop(guard);
+                update_tray_agent_direct(&app, false);
+                voxctrl_inject::show_notification(
+                    "VoxCtrl",
+                    "Turn on Agent commands under Settings → Vox AI Agent first (signed in to Vox Services).",
+                );
+                return;
+            }
+            guard.data.agent.direct = !guard.data.agent.direct;
+            if let Err(e) = guard.save() {
+                tracing::error!("Failed to save Talk straight to the agent from tray: {e}");
+            }
+            guard.data.clone()
+        };
+        let direct = new_data.agent.direct;
+        update_tray_agent_direct(&app, direct);
+        let _ = app.emit("config-changed", new_data);
+        voxctrl_inject::show_notification(
+            "VoxCtrl",
+            if direct {
+                "Everything you say now goes to the agent. Say “Write …” to type at your cursor."
+            } else {
+                "Dictation is back to normal. Say “Hey” and the agent's name to talk to it."
+            },
+        );
+    });
+}
+
 pub fn create_tray(app: &tauri::App) -> Result<tauri::tray::TrayIcon, tauri::Error> {
     let record_off_icon = tauri::image::Image::from_bytes(include_bytes!("../../assets/record_off.png"))
         .expect("Failed to load record_off icon");
@@ -176,15 +232,25 @@ pub fn create_tray(app: &tauri::App) -> Result<tauri::tray::TrayIcon, tauri::Err
         false,
         None::<&str>,
     )?;
+    let agent_direct_i = tauri::menu::CheckMenuItem::with_id(
+        app,
+        "agent_direct",
+        TRAY_AGENT_DIRECT,
+        true,
+        // Set from the config right after the tray is built (`sync_tts_memory_item`).
+        false,
+        None::<&str>,
+    )?;
     let separator = tauri::menu::PredefinedMenuItem::separator(app)?;
     let quit_i = tauri::menu::MenuItem::with_id(app, "quit", "Quit VoxCtrl", true, None::<&str>)?;
     let menu = tauri::menu::Menu::with_items(
         app,
-        &[&settings_i, &history_i, &setup_i, &tts_memory_i, &update_i, &separator, &quit_i],
+        &[&settings_i, &history_i, &setup_i, &agent_direct_i, &tts_memory_i, &update_i, &separator, &quit_i],
     )?;
     let _ = SETUP_MENU_ITEM.set(setup_i);
     let _ = UPDATE_MENU_ITEM.set(update_i);
     let _ = TTS_MEMORY_MENU_ITEM.set(tts_memory_i);
+    let _ = AGENT_DIRECT_MENU_ITEM.set(agent_direct_i);
 
     TrayIconBuilder::with_id("main-tray")
         .icon(tray_icon)
@@ -207,6 +273,9 @@ pub fn create_tray(app: &tauri::App) -> Result<tauri::tray::TrayIcon, tauri::Err
                 }
                 "tts_memory" => {
                     toggle_tts_memory_mode(app);
+                }
+                "agent_direct" => {
+                    toggle_agent_direct(app);
                 }
                 "update" => {
                     // The window shows what the last check found, or asks
@@ -244,11 +313,16 @@ pub fn create_tray(app: &tauri::App) -> Result<tauri::tray::TrayIcon, tauri::Err
         .build(app)
 }
 
-/// Show the stored TTS memory mode on the freshly built tray item.
+/// Show the stored TTS memory mode and "Talk straight to the agent" on the
+/// freshly built tray items.
 pub fn sync_tts_memory_item(app: tauri::AppHandle, state: Arc<AppState>) {
     tauri::async_runtime::spawn(async move {
-        let on_demand = state.config.lock().await.data.tts.unloads_when_idle();
+        let (on_demand, direct) = {
+            let cfg = state.config.lock().await;
+            (cfg.data.tts.unloads_when_idle(), cfg.data.agent.direct)
+        };
         update_tray_tts_memory(&app, on_demand);
+        update_tray_agent_direct(&app, direct);
     });
 }
 

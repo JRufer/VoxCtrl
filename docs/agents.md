@@ -71,7 +71,8 @@ window, which the overlay shows. The examples use an agent named Carl.
 | Say | What happens |
 |---|---|
 | "Hey Carl, …" (also "Hi Carl", "Okay, hey Carl") | Sends the rest, continuing the conversation or starting one |
-| Just speak, while the reply window is open | A reply in the same conversation |
+| Just speak, while the reply window is open (always, with [Talk straight to the agent](#talking-straight-to-the-agent) on) | A reply in the same conversation |
+| "Write …" said to the agent | The rest is typed at the cursor exactly as said, not sent: see [Talking straight to the agent](#talking-straight-to-the-agent) |
 | "Hey Carl, new conversation …" | Starts fresh with the rest of the phrase |
 | "Yes" / "no" | Answers when Carl asks to approve a command. Silence is a no |
 | "Hey Carl, stop" | Stops the speech; said again, stops Carl's run |
@@ -85,6 +86,31 @@ Carl", you hear each reply with the microphone still on, a pause can end your
 turn instead of "send", you can talk over a reply to stop it (echo
 cancellation), and "we're done" ends the conversation and the recording. See
 [Voice commands](voice-commands.md#talking-with-the-agent-hands-free).
+
+### Talking straight to the agent
+
+With **Talk straight to the agent** on (Settings → Vox AI Agent, or the tray
+menu's **Talk straight to the agent**; config `agent.direct`), everything you
+dictate goes to Carl with no "Hey Carl", as if the reply window never closed.
+Off by default, and it needs Agent commands on (the tray item stays off and
+says so otherwise). A wake phrase still does what it always did: "Hey Carl,
+notes, buy milk" goes to your **notes** target, and "Hey Carl, …" to Carl.
+"Send", hands-free conversations and the reply window work as before.
+
+To type instead, start with **"Write"**:
+
+| Say | What happens |
+|---|---|
+| "Write I'll be there at five." | "I'll be there at five." is typed at the cursor as a dictation (your dictation target, cleanup and history as usual), exactly as said. Carl never sees it |
+| "Hey Carl, write …", or "Write …" in the reply window | The same, with the switch off |
+
+"Write" must come first (after "okay", "can you" or the agent's name at
+most): "how do I write a cover letter?" is a question for Carl. Its first
+letter is capitalised, as a dictation's would be. For text Carl should
+compose, say "draft" or "compose" ("draft Sam a reply saying I'm running
+late"). "Write that" and "write that down" still type Carl's last reply. The
+rule is `FieldCommand::Write` in `crates/voxctrl-commands`, shared with
+VoxCtrl Keys, which has the same switch.
 
 "Hey Carl" counts only at the start of what you say, after at most a word
 like "okay" or "so": "I said hey Carl to him" is dictation. A bare "Carl, …"
@@ -182,8 +208,9 @@ server.
 | "Type a shorter version" in the reply window, or "Hey Carl, type a shorter version" | The agent is asked for text to type: no greeting or explanation. It shows on the overlay as **CARL IS WRITING**, is not spoken, and is typed at the cursor |
 
 **In any other words, the agent decides.** Every spoken turn tells the agent
-that this app can type at your cursor, so "write Sam a reply saying I'm
-running late" works too: the agent starts its reply with `[[type]]`, and
+that this app can type at your cursor, so "draft Sam a reply saying I'm
+running late" works too (since 1.0.49 a request that starts with "write" is
+typed as you said it instead): the agent starts its reply with `[[type]]`, and
 VoxCtrl types the rest instead of speaking it. Nothing is spoken until the
 reply's first characters show which kind it is. VoxCtrl Keys also tells it
 that it can rewrite the field; the agent then answers a request to change the
@@ -226,6 +253,7 @@ ordinary message. Typing a variant needs the server, when you use one, to be
 | Use the VoxCtrl server | On | Turns go through the server under **Engine**. Off = this computer talks to the agent itself, with the address and key entered here |
 | Agent address, Agent key, Name you say, Longest turn | | Direct connection only. With a server, these are the server's |
 | Speak replies | On | Reads the reply with your text-to-speech voice, a sentence at a time as it arrives. Needs Text-to-Speech on |
+| Talk straight to the agent | Off | Every dictation goes to the agent without the wake phrase; "Write …" types. Also in the tray menu. See [above](#talking-straight-to-the-agent) |
 | Reply window | 15 s | How long after a reply your next dictation goes back to the agent. 0 = off |
 | Keep the reply on screen | Off | Leaves the reply on the overlay until your next dictation |
 
@@ -277,6 +305,7 @@ asks loses them.
   "timeout_secs": 300,
   "idle_minutes": 30,
   "reply_window_secs": 15,
+  "direct": false,
   "speak_replies": true,
   "keep_card_pinned": false,
   "kind": "hermes",
