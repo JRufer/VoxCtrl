@@ -29,9 +29,10 @@ a beta tester.
 **Settings → Account** shows who you are signed in as and whether you are a
 **subscriber**. During the beta every approved tester is one. A tester whose
 access is paused sees **Access paused** and keeps using VoxCtrl with their own
-settings. The **Vox AI Agent** is for subscribers with **Use the VoxCtrl service**
-on: signed out, paused or with the service off, Settings → Vox AI Agent is locked and nothing is sent to any agent (see
-[Who can use the agent](./agents.md#who-can-use-the-agent)).
+settings. **Vox AI**, the hosted agent, is for subscribers with **Use the VoxCtrl
+service** on. Your own agent (Hermes, or your own VoxCtrl server's) needs no
+account: with the service off, or signed out, Settings → Vox AI Agent is yours
+to set up (see [Who can use the agent](./agents.md#who-can-use-the-agent)).
 
 - Your password goes to the account server once, over HTTPS, and is never
   stored on this computer. VoxCtrl refuses to send it to a plain `http://`
@@ -58,8 +59,12 @@ is on, VoxCtrl:
   background; until it is here, the service's speech server speaks. You can
   pick another engine instead (see [Your own TTS engine](#your-own-tts-engine));
 - talks to the hosted agent directly with a short-lived token from your
-  account (`agent.kind = "voxagent"`). The token is renewed in the background
-  about every 6 hours, and lasts 7 days;
+  account (`agent.kind = "voxagent"`). The token lasts a day and is renewed in
+  the background about every 6 hours, going by the clock, so a computer that
+  slept longer renews as it wakes and before its first agent turn. If the
+  service still refuses the token (a password changed on another device), the
+  app renews at once and tries the turn again; a session that has ended signs
+  you out with a message;
 - turns AI post-processing (Settings → OpenAI API) off, since the account
   offers no language model for it.
 
@@ -118,6 +123,26 @@ of the settings it replaces in `session.json`. Turning hosted mode off, or
 signing out, puts them back exactly as they were. Changes you made while in
 hosted mode to things it doesn't manage stay: your microphone, hotkeys, agent
 reply settings and allowed targets.
+
+## Devices
+
+In hosted mode, what you keep with Vox AI (history, memory, soul.md, skills)
+is encrypted with a data key only your devices hold; the service stores it
+only wrapped to each device's own key. **Settings → Account → Devices**
+(1.0.55) shows how many devices hold it and:
+
+- **Recovery code.** **Make a recovery code** shows a 26-character code once.
+  Write it down: on a computer with no other device at hand, **Use recovery
+  code** there gives it the key. Making a new one replaces the old one.
+- **Approve a new device.** A new computer or phone that has no copy yet asks
+  to be approved and shows a 12-character code (on a computer, in this same
+  card). Enter it here on a device that has the key. Only the device showing
+  that code receives the key; requests last 15 minutes and are made again
+  when the new device tries again.
+
+Lose every device and the recovery code, and your Vox AI data can't be opened
+again, by you or by the service. Details in
+[agents.md](agents.md#keys).
 
 ## For developers
 

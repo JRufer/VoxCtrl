@@ -525,7 +525,8 @@ for pat in 'libsystemd.so*' 'libudev.so*' \
            'libhyphen.so*' 'libseccomp.so*' 'libxslt.so*' \
            'liblcms2.so*' 'libharfbuzz-icu.so*' 'libatomic.so*' \
            'libwoff2dec.so*' 'libwoff2common.so*' \
-           'libavif.so*' 'libjxl.so*' 'libjxl_threads.so*' 'libjxl_cms.so*' 'libhwy.so*'; do
+           'libavif.so*' 'libjxl.so*' 'libjxl_threads.so*' 'libjxl_cms.so*' 'libhwy.so*' \
+           'librice-io.so*' 'librice-proto.so*'; do
     find "$root" -name "$pat" -not -path '*/fallback/*' -print \
         -exec mv -t "$root/usr/lib/fallback/" {} + 2>/dev/null || true
 done

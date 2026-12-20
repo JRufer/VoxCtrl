@@ -114,6 +114,10 @@ impl McpCallbacks for AppState {
         self.is_speech_feed_on()
     }
 
+    async fn server_enabled(&self) -> bool {
+        self.is_mcp_enabled()
+    }
+
     async fn list_targets(&self) -> Vec<voxctrl_mcp::TargetInfo> {
         self.targets
             .lock()
@@ -138,7 +142,22 @@ impl McpCallbacks for AppState {
     }
 }
 
-pub fn start_mcp_server(callbacks: Arc<AppState>) {
+/// Whether the MCP sockets have been opened in this process. They are opened
+/// at most once and then stay bound; `AppState::mcp_enabled` decides whether
+/// they answer.
+static MCP_SERVER_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Apply Settings → General → "Enable MCP JSON-RPC server" now, at launch or
+/// on save: open the sockets the first time it is on, and stop answering
+/// (closing open connections at their next request) while it is off.
+pub fn set_mcp_server_enabled(state: &Arc<AppState>, enabled: bool) {
+    state.mcp_enabled.store(enabled, std::sync::atomic::Ordering::SeqCst);
+    if enabled && !MCP_SERVER_STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        start_mcp_server(state.clone());
+    }
+}
+
+fn start_mcp_server(callbacks: Arc<AppState>) {
     tokio::spawn(async move {
         tracing::info!("Starting MCP server...");
         if let Err(e) = voxctrl_mcp::run_server(callbacks).await {

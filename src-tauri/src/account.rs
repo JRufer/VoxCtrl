@@ -28,8 +28,20 @@ use voxctrl_config::{origin, AppConfig, HostedAgent, HostedBackup, HostedCredent
 
 use crate::state::AppState;
 
+/// How old the account's credentials may get before they are renewed. Agent tokens last a
+/// day, so this leaves room for a server that is briefly unreachable.
 const RENEW_EVERY: Duration = Duration::from_secs(6 * 3600);
 const FIRST_RENEW_AFTER: Duration = Duration::from_secs(20);
+/// How often the renewal loop looks at the clock. It goes by the wall clock, so a laptop
+/// that slept past [`RENEW_EVERY`] renews within this long of waking.
+const RENEW_CHECK: Duration = Duration::from_secs(10 * 60);
+
+/// One renewal at a time (the loop, a refused token and Settings can all ask).
+static RENEWING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
 
 /// The account as the service describes it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,6 +99,9 @@ struct Session {
     /// The user's own settings, while hosted mode has replaced them.
     #[serde(default)]
     backup: Option<HostedBackup>,
+    /// When the credentials were last renewed (Unix seconds; 0 = not yet).
+    #[serde(default)]
+    renewed_at: u64,
 }
 
 /// What Settings → Account shows.
@@ -151,16 +166,40 @@ fn delete_session() {
 }
 
 /// Signed in to a VoxCtrl account that is a subscriber (paid plan, not
-/// paused), with the VoxCtrl service (hosted mode) switched on. Settings →
-/// Vox AI Agent is for them only; see [`agent_unlocked`].
+/// paused), with the VoxCtrl service (hosted mode) switched on: Vox AI, the
+/// account's hosted agent, may be used. See [`vox_ai_unlocked`].
 static PAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Whether the AI Agent may be used: only while signed in as a subscriber
-/// with the VoxCtrl service on. Signed out, with a paused account, or with
-/// the service off, everything under Settings → Vox AI Agent is off
+/// Whether the agent set up under Settings → Vox AI Agent may be used. Your
+/// own agent (a Hermes you run, your own VoxCtrl server's agent, an agent at
+/// an address you entered) needs no account. Only Vox AI does: in hosted
+/// mode the agent is the account's, so it needs a signed-in subscriber
 /// (docs/agents.md, "Who can use the agent").
+static AGENT_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Whether the agent may be used: always outside hosted mode (your own
+/// agent), and in hosted mode (Vox AI) only while signed in as a subscriber.
 pub fn agent_unlocked() -> bool {
+    AGENT_OK.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Whether Vox AI itself may be used: signed in as a subscriber with the
+/// VoxCtrl service on. Things only Vox AI does (a "Chat with LLM" target set
+/// to Vox AI, commands from the account's phone) check this.
+pub fn vox_ai_unlocked() -> bool {
     PAID.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Signed in to a VoxCtrl account that is a subscriber, whether or not hosted
+/// mode is on (commands from the account's phone need only this).
+pub fn signed_in_subscriber() -> bool {
+    load_session().is_some_and(|s| s.account.subscriber)
+}
+
+/// Whether the agent is unlocked, given hosted mode and whether this computer
+/// is signed in as a subscriber with hosted mode on.
+fn agent_ok(hosted_mode: bool, paid: bool) -> bool {
+    !hosted_mode || paid
 }
 
 /// Read the saved session once at start, before the first dictation, and
@@ -169,6 +208,7 @@ pub fn agent_unlocked() -> bool {
 pub fn load_access(hosted_mode: bool) {
     let paid = hosted_mode && load_session().is_some_and(|s| s.account.subscriber);
     PAID.store(paid, std::sync::atomic::Ordering::SeqCst);
+    AGENT_OK.store(agent_ok(hosted_mode, paid), std::sync::atomic::Ordering::SeqCst);
 }
 
 /// After the session changed: remember whether the agent is unlocked, and
@@ -306,6 +346,7 @@ async fn save(app: &tauri::AppHandle, cfg: AppConfig) -> Result<(), String> {
 /// hosted mode, or leave hosted mode when the account no longer allows it.
 async fn reconcile(app: &tauri::AppHandle, session: &mut Session, reply: &MeReply) -> Result<(), String> {
     session.account = reply.account.clone();
+    session.renewed_at = unix_now();
     let mut cfg = current_config(app).await;
     let before = cfg.clone();
     cfg.account.username = reply.account.username.clone().unwrap_or_default();
@@ -432,8 +473,39 @@ async fn status(app: &tauri::AppHandle) -> AccountStatus {
     }
 }
 
+/// Whether a renewal is due by the wall clock: [`RENEW_EVERY`] since the last one.
+fn renewal_due(session: &Session) -> bool {
+    unix_now().saturating_sub(session.renewed_at) >= RENEW_EVERY.as_secs()
+}
+
+/// Renew now if it is due, before the agent is used: after a laptop sleeps for a day the
+/// old token has run out, and this gets a fresh one before the first turn needs it.
+pub async fn renew_if_due(app: &tauri::AppHandle) {
+    // One is already running: it will bring the fresh token.
+    if RENEWING.try_lock().is_err() {
+        return;
+    }
+    if load_session().is_some_and(|s| renewal_due(&s)) {
+        if let Err(e) = renew(app).await {
+            tracing::warn!("Account: could not renew: {e}");
+        }
+    }
+}
+
+/// The hosted agent refused its token: renew at once (a fresh token, or a clear sign-out
+/// when the session itself has ended).
+pub async fn token_refused(app: &tauri::AppHandle) {
+    if load_session().is_none() {
+        return;
+    }
+    if let Err(e) = renew(app).await {
+        tracing::warn!("Account: could not renew after a refused token: {e}");
+    }
+}
+
 /// Ask the account for fresh details and credentials, and apply them.
 async fn renew(app: &tauri::AppHandle) -> Result<(), String> {
+    let _one = RENEWING.lock().await;
     let Some(mut session) = load_session() else {
         return Ok(());
     };
@@ -486,17 +558,18 @@ async fn end_session(app: &tauri::AppHandle, tell_server: bool) -> Result<(), St
     Ok(())
 }
 
-/// Renew the agent token at start and every few hours while signed in.
+/// Renew the agent token at start and every few hours (by the wall clock) while signed in.
 pub fn spawn_renewal(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(FIRST_RENEW_AFTER).await;
-        loop {
-            if load_session().is_some() {
-                if let Err(e) = renew(&app).await {
-                    tracing::warn!("Account: could not renew: {e}");
-                }
+        if load_session().is_some() {
+            if let Err(e) = renew(&app).await {
+                tracing::warn!("Account: could not renew: {e}");
             }
-            tokio::time::sleep(RENEW_EVERY).await;
+        }
+        loop {
+            tokio::time::sleep(RENEW_CHECK).await;
+            renew_if_due(&app).await;
         }
     });
 }
@@ -541,7 +614,8 @@ pub async fn account_sign_in(
     if load_session().is_some() {
         end_session(&app, true).await?;
     }
-    let mut session = Session { server: server.clone(), token, account: reply.account.clone(), backup: None };
+    let mut session =
+        Session { server: server.clone(), token, account: reply.account.clone(), backup: None, renewed_at: 0 };
     let mut cfg = current_config(&app).await;
     cfg.account.server = server;
     save(&app, cfg).await?;
@@ -764,6 +838,16 @@ pub async fn account_set_reply_voice(app: tauri::AppHandle, voice: String) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_agent_needs_no_account_vox_ai_does() {
+        // Hosted mode off: your own Hermes, VoxCtrl server or agent address,
+        // signed in or not.
+        assert!(agent_ok(false, false));
+        // Hosted mode on: the agent is Vox AI, for a signed-in subscriber.
+        assert!(agent_ok(true, true));
+        assert!(!agent_ok(true, false));
+    }
 
     #[test]
     fn only_encrypted_servers_take_a_password() {

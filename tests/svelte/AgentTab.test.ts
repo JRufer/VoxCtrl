@@ -48,8 +48,8 @@ describe("AI Agent name and wake phrase", () => {
     expect(text).toContain("Short names are easy to mishear");
   });
 
-  test("signed out, the page says Hey Vox, not the agent's name", async () => {
-    accountStatus = { signed_in: false, account: null };
+  test("Vox AI locked, the page says Hey Vox, not the agent's name", async () => {
+    accountStatus = { signed_in: false, account: null, hosted_mode: true };
     try {
       const { container } = render(AgentTab, { cfg: agentCfg({ name: "Carl" }) });
       await Promise.resolve();
@@ -372,24 +372,62 @@ describe("Remote agent commands", () => {
   });
 });
 
-/// The AI Agent is for subscribers: signed out or paused, the whole page is off.
-describe("AI Agent is locked without a subscription", () => {
+/// Your own agent needs no account; only Vox AI (the agent while Vox Services
+/// is on) needs a signed-in subscriber.
+describe("Only Vox AI needs a subscription", () => {
   beforeEach(() => {
     invoke.mockReset();
     invoke.mockResolvedValue([]);
   });
 
-  test("signed out: banner, everything disabled, nothing asked of the agent", async () => {
+  test("signed out with your own Hermes: no banner, page usable, Hey Carl", async () => {
     accountStatus = { signed_in: false, account: null };
+    try {
+      const { container } = render(AgentTab, { cfg: agentCfg({ kind: "hermes", name: "Carl" }) });
+      await new Promise((r) => setTimeout(r, 0));
+      await vi.waitFor(() => expect((screen.getByTestId("agent-body") as HTMLFieldSetElement).disabled).toBe(false));
+      expect(screen.queryByTestId("agent-locked")).toBeNull();
+      expect(container.textContent).toContain("Hey Carl");
+    } finally {
+      accountStatus = subscriber;
+    }
+  });
+
+  test("signed out with your own VoxCtrl server's agent: page usable", async () => {
+    accountStatus = { signed_in: false, account: null };
+    try {
+      render(AgentTab, { cfg: agentCfg({ on_server: true }) });
+      await vi.waitFor(() => expect((screen.getByTestId("agent-body") as HTMLFieldSetElement).disabled).toBe(false));
+      expect(screen.queryByTestId("agent-locked")).toBeNull();
+    } finally {
+      accountStatus = subscriber;
+    }
+  });
+
+  test("subscriber with Vox Services off: own agent, page usable", async () => {
+    accountStatus = { ...subscriber, hosted_mode: false };
+    try {
+      render(AgentTab, { cfg: agentCfg({ name: "Carl" }) });
+      await vi.waitFor(() => expect((screen.getByTestId("agent-body") as HTMLFieldSetElement).disabled).toBe(false));
+      expect(screen.queryByTestId("agent-locked")).toBeNull();
+    } finally {
+      accountStatus = subscriber;
+    }
+  });
+
+  test("Vox Services on without a subscription: banner, everything disabled, nothing asked of the agent", async () => {
+    accountStatus = { signed_in: false, account: null, hosted_mode: true };
     const onOpenAccount = vi.fn();
     try {
-      render(AgentTab, { cfg: agentCfg({ kind: "voxagent" }), onOpenAccount });
+      const { container } = render(AgentTab, { cfg: agentCfg({ kind: "voxagent", name: "Carl" }), onOpenAccount });
       const banner = await screen.findByTestId("agent-locked");
-      expect(banner.textContent).toContain("sign in to Vox Services under the Account tab");
+      expect(banner.textContent).toContain("Vox AI is part of Vox Services");
+      expect(banner.textContent).toContain("Use the VoxCtrl service");
       const body = screen.getByTestId("agent-body") as HTMLFieldSetElement;
       expect(body.disabled).toBe(true);
       expect(body.inert || body.hasAttribute("inert")).toBe(true);
       expect((screen.getByTestId("agent-enabled") as HTMLInputElement).matches(":disabled")).toBe(true);
+      expect(container.textContent).not.toContain("Hey Carl");
       await fireEvent.click(screen.getByTestId("agent-open-account"));
       expect(onOpenAccount).toHaveBeenCalled();
       const asked = invoke.mock.calls.map((c) => c[0]);
@@ -400,26 +438,13 @@ describe("AI Agent is locked without a subscription", () => {
     }
   });
 
-  test("paused account: says so, still disabled", async () => {
-    accountStatus = { signed_in: true, account: { subscriber: false, status: "paused" } };
+  test("paused account with Vox Services still on: says so, disabled", async () => {
+    accountStatus = { signed_in: true, account: { subscriber: false, status: "paused" }, hosted_mode: true };
     try {
       render(AgentTab, { cfg: agentCfg({}) });
       const banner = await screen.findByTestId("agent-locked");
       expect(banner.textContent).toContain("paused");
       expect((screen.getByTestId("agent-body") as HTMLFieldSetElement).disabled).toBe(true);
-    } finally {
-      accountStatus = subscriber;
-    }
-  });
-
-  test("subscriber with Vox Services off: banner, everything disabled, Hey Vox", async () => {
-    accountStatus = { ...subscriber, hosted_mode: false };
-    try {
-      const { container } = render(AgentTab, { cfg: agentCfg({ name: "Carl" }) });
-      const banner = await screen.findByTestId("agent-locked");
-      expect(banner.textContent).toContain("Use the VoxCtrl service");
-      expect((screen.getByTestId("agent-body") as HTMLFieldSetElement).disabled).toBe(true);
-      expect(container.textContent).not.toContain("Hey Carl");
     } finally {
       accountStatus = subscriber;
     }

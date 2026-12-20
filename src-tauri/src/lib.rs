@@ -398,6 +398,7 @@ pub fn run() {
         hands_free: Arc::new(crate::hands_free::Shared::default()),
         speech_feed: Arc::new(voxctrl_mcp::SpeechFeed::new()),
         speech_feed_on: Arc::new(AtomicBool::new(cfg_data.mcp.speech_feed)),
+        mcp_enabled: Arc::new(AtomicBool::new(cfg_data.mcp.server_enabled)),
         command_overlay: Arc::new(std::sync::Mutex::new(None)),
         released_at: Arc::new(std::sync::Mutex::new(None)),
         hotkeys_inhibited: Arc::new(AtomicBool::new(false)),
@@ -529,10 +530,8 @@ pub fn run() {
     #[cfg(target_os = "linux")]
     services::start_dbus_service(app_state.clone());
 
-    // MCP Server
-    if cfg_data.mcp.server_enabled {
-        services::start_mcp_server(app_state.clone());
-    }
+    // MCP Server (also started later if the user switches it on in Settings)
+    services::set_mcp_server_enabled(&app_state, cfg_data.mcp.server_enabled);
 
     // ── Build Tauri app ───────────────────────────────────────────────────────
     tauri::Builder::default()
@@ -746,6 +745,10 @@ pub fn run() {
             agent_usage,
             agent_soul,
             save_agent_soul,
+            agent_devices,
+            agent_new_recovery_code,
+            agent_approve_device,
+            agent_use_recovery_code,
             agent_memory,
             save_agent_memory,
             agent_skills,

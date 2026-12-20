@@ -1073,6 +1073,10 @@ require_api_key = true
 # no admin API. At least 24 characters; see "Per-user keys".
 admin_token = ""
 
+# Where the admin API, /metrics and /status listen, e.g. "127.0.0.1:8789" or a
+# tailnet address. Set, they leave the public port. Empty = on bind, as before.
+admin_bind = ""
+
 # The https:// address clients reach this server at behind a proxy that does
 # HTTPS (Tailscale serve, Caddy). Handed out with each per-user key. Empty =
 # built from public_host and the port.
@@ -1194,6 +1198,7 @@ server. Changes to `server.toml` take effect when the server is restarted.
 | `VOXCTRL_SERVER_API_KEY` | `api_key` | `vx_my-own-long-secret` |
 | `VOXCTRL_SERVER_REQUIRE_API_KEY` | `require_api_key` | `false` |
 | `VOXCTRL_SERVER_ADMIN_TOKEN` | `admin_token` | output of `openssl rand -hex 32` |
+| `VOXCTRL_SERVER_ADMIN_BIND` | `admin_bind` | `127.0.0.1:8789` |
 | `VOXCTRL_SERVER_PUBLIC_URL` | `public_url` | `https://vox.tail1234.ts.net` |
 | `VOXCTRL_SERVER_MAX_UPLOAD_MB` | `max_upload_mb` | `512` |
 | `VOXCTRL_SERVER_TLS` | `tls.enabled` | `true` |
@@ -1340,6 +1345,15 @@ Put it in `admin_token` (or `VOXCTRL_SERVER_ADMIN_TOKEN`) and restart. Without
 it the admin routes answer `404`; keys made earlier keep working. The token
 must be at least 24 characters, must differ from `api_key`, and needs
 `require_api_key` on.
+
+**Keep the admin routes off the public port (recommended).** Set `admin_bind`
+(or `VOXCTRL_SERVER_ADMIN_BIND`) to an address only you reach, such as
+`127.0.0.1:8789` or this machine's tailnet address. The admin API, `/metrics`
+and the `/status` page then listen only there, with the same encryption as the
+main port, and the public port answers `404` for them, so nobody on the
+internet can even try the token. Point the dashboard's VoxCtrl admin address
+(voxops `accounts.voxctrl_admin_url`, `VOXCTRL_ADMIN_URL`) at it. Without it
+the server warns at start and serves them on `bind` as before.
 
 If clients reach the server through a proxy that does HTTPS for it (Tailscale
 serve, Caddy), also set `public_url` to the address they use, such as

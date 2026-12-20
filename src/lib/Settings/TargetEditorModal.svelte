@@ -7,7 +7,7 @@
   import VxIcon from "../ui/VxIcon.svelte";
   import { autoResize } from "../actions";
   import { config } from "../../stores/config";
-  import { agentUnlocked, wakeName } from "../../stores/agentAccess";
+  import { agentUnlocked, voxAiUnlocked, wakeName } from "../../stores/agentAccess";
 
   let validationBanner = $state<string | null>(null);
   /** The wake phrase: "Hey" and the agent's name while the agent is on and unlocked, else "Hey Vox". */
@@ -655,10 +655,10 @@
                 <strong>Settings &rarr; Vox AI Agent</strong>. Saying &ldquo;Write &hellip;&rdquo; types
                 the rest at your cursor instead.
               </p>
-              {#if !$agentUnlocked}
+              {#if !$voxAiUnlocked}
                 <div class="vx-banner warn" role="status" data-testid="chat-voxai-locked">
                   <VxIcon name="lock" size={15} />
-                  <span>Vox AI is part of Vox Services. Sign in under <strong>Account</strong> and turn on Agent commands to use it.</span>
+                  <span>Vox AI is part of Vox Services. Sign in under <strong>Account</strong> and switch on <strong>Use the VoxCtrl service</strong> to use it. For your own Hermes, pick &ldquo;Hermes or another OpenAI-compatible server&rdquo; above.</span>
                 </div>
               {/if}
             {:else}

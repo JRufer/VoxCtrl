@@ -7,8 +7,9 @@ VoxCtrl agent). Its reply is spoken back to you and shown on the overlay,
 never typed into the app you were in. You can answer by voice and the agent
 keeps the thread. An agent you have not named is called Vox: "Hey Vox, …".
 
-The Vox AI Agent is part of a **VoxCtrl subscription**: it works only while
-you are signed in to a VoxCtrl account that is a subscriber. See
+Your own agent (a Hermes you run, or the agent behind your own VoxCtrl
+server) needs no account. Only **Vox AI**, the hosted agent that comes with
+Vox Services, needs a signed-in VoxCtrl account that is a subscriber. See
 [Who can use the agent](#who-can-use-the-agent).
 
 It works two ways. Through a **VoxCtrl server**, which holds the agent's
@@ -35,27 +36,47 @@ decisions behind it, is in the
 
 ## Who can use the agent
 
-Only subscribers using Vox Services: signed in under **Settings → Account**
-to a VoxCtrl account whose access is active (every approved tester, during the
-beta), with **Use the VoxCtrl service** (hosted mode) switched on. Signed out,
-with access paused, or with the service switched off:
+**Your own agent needs no account.** With **Use the VoxCtrl service** (hosted
+mode) off under **Settings → Account**, which is how VoxCtrl starts and how it
+is whenever you are signed out, Settings → Vox AI Agent is yours to set up: a
+Hermes you run, the agent behind your own VoxCtrl server (**Use the VoxCtrl
+server**), or any agent address and key you enter. Signing in is not needed
+and makes no difference to it.
 
-- **Settings → Vox AI Agent** says at the top that these settings are turned
-  on when you sign in to Vox Services under the Account tab (or that the
-  account is paused), with a button to **Account**, and everything on the page is off: the switches, the connection, soul.md,
-  skills and the usage meter. Your settings are kept as they were and come
-  back when you sign in and switch the service on.
-- Nothing is sent to any agent: the hosted one, a Hermes of your own, or the
-  one behind your VoxCtrl server. "Hey <name>" is not listened for (the
-  name falls back to Vox, as with Agent commands off, so target commands
-  such as "Hey Vox, notes, …" still work). Remote agent commands, reminders
-  and the History sync of turns from other devices stop too.
-- Every wake phrase shown in Settings (Commands, target editor, Audio, Visual
-  and this page) says "Hey Vox", never the agent's name, so the app never
-  suggests a phrase it is not listening for.
-- A turn that gets through anyway (say, the account was paused a moment
-  ago) is answered on the overlay with "The Vox AI Agent is part of Vox
-  Services".
+**Vox AI needs a subscription.** Turning on **Use the VoxCtrl service** makes
+the agent Vox AI, the account's hosted agent, and that is for subscribers:
+signed in to a VoxCtrl account whose access is active (every approved tester,
+during the beta). Turning the service off, or signing out, gives you back the
+agent settings you had before.
+
+If the service is on but the account is not a subscriber (for a moment, say,
+before the app's next account check notices a paused account and switches the
+service off):
+
+- **Settings → Vox AI Agent** says at the top that Vox AI is part of Vox
+  Services (or that the account is paused), with a button to **Account**, and
+  everything on the page is off. To use your own agent, switch off **Use the
+  VoxCtrl service**.
+- Nothing is sent to the agent. "Hey <name>" is not listened for (the name
+  falls back to Vox, as with Agent commands off, so target commands such as
+  "Hey Vox, notes, …" still work), and every wake phrase shown in Settings
+  says "Hey Vox". Reminders and the History sync of turns from other devices
+  stop too.
+- A turn that gets through anyway is answered on the overlay with "Vox AI is
+  part of Vox Services".
+
+Two things belong to Vox AI whatever agent is set up here:
+
+- A **Chat with LLM** target whose **Who answers** is **Vox AI** needs a
+  signed-in subscriber with the service on. For your own Hermes, pick
+  **Hermes or another OpenAI-compatible server** there instead.
+- **Remote agent commands** come from the Vox AI agent on your phone through
+  your account, so they need this computer signed in to that account as a
+  subscriber (the service may be off).
+
+From 1.0.36 to 1.0.53 every agent, your own included, needed a signed-in
+subscriber (and from 1.0.40, the service on); 1.0.54 put back the own-agent
+use that earlier versions allowed.
 
 The app learns whether you are a subscriber when you sign in and at each
 account check (at start and every 6 hours), and keeps the answer with the
@@ -570,8 +591,18 @@ The switch shows whether the phone can reach this computer, or what is wrong
   stored on the service only wrapped to that device's key (`/v1/keys`), and
   unwrapped in memory at the start of each session. It is never written to
   disk here. Delete the device key file and that copy cannot be opened again.
-- **Not yet:** adding a second device to an account (the new device is told
-  its key is held elsewhere) and a recovery key.
+- **A new device** (1.0.55) that finds no copy for itself posts only its
+  public key to the service (`/v1/devices/pending`, kept 15 minutes) and shows
+  a 12-character code. Under Settings → Account → **Devices** on a device that
+  has the key, enter that code under **Approve a new device**: VoxCtrl wraps
+  the data key to the waiting key whose code matches, and to no other. A key
+  the service swapped in would show a different code.
+- **Recovery code** (1.0.55): **Make a recovery code** under Account →
+  Devices shows a 26-character code once, and stores the data key wrapped to a
+  key derived from it (holder `recovery`). On a new computer with no other
+  device at hand, **Use recovery code** there opens that copy and keeps the key
+  wrapped to the new computer. Making a new code replaces the old one. Lose
+  every device and the code, and the data cannot be opened again.
 - **Account sign-in** (1.0.15): instead of pasting an address and key, sign
   in under Settings → Account and turn on hosted mode. The account then
   provides the address and a short-lived token, renewed in the background. See
@@ -579,12 +610,19 @@ The switch shows whether the phone can reach this computer, or what is wrong
 
 ### Attestation
 
-Only development test quotes can be checked so far; they prove nothing about
-what the server runs. VoxCtrl therefore refuses a sealed service unless you
-turn on **Trust test attestation** (`agent.allow_test_attestation`), which is
-for development servers only. Checking real hardware quotes (Intel TDX) comes
-with the service's confidential deployment; until then VoxCtrl does not
-connect to the production service rather than trust it blindly.
+A production service sends an Intel TDX quote (1.0.55). VoxCtrl checks it
+with `voxagent_client::QuotePolicy::Tdx` before anything is sent: the quote's
+signatures up to Intel's root (the certificates and revocation lists come
+from Intel's Provisioning Certification Service,
+`api.trustedservices.intel.com`, and Intel's root CRL at
+`certificates.trustedservices.intel.com`), an up-to-date platform, a report
+that names this very session, and an image measurement on the published list
+in voxagent-client. That list is empty until the first confidential image is
+published, so VoxCtrl does not yet connect to a production service: it says
+the service could not prove what it runs, and nothing is sent.
+
+Development servers send test quotes that prove nothing; VoxCtrl takes them
+only with **Trust test attestation** (`agent.allow_test_attestation`) on.
 
 ## Privacy
 
@@ -623,7 +661,8 @@ offers spoken replies only. `field_access` (1.0.4) lists what a turn may say
 the device can do with the user's text field.
 
 `{"available": false}` when no agent is set up. `GET /health` also has
-`"agent": "Hermes"` (or `null`).
+`"agent": true` (or `false`) since 1.0.55; earlier servers gave the agent's
+name there (or `null`). The name is no longer given without a key.
 
 ### `POST /v1/agent/check`
 
