@@ -564,7 +564,16 @@ pub fn spawn_audio_coordinator(
                         // app, interim cancelling) starts afresh.
                         voxctrl_inference::cancel_interim_passes(session_id);
                         let audio = std::mem::take(&mut accumulated_audio);
-                        hf.cut(&state_for_audio.hands_free, session_id, audio.len(), ending);
+                        // Its live text stays on screen in front of the next part's.
+                        let shown = {
+                            let live = state_for_audio.live_session.lock().unwrap_or_else(|e| e.into_inner());
+                            if live.session_id == session_id {
+                                live.view().full_text()
+                            } else {
+                                String::new()
+                            }
+                        };
+                        hf.cut(&state_for_audio.hands_free, session_id, audio.len(), ending, shown);
                         dispatch_final(
                             &state_for_audio,
                             remote_session.take(),
@@ -755,7 +764,19 @@ pub fn spawn_text_delivery_worker(
                     || voxctrl_routing::after_wake_word(text, &state.agent.wake_words(&agent_cfg)).is_some()
                     || state.agent.intercept(&agent_cfg, false, text, &targets, false).is_some()
             };
-            for output in hands_free.route(&state.hands_free, output, &for_agent) {
+            let routed = hands_free.route(&state.hands_free, output, &for_agent);
+            // An earlier hands-free part was carried or delivered: the overlay
+            // shows the live text again with the earlier parts as they are now.
+            if let Some(session) = state.hands_free.take_screen_change() {
+                if live_text_wanted_now(&state) {
+                    let live = state.live_session.lock().unwrap_or_else(|e| e.into_inner());
+                    if live.session_id == session && state.is_recording() {
+                        let view = state.hands_free.on_screen(session, live.view());
+                        emit_live_transcript(session, &view, false);
+                    }
+                }
+            }
+            for output in routed {
                 // A part of a hands-free recording, maybe in a conversation
                 // with the agent (`crate::hands_free`).
                 let handed = hands_free.recording_of(output.session_id);
@@ -784,6 +805,7 @@ pub fn spawn_text_delivery_worker(
                                 live.abandon_pass();
                             } else {
                                 let view = live.finish_pass(output.text.trim()).clone();
+                                let view = state.hands_free.on_screen(output.session_id, &view);
                                 emit_live_transcript(output.session_id, &view, false);
                             }
                         }
