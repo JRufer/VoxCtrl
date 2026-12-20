@@ -16,12 +16,12 @@ service is **invite only**.
 The account server is the same address as the hosted agent. If Settings → AI
 Agent already has the VoxCtrl hosted agent set up, the address is filled in
 for you. Otherwise it starts as the VoxCtrl service's account server,
-`https://cachymeifyoucan.tail586ffa.ts.net:10000`
+`https://cloud.voxctrl.com`
 (`DEFAULT_ACCOUNT_SERVER`); press **Change** to sign in to another one.
 
 The Account page is marked **Beta**: a note at the top says accounts, Vox
 Services and the Vox AI Agent are a pre-release feature, and links to
-`https://cachymeifyoucan.tail586ffa.ts.net:10000/account`, where you ask to be
+`https://cloud.voxctrl.com/account`, where you ask to be
 a beta tester.
 
 ## Signing in
