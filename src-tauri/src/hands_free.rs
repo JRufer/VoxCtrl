@@ -29,7 +29,7 @@
 //! device or not at all, and each part is sent once, where the whole
 //! recording would have gone.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
 use voxctrl_commands::{end_part, join_parts, EndPhrases, PartEnd};
@@ -99,6 +99,34 @@ pub struct Shared {
     hint: Mutex<Option<(u64, u64)>>,
     /// The recording (its first `session_id`) in a conversation with the agent.
     conversation: Mutex<Option<u64>>,
+    /// What the overlay's live text keeps in front of the current part.
+    screen: Mutex<Option<Screen>>,
+}
+
+/// The earlier parts of the hands-free recording under way, as the overlay's
+/// live text shows them. Each cut starts a new `session_id` and so a new live
+/// session that begins with no words; shown alone, it replaced everything
+/// said before the pause, as if it had been forgotten. A carried part is not
+/// typed until a later part is, so until then this is the only place it shows.
+#[derive(Debug, Default)]
+struct Screen {
+    /// The recording (its first `session_id`).
+    recording: u64,
+    /// The `session_id` of the part being spoken now.
+    live_session: u64,
+    /// What the recording carries so far.
+    carried: String,
+    /// Parts cut whose transcripts aren't handled yet, by index: the live
+    /// text each had when it was cut.
+    waiting: BTreeMap<u64, String>,
+    /// A part was handled: the live text should be shown again.
+    changed: bool,
+}
+
+impl Screen {
+    fn before_live(&self) -> String {
+        self.waiting.values().fold(self.carried.clone(), |text, part| join_parts(&text, part))
+    }
 }
 
 impl Default for Shared {
@@ -111,6 +139,7 @@ impl Default for Shared {
             phrases: Mutex::new(EndPhrases::default()),
             hint: Mutex::new(None),
             conversation: Mutex::new(None),
+            screen: Mutex::new(None),
         }
     }
 }
@@ -138,6 +167,28 @@ impl Shared {
     /// Whether `recording` is in a conversation with the agent.
     pub(crate) fn in_conversation(&self, recording: u64) -> bool {
         *self.conversation.lock().unwrap_or_else(|e| e.into_inner()) == Some(recording)
+    }
+
+    /// The live text to show for `session_id`: in a hands-free recording,
+    /// the earlier parts' words (carried, or still being transcribed) come
+    /// before the current part's own, which stay the tentative ones.
+    pub(crate) fn on_screen(&self, session_id: u64, view: &crate::live_text::LiveView) -> crate::live_text::LiveView {
+        let screen = self.screen.lock().unwrap_or_else(|e| e.into_inner());
+        match screen.as_ref() {
+            Some(screen) if screen.live_session == session_id => crate::live_text::LiveView {
+                committed: join_parts(&screen.before_live(), &view.committed),
+                tentative: view.tentative.clone(),
+            },
+            _ => view.clone(),
+        }
+    }
+
+    /// The `session_id` whose live text should be shown again because an
+    /// earlier part was handled (carried or delivered), once.
+    pub(crate) fn take_screen_change(&self) -> Option<u64> {
+        let mut screen = self.screen.lock().unwrap_or_else(|e| e.into_inner());
+        let screen = screen.as_mut()?;
+        std::mem::take(&mut screen.changed).then_some(screen.live_session)
     }
 
     fn file_part(&self, session_id: u64, part: Part) {
@@ -190,6 +241,8 @@ impl Recording {
         *shared.phrases.lock().unwrap_or_else(|e| e.into_inner()) = phrases(cfg);
         // Answers for an earlier recording are stale.
         while shared.island_rx.try_recv().is_ok() {}
+        *shared.screen.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(Screen { recording: session_id, live_session: session_id, ..Screen::default() });
         Recording {
             seg: Segmenter::new(Config::with_idle_secs(cfg.features.hands_free_idle_secs.max(10))),
             id: session_id,
@@ -269,9 +322,16 @@ impl Recording {
     }
 
     /// The buffer is about to be sent as part of `session_id`, cut by "send"
-    /// or a pause, and emptied.
-    pub(crate) fn cut(&mut self, shared: &Shared, session_id: u64, buffered: usize, ending: PartEnding) {
+    /// or a pause, and emptied; the next part is `session_id + 1`. `shown` is
+    /// the part's live text, kept on screen until its transcript is handled.
+    pub(crate) fn cut(&mut self, shared: &Shared, session_id: u64, buffered: usize, ending: PartEnding, shown: String) {
         shared.file_part(session_id, Part { recording: self.id, index: self.next_part, ending });
+        if let Some(screen) = shared.screen.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            if screen.recording == self.id {
+                screen.waiting.insert(self.next_part, shown);
+                screen.live_session = session_id.wrapping_add(1);
+            }
+        }
         self.next_part += 1;
         self.offset += buffered;
     }
@@ -359,7 +419,9 @@ impl Deliveries {
         let phrases = shared.phrases.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut out = Vec::new();
         let mut finished = false;
+        let mut handled = Vec::new();
         for (part, output) in ready {
+            handled.push(part.index);
             let hinted = shared.take_hint(|h| h.0 == output.session_id);
             if output.error.is_some() {
                 // A failed part is reported as any failed dictation is; what
@@ -406,6 +468,21 @@ impl Deliveries {
                 let text = join_parts(&std::mem::take(&mut entry.carry), &output.text);
                 out.push(with_text(&output, text));
                 finished = true;
+            }
+        }
+        let carried = entry.carry.clone();
+        {
+            let mut slot = shared.screen.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.as_ref().is_some_and(|s| s.recording == recording) {
+                if finished {
+                    *slot = None;
+                } else if let Some(screen) = slot.as_mut() {
+                    for index in &handled {
+                        screen.waiting.remove(index);
+                    }
+                    screen.carried = carried;
+                    screen.changed |= !handled.is_empty();
+                }
             }
         }
         if finished {
@@ -494,9 +571,9 @@ mod tests {
         let mut d = Deliveries::default();
         let cfg = voxctrl_config::AppConfig::default();
         let mut rec = Recording::start(&shared, &cfg, 10);
-        rec.cut(&shared, 10, 100, PartEnding::Phrase);
-        rec.cut(&shared, 11, 100, PartEnding::Phrase);
-        rec.cut(&shared, 12, 100, PartEnding::Phrase);
+        rec.cut(&shared, 10, 100, PartEnding::Phrase, String::new());
+        rec.cut(&shared, 11, 100, PartEnding::Phrase, String::new());
+        rec.cut(&shared, 12, 100, PartEnding::Phrase, String::new());
         rec.finish(&shared, 13);
 
         // Part 1 finishes first: held back for part 0.
@@ -514,12 +591,45 @@ mod tests {
     }
 
     #[test]
+    fn live_text_keeps_earlier_parts_in_front_across_pauses() {
+        use crate::live_text::LiveView;
+        let view =
+            |committed: &str, tentative: &str| LiveView { committed: committed.into(), tentative: tentative.into() };
+        let shared = Shared::default();
+        let mut d = Deliveries::default();
+        let cfg = voxctrl_config::AppConfig::default();
+        let mut rec = Recording::start(&shared, &cfg, 30);
+        // Before any cut the live text is the part's own.
+        assert_eq!(shared.on_screen(30, &view("Running", "late")), view("Running", "late"));
+        // A pause cuts part 0 while its live text reads "Running late.".
+        rec.cut(&shared, 30, 100, PartEnding::Pause, "Running late.".into());
+        // Part 1's live text starts from nothing: part 0 stays in front of it.
+        assert_eq!(shared.on_screen(31, &view("", "Be there")), view("Running late.", "Be there"));
+        // A stale session is left alone.
+        assert_eq!(shared.on_screen(30, &view("x", "")), view("x", ""));
+        // Part 0 comes back as plain dictation and is carried: its transcript replaces its live text.
+        assert!(d.route(&shared, final_output(30, "Running late."), &woken).is_empty());
+        assert_eq!(shared.take_screen_change(), Some(31));
+        assert_eq!(shared.take_screen_change(), None, "once");
+        assert_eq!(shared.on_screen(31, &view("Be there", "at six")), view("Running late. Be there", "at six"));
+        // A second pause: both earlier parts, in order.
+        rec.cut(&shared, 31, 100, PartEnding::Pause, "Be there at six.".into());
+        assert_eq!(shared.on_screen(32, &view("", "See")), view("Running late. Be there at six.", "See"));
+        // The last part delivers everything, and the screen is done with.
+        rec.finish(&shared, 32);
+        assert!(d.route(&shared, final_output(31, "Be there at six."), &woken).is_empty());
+        let out = d.route(&shared, final_output(32, "See you."), &woken);
+        assert_eq!(texts(&out), ["Running late. Be there at six. See you."]);
+        assert_eq!(shared.on_screen(32, &view("a", "b")), view("a", "b"));
+    }
+
+    #[test]
     fn the_last_part_delivers_what_was_carried() {
         let shared = Shared::default();
         let mut d = Deliveries::default();
         let cfg = voxctrl_config::AppConfig::default();
         let mut rec = Recording::start(&shared, &cfg, 20);
-        rec.cut(&shared, 20, 100, PartEnding::Phrase);
+        rec.cut(&shared, 20, 100, PartEnding::Phrase, String::new());
         rec.finish(&shared, 21);
         assert!(d.route(&shared, final_output(20, "Press the button that says send"), &woken).is_empty());
         let out = d.route(&shared, final_output(21, ""), &woken);
@@ -533,9 +643,9 @@ mod tests {
         let cfg = voxctrl_config::AppConfig::default();
         let mut rec = Recording::start(&shared, &cfg, 40);
         shared.start_conversation(40);
-        rec.cut(&shared, 40, 100, PartEnding::Phrase);
-        rec.cut(&shared, 41, 100, PartEnding::Pause);
-        rec.cut(&shared, 42, 100, PartEnding::Pause);
+        rec.cut(&shared, 40, 100, PartEnding::Phrase, String::new());
+        rec.cut(&shared, 41, 100, PartEnding::Pause, String::new());
+        rec.cut(&shared, 42, 100, PartEnding::Pause, String::new());
         rec.finish(&shared, 43);
         // Carried by "send" (it dangles)...
         assert!(d.route(&shared, final_output(40, "What did you"), &woken).is_empty());
@@ -560,9 +670,9 @@ mod tests {
         let mut d = Deliveries::default();
         let cfg = voxctrl_config::AppConfig::default();
         let mut rec = Recording::start(&shared, &cfg, 60);
-        rec.cut(&shared, 60, 100, PartEnding::Pause);
-        rec.cut(&shared, 61, 100, PartEnding::Pause);
-        rec.cut(&shared, 62, 100, PartEnding::Pause);
+        rec.cut(&shared, 60, 100, PartEnding::Pause, String::new());
+        rec.cut(&shared, 61, 100, PartEnding::Pause, String::new());
+        rec.cut(&shared, 62, 100, PartEnding::Pause, String::new());
         // Ordinary dictation: a pause is only a breath, carried...
         assert!(d.route(&shared, final_output(60, "Dear Sam"), &woken).is_empty());
         // ...until the wake phrase is said, which a pause then sends.
@@ -578,7 +688,7 @@ mod tests {
         let mut d = Deliveries::default();
         let cfg = voxctrl_config::AppConfig::default();
         let mut rec = Recording::start(&shared, &cfg, 70);
-        rec.cut(&shared, 70, 100, PartEnding::Pause);
+        rec.cut(&shared, 70, 100, PartEnding::Pause, String::new());
         let out = d.route(&shared, final_output(70, "Vox Control, what's on my calendar"), &woken);
         assert_eq!(texts(&out), ["Vox Control, what's on my calendar"]);
     }
@@ -589,7 +699,7 @@ mod tests {
         let mut d = Deliveries::default();
         let cfg = voxctrl_config::AppConfig::default();
         let mut rec = Recording::start(&shared, &cfg, 90);
-        rec.cut(&shared, 90, 100, PartEnding::Pause);
+        rec.cut(&shared, 90, 100, PartEnding::Pause, String::new());
         let out = d.route(&shared, final_output(90, "what's on my calendar"), &|_, _| true);
         assert_eq!(texts(&out), ["what's on my calendar"]);
         assert_eq!(d.recording_of(90), Some(Handed { recording: 90, last: false }));

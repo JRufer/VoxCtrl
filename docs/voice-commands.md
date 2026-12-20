@@ -67,6 +67,14 @@ History all see it. The recording stops with the shortcut as usual, or after
 `hands_free_idle_secs` (default 3 minutes) without speech, and what was said
 since the last "send" is then delivered without needing one.
 
+Live text keeps the whole recording on screen (desktop 1.0.57, Keys 0.39.2).
+Each cut ("send", or a pause when **End my turn after a pause** is on) starts
+a new part whose own live text begins empty; the overlay (on Keys, the field's
+underlined text) shows in front of it the text carried from earlier parts and
+any part still being transcribed (`hands_free::Shared::on_screen`, Keys
+`PartsOnScreen`). Before, each pause seemed to wipe what had been said,
+although what was finally typed was whole.
+
 **No extra audio leaves the device.** Listening for "send" happens on the
 device: the loudness of the recording finds the pauses, and the on-device
 speech model transcribes only the short island of speech between two of them
