@@ -591,8 +591,18 @@ The switch shows whether the phone can reach this computer, or what is wrong
   stored on the service only wrapped to that device's key (`/v1/keys`), and
   unwrapped in memory at the start of each session. It is never written to
   disk here. Delete the device key file and that copy cannot be opened again.
-- **Not yet:** adding a second device to an account (the new device is told
-  its key is held elsewhere) and a recovery key.
+- **A new device** (1.0.55) that finds no copy for itself posts only its
+  public key to the service (`/v1/devices/pending`, kept 15 minutes) and shows
+  a 12-character code. Under Settings → Account → **Devices** on a device that
+  has the key, enter that code under **Approve a new device**: VoxCtrl wraps
+  the data key to the waiting key whose code matches, and to no other. A key
+  the service swapped in would show a different code.
+- **Recovery code** (1.0.55): **Make a recovery code** under Account →
+  Devices shows a 26-character code once, and stores the data key wrapped to a
+  key derived from it (holder `recovery`). On a new computer with no other
+  device at hand, **Use recovery code** there opens that copy and keeps the key
+  wrapped to the new computer. Making a new code replaces the old one. Lose
+  every device and the code, and the data cannot be opened again.
 - **Account sign-in** (1.0.15): instead of pasting an address and key, sign
   in under Settings → Account and turn on hosted mode. The account then
   provides the address and a short-lived token, renewed in the background. See
@@ -600,12 +610,19 @@ The switch shows whether the phone can reach this computer, or what is wrong
 
 ### Attestation
 
-Only development test quotes can be checked so far; they prove nothing about
-what the server runs. VoxCtrl therefore refuses a sealed service unless you
-turn on **Trust test attestation** (`agent.allow_test_attestation`), which is
-for development servers only. Checking real hardware quotes (Intel TDX) comes
-with the service's confidential deployment; until then VoxCtrl does not
-connect to the production service rather than trust it blindly.
+A production service sends an Intel TDX quote (1.0.55). VoxCtrl checks it
+with `voxagent_client::QuotePolicy::Tdx` before anything is sent: the quote's
+signatures up to Intel's root (the certificates and revocation lists come
+from Intel's Provisioning Certification Service,
+`api.trustedservices.intel.com`, and Intel's root CRL at
+`certificates.trustedservices.intel.com`), an up-to-date platform, a report
+that names this very session, and an image measurement on the published list
+in voxagent-client. That list is empty until the first confidential image is
+published, so VoxCtrl does not yet connect to a production service: it says
+the service could not prove what it runs, and nothing is sent.
+
+Development servers send test quotes that prove nothing; VoxCtrl takes them
+only with **Trust test attestation** (`agent.allow_test_attestation`) on.
 
 ## Privacy
 
@@ -644,7 +661,8 @@ offers spoken replies only. `field_access` (1.0.4) lists what a turn may say
 the device can do with the user's text field.
 
 `{"available": false}` when no agent is set up. `GET /health` also has
-`"agent": "Hermes"` (or `null`).
+`"agent": true` (or `false`) since 1.0.55; earlier servers gave the agent's
+name there (or `null`). The name is no longer given without a key.
 
 ### `POST /v1/agent/check`
 

@@ -747,6 +747,32 @@ async fn type_last(state: &AppState) {
 }
 
 async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool, deliver: Deliver) {
+    let hosted = state.config.lock().await.data.account.hosted_mode;
+    let app = crate::window::get_app_handle();
+    if let (true, Some(app)) = (hosted, &app) {
+        // After a long sleep the account's token may have run out: renew it first.
+        crate::account::renew_if_due(app).await;
+    }
+    let mut refused = false;
+    run_turn_once(state.clone(), text.clone(), new_conversation, deliver.clone(), !hosted, &mut refused).await;
+    if let (true, Some(app)) = (refused, &app) {
+        // The service refused the token (expired, or cut off): renew, then try once more.
+        // A session that has ended signs out with its own message instead.
+        crate::account::token_refused(app).await;
+        run_turn_once(state, text, new_conversation, deliver, true, &mut refused).await;
+    }
+}
+
+/// One try at a turn. Sets `refused`, without telling the person, when the agent refused its
+/// key before the turn began and `last_try` is false: the caller renews and tries again.
+async fn run_turn_once(
+    state: Arc<AppState>,
+    text: String,
+    new_conversation: bool,
+    deliver: Deliver,
+    last_try: bool,
+    refused: &mut bool,
+) {
     let typing = deliver == Deliver::Type;
     let cfg = state.config.lock().await.data.clone();
     let agent_cfg = cfg.agent.clone();
@@ -904,6 +930,10 @@ async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool, de
                 }
                 if status != "completed" {
                     let message = error.unwrap_or_else(|| format!("{name} could not finish the turn."));
+                    if !last_try && !streamed && voxctrl_agent::key_refused(&message) {
+                        *refused = true;
+                        return;
+                    }
                     return fail(&state, agent_cfg.speak_replies, &name, &message, turn).await;
                 }
                 if typing {
@@ -1115,6 +1145,40 @@ pub async fn check(cfg: &voxctrl_config::AppConfig) -> AgentCheck {
 pub async fn usage(cfg: &voxctrl_config::AppConfig) -> Result<voxctrl_agent::Usage, String> {
     let service = AgentService::default();
     service.link(cfg).await?.usage().await
+}
+
+/// Settings → Account → Devices: the account's encrypted data keys as this
+/// computer sees them, or why they can't be read (such as this computer
+/// waiting to be approved), and the code this computer shows to be approved.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AgentDevices {
+    pub keys: Option<voxctrl_agent::DeviceKeys>,
+    pub problem: Option<String>,
+    pub this_code: Option<String>,
+}
+
+pub async fn devices(cfg: &voxctrl_config::AppConfig) -> Result<AgentDevices, String> {
+    let link = AgentService::default().link(cfg).await?;
+    let this_code = link.this_device_code().ok();
+    Ok(match link.device_keys().await {
+        Ok(keys) => AgentDevices { keys: Some(keys), problem: None, this_code },
+        Err(problem) => AgentDevices { keys: None, problem: Some(problem), this_code },
+    })
+}
+
+/// Make a new recovery code (replacing any earlier one), to show once.
+pub async fn new_recovery_code(cfg: &voxctrl_config::AppConfig) -> Result<String, String> {
+    AgentService::default().link(cfg).await?.new_recovery_code().await
+}
+
+/// Approve the new device that shows `code`.
+pub async fn approve_device(cfg: &voxctrl_config::AppConfig, code: &str) -> Result<(), String> {
+    AgentService::default().link(cfg).await?.approve_device(code).await
+}
+
+/// Give this computer the data key with the recovery code.
+pub async fn use_recovery_code(cfg: &voxctrl_config::AppConfig, code: &str) -> Result<(), String> {
+    AgentService::default().link(cfg).await?.use_recovery_code(code).await
 }
 
 /// Settings → Vox AI Agent → soul.md: the one the hosted agent uses now.

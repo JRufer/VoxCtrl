@@ -27,6 +27,30 @@ pub async fn agent_usage(config: voxctrl_config::AppConfig) -> Result<voxctrl_ag
     crate::agent::usage(&config).await
 }
 
+/// Settings → Account → Devices: Vox AI's encrypted data keys as this computer sees them.
+#[tauri::command]
+pub async fn agent_devices(config: voxctrl_config::AppConfig) -> Result<crate::agent::AgentDevices, String> {
+    crate::agent::devices(&config).await
+}
+
+/// Settings → Account → Devices → Make a recovery code: shown once.
+#[tauri::command]
+pub async fn agent_new_recovery_code(config: voxctrl_config::AppConfig) -> Result<String, String> {
+    crate::agent::new_recovery_code(&config).await
+}
+
+/// Settings → Account → Devices → Approve a new device, with the code it shows.
+#[tauri::command]
+pub async fn agent_approve_device(config: voxctrl_config::AppConfig, code: String) -> Result<(), String> {
+    crate::agent::approve_device(&config, &code).await
+}
+
+/// Settings → Account → Devices → Use my recovery code, on a computer that has no copy yet.
+#[tauri::command]
+pub async fn agent_use_recovery_code(config: voxctrl_config::AppConfig, code: String) -> Result<(), String> {
+    crate::agent::use_recovery_code(&config, &code).await
+}
+
 /// Settings → Vox AI Agent → soul.md, for a hosted agent: the text it uses now
 /// (its default when the user has written none), to fill the editor.
 #[tauri::command]

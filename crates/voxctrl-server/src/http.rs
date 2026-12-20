@@ -181,7 +181,14 @@ pub enum Caller {
     User(String),
 }
 
+/// Everything on one port: clients, the admin API, `/metrics` and `/status`.
 pub fn router(state: Arc<AppState>) -> Router {
+    client_router(state.clone()).merge(admin_router(state))
+}
+
+/// What the public port serves when the admin API has its own address
+/// (`admin_bind`): `/`, `/health` and the client API.
+pub fn client_router(state: Arc<AppState>) -> Router {
     let max_upload_bytes = state.max_upload_bytes;
     let protected = Router::new()
         .route("/v1/models", get(models))
@@ -214,6 +221,14 @@ pub fn router(state: Arc<AppState>) -> Router {
         // axum's default cap is 2 MB — about a minute of speech.
         .layer(DefaultBodyLimit::max(max_upload_bytes));
 
+    crate::limits::with_body_timeout(
+        Router::new().route("/", get(root)).route("/health", get(health)).merge(protected).with_state(state),
+    )
+}
+
+/// The admin API, `/metrics` and the `/status` page (all need the admin token
+/// but the page itself, which asks for it).
+pub fn admin_router(state: Arc<AppState>) -> Router {
     let admin = Router::new()
         .route("/admin/v1/keys", get(admin_list_keys).post(admin_create_key))
         .route("/admin/v1/keys/{id}", get(admin_get_key).patch(admin_update_key).delete(admin_delete_key))
@@ -233,14 +248,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .layer(DefaultBodyLimit::max(MAX_RESTORE_UPLOAD));
 
     crate::limits::with_body_timeout(
-        Router::new()
-            .route("/", get(root))
-            .route("/health", get(health))
-            .route("/status", get(status_page))
-            .merge(protected)
-            .merge(admin)
-            .merge(backup)
-            .with_state(state),
+        Router::new().route("/status", get(status_page)).merge(admin).merge(backup).with_state(state),
     )
 }
 
@@ -592,7 +600,9 @@ async fn health(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
         "cleanup": state.cleanup.is_some(),
         "tts": state.speech.is_some(),
         "llm": state.llm.is_some(),
-        "agent": state.agent.as_ref().map(|a| a.name().to_string()),
+        // Whether there is one, not its name: the name is the owner's choice and
+        // this answer needs no key.
+        "agent": state.agent.is_some(),
         "voice_isolation": state.isolation.is_some(),
     }))
 }
@@ -3847,6 +3857,8 @@ mod tests {
         assert_eq!(json["status"], "ok");
         assert_eq!(json["model"], "fake/test");
         assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
+        // Whether there is an agent, never its name, without a key.
+        assert_eq!(json["agent"], false);
     }
 
     #[tokio::test]
@@ -4275,6 +4287,11 @@ mod tests {
     }
 
     fn users_app(admin: Option<&str>) -> (Router, Arc<KeyStore>, Arc<FakeSpeaker>, tempfile::TempDir) {
+        let (state, store, speaker, tmp) = users_state(admin);
+        (router(state), store, speaker, tmp)
+    }
+
+    fn users_state(admin: Option<&str>) -> (Arc<AppState>, Arc<KeyStore>, Arc<FakeSpeaker>, tempfile::TempDir) {
         let (engine, _) = fake_engine("hello", false);
         let speaker = Arc::new(FakeSpeaker { said: std::sync::Mutex::new(Vec::new()), fail: false });
         let tmp = tempfile::tempdir().unwrap();
@@ -4313,7 +4330,28 @@ mod tests {
             speech_pool: Default::default(),
             capacity: Default::default(),
         });
-        (router(state), store, speaker, tmp)
+        (state, store, speaker, tmp)
+    }
+
+    #[tokio::test]
+    async fn with_admin_bind_the_public_port_has_no_admin_routes() {
+        let (state, _, _, _tmp) = users_state(Some(ADMIN));
+        let public = client_router(state.clone());
+        let admin = admin_router(state);
+        for path in ["/admin/v1/system", "/admin/v1/keys", "/admin/v1/backup", "/metrics", "/status"] {
+            let res = public.clone().oneshot(admin_req("GET", path, Some(ADMIN), None)).await.unwrap();
+            assert_eq!(res.status(), StatusCode::NOT_FOUND, "{path} on the public port");
+        }
+        let res =
+            public.clone().oneshot(axum::http::Request::get("/health").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        // The admin address serves them, still behind the admin token.
+        let res = admin.clone().oneshot(admin_req("GET", "/admin/v1/system", Some(ADMIN), None)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let res = admin.clone().oneshot(admin_req("GET", "/admin/v1/system", Some("wrong"), None)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        let res = admin.oneshot(axum::http::Request::get("/status").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
     }
 
     #[tokio::test]
