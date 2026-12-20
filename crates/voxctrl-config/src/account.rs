@@ -15,7 +15,7 @@ use crate::{AgentConfig, AppConfig, BackendChoice, FallbackChoice, RemoteOpenAiC
 
 /// The VoxCtrl account server Settings → Account offers when nothing else
 /// names one (signed out, no server set, no hosted agent address).
-pub const DEFAULT_ACCOUNT_SERVER: &str = "https://cachymeifyoucan.tail586ffa.ts.net:10000";
+pub const DEFAULT_ACCOUNT_SERVER: &str = "https://cloud.voxctrl.com";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

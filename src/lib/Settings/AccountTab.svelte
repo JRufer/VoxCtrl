@@ -41,7 +41,7 @@
   let pwNote = $state<{ ok: boolean; text: string } | null>(null);
 
   /** Where someone asks to join the beta of the VoxCtrl service. */
-  const BETA_SIGNUP_URL = "https://cachymeifyoucan.tail586ffa.ts.net:10000/account";
+  const BETA_SIGNUP_URL = "https://cloud.voxctrl.com/account";
 
   async function openBetaSignup(e: MouseEvent) {
     e.preventDefault();

@@ -55,7 +55,7 @@ describe("Account tab", () => {
     expect(screen.getByTestId("account-beta").textContent).toBe("Beta");
     expect(screen.getByTestId("account-beta-note").textContent).toContain("pre-release feature");
     const link = screen.getByTestId("account-beta-link");
-    const url = "https://cachymeifyoucan.tail586ffa.ts.net:10000/account";
+    const url = "https://cloud.voxctrl.com/account";
     expect(link.textContent).toBe(url);
     await fireEvent.click(link);
     expect(invoke).toHaveBeenCalledWith("open_external_url", { url });
