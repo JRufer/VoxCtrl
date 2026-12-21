@@ -1,7 +1,10 @@
-# A GitHub Actions runner for one job, on Ubuntu 22.04: the same release as
-# the `ubuntu-22.04` hosted runner, so an AppImage built here starts on the
-# same distributions as one built by GitHub. See README.md.
-FROM ubuntu:22.04
+# A GitHub Actions runner for one job, on Ubuntu 22.04 by default: the same
+# release as the `ubuntu-22.04` hosted runner, so an AppImage built here
+# starts on the same distributions as one built by GitHub. Built a second time
+# with --build-arg BASE=ubuntu:24.04 for the WebGPU AppImage, which needs
+# 24.04 as its hosted runner does. See README.md.
+ARG BASE=ubuntu:22.04
+FROM ${BASE}
 
 ARG RUNNER_VERSION=2.339.1
 ARG RUNNER_SHA256=54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f

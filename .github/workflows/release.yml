@@ -121,10 +121,11 @@ jobs:
   build:
     needs: check-version-sync
     name: Build ${{ matrix.name }}
-    # develop's linux-vulkan build runs on the local build runner when
-    # LOCAL_RUNNER is on (ci/local-runner/README.md). master's, which users
-    # download, is always built on GitHub's machines.
-    runs-on: ${{ matrix.name == 'linux-vulkan' && github.ref == 'refs/heads/develop' && github.event_name == 'push' && vars.LOCAL_RUNNER == 'on' && fromJSON('["self-hosted","main-local"]') || matrix.os }}
+    # develop's Linux builds run on the local build runner when LOCAL_RUNNER
+    # is on (ci/local-runner/README.md), on the row's local_label: a runner
+    # with the Ubuntu release that row needs. master's, which users download,
+    # are always built on GitHub's machines.
+    runs-on: ${{ matrix.local_label && github.ref == 'refs/heads/develop' && github.event_name == 'push' && vars.LOCAL_RUNNER == 'on' && fromJSON(format('["self-hosted","{0}"]', matrix.local_label)) || matrix.os }}
     strategy:
       fail-fast: false   # let all variants finish even if one fails
       matrix:
@@ -148,6 +149,7 @@ jobs:
             os: ubuntu-22.04
             features: "vulkan"
             artifact_label: linux-x86_64-vulkan
+            local_label: main-local
             cuda: false
             vulkan: true
             lunarg_dist: jammy
@@ -167,6 +169,7 @@ jobs:
             os: ubuntu-24.04
             features: "vulkan,moonshine-webgpu,parakeet-webgpu"
             artifact_label: linux-x86_64-vulkan-webgpu
+            local_label: main-local-noble
             cuda: false
             vulkan: true
             webgpu: true
