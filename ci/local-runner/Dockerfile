@@ -64,10 +64,13 @@ ENV CARGO_HOME=/cache/cargo \
     ANDROID_SDK_ROOT=/opt/android-sdk \
     PATH=/cache/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
-# Owned by the runner user, so a new named volume mounted here is too.
-RUN mkdir -p /cache && chown runner:runner /cache
+# Owned by the runner user, so new named volumes mounted here are too.
+RUN mkdir -p /cache /lock && chown runner:runner /cache /lock
 
 COPY entrypoint.sh /entrypoint.sh
+# One job at a time on this computer, across both repositories.
+COPY job-started.sh /job-started.sh
+ENV ACTIONS_RUNNER_HOOK_JOB_STARTED=/job-started.sh
 USER runner
 WORKDIR /actions-runner
 ENTRYPOINT ["/entrypoint.sh"]

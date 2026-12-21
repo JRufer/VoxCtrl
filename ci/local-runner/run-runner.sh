@@ -30,14 +30,15 @@ while true; do
   fi
   # No --privileged, no Docker socket, no home folder: only the cache
   # volume (and, for Keys, the SDK read-only).
-  docker run --rm \
+  RUNNER_TOKEN="$token" docker run --rm \
     --name "runner-$slug" \
     --cpus "$cpus" --memory "$memory" --pids-limit 8192 \
     -e REPO_URL="https://github.com/$repo" \
-    -e RUNNER_TOKEN="$token" \
+    -e RUNNER_TOKEN \
     -e RUNNER_NAME="main-$slug-$(date +%s)" \
     -e RUNNER_LABELS="main-local" \
     -v "runner-cache-$slug:/cache" \
+    -v "runner-lock:/lock" \
     "${extra[@]}" \
     "$image" &
   wait $! || sleep 10

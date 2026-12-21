@@ -43,6 +43,10 @@ The repositories are public, so these are the guards:
   folder from your home. It gets only its cache volume, plus the Android
   SDK read-only for Keys. CPU and memory are capped (`RUNNER_CPUS`, default
   12, and `RUNNER_MEMORY`, default 32g).
+- **One build at a time.** Both repositories' runners share a lock
+  (`job-started.sh`, on the `runner-lock` volume). A job that finds another
+  building waits for it to finish, and that wait counts towards the job's
+  timeout.
 - **Ubuntu 22.04 inside.** That's the same release as the hosted
   `ubuntu-22.04` runner, so an AppImage built here starts on the same
   distributions.
