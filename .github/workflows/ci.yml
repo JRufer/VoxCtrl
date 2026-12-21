@@ -27,18 +27,23 @@ env:
   # that makes the test binaries several times larger and slower to link.
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
   # Whether a job writes its Rust build cache back (Swatinem/rust-cache's
-  # save-if). Only master's: every branch and pull request can restore the
-  # default branch's caches, and the repository's 10 GB of cache space holds
-  # one set of them, not one per branch. When every branch saved, a single
-  # run wrote about 4.5 GB, older entries were evicted within hours, and
-  # master's own runs found nothing and compiled every dependency again.
-  SAVE_RUST_CACHE: ${{ github.ref == 'refs/heads/master' }}
+  # save-if). Only master's and develop's: other branches and pull requests
+  # restore those (master's from anywhere, develop's in a pull request into
+  # develop), and the repository's 10 GB of cache space holds two sets, not
+  # one per branch. When every branch saved, a single run wrote about 4.5 GB,
+  # older entries were evicted within hours, and master's own runs found
+  # nothing and compiled every dependency again. Jobs on the local build
+  # runner use no GitHub cache at all (ci/local-runner/README.md).
+  SAVE_RUST_CACHE: ${{ github.ref == 'refs/heads/master' || github.ref == 'refs/heads/develop' }}
 
 jobs:
   # ── Rust compile check ────────────────────────────────────────────────────────
   cargo-check:
     name: cargo check (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    # The Linux lane runs on the local build runner when LOCAL_RUNNER is on
+    # and the run is this repository's own branch (ci/local-runner/README.md);
+    # otherwise, and always for a fork's pull request, on GitHub's.
+    runs-on: ${{ matrix.os == 'ubuntu-22.04' && vars.LOCAL_RUNNER == 'on' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","main-local"]') || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -100,7 +105,9 @@ jobs:
           sudo apt-get install -y vulkan-sdk
           glslc --version
 
-      - uses: Swatinem/rust-cache@v2
+      # The local runner keeps its own cache on disk (sccache).
+      - if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@v2
         with:
           key: check-${{ matrix.os }}
           save-if: ${{ env.SAVE_RUST_CACHE == 'true' }}
@@ -180,7 +187,10 @@ jobs:
   # ── Unit tests ────────────────────────────────────────────────────────────────
   cargo-test:
     name: cargo test
-    runs-on: ubuntu-22.04
+    # Runs on the local build runner when LOCAL_RUNNER is on
+    # and the run is this repository's own branch (ci/local-runner/README.md);
+    # otherwise, and always for a fork's pull request, on GitHub's.
+    runs-on: ${{ vars.LOCAL_RUNNER == 'on' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","main-local"]') || 'ubuntu-22.04' }}
 
     steps:
       - uses: actions/checkout@v4
@@ -206,7 +216,9 @@ jobs:
       # Pinned: see the note on the first toolchain step in this file.
       - uses: dtolnay/rust-toolchain@1.99.1
 
-      - uses: Swatinem/rust-cache@v2
+      # The local runner keeps its own cache on disk (sccache).
+      - if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@v2
         with:
           key: test-linux
           save-if: ${{ env.SAVE_RUST_CACHE == 'true' }}
@@ -264,7 +276,9 @@ jobs:
       # Pinned: see the note on the first toolchain step in this file.
       - uses: dtolnay/rust-toolchain@1.99.1
 
-      - uses: Swatinem/rust-cache@v2
+      # The local runner keeps its own cache on disk (sccache).
+      - if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@v2
         with:
           key: test-windows
           save-if: ${{ env.SAVE_RUST_CACHE == 'true' }}
