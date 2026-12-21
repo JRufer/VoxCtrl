@@ -99,11 +99,20 @@ RUNNER_HOST=cachymeifyoucan
 BUILD_SLOTS=1
 RUNNER_CPUS=14
 RUNNER_MEMORY=10g
+# ...except for the WebGPU AppImage (Ubuntu 24.04 runner): the desktop first
+FALLBACK_FOR_NOBLE=main
 
 # On the fallback (the desktop)
 RUNNER_HOST=main
 FALLBACK_FOR=cachymeifyoucan
+# The WebGPU AppImage comes here first
+FALLBACK_FOR_NOBLE=
 ```
+
+The WebGPU AppImage is the heaviest build, and the server builds one job at
+a time. Server first, it waited behind CI there for 11 minutes and took 24
+to build. So when the desktop is on, it builds that one (about 13 minutes),
+and the server takes over while the desktop is off.
 
 With `FALLBACK_FOR` set, `run-runner.sh` checks GitHub's runner list
 before it registers. If the primary has a runner online with the same

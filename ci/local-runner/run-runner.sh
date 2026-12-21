@@ -20,6 +20,9 @@
 #                               go to it, and come here only while it is off,
 #                               or once one has waited FALLBACK_AFTER seconds
 #                               (default 300) for it.
+#   FALLBACK_FOR_NOBLE          the same for the Ubuntu 24.04 runner only, in
+#                               place of FALLBACK_FOR when it is set (empty:
+#                               this computer comes first for that label).
 set -euo pipefail
 
 repo="$1"
@@ -46,6 +49,9 @@ slots="${BUILD_SLOTS:-2}"
 host="${RUNNER_HOST:-$(hostname -s)}"
 host="${host,,}"
 primary="${FALLBACK_FOR:-}"
+if [[ "$flavour" == "noble" && -n "${FALLBACK_FOR_NOBLE+set}" ]]; then
+  primary="$FALLBACK_FOR_NOBLE"
+fi
 primary="${primary,,}"
 patience="${FALLBACK_AFTER:-300}"
 container="runner-$slug"
@@ -87,7 +93,7 @@ job_waiting_too_long() {
 # look finds none either.
 stand_aside() {
   [[ -n "$primary" ]] || return 1
-  primary_online || { sleep 30; primary_online; } || return 1
+  primary_online || { pause 30; primary_online; } || return 1
   ! job_waiting_too_long
 }
 
@@ -113,17 +119,32 @@ stand_down_when_primary_returns() {
 }
 
 # Stopping the service stops the container too, taking its job with it.
-trap 'docker stop -t 30 "$container" >/dev/null 2>&1; exit 0' TERM INT
+# The units set KillMode=mixed: systemd would otherwise signal this `docker
+# stop` as well, and the container would live on, still online at GitHub, so
+# the other computer would never take over.
+trap 'docker stop -t 30 "$container" >/dev/null 2>&1 || true; exit 0' TERM INT
+
+# A plain `sleep` holds the trap back until it ends; `wait` does not.
+pause() {
+  sleep "$1" &
+  wait $!
+}
+
+# An idle container left behind by a script that was killed would block the
+# name. One with a job is left to finish; the loop below retries until then.
+if ! docker top "$container" 2>/dev/null | grep -q Runner.Worker; then
+  docker rm -f "$container" >/dev/null 2>&1 || true
+fi
 
 while true; do
   if stand_aside; then
-    sleep 60
+    pause 60
     continue
   fi
   # Needs `gh` logged in with the repo scope, as an admin of the repository.
   if ! token="$(gh api -X POST "repos/$repo/actions/runners/registration-token" --jq .token)"; then
     echo "could not get a registration token for $repo; retrying in 60 s" >&2
-    sleep 60
+    pause 60
     continue
   fi
   name="$host-$slug-$(date +%s)"
@@ -148,7 +169,7 @@ while true; do
     stand_down_when_primary_returns "$name" &
     watcher=$!
   fi
-  wait "$pid" || sleep 10
+  wait "$pid" || pause 10
   if [[ -n "$watcher" ]]; then
     kill "$watcher" 2>/dev/null || true
     wait "$watcher" 2>/dev/null || true

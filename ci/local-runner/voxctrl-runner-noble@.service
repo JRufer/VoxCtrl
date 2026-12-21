@@ -10,6 +10,8 @@ Description=GitHub Actions runner (Ubuntu 24.04) for JRufer/%i
 EnvironmentFile=-%h/.config/voxctrl-runner.env
 ExecStart=%h/.local/share/voxctrl-runner/run-runner.sh JRufer/%i noble
 Restart=always
+# Only the script gets the stop signal; it stops the container itself.
+KillMode=mixed
 RestartSec=30
 TimeoutStopSec=60
 
