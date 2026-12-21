@@ -228,6 +228,9 @@ nothing to clone and nothing to compile: one file and one command.
 | `ghcr.io/jrufer/voxctrl-server:latest-vulkan` | The same with whisper.cpp and dictation cleanup on a Vulkan GPU. See [GPU acceleration](#gpu-acceleration) |
 | `ghcr.io/jrufer/voxctrl-server:edge` | The build of the next release, before it is published. For testing |
 
+The package also has `buildcache-cpu` and `buildcache-vulkan` tags. Those are
+the release build's layer cache, not images: nothing runs from them.
+
 The images are for 64-bit x86 (`linux/amd64`). On anything else, [build the
 image yourself](#build-the-image-yourself).
 
