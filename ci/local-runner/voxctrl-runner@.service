@@ -1,6 +1,8 @@
 # One ephemeral GitHub Actions runner for JRufer/<repository>:
 #   systemctl --user enable --now voxctrl-runner@VoxCtrl
 #   systemctl --user enable --now voxctrl-runner@voxctrl-keys
+# A suffix ".N" adds another runner for the same repository:
+#   systemctl --user enable --now voxctrl-runner@VoxCtrl.2
 # The Ubuntu 24.04 runner has its own unit, voxctrl-runner-noble@.service.
 # Installed as described in README.md.
 [Unit]

@@ -5,10 +5,20 @@
 #
 #   run-runner.sh JRufer/VoxCtrl          Ubuntu 22.04, label main-local
 #   run-runner.sh JRufer/VoxCtrl noble    Ubuntu 24.04, label main-local-noble
+#   run-runner.sh JRufer/VoxCtrl.2        a second 22.04 runner for the same
+#                                         repository, so two of its jobs can
+#                                         build at once
 set -euo pipefail
 
 repo="$1"
 flavour="${2:-}"
+instance=""
+if [[ "$repo" =~ ^(.+)\.([0-9]+)$ ]]; then
+  repo="${BASH_REMATCH[1]}"
+  instance="-${BASH_REMATCH[2]}"
+fi
+# Names the container and its cache volume. Each runner has its own cache:
+# two sccache servers must not share one directory.
 slug="$(basename "${repo,,}")"
 image="${RUNNER_IMAGE:-voxctrl-runner:latest}"
 label="main-local"
@@ -17,6 +27,7 @@ if [[ "$flavour" == "noble" ]]; then
   label="main-local-noble"
   slug="$slug-noble"
 fi
+slug="$slug$instance"
 # Two builds may run at once (job-started.sh), so each gets at most this.
 cpus="${RUNNER_CPUS:-10}"
 memory="${RUNNER_MEMORY:-20g}"

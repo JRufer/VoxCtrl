@@ -71,7 +71,7 @@ ENV CARGO_HOME=/cache/cargo \
 RUN mkdir -p /cache /lock && chown runner:runner /cache /lock
 
 COPY entrypoint.sh /entrypoint.sh
-# One job at a time on this computer, across both repositories.
+# At most BUILD_SLOTS (2) jobs build at once on this computer, across all runners.
 COPY job-started.sh /job-started.sh
 ENV ACTIONS_RUNNER_HOOK_JOB_STARTED=/job-started.sh
 USER runner
