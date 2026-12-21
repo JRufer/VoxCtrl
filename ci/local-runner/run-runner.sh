@@ -3,18 +3,27 @@
 # container, let it take a job and exit, start the next. Run by
 # voxctrl-runner@.service; see README.md.
 #
-#   run-runner.sh JRufer/VoxCtrl
+#   run-runner.sh JRufer/VoxCtrl          Ubuntu 22.04, label main-local
+#   run-runner.sh JRufer/VoxCtrl noble    Ubuntu 24.04, label main-local-noble
 set -euo pipefail
 
 repo="$1"
+flavour="${2:-}"
 slug="$(basename "${repo,,}")"
 image="${RUNNER_IMAGE:-voxctrl-runner:latest}"
-cpus="${RUNNER_CPUS:-12}"
-memory="${RUNNER_MEMORY:-32g}"
+label="main-local"
+if [[ "$flavour" == "noble" ]]; then
+  image="${RUNNER_IMAGE_NOBLE:-voxctrl-runner:noble}"
+  label="main-local-noble"
+  slug="$slug-noble"
+fi
+# Two builds may run at once (job-started.sh), so each gets at most this.
+cpus="${RUNNER_CPUS:-10}"
+memory="${RUNNER_MEMORY:-20g}"
 
 extra=()
 # The Android build reads the SDK already on this computer, read-only.
-if [[ "$slug" == "voxctrl-keys" && -d "${ANDROID_SDK_HOST:-$HOME/Android/Sdk}" ]]; then
+if [[ "$slug" == voxctrl-keys* && -d "${ANDROID_SDK_HOST:-$HOME/Android/Sdk}" ]]; then
   extra+=(-v "${ANDROID_SDK_HOST:-$HOME/Android/Sdk}:/opt/android-sdk:ro")
 fi
 
@@ -36,7 +45,7 @@ while true; do
     -e REPO_URL="https://github.com/$repo" \
     -e RUNNER_TOKEN \
     -e RUNNER_NAME="main-$slug-$(date +%s)" \
-    -e RUNNER_LABELS="main-local" \
+    -e RUNNER_LABELS="$label" \
     -v "runner-cache-$slug:/cache" \
     -v "runner-lock:/lock" \
     "${extra[@]}" \
