@@ -20,6 +20,9 @@
 #                               go to it, and come here only while it is off,
 #                               or once one has waited FALLBACK_AFTER seconds
 #                               (default 300) for it.
+#   FALLBACK_FOR_NOBLE          the same for the Ubuntu 24.04 runner only, in
+#                               place of FALLBACK_FOR when it is set (empty:
+#                               this computer comes first for that label).
 set -euo pipefail
 
 repo="$1"
@@ -46,6 +49,9 @@ slots="${BUILD_SLOTS:-2}"
 host="${RUNNER_HOST:-$(hostname -s)}"
 host="${host,,}"
 primary="${FALLBACK_FOR:-}"
+if [[ "$flavour" == "noble" && -n "${FALLBACK_FOR_NOBLE+set}" ]]; then
+  primary="$FALLBACK_FOR_NOBLE"
+fi
 primary="${primary,,}"
 patience="${FALLBACK_AFTER:-300}"
 container="runner-$slug"
