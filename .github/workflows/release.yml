@@ -121,7 +121,10 @@ jobs:
   build:
     needs: check-version-sync
     name: Build ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+    # develop's linux-vulkan build runs on the local build runner when
+    # LOCAL_RUNNER is on (ci/local-runner/README.md). master's, which users
+    # download, is always built on GitHub's machines.
+    runs-on: ${{ matrix.name == 'linux-vulkan' && github.ref == 'refs/heads/develop' && github.event_name == 'push' && vars.LOCAL_RUNNER == 'on' && fromJSON('["self-hosted","main-local"]') || matrix.os }}
     strategy:
       fail-fast: false   # let all variants finish even if one fails
       matrix:
@@ -259,9 +262,16 @@ jobs:
       # Keep the version the same in ci.yml and release.yml.
       - uses: dtolnay/rust-toolchain@1.99.1
 
-      - uses: Swatinem/rust-cache@v2
+      # Written back only by master's and develop's runs; manual runs from
+      # other branches restore master's. The repository has 10 GB of cache
+      # space and these three caches are about 3.5 GB; saved from every
+      # branch, with CI's beside them, they evicted each other and most runs
+      # started from nothing (see SAVE_RUST_CACHE in ci.yml).
+      - if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@v2
         with:
           key: release-${{ matrix.name }}
+          save-if: ${{ github.ref == 'refs/heads/master' || github.ref == 'refs/heads/develop' }}
 
       # ── Node / frontend ─────────────────────────────────────────────────────
       - uses: actions/setup-node@v4

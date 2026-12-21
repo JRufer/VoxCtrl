@@ -144,6 +144,30 @@ jobs:
 
       - uses: docker/setup-buildx-action@v3
 
+      # The layer cache lives in the registry, as the `buildcache-<variant>`
+      # tag of this package, not in GitHub Actions' cache. That cache is 10 GB
+      # for the whole repository, and these layers (every intermediate stage,
+      # mode=max) crowded out the Rust caches that CI and Release depend on.
+      # Logged in before the build so it can read and write that tag; only
+      # runs that may publish write it, so a pull request cannot change what
+      # the next release build starts from.
+      - name: Log in to the registry
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Cache location
+        id: cache
+        run: |
+          ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/voxctrl-server:buildcache-${{ matrix.variant }}"
+          echo "from=type=registry,ref=$ref" >> "$GITHUB_OUTPUT"
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            echo "to=type=registry,ref=$ref,mode=max" >> "$GITHUB_OUTPUT"
+          fi
+
       # Built into the runner's own Docker first, so the image can be started
       # before anything is published.
       - name: Build
@@ -155,8 +179,8 @@ jobs:
             FEATURES=${{ matrix.features }}
           load: true
           tags: voxctrl-server:test
-          cache-from: type=gha,scope=server-image-${{ matrix.variant }}
-          cache-to: type=gha,scope=server-image-${{ matrix.variant }},mode=max
+          cache-from: ${{ steps.cache.outputs.from }}
+          cache-to: ${{ steps.cache.outputs.to }}
 
       # The server is built on Debian and runs on Ubuntu, and the two have
       # disagreed before (a missing shared library, a glibc too old). Starting
@@ -173,14 +197,6 @@ jobs:
                 exit 1
               fi
             done'
-
-      - name: Log in to the registry
-        if: steps.plan.outputs.publish == 'true'
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
 
       # The same build again, answered from the cache the step above filled.
       - name: Publish
@@ -201,7 +217,7 @@ jobs:
             org.opencontainers.image.version=${{ steps.plan.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=MIT
-          cache-from: type=gha,scope=server-image-${{ matrix.variant }}
+          cache-from: ${{ steps.cache.outputs.from }}
 
       - name: Summary
         if: steps.plan.outputs.publish == 'true'
