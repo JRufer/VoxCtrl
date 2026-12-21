@@ -82,9 +82,13 @@ job_waiting_too_long() {
   return 1
 }
 
-# Whether this computer should stay out of the way.
+# Whether this computer should stay out of the way. The primary has no runner
+# for some seconds between two jobs, so it counts as gone only if a second
+# look finds none either.
 stand_aside() {
-  primary_online && ! job_waiting_too_long
+  [[ -n "$primary" ]] || return 1
+  primary_online || { sleep 30; primary_online; } || return 1
+  ! job_waiting_too_long
 }
 
 # While our runner waits for a job, remove it if the primary comes back.
@@ -98,8 +102,10 @@ stand_down_when_primary_returns() {
       ".runners[] | select(.name == \"$name\") | \"\(.id) \(.busy)\"" 2>/dev/null)" || continue
     [[ -n "$runner" ]] || continue
     if [[ "${runner#* }" == "false" ]]; then
-      echo "$primary is back; removing idle runner $name"
-      gh api -X DELETE "repos/$repo/actions/runners/${runner%% *}" >/dev/null 2>&1 || true
+      # GitHub refuses to delete a runner that has just taken a job; then the
+      # container must be left alone too.
+      gh api -X DELETE "repos/$repo/actions/runners/${runner%% *}" >/dev/null 2>&1 || continue
+      echo "$primary is back; removed idle runner $name"
       docker stop -t 10 "$container" >/dev/null 2>&1 || true
       return
     fi
