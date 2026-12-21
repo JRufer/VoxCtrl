@@ -9,6 +9,8 @@
 Description=GitHub Actions runner for JRufer/%i
 
 [Service]
+# Optional settings for this computer: see the top of run-runner.sh.
+EnvironmentFile=-%h/.config/voxctrl-runner.env
 ExecStart=%h/.local/share/voxctrl-runner/run-runner.sh JRufer/%i
 Restart=always
 RestartSec=30

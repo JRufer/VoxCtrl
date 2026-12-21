@@ -87,6 +87,45 @@ volume) so its CI jobs and develop's linux-vulkan build can run side by side
 within the two build slots. Each one is replaced
 after every job.
 
+## Two computers: a primary and a fallback
+
+The runners can run on more than one computer. Jobs go to the primary while
+it's up, and to the fallback only while the primary has no runner online.
+Each computer has a `~/.config/voxctrl-runner.env`, which the units read:
+
+```sh
+# On the primary (the server)
+RUNNER_HOST=cachymeifyoucan
+BUILD_SLOTS=1
+RUNNER_CPUS=14
+RUNNER_MEMORY=10g
+
+# On the fallback (the desktop)
+RUNNER_HOST=main
+FALLBACK_FOR=cachymeifyoucan
+```
+
+With `FALLBACK_FOR` set, `run-runner.sh` checks GitHub's runner list
+before it registers. If the primary has a runner online with the same
+label, it waits, unless a job for that label has been queued for more than
+`FALLBACK_AFTER` seconds (default 300): then the primary is busy, and the
+fallback takes jobs too. If the primary comes back, or catches up, while one
+of the fallback's runners is idle, that runner is removed. A job already started on the
+fallback is left to finish. Runner names start with `RUNNER_HOST`, which is
+how the primary's are recognised. The containers carry
+`com.centurylinklabs.watchtower.enable=false`, so Watchtower leaves them
+alone.
+
+A job that a runner has taken waits for a free build slot on that computer
+and can't move to the other one. So give the primary one runner per label
+(`voxctrl-runner@VoxCtrl`, `voxctrl-runner-noble@VoxCtrl`,
+`voxctrl-runner@voxctrl-keys`, with no `.2`). Then extra jobs stay queued
+at GitHub, where the fallback can pick them up after `FALLBACK_AFTER`.
+
+Both computers install the same way (below). The server also needs the
+Android SDK in `~/Android/Sdk`, or `ANDROID_SDK_HOST` pointing at it, for
+the Keys runner.
+
 Logs: `journalctl --user -u voxctrl-runner@VoxCtrl -f`. To update the
 runner, raise `RUNNER_VERSION` and its checksum in the Dockerfile, then
 rebuild the image. Ephemeral runners are started with `--disableupdate`, so
