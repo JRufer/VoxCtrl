@@ -1,0 +1,15 @@
+# One ephemeral GitHub Actions runner for JRufer/<instance>:
+#   systemctl --user enable --now voxctrl-runner@VoxCtrl
+#   systemctl --user enable --now voxctrl-runner@voxctrl-keys
+# Installed as described in README.md.
+[Unit]
+Description=GitHub Actions runner for JRufer/%i
+
+[Service]
+ExecStart=%h/.local/share/voxctrl-runner/run-runner.sh JRufer/%i
+Restart=always
+RestartSec=30
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

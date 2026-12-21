@@ -13,15 +13,37 @@ on:
   # PR exists, and was never compiled.
   pull_request:
 
+# A newer push to the same pull request replaces a run still going: nobody
+# reads the old one's result, and it holds runners the new one waits for.
+# Pushes to master and develop each run to the end.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_HTTP_MULTIPLEXING: false
   CARGO_HTTP_HTTP2: false
+  # File and line numbers in a test's backtrace, without the full debug info
+  # that makes the test binaries several times larger and slower to link.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # Whether a job writes its Rust build cache back (Swatinem/rust-cache's
+  # save-if). Only master's and develop's: other branches and pull requests
+  # restore those (master's from anywhere, develop's in a pull request into
+  # develop), and the repository's 10 GB of cache space holds two sets, not
+  # one per branch. When every branch saved, a single run wrote about 4.5 GB,
+  # older entries were evicted within hours, and master's own runs found
+  # nothing and compiled every dependency again. Jobs on the local build
+  # runner use no GitHub cache at all (ci/local-runner/README.md).
+  SAVE_RUST_CACHE: ${{ github.ref == 'refs/heads/master' || github.ref == 'refs/heads/develop' }}
 
 jobs:
   # ── Rust compile check ────────────────────────────────────────────────────────
   cargo-check:
     name: cargo check (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    # The Linux lane runs on the local build runner when LOCAL_RUNNER is on
+    # and the run is this repository's own branch (ci/local-runner/README.md);
+    # otherwise, and always for a fork's pull request, on GitHub's.
+    runs-on: ${{ matrix.os == 'ubuntu-22.04' && vars.LOCAL_RUNNER == 'on' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","main-local"]') || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -56,6 +78,8 @@ jobs:
       # Go back to `stable` once a tauri-build release handles the new layout.
       # Keep the version the same in ci.yml and release.yml.
       - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: rustfmt, clippy
 
       # whisper-rs builds whisper.cpp through the `cmake` crate, so the check
       # now needs a C++ toolchain that the excluded-crates version did not. The
@@ -81,9 +105,12 @@ jobs:
           sudo apt-get install -y vulkan-sdk
           glslc --version
 
-      - uses: Swatinem/rust-cache@v2
+      # The local runner keeps its own cache on disk (sccache).
+      - if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@v2
         with:
           key: check-${{ matrix.os }}
+          save-if: ${{ env.SAVE_RUST_CACHE == 'true' }}
 
       # The same full-workspace check on both platforms, deliberately with
       # nothing excluded.
@@ -100,8 +127,39 @@ jobs:
       # `--all-targets` so the test code is checked too, not just the libraries.
       # Default features include the two ONNX-backed engines, so this fetches
       # ONNX Runtime at build time and needs network access.
+      #
+      # On Linux this is clippy, which compiles exactly what `cargo check`
+      # does and lints it as well. It used to be a job of its own, with its
+      # own runner and its own 0.8 GB cache of the same dependencies.
+      #
+      # Not `-- -D warnings`: that makes the first crate with a finding fail
+      # to compile, and every crate depending on it is then never linted, so
+      # each run shows only the next crate's problems. Warnings let the whole
+      # workspace be checked in one run; the step then fails if there were any.
+      # (A compile error still fails it at once: the shell runs with pipefail.)
+      # Run both locally with:
+      #   cargo fmt --all && cargo clippy --workspace --all-targets
       - name: cargo check (workspace, default features)
+        if: runner.os != 'Linux'
         run: cargo check --workspace --all-targets
+
+      # rustfmt.toml sets the style (120 columns); the tree was formatted once
+      # in 0.9.20 (that commit is in .git-blame-ignore-revs).
+      - name: cargo fmt --check
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+
+      # Clippy runs with warnings as errors on the whole workspace, default
+      # features and all targets, so a new warning is fixed in the pull
+      # request that adds it rather than piling up.
+      - name: cargo clippy (workspace, default features)
+        if: runner.os == 'Linux'
+        run: |
+          cargo clippy --workspace --all-targets --message-format=short 2>&1 | tee clippy.log
+          if grep -E ': (warning|error)(\[[^]]*\])?: ' clippy.log; then
+            echo "::error::clippy found the issues above. Fix them, or allow one with a comment saying why."
+            exit 1
+          fi
 
       # The GPU features are off by default, so the workspace check above never
       # compiles a line of their execution-provider code — and the first thing
@@ -126,64 +184,13 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo check -p voxctrl-app -p voxctrl-llm-sidecar -p voxctrl-cohere-sidecar --features vulkan
 
-  # ── Formatting and lints ──────────────────────────────────────────────────────
-  #
-  # rustfmt.toml sets the style (120 columns); the tree was formatted once in
-  # 0.9.20 (that commit is in .git-blame-ignore-revs). Clippy runs with
-  # warnings as errors on the whole workspace, default features and all
-  # targets, so a new warning is fixed in the pull request that adds it
-  # rather than piling up. Run both locally with:
-  #   cargo fmt --all && cargo clippy --workspace --all-targets
-  lint:
-    name: rustfmt and clippy
-    runs-on: ubuntu-22.04
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Linux system dependencies
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            libssl-dev \
-            libasound2-dev \
-            libspeechd-dev \
-            libxdo-dev \
-            pkg-config \
-            build-essential
-
-      # Pinned: see the note on the first toolchain step in this file.
-      - uses: dtolnay/rust-toolchain@1.99.1
-        with:
-          components: rustfmt, clippy
-
-      - name: cargo fmt --check
-        run: cargo fmt --all --check
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: lint
-
-      # Not `-- -D warnings`: that makes the first crate with a finding fail
-      # to compile, and every crate depending on it is then never linted, so
-      # each run shows only the next crate's problems. Warnings let the whole
-      # workspace be checked in one run; the step then fails if there were any.
-      # (A compile error still fails it at once: the shell runs with pipefail.)
-      - name: cargo clippy
-        run: |
-          cargo clippy --workspace --all-targets --message-format=short 2>&1 | tee clippy.log
-          if grep -E ': (warning|error)(\[[^]]*\])?: ' clippy.log; then
-            echo "::error::clippy found the issues above. Fix them, or allow one with a comment saying why."
-            exit 1
-          fi
-
   # ── Unit tests ────────────────────────────────────────────────────────────────
   cargo-test:
     name: cargo test
-    runs-on: ubuntu-22.04
+    # Runs on the local build runner when LOCAL_RUNNER is on
+    # and the run is this repository's own branch (ci/local-runner/README.md);
+    # otherwise, and always for a fork's pull request, on GitHub's.
+    runs-on: ${{ vars.LOCAL_RUNNER == 'on' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","main-local"]') || 'ubuntu-22.04' }}
 
     steps:
       - uses: actions/checkout@v4
@@ -209,9 +216,12 @@ jobs:
       # Pinned: see the note on the first toolchain step in this file.
       - uses: dtolnay/rust-toolchain@1.99.1
 
-      - uses: Swatinem/rust-cache@v2
+      # The local runner keeps its own cache on disk (sccache).
+      - if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@v2
         with:
           key: test-linux
+          save-if: ${{ env.SAVE_RUST_CACHE == 'true' }}
 
       # Every crate in the workspace. This used to be a hand-kept list, and by
       # 0.9.18 it had left out voxctrl-inference (the remote server client
@@ -266,9 +276,12 @@ jobs:
       # Pinned: see the note on the first toolchain step in this file.
       - uses: dtolnay/rust-toolchain@1.99.1
 
-      - uses: Swatinem/rust-cache@v2
+      # The local runner keeps its own cache on disk (sccache).
+      - if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@v2
         with:
           key: test-windows
+          save-if: ${{ env.SAVE_RUST_CACHE == 'true' }}
 
       - name: cargo test
         run: >

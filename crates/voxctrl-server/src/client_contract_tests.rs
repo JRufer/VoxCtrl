@@ -334,9 +334,10 @@ fn voice_root() -> std::path::PathBuf {
 
 /// A valid, tiny WAV. Its sample count is the length of a line describing
 /// the request as the engine would see it, and that line is kept so a test
-/// can read it back.
+/// can read it back. The flag is set once the slow request ("take your
+/// time") has reached the engine.
 #[derive(Default)]
-struct DescribingSpeaker(std::sync::Mutex<Vec<String>>);
+struct DescribingSpeaker(std::sync::Mutex<Vec<String>>, std::sync::atomic::AtomicBool);
 
 impl crate::speech::Speaker for DescribingSpeaker {
     fn speak(&self, request: &crate::speech::SpeechRequest) -> Result<Vec<u8>, crate::speech::SpeakError> {
@@ -352,6 +353,7 @@ impl crate::speech::Speaker for DescribingSpeaker {
         }
         // A slow engine: busy until the client gives up, or five seconds.
         if request.text == "take your time" {
+            self.1.store(true, std::sync::atomic::Ordering::SeqCst);
             let started = std::time::Instant::now();
             while !request.abandoned.load(std::sync::atomic::Ordering::SeqCst)
                 && started.elapsed() < std::time::Duration::from_secs(5)
@@ -552,17 +554,28 @@ async fn voices_cannot_be_synced_without_a_client_id() {
 async fn speech_the_user_stopped_is_given_up_at_once_and_the_server_is_told() {
     use voxctrl_tts::remote::fetch_speech_unless;
     let (endpoint, speaker) = serve_speech(true).await;
+    let engine = speaker.clone();
     let (outcome, waited) = tokio::task::spawn_blocking(move || {
-        let started = std::time::Instant::now();
-        // The user stops the speech 300 ms in.
-        let stopped = || started.elapsed() > std::time::Duration::from_millis(300);
+        // The user stops the speech 300 ms after the engine started on it.
+        // Counted from the engine's start, not the client's: on a busy
+        // machine the request can take longer than 300 ms to arrive, and a
+        // client that gives up before then leaves the server nothing to
+        // notice.
+        let speaking = std::sync::OnceLock::new();
+        let stopped = || {
+            engine.1.load(std::sync::atomic::Ordering::SeqCst)
+                && speaking.get_or_init(std::time::Instant::now).elapsed() > std::time::Duration::from_millis(300)
+        };
         let outcome = fetch_speech_unless(&link(&endpoint, KEY), "take your time", &stopped);
-        (outcome, started.elapsed())
+        (outcome, speaking.get().map(std::time::Instant::elapsed).unwrap_or_default())
     })
     .await
     .unwrap();
     assert_eq!(outcome.unwrap(), None, "given up, not an error");
-    assert!(waited < std::time::Duration::from_secs(2), "the client waited {waited:?} for speech nobody wanted");
+    assert!(
+        waited < std::time::Duration::from_secs(2),
+        "the client waited {waited:?} after it was stopped, for speech nobody wanted"
+    );
 
     // The server learns of it from the closed connection.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
