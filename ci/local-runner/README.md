@@ -73,14 +73,18 @@ mkdir -p ~/.local/share/voxctrl-runner ~/.config/systemd/user
 cp ci/local-runner/run-runner.sh ~/.local/share/voxctrl-runner/
 cp ci/local-runner/voxctrl-runner@.service ci/local-runner/voxctrl-runner-noble@.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now voxctrl-runner@VoxCtrl voxctrl-runner@voxctrl-keys voxctrl-runner-noble@VoxCtrl
+systemctl --user enable --now voxctrl-runner@VoxCtrl voxctrl-runner@VoxCtrl.2 \
+  voxctrl-runner@voxctrl-keys voxctrl-runner-noble@VoxCtrl
 loginctl enable-linger "$USER"   # keep them running when you're logged out
 ```
 
 Then set `LOCAL_RUNNER` to `on` in both repositories. The runners appear
 under Settings → Actions → Runners as `main-voxctrl-…` and
 `main-voxctrl-keys-…`, with the label `main-local`, and
-`main-voxctrl-noble-…` with `main-local-noble`. Each one is replaced
+`main-voxctrl-noble-…` with `main-local-noble`. VoxCtrl has two 22.04
+runners (`voxctrl-runner@VoxCtrl` and `@VoxCtrl.2`, each with its own cache
+volume) so its CI jobs and develop's linux-vulkan build can run side by side
+within the two build slots. Each one is replaced
 after every job.
 
 Logs: `journalctl --user -u voxctrl-runner@VoxCtrl -f`. To update the

@@ -330,7 +330,9 @@ jobs:
             "/usr/share/doc/voxctrl/onnxruntime/ThirdPartyNotices.txt":"$lic/ThirdPartyNotices.txt"
           }}}}}
           EOF
-          npm run tauri build -- --config "$RUNNER_TEMP/tauri-ort.conf.json" --features vulkan
+          # AppImage and .deb only: the "all" in tauri.conf.json also makes an
+          # RPM, which nothing collects or publishes (2 to 4 minutes).
+          npm run tauri build -- --bundles appimage,deb --config "$RUNNER_TEMP/tauri-ort.conf.json" --features vulkan
 
       # Dawn (libwebgpu_dawn.so) is a NEEDED library of the binary. ort leaves
       # it in target/release; LD_LIBRARY_PATH lets linuxdeploy resolve it, and
@@ -346,14 +348,22 @@ jobs:
           QT_QPA_PLATFORM: offscreen
           VOXCTRL_SIDECAR_FEATURES: vulkan
         run: |
-          # Build once so ort fetches Dawn into target/release.
-          cargo build --release -p voxctrl-app --features "${{ matrix.features }}"
+          # ort fetches Dawn into target/release when it is built. Building
+          # the speech engine crate with the WebGPU features does that without
+          # linking the whole app with full LTO, which tauri build below does
+          # again anyway (about 5 minutes saved). If a future ort only drops
+          # Dawn when the app links, fall back to the full build.
+          cargo build --release -p voxctrl-inference --features moonshine-webgpu,parakeet-webgpu
+          if [ ! -e target/release/libwebgpu_dawn.so ]; then
+            echo "Dawn was not fetched by the engine crate alone; building the app once to get it."
+            cargo build --release -p voxctrl-app --features "${{ matrix.features }}"
+          fi
           dawn="$(realpath target/release/libwebgpu_dawn.so)"
           export LD_LIBRARY_PATH="$PWD/target/release${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           cat > "$RUNNER_TEMP/tauri-webgpu.conf.json" <<EOF
           {"bundle":{"linux":{"deb":{"files":{"/usr/lib/voxctrl/libwebgpu_dawn.so":"$dawn"}}}}}
           EOF
-          npm run tauri build -- --config "$RUNNER_TEMP/tauri-webgpu.conf.json" --features "${{ matrix.features }}"
+          npm run tauri build -- --bundles appimage,deb --config "$RUNNER_TEMP/tauri-webgpu.conf.json" --features "${{ matrix.features }}"
 
       # linuxdeploy bundles whatever graphics/Wayland/input libraries exist on
       # the build host. On ubuntu-22.04 those are older than modern desktops, and
