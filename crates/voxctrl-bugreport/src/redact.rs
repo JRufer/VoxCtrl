@@ -103,6 +103,7 @@ pub const CONFIG_HANDLING: &[(&str, Handling)] = &[
     ("tts.server_voice", Voice),
     ("tts.voice_dir", Path),
     ("tts.stop_key", Safe),
+    ("notes.shortcut", Safe),
     ("tts.hf_token", Secret),
     ("tts.snippets", FreeText),
     // "always_loaded" or "on_demand" — which one is in force decides whether a
