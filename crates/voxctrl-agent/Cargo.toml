@@ -20,6 +20,8 @@ chrono = { workspace = true }
 iana-time-zone = "0.1"
 # What the agent is told it is called, in the same words VoxCtrl Keys uses.
 voxctrl-commands = { workspace = true }
+# The notes on a recording, as the app keeps them.
+voxctrl-notes = { workspace = true }
 # The paired certificate of a VoxCtrl server, for `RemoteAgent::connect`.
 voxctrl-pairing = { workspace = true }
 # The stand-in Hermes in `testing`, for this crate's tests and the server's.

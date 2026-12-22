@@ -19,6 +19,7 @@ mod features;
 mod history;
 mod mcp;
 mod migrate;
+mod notes;
 mod openai;
 mod paths;
 mod store;
@@ -36,6 +37,7 @@ pub use history::*;
 pub use mcp::*;
 use migrate::*;
 pub use migrate::{canonical_key_name, canonicalize_key_names};
+pub use notes::*;
 pub use openai::*;
 pub use paths::*;
 pub use store::*;
@@ -69,6 +71,9 @@ pub struct AppConfig {
     /// Absent from configs written before account sign-in existed.
     #[serde(default)]
     pub account: AccountConfig,
+    /// Absent from configs written before recording notes existed.
+    #[serde(default)]
+    pub notes: NotesConfig,
 }
 
 #[cfg(test)]

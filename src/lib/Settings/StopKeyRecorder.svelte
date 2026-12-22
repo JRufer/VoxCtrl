@@ -1,5 +1,6 @@
 <!--
-  Records the key combination that stops TTS playback (Settings → TTS).
+  Records a key combination of the app's own: the one that stops TTS playback
+  (Settings → TTS), or starts recording notes (tray → Notes).
   Click or focus it, press the combination, release: the keys held at release
   become the new binding.
 -->
@@ -11,9 +12,12 @@
   let {
     keys = $bindable(),
     onchange,
+    what = "stop key",
   }: {
     keys: string[];
     onchange?: () => void;
+    /** What the combination is, in words. */
+    what?: string;
   } = $props();
 
   let isRecordingStopKey = $state(false);
@@ -62,7 +66,7 @@
   class:recording={isRecordingStopKey}
   tabindex="0"
   role="button"
-  aria-label="Stop key recorder"
+  aria-label="{what[0].toUpperCase()}{what.slice(1)} recorder"
   onclick={() => (isRecordingStopKey = true)}
   onfocus={() => (isRecordingStopKey = true)}
   onblur={handleStopKeyBlur}
@@ -80,10 +84,10 @@
     </div>
   {:else if keys.length > 0}
     <VxKeycap {keys} formatEvdev />
-    <span class="rec-hint">Click or Tab here to record a new stop key</span>
+    <span class="rec-hint">Click or Tab here to record a new {what}</span>
   {:else}
     <span class="rec-empty">
-      <VxIcon name="keyboard" size={15} /> Click or focus here to press a stop key
+      <VxIcon name="keyboard" size={15} /> Click or focus here to press a {what}
     </span>
   {/if}
 </div>

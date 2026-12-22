@@ -25,12 +25,13 @@ members = [
     "crates/voxctrl-pairing",
     "crates/voxctrl-isolate",
     "crates/voxctrl-agent",
+    "crates/voxctrl-notes",
     "src-tauri",
 ]
 resolver = "2"
 
 [workspace.package]
-version = "1.0.62"
+version = "1.0.63"
 edition = "2021"
 authors = ["VoxCtrl Contributors"]
 license = "MIT"
@@ -150,6 +151,7 @@ voxctrl-mcp      = { path = "crates/voxctrl-mcp" }
 voxctrl-llm      = { path = "crates/voxctrl-llm" }
 voxctrl-text     = { path = "crates/voxctrl-text" }
 voxctrl-agent    = { path = "crates/voxctrl-agent" }
+voxctrl-notes = { path = "crates/voxctrl-notes" }
 voxctrl-update   = { path = "crates/voxctrl-update" }
 voxctrl-bugreport = { path = "crates/voxctrl-bugreport" }
 voxctrl-history = { path = "crates/voxctrl-history" }

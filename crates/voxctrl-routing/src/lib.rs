@@ -8,7 +8,7 @@ pub mod timestamp;
 pub use loader::{config_dir, load_bindings, load_targets, save_bindings, save_targets};
 pub use models::{
     targets_display_label, DeliveryResult, DeliveryType, GestureType, HotkeyBinding, OutputTarget,
-    TargetProcessingConfig, TestResult, DEFAULT_TARGET_LABEL, TTS_STOP_BINDING_ID,
+    TargetProcessingConfig, TestResult, DEFAULT_TARGET_LABEL, NOTES_BINDING_ID, TTS_STOP_BINDING_ID,
 };
 pub use router::OutputTargetRouter;
 pub use targets::{

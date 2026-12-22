@@ -370,6 +370,33 @@ pub fn valid_skill_id(id: &str) -> bool {
     id.len() == 36 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
 }
 
+/// A ready-made skill the user can add (`GET /v1/gallery`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GallerySkill {
+    pub slug: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+impl GallerySkill {
+    /// The skills in the answer, without any whose slug could not be asked for.
+    pub fn list(body: &Value) -> Vec<Self> {
+        let skills = body.get("skills").and_then(Value::as_array);
+        skills
+            .into_iter()
+            .flatten()
+            .filter_map(|s| serde_json::from_value::<Self>(s.clone()).ok())
+            .filter(|s| valid_slug(&s.slug))
+            .collect()
+    }
+}
+
+/// A gallery skill's slug: nothing else goes into a path.
+pub fn valid_slug(slug: &str) -> bool {
+    (1..=64).contains(&slug.len()) && slug.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+}
+
 /// The body that saves a `SKILL.md` (`POST /v1/skills`, or `PUT
 /// /v1/skills/{id}` with the version it was loaded at), refused here when it
 /// is empty or too long so the user hears why without a round trip.

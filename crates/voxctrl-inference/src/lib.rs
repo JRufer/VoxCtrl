@@ -324,6 +324,10 @@ pub struct InferenceRequest {
     /// else ([`island_route`]): no audio leaves the machine for it. Never an
     /// interim pass, so it is not dropped for a newer one.
     pub island: Option<u64>,
+    /// Part of a recording made for notes (docs/recording-notes.md): the
+    /// result goes here instead of to the dictation pipeline, as the engine
+    /// heard it. No noise gate, cleanup or rewrite is applied.
+    pub reply: Option<Sender<InferenceOutput>>,
 }
 
 /// Final output after transcription + post-processing.
@@ -622,9 +626,10 @@ fn run_pass(
 ) -> Result<InferenceOutput> {
     let is_interim = req.is_interim;
     let session_id = req.session_id;
+    let as_heard = req.reply.is_some();
     // ── Noise Gate (VAD) ──────────────────────────────────────────────────
     let rms = finalize::rms(&req.audio);
-    let rms_threshold = finalize::noise_gate_threshold(app_config.audio.vad_threshold);
+    let rms_threshold = if as_heard { 0.0 } else { finalize::noise_gate_threshold(app_config.audio.vad_threshold) };
     if req.audio.is_empty() || rms < rms_threshold {
         if !req.audio.is_empty() {
             info!(
@@ -687,13 +692,17 @@ fn run_pass(
         Err(e) => return Err(e),
     };
 
-    let mut processed = finalize::post_process(&result.text, rms, &req.processing, app_config);
+    let mut processed = if as_heard {
+        result.text.clone()
+    } else {
+        finalize::post_process(&result.text, rms, &req.processing, app_config)
+    };
 
     // ── Hotkey-Specific OpenAI Post-Processing ────────────────────────────
     // Interim passes only feed the voice-command trigger check and are
     // thrown away; running the hotkey's (billed, slow) OpenAI rewrite on
     // every one of them would cost a request per pass for nothing.
-    if !is_interim && req.island.is_none() && !processed.is_empty() {
+    if !is_interim && !as_heard && req.island.is_none() && !processed.is_empty() {
         if let Some(client) = finalize::binding_llm_client(req.binding.as_ref(), app_config) {
             processed = run_llm_rewrite(client, processed);
         }
@@ -914,10 +923,11 @@ pub fn run_worker_with_config(
                         // to prioritize fresher audio or the final release request.
                         if req.is_interim {
                             while let Ok(newer) = rx.try_recv() {
-                                // A hands-free island taking the place of a live
-                                // pass: say the pass was dropped, or the
-                                // pipeline waits on it and starts no more.
-                                if newer.island.is_some() {
+                                // A hands-free island, or part of a recording for
+                                // notes, taking the place of a live pass: say the
+                                // pass was dropped, or the pipeline waits on it
+                                // and starts no more.
+                                if newer.island.is_some() || newer.reply.is_some() {
                                     let _ = tx.send(InferenceOutput::failed(
                                         req.target_id.clone(),
                                         req.binding_id.clone(),
@@ -936,6 +946,7 @@ pub fn run_worker_with_config(
                         let is_interim = req.is_interim;
                         let session_id = req.session_id;
                         let island = req.island;
+                        let tx = req.reply.as_ref().unwrap_or(&tx).clone();
 
                         // A live pass for a recording that has already ended
                         // is not started at all: the final pass is next.
@@ -1385,6 +1396,7 @@ mod tests {
             processing: Default::default(),
             binding: None,
             island: None,
+            reply: None,
         }
     }
 
@@ -1462,6 +1474,19 @@ mod tests {
         let seen = requests.lock().unwrap();
         assert_eq!(seen[0].interim_session, Some(9_000));
         assert_eq!(seen[1].interim_session, None);
+    }
+
+    /// Part of a recording for notes comes back as the engine heard it: no
+    /// noise gate over the whole part, and nothing added to or taken from it.
+    #[test]
+    fn a_part_of_a_recording_for_notes_is_left_as_heard() {
+        let (engine, requests) = recording_engine(AppConfig::default(), "um so we ship on friday");
+        let quiet = vec![0.0005; 16_000];
+        assert!(engine.process(request(quiet.clone())).unwrap().text.is_empty());
+        let (reply, _heard) = crossbeam_channel::bounded(1);
+        let out = engine.process(InferenceRequest { reply: Some(reply), ..request(quiet) }).unwrap();
+        assert_eq!(out.text, "um so we ship on friday");
+        assert_eq!(requests.lock().unwrap().len(), 1);
     }
 
     /// Only whisper.cpp takes a language hint, and only from its own setting:

@@ -239,6 +239,7 @@ impl RecordingContext {
             processing: self.processing.clone(),
             binding: self.binding.clone(),
             island: None,
+            reply: None,
         }
     }
 
@@ -422,6 +423,19 @@ pub fn spawn_audio_coordinator(
 
         while let Ok(chunk) = audio_rx.recv() {
             let mut is_recording = state_for_audio.is_recording();
+
+            // A recording for notes has the microphone to itself. A dictation
+            // that ended just before it is still finished below first.
+            if !was_recording {
+                let (taken, ended) = state_for_audio.notes.take(&chunk);
+                if let Some(why) = ended {
+                    state_for_audio.end_recording_from_audio_thread();
+                    voxctrl_inject::show_notification("VoxCtrl notes", why);
+                }
+                if taken {
+                    continue;
+                }
+            }
 
             if is_recording {
                 if !was_recording {
@@ -1189,6 +1203,14 @@ async fn run_gesture_loop(
                 // agent reply, whose later sentences are still to be queued.
                 tracing::info!("TTS stop key pressed: stopping playback");
                 crate::agent::interrupt(&state_for_gesture).await;
+            }
+            continue;
+        }
+
+        // The notes shortcut: each press starts or stops the recording.
+        if event.binding_id == voxctrl_routing::NOTES_BINDING_ID {
+            if event.kind == GestureKind::Start && !state_for_gesture.is_hotkeys_inhibited() {
+                crate::notes::toggle(&state_for_gesture).await;
             }
             continue;
         }

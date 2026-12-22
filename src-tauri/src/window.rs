@@ -18,6 +18,8 @@ pub const WIZARD_WINDOW: &str = "wizard";
 pub const UPDATE_WINDOW: &str = "update";
 /// Label of the dictation history window (tray → History).
 pub const HISTORY_WINDOW: &str = "history";
+/// Label of the window with recorded notes (tray → Notes).
+pub const NOTES_WINDOW: &str = "notes";
 
 /// The wizard's screens are laid out on a wide stage — two engine cards side by
 /// side, eight overlay thumbnails in a row, five voice cards in a row. The
@@ -718,6 +720,27 @@ pub fn open_history_window(app: &tauri::AppHandle) -> Result<(), String> {
         .decorations(true)
         .build()
         .map_err(|e| format!("Could not open History: {e}"))?;
+
+    show_and_focus_window(&window);
+    Ok(())
+}
+
+/// Show the window with recorded notes, building it if it has been closed.
+pub fn open_notes_window(app: &tauri::AppHandle) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window(NOTES_WINDOW) {
+        show_and_focus_window(&existing);
+        return Ok(());
+    }
+
+    let window = tauri::WebviewWindowBuilder::new(app, NOTES_WINDOW, tauri::WebviewUrl::App("/notes".into()))
+        .title("VoxCtrl Notes")
+        .inner_size(860.0, 720.0)
+        .min_inner_size(560.0, 420.0)
+        .center()
+        .resizable(true)
+        .decorations(true)
+        .build()
+        .map_err(|e| format!("Could not open Notes: {e}"))?;
 
     show_and_focus_window(&window);
     Ok(())

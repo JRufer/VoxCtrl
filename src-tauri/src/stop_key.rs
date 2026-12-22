@@ -158,6 +158,10 @@ pub fn stop_binding(stop_key: Vec<String>) -> HotkeyBinding {
 /// leave one behind that it has already released.
 pub async fn listener_bindings(state: &AppState, saved: Vec<HotkeyBinding>) -> Vec<HotkeyBinding> {
     let mut all = saved;
+    let notes = state.config.lock().await.data.notes.shortcut.clone();
+    if !notes.is_empty() {
+        all.push(crate::notes::shortcut_binding(notes));
+    }
     if state.stop_key_held.load(Ordering::SeqCst) {
         let stop_key = state.config.lock().await.data.tts.stop_key.clone();
         if !stop_key.is_empty() {
