@@ -31,6 +31,8 @@ export interface AccountConfig {
   own_tts_engine: boolean;
   /** In hosted mode, dictate with the engine picked under Engine (e.g. your own VoxCtrl server) instead of the service. */
   own_speech_engine?: boolean;
+  /** In hosted mode, the account hands out no speech server: dictation uses the engine under Engine. Set by the app. */
+  speech_not_offered?: boolean;
 }
 
 /** Voice conversations with an AI agent ("Hey Carl, …"; "Hey Vox, …" with no name). */
@@ -572,6 +574,7 @@ const defaultConfig: AppConfig = {
     offline_fallback: false,
     own_tts_engine: false,
     own_speech_engine: false,
+    speech_not_offered: false,
   },
 };
 

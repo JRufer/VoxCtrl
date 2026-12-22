@@ -113,9 +113,7 @@ pub fn fetch_speech_unless(
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<Option<Vec<u8>>> {
     if link.endpoint.trim().is_empty() {
-        return Err(anyhow!(
-            "No server address is set. Enter it under Settings → Engine → Remote Speech Engine Settings."
-        ));
+        return Err(anyhow!("No server address is set. Enter it under Settings → Engine → My own server."));
     }
     let mut body = serde_json::json!({ "input": text, "response_format": "wav" });
     if let Some(engine) = link.engine.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
@@ -243,9 +241,7 @@ impl ServerTtsStatus {
 /// wrong is something to show the user. Blocking.
 pub fn check_server_tts(link: &ServerLink) -> ServerTtsStatus {
     if link.endpoint.trim().is_empty() {
-        return ServerTtsStatus::unavailable(
-            "No server address is set. Enter it under Engine → Remote Speech Engine Settings.",
-        );
+        return ServerTtsStatus::unavailable("No server address is set. Enter it under Engine → My own server.");
     }
     let client = match client(link, Duration::from_secs(6)) {
         Ok(c) => c,

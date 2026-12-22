@@ -199,8 +199,8 @@
       <span class="vx-eyebrow">// system · account</span>
       <h2 class="vx-page-title">Account <span class="vx-pill warn beta-pill" data-testid="account-beta">Beta</span></h2>
       <p class="vx-page-sub">
-        Sign in to your VoxCtrl account. Subscribers can switch on hosted mode, where dictation, voices and the agent
-        run on the VoxCtrl service and there is nothing to set up here.
+        Sign in to your VoxCtrl account. Subscribers can switch on hosted mode, where the agent, and dictation if
+        your account includes it, run on the VoxCtrl service.
       </p>
     </div>
   </div>
@@ -349,7 +349,13 @@
             <div class="vx-row-copy">
               <span class="vx-row-label">Use the VoxCtrl service</span>
               <span class="vx-row-hint">
-                Dictation, spoken replies and your agent run on the service with your account. Settings then shows
+                {#if status.hosted_mode && cfg.account.speech_not_offered}
+                  Your agent runs on the service with your account. It doesn't include dictation, so that uses the
+                  engine you pick under Engine.
+                {:else}
+                  Your agent runs on the service with your account, and so does dictation if your account includes it.
+                {/if}
+                Settings then shows
                 only what you choose on this computer: microphone, hotkeys, output, overlay, text cleanup, your voice
                 and your agent's name. Turning it off puts your own settings back exactly as they were.
               </span>
@@ -363,6 +369,7 @@
             />
           </label>
           {#if status.hosted_mode}
+            {#if !cfg.account.speech_not_offered}
             <label class="vx-row">
               <div class="vx-row-copy">
                 <span class="vx-row-label">Dictate on this computer when offline</span>
@@ -378,6 +385,7 @@
                 onchange={(e) => setOffline((e.currentTarget as HTMLInputElement).checked)}
               />
             </label>
+            {/if}
             {#if status.speech_problem}
               <div class="vx-banner warn" role="status">
                 <VxIcon name="alert" size={15} />

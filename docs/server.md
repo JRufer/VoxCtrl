@@ -83,7 +83,7 @@ at both ends, so a client keeps using its own until then.
 **The client**
 
 - Any VoxCtrl version whose **Settings → Engine → Backend** list includes
-  **Remote Speech Engine (OpenAI API)**. That existing engine is what talks to
+  **My own server** (**Remote Speech Engine (OpenAI API)** before 1.0.62). That existing engine is what talks to
   the server, so nothing new needs installing on the client.
 
 ---
@@ -606,7 +606,7 @@ turned off ([Encryption](#encryption)): use the pairing code for those.
    | **Use the server for text-to-speech** | The server speaks and this computer plays the audio. This sets the TTS engine to **VoxCtrl server**; pick the server's engine and voice under **Settings → TTS**. Switching it off goes back to the TTS engine in use before |
 
 Settings save as you change them. Dictation goes to the server for as long as
-**Remote Speech Engine** is the backend; choose another backend to go back to
+**My own server** is the engine picked; choose another to go back to
 a local engine.
 
 Text-to-speech can use the server without dictation doing so: set **Settings →
@@ -650,7 +650,7 @@ The same settings in `~/.config/voxctrl/config.json`:
 Set a **Fallback engine** in the same settings group and the app keeps working
 through an outage:
 
-1. In **Settings → Engine → Remote Speech Engine Settings**, choose a
+1. In **Settings → Engine → My own server**, choose a
    **Fallback engine**: Whisper.cpp, Moonshine or Parakeet. Each is listed with
    the model it would run, which is the one chosen in that engine's own
    settings. If that model isn't downloaded, a warning with a **Download**
@@ -676,8 +676,7 @@ With **Fallback engine** set to **None**, the badge and notification still
 appear, and each dictation fails with an error until the server is back.
 
 To change which model the fallback runs: switch **Backend** to that engine,
-pick the model, switch **Backend** back to **Remote Speech Engine (OpenAI
-API)**, and save.
+pick the model, then pick **My own server** again.
 
 The fallback needs a client that has it (VoxCtrl 0.9.2 or newer; 0.9.0 gained
 it only after its first publication, so an early 0.9.0 does not). Details are
@@ -718,7 +717,7 @@ curl -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
 # something like: {"text":"Can you send me the report by Friday?"}
 ```
 
-**On each client**, in **Settings → Engine → Remote Speech Engine Settings**,
+**On each client**, in **Settings → Engine → My own server**,
 tick **Run dictation cleanup on the server**. The line under it says whether
 the server at that address offers cleanup, and what to change on the server if
 it does not.
@@ -848,7 +847,7 @@ The panel under it then offers:
 - **Voice**: the server's default for that engine, the engine's own voices, and
   (for Pocket-TTS, Kitten TTS 2, Reverb-TTS, Qwen3-TTS, Breeze-TTS-2 and VoxCPM2) **your own voices**.
 
-The server used is the one under **Settings → Engine → Remote Speech Engine
+The server used is the one under **Settings → Engine → My own server
 Settings**; its address and key are used even if the client transcribes with a
 local engine. If the server does not speak, the panel says what to change on it.
 
@@ -2139,7 +2138,7 @@ client, with **Engine** set to **VoxCtrl server**, press **Check the server**:
   or `[tts] enabled = true` on the server and restart it.
 - *This server does not offer text-to-speech*: the server is older than 0.9.7
   (rebuild it), or the address is not a `voxctrl-server`.
-- *No server address is set*: enter it under **Engine → Remote Speech Engine
+- *No server address is set*: enter it under **Engine → My own server
   Settings**. It is used for speech even with a local speech engine selected.
 
 If the server will not start with text-to-speech on, its log says what could
@@ -2164,7 +2163,7 @@ server** under **Settings → OpenAI API**:
 ### Dictation arrives uncleaned although cleanup is on
 
 The client types the raw transcript whenever the server can't clean it. In
-**Settings → Engine → Remote Speech Engine Settings** on the client, look at
+**Settings → Engine → My own server** on the client, look at
 the line under **Run dictation cleanup on the server**:
 
 - *Cleanup is turned off on this server*: set `VOXCTRL_SERVER_CLEANUP=true` or
