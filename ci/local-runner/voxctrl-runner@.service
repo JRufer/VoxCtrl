@@ -1,13 +1,20 @@
-# One ephemeral GitHub Actions runner for JRufer/<instance>:
+# One ephemeral GitHub Actions runner for JRufer/<repository>:
 #   systemctl --user enable --now voxctrl-runner@VoxCtrl
 #   systemctl --user enable --now voxctrl-runner@voxctrl-keys
+# A suffix ".N" adds another runner for the same repository:
+#   systemctl --user enable --now voxctrl-runner@VoxCtrl.2
+# The Ubuntu 24.04 runner has its own unit, voxctrl-runner-noble@.service.
 # Installed as described in README.md.
 [Unit]
 Description=GitHub Actions runner for JRufer/%i
 
 [Service]
+# Optional settings for this computer: see the top of run-runner.sh.
+EnvironmentFile=-%h/.config/voxctrl-runner.env
 ExecStart=%h/.local/share/voxctrl-runner/run-runner.sh JRufer/%i
 Restart=always
+# Only the script gets the stop signal; it stops the container itself.
+KillMode=mixed
 RestartSec=30
 TimeoutStopSec=60
 

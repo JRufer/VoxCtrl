@@ -1,0 +1,19 @@
+# One ephemeral GitHub Actions runner on Ubuntu 24.04 for JRufer/<repository>
+# (label main-local-noble), for the WebGPU AppImage:
+#   systemctl --user enable --now voxctrl-runner-noble@VoxCtrl
+# Installed as described in README.md.
+[Unit]
+Description=GitHub Actions runner (Ubuntu 24.04) for JRufer/%i
+
+[Service]
+# Optional settings for this computer: see the top of run-runner.sh.
+EnvironmentFile=-%h/.config/voxctrl-runner.env
+ExecStart=%h/.local/share/voxctrl-runner/run-runner.sh JRufer/%i noble
+Restart=always
+# Only the script gets the stop signal; it stops the container itself.
+KillMode=mixed
+RestartSec=30
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target
