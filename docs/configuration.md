@@ -627,6 +627,7 @@ Account; see [account.md](account.md). The session token is not here: it is in
 | `offline_fallback` | bool | `false` | In hosted mode, transcribe with Parakeet on this computer while the service can't be reached (sets `engine.remote_openai.fallback`). |
 | `own_tts_engine` | bool | `false` | In hosted mode, speak with the `tts.engine` picked under Settings → Text-to-Speech instead of the account's Phonon voice; hosted mode then leaves `tts.engine` alone, also when it is turned off. Set by picking an engine other than Phonon there; picking Phonon clears it (1.0.33). |
 | `own_speech_engine` | bool | `false` | In hosted mode, dictate with the engine picked under Settings → Engine (your own VoxCtrl server, or a model here) instead of the service; hosted mode then leaves `engine.backend` and `engine.remote_openai` alone, also when it is turned off. Set by picking an engine there; picking Vox Services clears it (1.0.41). |
+| `speech_not_offered` | bool | `false` | In hosted mode, the account hands out no speech server, so dictation uses `engine.backend` as picked. Written by the app from what the account last said (1.0.62). |
 
 
 ---

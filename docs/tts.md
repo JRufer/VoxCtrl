@@ -79,7 +79,7 @@ Set **Engine** to **VoxCtrl server** (`tts.engine = "server"`) to have a
 the audio back; this computer only plays it, so it downloads and loads no TTS
 model.
 
-- The server is the one under **Settings → Engine → Remote Speech Engine
+- The server is the one under **Settings → Engine → My own server
   Settings** (`engine.remote_openai.endpoint` and `api_key`). It is used for
   speech even when a local speech engine is selected.
 - **Engine** (`tts.server_engine`) lists the engines that server has set up.

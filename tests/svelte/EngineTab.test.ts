@@ -82,10 +82,10 @@ describe("EngineTab.svelte Warning Banner", () => {
 });
 
 describe("EngineTab.svelte Backend selector", () => {
-  /** Read all Speech Backend tile labels from the radiogroup. */
+  /** Read all engine tile labels from the radiogroup. */
   function backendOptionLabels(cfg: any) {
     render(EngineTab, { cfg });
-    const group = screen.getByRole("radiogroup", { name: "Speech backend" });
+    const group = screen.getByRole("radiogroup", { name: "Where dictation runs" });
     return within(group)
       .getAllByRole("radio")
       .map((b) => b.textContent?.trim())
@@ -305,10 +305,10 @@ describe("EngineTab.svelte in hosted mode", () => {
     expect(service.getAttribute("aria-checked")).toBe("true");
     expect(screen.getByTestId("backend-tile-remote-openai").getAttribute("aria-checked")).toBe("false");
     expect(screen.getByTestId("service-engine")).not.toBeNull();
-    expect(screen.queryByTestId("pairing-code")).toBeNull();
+    expect(screen.queryByTestId("remote-endpoint")).toBeNull();
   });
 
-  test("picking Remote Speech Engine connects to your own server instead", async () => {
+  test("picking My own server connects to your own server instead", async () => {
     const cfg = hostedConfig();
     render(EngineTab, { cfg });
     await fireEvent.click(await screen.findByTestId("backend-tile-remote-openai"));
@@ -323,7 +323,7 @@ describe("EngineTab.svelte in hosted mode", () => {
     cfg.account.own_speech_engine = true;
     cfg.engine.remote_openai.endpoint = "";
     render(EngineTab, { cfg });
-    expect(await screen.findByTestId("pairing-code")).not.toBeNull();
+    expect(await screen.findByTestId("remote-endpoint")).not.toBeNull();
     expect(screen.getByTestId("own-engine-hint")).not.toBeNull();
     expect(screen.queryByTestId("service-engine")).toBeNull();
   });
@@ -339,9 +339,30 @@ describe("EngineTab.svelte in hosted mode", () => {
     expect(cfg.account.own_speech_engine).toBe(false);
   });
 
+  test("an account without dictation: no Vox Services tile, and the engine in use shows its settings", async () => {
+    const cfg = { ...mockConfig, account: { ...hostedConfig().account, speech_not_offered: true } } as any;
+    render(EngineTab, { cfg });
+    expect((await screen.findByTestId("backend-tile-whisper-cpp")).getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByTestId("backend-tile-service")).toBeNull();
+    expect(screen.queryByTestId("service-engine")).toBeNull();
+    expect(screen.getByTestId("agent-only-hint")).not.toBeNull();
+    expect(screen.getByText("Whisper.cpp Settings")).not.toBeNull();
+  });
+
+  test("an account without dictation: picking your own server keeps the address it had", async () => {
+    const cfg = hostedConfig();
+    cfg.account.speech_not_offered = true;
+    cfg.engine.backend = "whisper-cpp";
+    cfg.engine.remote_openai.endpoint = "http://home:8787/v1";
+    render(EngineTab, { cfg });
+    await fireEvent.click(await screen.findByTestId("backend-tile-remote-openai"));
+    expect(cfg.engine.remote_openai.endpoint).toBe("http://home:8787/v1");
+    expect(cfg.account.own_speech_engine).toBe(true);
+  });
+
   test("signed out: no Vox Services tile", async () => {
     render(EngineTab, { cfg: mockConfig });
-    await screen.findByText("Inference Engine");
+    await screen.findByText("Where dictation runs");
     expect(screen.queryByTestId("backend-tile-service")).toBeNull();
   });
 });

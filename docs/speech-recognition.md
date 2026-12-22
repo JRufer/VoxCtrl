@@ -229,7 +229,7 @@ S1-mini runs **after voice command resolution** to ensure that trigger keywords 
 ### Configuration & Controls
 - **Global Toggle:** In **Settings → Post-Processing**, check **Enable S1-mini dictation cleanup**. If model files are not yet present, VoxCtrl will automatically download `s1-mini-q4_k_m.gguf` and `tokenizer.json` into `~/.local/share/voxctrl/models/s1-mini/` (~480 MB total download) and display reactive progress. Enabling it hides the Basic Text Cleanup section in the same tab, since S1-mini's normalization covers the same ground.
 - **Per-Keybind Override:** In **Settings → Hotkeys**, open any keybind to enable or disable S1-mini dictation cleanup specifically for that shortcut. If unset, keybinds inherit the global engine setting. Active keybinds show a distinctive cyan `S1-mini` badge in the UI.
-- **Run it on a server instead:** With a Remote Speech Engine that is a `voxctrl-server` (0.9.5 or newer, with cleanup enabled), tick **Settings → Engine → Remote Speech Engine Settings → Run dictation cleanup on the server** (`engine.remote_openai.cleanup_on_server`). Each transcript is then sent to the server for cleanup and S1-mini is neither downloaded nor loaded on this computer. The toggles and styles here still decide whether and how a dictation is cleaned. If the server can't clean a dictation (unreachable, cleanup turned off there, or too slow), the text is typed as it was said. See [Dictation cleanup on the server](./server.md#dictation-cleanup-on-the-server).
+- **Run it on a server instead:** With a Remote Speech Engine that is a `voxctrl-server` (0.9.5 or newer, with cleanup enabled), tick **Settings → Engine → My own server → Run dictation cleanup on the server** (`engine.remote_openai.cleanup_on_server`). Each transcript is then sent to the server for cleanup and S1-mini is neither downloaded nor loaded on this computer. The toggles and styles here still decide whether and how a dictation is cleaned. If the server can't clean a dictation (unreachable, cleanup turned off there, or too slow), the text is typed as it was said. See [Dictation cleanup on the server](./server.md#dictation-cleanup-on-the-server).
 - **Styling:** **Settings → Post-Processing → Cleanup styling** (`engine.s1_mini.styling`, default `"semi-formal"`). S1-mini was trained on four stylings, and the setting shows a line saying what the chosen one does:
 
   | Styling | What the text looks like |
@@ -400,7 +400,7 @@ The engine runs in **`voxctrl-cohere-sidecar`**, a helper program next to the Vo
 
 ## Remote Speech Engine (Bring Your Own Voice Engine)
 
-The **Remote Speech Engine** (`backend = "remote-openai"`) allows you to decouple VoxCtrl's desktop UI and hotkey management from local model inference. Instead of running weights locally, VoxCtrl streams captured audio directly to an external, network-accessible speech-to-text service that implements the OpenAI-compatible `/v1/audio/transcriptions` API.
+The **Remote Speech Engine** (`backend = "remote-openai"`; **My own server** in Settings → Engine) allows you to decouple VoxCtrl's desktop UI and hotkey management from local model inference. Instead of running weights locally, VoxCtrl streams captured audio directly to an external, network-accessible speech-to-text service that implements the OpenAI-compatible `/v1/audio/transcriptions` API.
 
 To run VoxCtrl's own engines on another machine of yours, use
 [`voxctrl-server`](./server.md): it serves whisper.cpp, Moonshine or Parakeet
@@ -430,8 +430,8 @@ Under `engine.remote_openai` in `config.json`:
 ### Fallback when the server is unreachable
 
 A remote engine depends on a network and a second machine, so VoxCtrl can keep
-an on-device engine in reserve. Choose it under **Settings → Engine → Remote
-Speech Engine Settings → Fallback engine**.
+an on-device engine in reserve. Choose it under **Settings → Engine → My own
+server → Fallback engine**.
 
 - **Which model it runs.** The fallback uses the model, language and device set
   in that engine's own settings. To change them, switch **Backend** to that

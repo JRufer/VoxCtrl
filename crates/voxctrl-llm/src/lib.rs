@@ -271,7 +271,7 @@ impl ServerLlmStatus {
 pub async fn check_server_llm(endpoint: &str, api_key: Option<&str>, tls_fingerprint: Option<&str>) -> ServerLlmStatus {
     if endpoint.trim().is_empty() {
         return ServerLlmStatus::unavailable(
-            "No server is set up yet. Enter its address under Engine, with Remote Speech Engine as the backend.",
+            "No server is set up yet. Enter its address under Engine, with My own server picked.",
         );
     }
     let builder = reqwest::Client::builder().connect_timeout(SERVER_CONNECT_TIMEOUT).timeout(Duration::from_secs(6));

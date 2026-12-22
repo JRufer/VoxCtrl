@@ -111,7 +111,7 @@
 {#if isOpen}
   <VxModal
     eyebrow="// remote engine"
-    title="Remote Speech Engine Settings"
+    title="My own server settings"
     titleId="remote-engine-modal-title"
     maxWidth="580px"
     onClose={handleClose}

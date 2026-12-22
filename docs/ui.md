@@ -51,8 +51,8 @@ mode on or off. Full detail in [Your account and hosted mode](./account.md).
   this computer when offline**
 - In hosted mode the OpenAI API tab is not listed, and the TTS, Vox AI Agent
   and General tabs show only what is decided on this computer. The Engine tab
-  stays, with **Vox Services** as its first choice; picking another engine
-  (such as Remote Speech Engine for your own VoxCtrl server) dictates with it
+  stays, with **Vox Services** among the servers when the account includes
+  dictation; picking another engine (such as My own server) dictates with it
   instead
 
 ### General Tab
@@ -86,7 +86,8 @@ mode on or off. Full detail in [Your account and hosted mode](./account.md).
 - Thread count control
 - Moonshine model and language settings (CPU by default)
 - Parakeet TDT model selector and download controls (CPU by default)
-- Remote Speech Engine settings (endpoint URL, Bearer API token, a Model dropdown grouped by engine and detail level with an "Other model…" text field, ISO language, and interactive "Test Connection" button whose discovered server models head the Model dropdown)
+- The choices in two groups: **On this computer (recommended)** and **On a server**
+- **My own server** (`backend = "remote-openai"`; called Remote Speech Engine before 1.0.62): one box for a pairing code or an address, with a **Connect** button that saves and tests it; the fallback engine and what else to use the server for; and under **Advanced** the API key, protocol, language, timeout and a Model dropdown grouped by engine and detail level (with an "Other model…" text field; the models the server lists come first). Advanced opens by itself when a connection fails
 - **Missing Model Warning & Auto-Redirection**: Startup check programmatically determines if the configured voice model file is downloaded. If missing, it immediately switches the active Settings tab to "Engine" and presents a yellow warning alert prompting the user to select and download a model.
 
 ### Post-Processing Tab

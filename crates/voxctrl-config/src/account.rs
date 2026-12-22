@@ -39,6 +39,10 @@ pub struct AccountConfig {
     /// VoxCtrl server, or a model on this computer) instead of the service.
     /// Set when the user picks an engine there; picking Vox Services clears it.
     pub own_speech_engine: bool,
+    /// In hosted mode, the account runs the agent but hands out no speech
+    /// server, so dictation uses the engine picked under Engine. Set from
+    /// what the account last said ([`sync_speech`]), never by the user.
+    pub speech_not_offered: bool,
 }
 
 impl AccountConfig {
@@ -130,17 +134,23 @@ impl HostedBackup {
         }
     }
 
+    fn restore_speech(&self, cfg: &mut AppConfig) {
+        cfg.engine.backend = self.backend.clone();
+        cfg.engine.remote_openai = self.remote_openai.clone();
+    }
+
     /// Put these settings back. What the user changed in hosted mode that it
     /// doesn't manage (agent replies, targets, the TTS voice choice on the
     /// service) is kept only where it has a home outside hosted mode: the
     /// agent's reply settings, allowed targets and remote agent commands carry over.
     pub fn restore(&self, cfg: &mut AppConfig) {
         let in_hosted = cfg.agent.clone();
-        // A speech engine the user picked themselves in hosted mode stays.
-        if !cfg.account.own_speech_engine {
-            cfg.engine.backend = self.backend.clone();
-            cfg.engine.remote_openai = self.remote_openai.clone();
+        // A speech engine the user picked themselves in hosted mode stays,
+        // and so does one the service never replaced.
+        if !cfg.account.own_speech_engine && !cfg.account.speech_not_offered {
+            self.restore_speech(cfg);
         }
+        cfg.account.speech_not_offered = false;
         // An engine the user picked themselves in hosted mode stays.
         if !cfg.account.own_tts_engine {
             cfg.tts.engine = self.tts_engine.clone();
@@ -169,6 +179,24 @@ fn speech_endpoint(url: &str) -> String {
     } else {
         format!("{u}/v1")
     }
+}
+
+/// Follow the account starting or stopping to offer a speech server while
+/// hosted mode stays on. Call before [`apply_hosted`]. When it stops, the
+/// user's own engine comes back instead of an address that no longer answers;
+/// when it starts, the engine in use until now is the one to give back later.
+pub fn sync_speech(cfg: &mut AppConfig, backup: &mut HostedBackup, creds: &HostedCredentials) {
+    let was_missing = cfg.account.speech_not_offered;
+    let missing = creds.speech.is_none();
+    if !cfg.account.own_speech_engine {
+        if missing && !was_missing {
+            backup.restore_speech(cfg);
+        } else if !missing && was_missing {
+            backup.backend = cfg.engine.backend.clone();
+            backup.remote_openai = cfg.engine.remote_openai.clone();
+        }
+    }
+    cfg.account.speech_not_offered = missing;
 }
 
 /// Point dictation and the agent at the service, and speak replies on this
@@ -382,6 +410,50 @@ mod tests {
         cfg.account.own_speech_engine = false;
         apply_hosted(&mut cfg, &creds(), false);
         assert_eq!(cfg.engine.remote_openai.endpoint, "https://speech.example.net/v1");
+    }
+
+    #[test]
+    fn an_account_without_speech_leaves_dictation_to_the_user() {
+        let mut cfg = AppConfig::default();
+        cfg.engine.backend = BackendChoice::Parakeet;
+        let mut backup = HostedBackup::of(&cfg);
+        let only_agent = HostedCredentials { speech: None, ..creds() };
+        sync_speech(&mut cfg, &mut backup, &only_agent);
+        apply_hosted(&mut cfg, &only_agent, false);
+        assert!(cfg.account.speech_not_offered);
+        assert_eq!(cfg.engine.backend, BackendChoice::Parakeet);
+
+        // An engine changed meanwhile is the user's: a renewal and leaving hosted mode keep it.
+        cfg.engine.backend = BackendChoice::Moonshine;
+        sync_speech(&mut cfg, &mut backup, &only_agent);
+        assert_eq!(cfg.engine.backend, BackendChoice::Moonshine);
+        let mut left = cfg.clone();
+        backup.restore(&mut left);
+        assert_eq!(left.engine.backend, BackendChoice::Moonshine);
+        assert!(!left.account.speech_not_offered);
+
+        // The account starts to offer speech: used, and Moonshine is what comes back.
+        sync_speech(&mut cfg, &mut backup, &creds());
+        apply_hosted(&mut cfg, &creds(), false);
+        assert!(!cfg.account.speech_not_offered);
+        assert_eq!(cfg.engine.backend, BackendChoice::RemoteOpenAi);
+
+        // It stops: no stale address of the service is left behind.
+        sync_speech(&mut cfg, &mut backup, &only_agent);
+        apply_hosted(&mut cfg, &only_agent, false);
+        assert_eq!(cfg.engine.backend, BackendChoice::Moonshine);
+        assert_eq!(cfg.engine.remote_openai, AppConfig::default().engine.remote_openai);
+    }
+
+    #[test]
+    fn losing_speech_keeps_an_engine_picked_by_hand() {
+        let mut cfg = AppConfig::default();
+        let mut backup = HostedBackup::of(&cfg);
+        apply_hosted(&mut cfg, &creds(), false);
+        cfg.account.own_speech_engine = true;
+        cfg.engine.backend = BackendChoice::Cohere;
+        sync_speech(&mut cfg, &mut backup, &HostedCredentials { speech: None, ..creds() });
+        assert_eq!(cfg.engine.backend, BackendChoice::Cohere);
     }
 
     #[test]

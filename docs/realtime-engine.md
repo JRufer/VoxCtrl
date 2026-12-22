@@ -213,7 +213,7 @@ as an HTTP upload to a server that is not a VoxCtrl server.
 
 ### Settings
 
-**Settings → Engine → Remote Speech Engine** gets a **Protocol** choice:
+**Settings → Engine → My own server** gets a **Protocol** choice:
 
 - **Upload (HTTP)**: works with any OpenAI-compatible server, including VoxCtrl's.
 - **Realtime (WebSocket)**: streams to `/v1/realtime`. For `llama-server` with a

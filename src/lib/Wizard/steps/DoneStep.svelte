@@ -102,7 +102,7 @@
       k: "engine",
       v:
         $config.engine.backend === "remote-openai"
-          ? `Remote Speech Engine · ${$config.engine.remote_openai?.model || "whisper-1"}`
+          ? `My own server · ${$config.engine.remote_openai?.model || "whisper-1"}`
           : $config.engine.backend === "parakeet"
           ? `Parakeet TDT · ${$config.engine.parakeet.model_size}`
           : $config.engine.backend === "moonshine"

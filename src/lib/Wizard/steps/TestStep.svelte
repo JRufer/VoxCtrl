@@ -30,7 +30,7 @@
 
   const engineSummary = $derived(
     $config.engine.backend === "remote-openai"
-      ? `Remote Speech Engine · ${$config.engine.remote_openai?.model || "whisper-1"}`
+      ? `My own server · ${$config.engine.remote_openai?.model || "whisper-1"}`
       : $config.engine.backend === "parakeet"
       ? `Parakeet TDT · ${$config.engine.parakeet.model_size}`
       : $config.engine.backend === "moonshine"
@@ -142,7 +142,7 @@
         <div>
           <div class="tick">✓</div>
           <div class="won-title">It works.</div>
-          <div class="won-sub">Transcribed{$config.engine.backend === "remote-openai" ? " via Remote Speech Engine" : " on-device"} in {elapsedMs} ms · delivered via inject</div>
+          <div class="won-sub">Transcribed{$config.engine.backend === "remote-openai" ? " on your own server" : " on-device"} in {elapsedMs} ms · delivered via inject</div>
           <button class="vx-btn" onclick={reset}>Try again</button>
         </div>
       </div>

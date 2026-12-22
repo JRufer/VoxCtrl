@@ -114,7 +114,7 @@ pub fn fetch_speech_unless(
 ) -> Result<Option<Vec<u8>>> {
     if link.endpoint.trim().is_empty() {
         return Err(anyhow!(
-            "No server address is set. Enter it under Settings → Engine → Remote Speech Engine Settings."
+            "No server address is set. Enter it under Settings → Engine → My own server."
         ));
     }
     let mut body = serde_json::json!({ "input": text, "response_format": "wav" });
@@ -244,7 +244,7 @@ impl ServerTtsStatus {
 pub fn check_server_tts(link: &ServerLink) -> ServerTtsStatus {
     if link.endpoint.trim().is_empty() {
         return ServerTtsStatus::unavailable(
-            "No server address is set. Enter it under Engine → Remote Speech Engine Settings.",
+            "No server address is set. Enter it under Engine → My own server.",
         );
     }
     let client = match client(link, Duration::from_secs(6)) {

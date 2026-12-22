@@ -471,7 +471,7 @@
       <span class="vx-eyebrow">// 01 · transcription engine</span>
       <h2 class="vx-title">Which ears should VoxCtrl use?</h2>
       <p class="vx-lede">
-        Choose between on-device engines (<b>whisper.cpp</b>, <b>Moonshine</b>, <b>Parakeet TDT</b>, <b>Cohere Transcribe</b>) or connect to a <b>Remote Speech Engine</b> over your network.
+        Choose between on-device engines (<b>whisper.cpp</b>, <b>Moonshine</b>, <b>Parakeet TDT</b>, <b>Cohere Transcribe</b>) or connect to <b>your own server</b> over your network.
         Pick a model size inside each card or configure your remote endpoint to get started.
       </p>
     </div>
