@@ -157,6 +157,39 @@ fn toggle_tts_memory_mode(app: &tauri::AppHandle) {
     });
 }
 
+/// The tray's menu and its two entries for notes. They are in the menu only
+/// while there is something behind them ([`update_tray_notes`]).
+struct NotesItems {
+    menu: tauri::menu::Menu<tauri::Wry>,
+    record: tauri::menu::MenuItem<tauri::Wry>,
+    window: tauri::menu::MenuItem<tauri::Wry>,
+    /// Which of the two are in the menu.
+    shown: std::sync::Mutex<(bool, bool)>,
+}
+static NOTES_ITEMS: OnceLock<NotesItems> = OnceLock::new();
+
+pub const TRAY_RECORD_NOTES: &str = "🎙  Record notes";
+pub const TRAY_STOP_NOTES: &str = "⏹  Stop recording notes";
+/// The entries go below Settings and History.
+const NOTES_POSITION: usize = 2;
+
+/// Show "Notes" when `window`, "Record notes" when `record`, the latter as
+/// "Stop recording notes" while `recording`.
+pub fn update_tray_notes(app: &tauri::AppHandle, window: bool, record: bool, recording: bool) {
+    let _ = app.run_on_main_thread(move || {
+        let Some(items) = NOTES_ITEMS.get() else { return };
+        let _ = items.record.set_text(if recording { TRAY_STOP_NOTES } else { TRAY_RECORD_NOTES });
+        let mut shown = items.shown.lock().unwrap_or_else(|e| e.into_inner());
+        let (window_shown, record_shown) = &mut *shown;
+        for (item, wanted, is) in [(&items.window, window, window_shown), (&items.record, record, record_shown)] {
+            if wanted != *is {
+                let _ = if wanted { items.menu.insert(item, NOTES_POSITION) } else { items.menu.remove(item) };
+                *is = wanted;
+            }
+        }
+    });
+}
+
 pub fn create_tray(app: &tauri::App) -> Result<tauri::tray::TrayIcon, tauri::Error> {
     let record_off_icon = tauri::image::Image::from_bytes(include_bytes!("../../assets/record_off.png"))
         .expect("Failed to load record_off icon");
@@ -182,6 +215,12 @@ pub fn create_tray(app: &tauri::App) -> Result<tauri::tray::TrayIcon, tauri::Err
         app,
         &[&settings_i, &history_i, &setup_i, &tts_memory_i, &update_i, &separator, &quit_i],
     )?;
+    let _ = NOTES_ITEMS.set(NotesItems {
+        menu: menu.clone(),
+        record: tauri::menu::MenuItem::with_id(app, "record_notes", TRAY_RECORD_NOTES, true, None::<&str>)?,
+        window: tauri::menu::MenuItem::with_id(app, "notes", "📝  Notes", true, None::<&str>)?,
+        shown: std::sync::Mutex::new((false, false)),
+    });
     let _ = SETUP_MENU_ITEM.set(setup_i);
     let _ = UPDATE_MENU_ITEM.set(update_i);
     let _ = TTS_MEMORY_MENU_ITEM.set(tts_memory_i);
@@ -201,6 +240,15 @@ pub fn create_tray(app: &tauri::App) -> Result<tauri::tray::TrayIcon, tauri::Err
                     if let Err(e) = crate::window::open_history_window(app) {
                         tracing::error!("Could not open History: {e}");
                     }
+                }
+                "notes" => {
+                    if let Err(e) = crate::window::open_notes_window(app) {
+                        tracing::error!("Could not open Notes: {e}");
+                    }
+                }
+                "record_notes" => {
+                    let state = app.state::<Arc<AppState>>().inner().clone();
+                    tauri::async_runtime::spawn(async move { crate::notes::toggle(&state).await });
                 }
                 "setup" => {
                     crate::window::show_setup_window();
@@ -321,7 +369,7 @@ pub fn spawn_status_ticker(
         // so an idle app still sends one of these — just not seven a second.
         const HEARTBEAT: Duration = Duration::from_millis(900);
 
-        let mut last_recording = false;
+        let mut last_mic_live = false;
         let mut last_offline = false;
         let mut was_animating = false;
         let mut frame_idx = 0;
@@ -349,7 +397,7 @@ pub fn spawn_status_ticker(
         // costs a few atomic loads instead of building a payload, two JSON
         // encodes, a webview event and a message to the overlay process.
         #[allow(clippy::type_complexity)] // a snapshot to compare, named by the code that builds it
-        let mut last_flags: Option<(bool, bool, bool, bool, bool, u32, bool, bool)> = None;
+        let mut last_flags: Option<(bool, bool, bool, bool, bool, u32, bool, bool, Option<u32>)> = None;
         let mut last_emit = tokio::time::Instant::now() - HEARTBEAT;
         // The label is derived from three rarely-changing strings and the
         // targets (tracked by their version, so a renamed label shows at once);
@@ -361,6 +409,9 @@ pub fn spawn_status_ticker(
             interval.tick().await;
             startup_tick_count = startup_tick_count.saturating_add(1);
             let is_recording = state_for_ticker.is_recording();
+            // Notes keep the microphone live too, without being a dictation.
+            let notes_secs = state_for_ticker.notes.seconds();
+            let mic_live = is_recording || notes_secs.is_some();
             let is_processing = state_for_ticker.is_processing();
             // A remote speech engine is selected and its server cannot be
             // reached: the resting icon carries an offline badge until it can.
@@ -379,9 +430,9 @@ pub fn spawn_status_ticker(
                 frame_idx = (frame_idx + 1) % 6;
                 was_animating = true;
                 Some(icon)
-            } else if was_animating || is_recording != last_recording || is_offline != last_offline {
+            } else if was_animating || mic_live != last_mic_live || is_offline != last_offline {
                 was_animating = false;
-                Some(match idle_icon(is_recording, is_offline) {
+                Some(match idle_icon(mic_live, is_offline) {
                     IdleIcon::Recording => record_on_icon.clone(),
                     IdleIcon::Offline => record_offline_icon.clone(),
                     IdleIcon::Ready => record_off_icon.clone(),
@@ -399,7 +450,7 @@ pub fn spawn_status_ticker(
                 });
             }
 
-            last_recording = is_recording;
+            last_mic_live = mic_live;
             last_offline = is_offline;
 
             // Overlay placement follows the user's config, which is compared
@@ -439,7 +490,7 @@ pub fn spawn_status_ticker(
             // window exists for it to render into.
             let should_show_overlay = {
                 let cfg = state_for_ticker.config.lock().await;
-                (is_recording && cfg.data.ui.show_overlay)
+                (mic_live && cfg.data.ui.show_overlay)
                     || (state_for_ticker.is_speaking() && cfg.data.tts.enabled && cfg.data.tts.response_overlay)
                     || (state_for_ticker.is_mcp_recording() && cfg.data.mcp.visual_feedback)
                     || state_for_ticker.is_command_overlay_active()
@@ -584,6 +635,7 @@ pub fn spawn_status_ticker(
                 state_for_ticker.total_words(),
                 state_for_ticker.is_live_text_capable(),
                 is_offline,
+                notes_secs,
             );
             let now = tokio::time::Instant::now();
             let unchanged = last_flags == Some(flags) && !label_changed;
@@ -604,6 +656,7 @@ pub fn spawn_status_ticker(
                 "active_target_label": &cached_label,
                 "live_text_capable": flags.6,
                 "remote_offline": flags.7,
+                "notes_secs": flags.8,
             });
 
             let _ = handle.emit("status-tick", &payload);

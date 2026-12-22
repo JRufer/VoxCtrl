@@ -206,6 +206,17 @@ automatic schedule, and what they show.
 
 ---
 
+## Recording notes
+
+[Recording notes](recording-notes.md) starts only when you ask for it, and the
+tray menu and the overlay show it while it runs. The audio is only ever in
+memory and is dropped as it becomes text, where your dictation does. The text
+goes to your agent to have the notes written. The transcripts and notes are
+kept in `~/.local/share/voxctrl/notes`, readable by your user only but **not
+encrypted**, until you delete them. Nothing that was said is logged.
+
+---
+
 ## Dictation history
 
 The History window (tray menu → History) lists your recent dictations so you can copy one, type it

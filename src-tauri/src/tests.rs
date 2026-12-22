@@ -56,7 +56,7 @@ fn test_startup_error_layer_privacy_and_levels() {
     assert!(!content.contains("OpenAI"));
 }
 
-fn make_test_state() -> AppState {
+pub(crate) fn make_test_state() -> AppState {
     let (audio_tx, _) = crossbeam_channel::bounded(1);
     let (audio_wake, _) = crossbeam_channel::bounded(1);
     let (overlay_tx, _) = crossbeam_channel::unbounded();
@@ -117,6 +117,10 @@ fn make_test_state() -> AppState {
             Box::new(voxctrl_history::keys::MemoryKeyStore::default()),
         )),
         agent: Arc::new(crate::agent::AgentService::default()),
+        notes: Arc::new(crate::notes::NotesService::new(
+            std::env::temp_dir().join("voxctrl-test-notes-never-written"),
+            crossbeam_channel::unbounded().0,
+        )),
     }
 }
 

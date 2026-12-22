@@ -24,6 +24,7 @@ pub async fn get_status(state: State<'_, Arc<AppState>>) -> Result<StatusPayload
         active_target_label: target_label,
         live_text_capable: state.is_live_text_capable(),
         remote_offline: voxctrl_inference::remote_status::is_offline(),
+        notes_secs: state.notes.seconds(),
     })
 }
 
@@ -53,6 +54,8 @@ pub struct StatusPayload {
     /// A remote speech engine is selected and its server is unreachable.
     /// Overlays read this as `--voxctrl-offline`.
     pub remote_offline: bool,
+    /// How long notes have been recording, while they are.
+    pub notes_secs: Option<u32>,
 }
 
 #[tauri::command]
@@ -143,7 +146,8 @@ pub async fn save_config(
     let _ = app.emit("history-changed", ());
 
     let mut guard = state.config.lock().await;
-    let stop_key_changed = guard.data.tts.stop_key != new_config.tts.stop_key;
+    let app_keys_changed =
+        guard.data.tts.stop_key != new_config.tts.stop_key || guard.data.notes.shortcut != new_config.notes.shortcut;
     guard.data = new_config.clone();
     guard.save().map_err(|e| e.to_string())?;
     info!("Config saved");
@@ -160,11 +164,11 @@ pub async fn save_config(
     let (overlay_position, overlay_monitor) =
         (guard.data.ui.overlay_position.clone(), guard.data.ui.overlay_monitor.clone());
 
-    // Hot-reload the stop key binding in the listener if tts.stop_key changed.
+    // Hot-reload the listener if the stop key or the notes shortcut changed.
     // The config lock has to go first: assembling the set reads the stop key
     // back out of it.
     drop(guard);
-    if stop_key_changed {
+    if app_keys_changed {
         // A set that could not be read is not worth reloading: the listener
         // keeps the shortcuts it already has instead of losing all of them.
         if let Some(bindings) = crate::stop_key::listener_bindings_from_disk(&state).await {

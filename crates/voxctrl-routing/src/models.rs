@@ -81,6 +81,11 @@ impl HotkeyBinding {
 /// that needs to name it names this.
 pub const TTS_STOP_BINDING_ID: &str = "__tts_stop__";
 
+/// Id of the synthetic binding that starts and stops recording notes
+/// (`notes.shortcut`). Like [`TTS_STOP_BINDING_ID`] it is not one of the
+/// user's saved bindings and delivers to no target.
+pub const NOTES_BINDING_ID: &str = "__record_notes__";
+
 fn default_tap_ms() -> u32 {
     // Gap allowed between releasing the first tap and pressing the second.
     // 250ms was tight enough that a deliberate but unhurried double-tap missed;

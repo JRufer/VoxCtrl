@@ -690,6 +690,39 @@ conversation and close the reply window.
 
 ---
 
+#### `agent_gallery(config: AppConfig) → { slug, name, description }[]`
+The agent's ready-made skills; empty when it has none.
+
+#### `add_gallery_skill(config: AppConfig, slug: string) → SkillInfo`
+Copies one into the user's account.
+
+### Recording notes
+
+The [Notes window](recording-notes.md). `notes-changed` (no payload) is emitted
+whenever a note, or what is being done to one, changes. While recording,
+`StatusPayload.notes_secs` holds the seconds so far.
+
+#### `list_notes() → { offered, can_add, notes }`
+Newest first; each has `id`, `started_at` (ms), `seconds`, `title`, `problem`
+and `work` (`"transcribing"`, `"writing"` or null).
+
+#### `get_note(id) → Note`, `delete_note(id)`
+
+#### `start_notes()` / `stop_notes()`
+Starting is refused, with a reason to show, while dictating or when the agent
+doesn't write notes.
+
+#### `write_notes(id)`
+Asks the agent again after a failure.
+
+#### `add_note_todos(id, picked: number[]) → Note`
+Puts those suggestions on the to-do list. One already there is left alone.
+
+#### `note_markdown(id, title) → string`, `save_note(id, title, path)`
+`title` is used for a note without its own.
+
+#### `open_notes()`
+
 ### Account
 
 See [Your account and hosted mode](./account.md). Each command that changes

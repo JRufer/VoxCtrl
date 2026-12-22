@@ -89,7 +89,8 @@ VoxCtrl Keys does **not** use `/v1/cleanup`, `/v1/chat/completions` or
 `/v1/agent/history`. It sends `X-VoxCtrl-Client` on transcriptions only while
 its voice isolation is on, on every agent request, and on the voice calls of
 row 20.
-The VoxCtrl app sends `X-VoxCtrl-Client` on every transcription from 0.9.25.
+The VoxCtrl app sends `X-VoxCtrl-Client` on every transcription from 0.9.25,
+except the parts of a [recording for notes](recording-notes.md) (1.0.63).
 It reads `contract` from `/health` (from Keys 0.1.2) but not `min_client`,
 which is about the desktop app.
 Those can change without affecting it.

@@ -189,6 +189,10 @@ fn attach_auth(req: reqwest::RequestBuilder, api_key: Option<&str>) -> reqwest::
         Some(id) => req.header(CLIENT_HEADER, id),
         None => req,
     };
+    attach_key(req, api_key)
+}
+
+fn attach_key(req: reqwest::RequestBuilder, api_key: Option<&str>) -> reqwest::RequestBuilder {
     match api_key {
         Some(k) if !k.trim().is_empty() => req.bearer_auth(k.trim()),
         _ => req,
@@ -436,7 +440,7 @@ impl RemoteStreamingSession {
                         prompt_clone.as_deref(),
                         &samples,
                         Instant::now(),
-                        false,
+                        Upload::Dictation,
                     )
                     .await;
                     let _ = result_tx.send(fallback_res);
@@ -514,7 +518,19 @@ pub(crate) async fn transcribe_upload(
     audio: &[f32],
     start_inst: Instant,
 ) -> Result<TranscriptionResult> {
-    execute_multipart_transcribe(client, cfg, prompt, audio, start_inst, false).await
+    execute_multipart_transcribe(client, cfg, prompt, audio, start_inst, Upload::Dictation).await
+}
+
+/// What an upload to the server is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Upload {
+    Dictation,
+    /// A live-text pass (see [`PURPOSE_HEADER`]).
+    Live,
+    /// Part of a recording of everybody in the room (docs/recording-notes.md).
+    /// It names no client, or the server would leave out all voices but the
+    /// one this client enrolled.
+    Room,
 }
 
 async fn execute_multipart_transcribe(
@@ -523,7 +539,7 @@ async fn execute_multipart_transcribe(
     prompt: Option<&str>,
     audio: &[f32],
     start_inst: Instant,
-    live: bool,
+    upload: Upload,
 ) -> Result<TranscriptionResult> {
     let url = normalize_transcription_url(&cfg.endpoint);
     let wav_bytes = encode_wav(audio);
@@ -545,12 +561,15 @@ async fn execute_multipart_transcribe(
     }
 
     let mut req = client.post(&url).multipart(form);
-    if live {
+    if upload == Upload::Live {
         // A VoxCtrl server skips a live pass rather than queue it behind a
         // dictation; any other server ignores the header.
         req = req.header(PURPOSE_HEADER, PURPOSE_LIVE);
     }
-    req = attach_auth(req, cfg.api_key.as_deref());
+    req = match upload {
+        Upload::Room => attach_key(req, cfg.api_key.as_deref()),
+        _ => attach_auth(req, cfg.api_key.as_deref()),
+    };
 
     let resp = req.send().await.with_context(|| format!("Failed to send transcription request to {url}"))?;
 
@@ -580,6 +599,8 @@ pub struct RemoteOpenAiBackend {
     /// the connection away with it, and every live pass paid for a new TCP
     /// and TLS handshake before the server heard a byte.
     runtime: std::sync::OnceLock<std::result::Result<tokio::runtime::Runtime, String>>,
+    /// Everybody in the room is wanted, not only this client's enrolled voice.
+    room: bool,
 }
 
 impl RemoteOpenAiBackend {
@@ -587,7 +608,15 @@ impl RemoteOpenAiBackend {
         let client =
             http_client(&config.endpoint, config.tls_fingerprint.as_deref(), Duration::from_secs(config.timeout_secs))
                 .map_err(|e| format!("{e:#}"));
-        Self { config, client, runtime: std::sync::OnceLock::new() }
+        Self { config, client, runtime: std::sync::OnceLock::new(), room: false }
+    }
+
+    /// The same server for a recording of everybody in the room: it is not
+    /// asked to isolate this client's voice.
+    pub fn for_room(config: RemoteOpenAiConfig) -> Self {
+        let mut backend = Self::new(config);
+        backend.room = true;
+        backend
     }
 
     fn runtime(&self) -> Result<&tokio::runtime::Runtime> {
@@ -660,12 +689,16 @@ impl TranscriptionBackend for RemoteOpenAiBackend {
         let audio = req.audio.clone();
         // An interim pass is live text; the dictation itself is streamed by
         // `RemoteStreamingSession`, or arrives here without a session.
-        let live = req.interim_session.is_some();
+        let upload = match (self.room, req.interim_session.is_some()) {
+            (true, _) => Upload::Room,
+            (false, true) => Upload::Live,
+            (false, false) => Upload::Dictation,
+        };
 
         match tokio::runtime::Handle::try_current() {
             Ok(handle) => std::thread::spawn(move || {
                 handle.block_on(async move {
-                    execute_multipart_transcribe(&client, &cfg, prompt.as_deref(), &audio, start, live).await
+                    execute_multipart_transcribe(&client, &cfg, prompt.as_deref(), &audio, start, upload).await
                 })
             })
             .join()
@@ -673,7 +706,7 @@ impl TranscriptionBackend for RemoteOpenAiBackend {
             // Several threads may send at once (a live pass beside a fallback
             // dictation), so each blocks on its own request, not the runtime.
             Err(_) => self.runtime()?.block_on(async move {
-                execute_multipart_transcribe(&client, &cfg, prompt.as_deref(), &audio, start, live).await
+                execute_multipart_transcribe(&client, &cfg, prompt.as_deref(), &audio, start, upload).await
             }),
         }
     }

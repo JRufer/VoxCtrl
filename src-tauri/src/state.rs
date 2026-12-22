@@ -225,11 +225,16 @@ pub struct AppState {
     pub history: Arc<crate::history::HistoryService>,
     /// The conversation with an AI agent, when one is set up (docs/agents.md).
     pub agent: Arc<crate::agent::AgentService>,
+    /// Recording notes: the recording under way and the notes kept
+    /// (docs/recording-notes.md).
+    pub notes: Arc<crate::notes::NotesService>,
 }
 
 impl AppState {
+    /// A dictation is being recorded. Not a recording for notes, which has
+    /// the microphone to itself while it runs (`notes.active()`).
     pub fn is_recording(&self) -> bool {
-        self.recording.load(Ordering::SeqCst)
+        self.recording.load(Ordering::SeqCst) && !self.notes.active()
     }
 
     pub fn is_speaking(&self) -> bool {
@@ -310,6 +315,15 @@ impl AppState {
     /// counter is bumped: a streaming engine would otherwise keep appending the
     /// frames it already had in flight and pick the sentence back up.
     pub async fn begin_recording(&self) {
+        if self.notes.active() {
+            if self.notes.should_say_paused() {
+                voxctrl_inject::show_notification(
+                    "VoxCtrl notes",
+                    "Dictation is paused while you record notes. Stop the recording to dictate.",
+                );
+            }
+            return;
+        }
         if let Some(tts) = self.tts_handle.lock().await.as_ref() {
             tts.stop();
         }
@@ -318,7 +332,16 @@ impl AppState {
 
     /// Prefer `begin_recording` to start dictation — it also interrupts
     /// playback. This is the plain flag, and the only way to clear it.
+    /// While notes are being recorded it does nothing: a dictation key let go
+    /// must not end them.
     pub fn set_recording(&self, v: bool) {
+        if !self.notes.active() {
+            self.capture(v);
+        }
+    }
+
+    /// Open or close the microphone, for a dictation or for notes.
+    pub fn capture(&self, v: bool) {
         self.recording.store(v, Ordering::SeqCst);
         // Straight after the flag, and before anything else: in dynamic-stream
         // mode this nudge is what opens the microphone, and the time until it

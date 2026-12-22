@@ -16,16 +16,24 @@ impl McpCallbacks for AppState {
         // result from THIS recording session, never a stale prior-session value.
         let baseline_version = self.last_text_version.load(Ordering::SeqCst);
 
+        if self.notes.active() {
+            anyhow::bail!("VoxCtrl is recording notes, so the microphone is in use. Stop the recording first.");
+        }
+
         self.set_mcp_recording(true);
 
         // Start recording, interrupting any response being spoken.
         self.begin_recording().await;
 
         // Spawn a timer to automatically stop recording after timeout_secs.
-        let recording = self.recording.clone();
+        let (recording, notes) = (self.recording.clone(), self.notes.clone());
         let audio_tx = self.audio_tx.clone();
         tokio::spawn(async move {
             sleep(Duration::from_secs_f64(timeout_secs)).await;
+            // Ended earlier by hand, and the microphone is recording notes now.
+            if notes.active() {
+                return;
+            }
             recording.store(false, Ordering::SeqCst);
             let _ = audio_tx.send(Vec::new());
         });

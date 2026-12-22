@@ -204,6 +204,9 @@ Full schema with defaults:
     "max_entries": 50,
     "max_age_hours": 24,
     "mcp_access": false
+  },
+  "notes": {
+    "shortcut": []
   }
 }
 ```
@@ -544,6 +547,14 @@ The History window (tray menu → History). Private by default: memory only, clo
 | `max_entries` | int | `50` | The most dictations kept, oldest dropped first. At most `1000`. |
 | `max_age_hours` | int | `24` | Dictations older than this are dropped. `0` keeps them until `max_entries` pushes them out. |
 | `mcp_access` | bool | `false` | Let MCP clients read recent dictations through `get_recent_transcripts`. While off, the tool isn't listed. |
+
+### `notes` section
+
+[Recording notes](recording-notes.md) (tray menu → Notes).
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `shortcut` | list of strings | `[]` | Keys that start and stop recording notes, such as `["ctrl", "alt", "n"]`. Set in the Notes window → **Shortcut**. Empty means no shortcut |
 
 ### Updates
 

@@ -33,6 +33,12 @@ Write what the agent should do, step by step, in plain words.
     skills: SkillInfo[];
     limit: number | null;
   }
+  /** A ready-made skill to add (`GET /v1/gallery`). */
+  interface GallerySkill {
+    slug: string;
+    name: string;
+    description: string;
+  }
   interface SkillText {
     skill: SkillInfo;
     skill_md: string;
@@ -60,6 +66,11 @@ Write what the agent should do, step by step, in plain words.
   /** Delete skill was pressed: ask before it is gone for good. */
   let confirmingDelete = $state(false);
   let deleting = $state(false);
+  /** The ready-made skills; empty when the agent has none to offer. */
+  let gallery = $state<GallerySkill[]>([]);
+  let browsing = $state(false);
+  /** The slug being added. */
+  let adding = $state<string | null>(null);
 
   const isNew = $derived(open !== null && open.id === null);
   const changed = $derived(open !== null && (isNew || draft !== open.original));
@@ -81,6 +92,32 @@ Write what the agent should do, step by step, in plain words.
   const source = $derived(
     [cfg.agent.on_server, cfg.agent.kind, cfg.agent.url, cfg.agent.api_key, cfg.engine?.remote_openai?.endpoint].join("|"),
   );
+
+  /** Without a gallery (an older service, or your own server) the button stays away. */
+  async function loadGallery() {
+    try {
+      const answer = await invoke<GallerySkill[]>("agent_gallery", { config: cfg });
+      gallery = Array.isArray(answer) ? answer : [];
+    } catch {
+      gallery = [];
+    }
+    if (gallery.length === 0) browsing = false;
+  }
+
+  async function addFromGallery(skill: GallerySkill) {
+    adding = skill.slug;
+    error = null;
+    note = null;
+    try {
+      const added = await invoke<SkillInfo>("add_gallery_skill", { config: cfg, slug: skill.slug });
+      await load(added.id);
+      note = `Added ${added.name}. ${name} can use it from your next question, and you can edit it below.`;
+    } catch (e: any) {
+      error = e.toString();
+    } finally {
+      adding = null;
+    }
+  }
 
   /** Fetch the list, then show the skill that was picked (or the first). */
   async function load(keep: string | null = null) {
@@ -200,7 +237,12 @@ Write what the agent should do, step by step, in plain words.
 
   $effect(() => {
     source;
-    if (canLoad) untrack(() => load());
+    if (canLoad) {
+      untrack(() => {
+        load();
+        loadGallery();
+      });
+    }
   });
 </script>
 
@@ -251,7 +293,43 @@ Write what the agent should do, step by step, in plain words.
       >
         <VxIcon name="plus" size={14} /> New skill
       </button>
+      {#if gallery.length > 0}
+        <button
+          type="button"
+          class="vx-btn"
+          aria-expanded={browsing}
+          onclick={() => (browsing = !browsing)}
+          disabled={!list}
+          data-testid="agent-skill-browse"
+        >
+          <VxIcon name="search" size={14} /> {browsing ? "Done" : "Browse skills"}
+        </button>
+      {/if}
     </div>
+
+    {#if browsing}
+      <ul class="gallery" data-testid="agent-skill-gallery">
+        {#each gallery as skill (skill.slug)}
+          {@const have = list?.skills.some((s) => s.gallery_slug === skill.slug)}
+          <li>
+            <span class="copy">
+              <span class="label">{skill.name}</span>
+              <span class="hint">{skill.description}</span>
+            </span>
+            <button
+              type="button"
+              class="vx-btn vx-sm"
+              onclick={() => addFromGallery(skill)}
+              disabled={have || adding !== null || atLimit || changed || saving}
+              aria-label={have ? `${skill.name} is added` : `Add ${skill.name}`}
+            >
+              {#if adding === skill.slug}<span class="vx-spinner"></span>{/if}
+              {have ? "Added" : "Add"}
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
 
     {#if stateText}
       <span class="hint state" data-testid="agent-skill-state">{stateText}</span>
@@ -375,6 +453,30 @@ Write what the agent should do, step by step, in plain words.
   }
   .grow {
     flex: 1;
+  }
+  .gallery {
+    display: flex;
+    flex-direction: column;
+    max-height: 300px;
+    overflow-y: auto;
+    margin: 10px 0 4px;
+    padding: 0 12px;
+    list-style: none;
+    border: 1px solid var(--vx-line);
+    border-radius: var(--vx-r-md);
+  }
+  .gallery li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 9px 0;
+  }
+  .gallery li + li {
+    border-top: 1px solid var(--vx-line);
+  }
+  .gallery .copy {
+    padding: 0;
   }
   .state {
     display: block;

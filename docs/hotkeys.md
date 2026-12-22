@@ -468,6 +468,13 @@ The timeout belongs to the one hold that armed it and is cancelled the moment th
 
 ---
 
+## Shortcut for recording notes
+
+`notes.shortcut` starts and stops [recording notes](./recording-notes.md). It
+is registered beside the bindings, under the id `__record_notes__`, and is not
+in `bindings.toml`: set it in the Notes window → **Shortcut**. None is set by
+default.
+
 ## Hot-Reload
 
 Bindings update at runtime without restarting the listener. When they are saved via the UI or the `save_bindings` IPC command:
