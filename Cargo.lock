@@ -7925,7 +7925,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "voxagent-client"
 version = "0.1.0"
-source = "git+https://github.com/JRufer/voxagent-client?rev=8c113aaf5bf6f812bce6ff8c77e1b463e330e05d#8c113aaf5bf6f812bce6ff8c77e1b463e330e05d"
+source = "git+https://github.com/JRufer/voxagent-client?rev=f2cf7460e747ea4cb895c3ec626ebde01a6491f0#f2cf7460e747ea4cb895c3ec626ebde01a6491f0"
 dependencies = [
  "base64 0.22.1",
  "dcap-qvl",
@@ -7943,7 +7943,7 @@ dependencies = [
 [[package]]
 name = "voxagent-crypto"
 version = "0.1.0"
-source = "git+https://github.com/JRufer/voxagent-client?rev=8c113aaf5bf6f812bce6ff8c77e1b463e330e05d#8c113aaf5bf6f812bce6ff8c77e1b463e330e05d"
+source = "git+https://github.com/JRufer/voxagent-client?rev=f2cf7460e747ea4cb895c3ec626ebde01a6491f0#f2cf7460e747ea4cb895c3ec626ebde01a6491f0"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305 0.11.0",
