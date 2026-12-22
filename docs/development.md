@@ -82,6 +82,7 @@ VoxCtrl/
 │   ├── voxctrl-llm/
 │   ├── voxctrl-text/       # Shared text-processing (snippets, fuzzy vocab correction)
 │   ├── voxctrl-agent/      # AI agent conversations (Hermes): used by the server and the app
+│   ├── voxctrl-notes/      # Recording notes: cutting, note files, asking for the notes in pieces
 │   ├── voxctrl-commands/   # Wake phrases and voice commands, also built for VoxCtrl Keys
 │   ├── voxctrl-update/     # Self-updating engine and release asset installer
 │   ├── voxctrl-bugreport/  # Diagnostic collection, allowlist redaction, telemetry-free reporting

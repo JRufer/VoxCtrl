@@ -353,9 +353,8 @@ async fn reconcile(app: &tauri::AppHandle, session: &mut Session, reply: &MeRepl
     if cfg.account.hosted_mode {
         match credentials(reply) {
             Some(creds) => {
-                if session.backup.is_none() {
-                    session.backup = Some(HostedBackup::of(&cfg));
-                }
+                let own = HostedBackup::of(&cfg);
+                voxctrl_config::sync_speech(&mut cfg, session.backup.get_or_insert(own), &creds);
                 let offline = cfg.account.offline_fallback;
                 voxctrl_config::apply_hosted(&mut cfg, &creds, offline);
             }
@@ -677,7 +676,7 @@ pub async fn account_set_offline_fallback(app: tauri::AppHandle, on: bool) -> Re
     let mut cfg = current_config(&app).await;
     cfg.account.offline_fallback = on;
     // Only the service's dictation: the user's own engine keeps its own fallback.
-    if cfg.account.hosted_mode && !cfg.account.own_speech_engine {
+    if cfg.account.hosted_mode && !cfg.account.own_speech_engine && !cfg.account.speech_not_offered {
         cfg.engine.remote_openai.fallback =
             if on { voxctrl_config::FallbackChoice::Parakeet } else { voxctrl_config::FallbackChoice::None };
     }

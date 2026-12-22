@@ -1552,7 +1552,7 @@
     </p>
     {:else}
     <p class="hint">
-      Speech is made on the server set under <strong>Engine → Remote Speech Engine Settings</strong> and
+      Speech is made on the server set under <strong>Engine → My own server</strong> and
       played here. Choose among the engines and voices that server has set up; nothing is downloaded or
       loaded on this computer. Speed and the stop key above still apply. If the server can't be reached,
       nothing is spoken and an error is shown.

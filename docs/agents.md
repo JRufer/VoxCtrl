@@ -485,7 +485,10 @@ What the hosted agent adds, and what VoxCtrl does with it:
   text, **Save skill** and **Discard** appear and the dropdown is locked
   until you save or discard. **New skill** puts a template in the box ("New
   skill (not saved)" in the dropdown); Discard goes back to the skill shown
-  before. Save skill sends it to the agent, which checks it and says why
+  before. **Browse skills** (1.0.63) lists ready-made ones, shown when the
+  agent has some (`GET /v1/gallery`, asked of the agent directly): **Add**
+  copies one into your account, where it is yours to edit and counts towards
+  the limit. Save skill sends it to the agent, which checks it and says why
   when it refuses (a bad name, an unknown tool, over 16 KB); the next
   question can use it. A save names the version you opened, so a skill
   changed on another device in the meantime is refused rather than
@@ -623,6 +626,12 @@ the service could not prove what it runs, and nothing is sent.
 
 Development servers send test quotes that prove nothing; VoxCtrl takes them
 only with **Trust test attestation** (`agent.allow_test_attestation`) on.
+
+## Recording notes
+
+"Hey Carl, take notes" records a meeting and has the agent write a summary,
+decisions and suggested to-dos, when the agent offers it. See
+[Recording notes](recording-notes.md).
 
 ## Privacy
 

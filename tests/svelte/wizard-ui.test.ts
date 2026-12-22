@@ -248,7 +248,7 @@ describe("EngineStep", () => {
     await fireEvent.click(remote);
     await waitFor(() => expect(remote.getAttribute("aria-checked")).toBe("true"));
     expect(whisper.getAttribute("aria-checked")).toBe("false");
-    expect(screen.getByText("Remote Speech Engine Settings")).toBeTruthy();
+    expect(screen.getByText("My own server settings")).toBeTruthy();
   });
 
   test("picking a model size highlights that size on screen", async () => {
@@ -501,7 +501,7 @@ describe("EngineStep", () => {
     await fireEvent.click(remote);
 
     // Modal pops up
-    expect(await screen.findByText("Remote Speech Engine Settings")).toBeTruthy();
+    expect(await screen.findByText("My own server settings")).toBeTruthy();
     // Continue is blocked until connection test succeeds
     await waitFor(() => expect(blocker).toBe("Test the remote connection successfully to continue."));
   });

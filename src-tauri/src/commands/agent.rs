@@ -121,6 +121,22 @@ pub async fn delete_agent_skill(config: voxctrl_config::AppConfig, id: String) -
     crate::agent::delete_skill(&config, &id).await
 }
 
+/// Settings → Vox AI Agent → Skills → Browse skills: the ready-made ones.
+/// Empty when the agent has none to offer, and the button is not shown.
+#[tauri::command]
+pub async fn agent_gallery(config: voxctrl_config::AppConfig) -> Result<Vec<voxctrl_agent::GallerySkill>, String> {
+    crate::agent::gallery(&config).await
+}
+
+/// Browse skills → Add: copy a ready-made skill into the user's own.
+#[tauri::command]
+pub async fn add_gallery_skill(
+    config: voxctrl_config::AppConfig,
+    slug: String,
+) -> Result<voxctrl_agent::SkillInfo, String> {
+    crate::agent::add_gallery_skill(&config, &slug).await
+}
+
 /// Settings → AI Agent → Back up your agent → Export all: save everything
 /// the hosted agent keeps (soul.md, memory, skills, to-dos, settings,
 /// conversations) to the file the user picked.

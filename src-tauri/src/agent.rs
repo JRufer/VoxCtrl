@@ -75,6 +75,8 @@ pub enum Action {
     ApprovalUnclear,
     Stop,
     End,
+    /// "Take notes": record this meeting (`crate::notes`).
+    TakeNotes,
 }
 
 struct PendingApproval {
@@ -117,6 +119,8 @@ struct Inner {
 #[derive(Default)]
 pub struct AgentService {
     inner: std::sync::Mutex<Inner>,
+    /// The agent writes notes on recordings, so "take notes" starts one.
+    takes_notes: std::sync::atomic::AtomicBool,
 }
 
 impl AgentService {
@@ -129,6 +133,10 @@ impl AgentService {
     pub fn reply_pending(&self) -> bool {
         let inner = self.lock();
         inner.run_id.is_some() && inner.silenced_turn != Some(inner.turn)
+    }
+
+    pub fn set_takes_notes(&self, v: bool) {
+        self.takes_notes.store(v, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Whether the overlay has an agent card to show.
@@ -206,6 +214,11 @@ impl AgentService {
             if let Some(yes) = parse_yes_no(transcript) {
                 return Some(Action::Approve(yes));
             }
+        }
+        if self.takes_notes.load(std::sync::atomic::Ordering::SeqCst)
+            && voxctrl_routing::after_wake_word(transcript, &wake).is_some_and(|w| asks_for_notes(w.rest))
+        {
+            return Some(Action::TakeNotes);
         }
         // "Hey Carl, type that": the last reply, at the cursor. "Hey Carl,
         // write …": the rest, as dictation.
@@ -493,7 +506,36 @@ async fn perform(state: Arc<AppState>, action: Action) {
         }
         Action::Stop => stop(&state).await,
         Action::End => end(&state).await,
+        Action::TakeNotes => {
+            // A hands-free recording is still running; notes need the microphone.
+            state.set_recording(false);
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            if let Err(problem) = crate::notes::start(&state).await {
+                voxctrl_inject::show_notification("VoxCtrl notes", &problem);
+            }
+        }
     }
+}
+
+/// Whether what follows the wake phrase asks to record notes, and nothing
+/// else: "take notes that the door is green" is for the agent.
+fn asks_for_notes(rest: &str) -> bool {
+    let words: Vec<String> = rest
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .filter(|w| w != "please")
+        .collect();
+    matches!(
+        words.join(" ").as_str(),
+        "take notes"
+            | "take meeting notes"
+            | "start taking notes"
+            | "record notes"
+            | "start recording notes"
+            | "record this meeting"
+            | "record the meeting"
+    )
 }
 
 /// Stop what VoxCtrl is saying and say none of the rest of the agent's reply.
@@ -1245,6 +1287,21 @@ pub async fn delete_skill(cfg: &voxctrl_config::AppConfig, id: &str) -> Result<(
     service.link(cfg).await?.delete_skill(id).await
 }
 
+/// The ready-made skills the agent offers (Settings → Vox AI Agent → Browse skills).
+pub async fn gallery(cfg: &voxctrl_config::AppConfig) -> Result<Vec<voxctrl_agent::GallerySkill>, String> {
+    let service = AgentService::default();
+    service.link(cfg).await?.gallery().await
+}
+
+/// Copy a ready-made skill into the user's own.
+pub async fn add_gallery_skill(
+    cfg: &voxctrl_config::AppConfig,
+    slug: &str,
+) -> Result<voxctrl_agent::SkillInfo, String> {
+    let service = AgentService::default();
+    service.link(cfg).await?.add_gallery_skill(slug).await
+}
+
 /// Settings → AI Agent → Export all: everything the hosted agent keeps for
 /// the user, written as pretty JSON to `path`. Answers the path written.
 pub async fn export_all(cfg: &voxctrl_config::AppConfig, path: &std::path::Path) -> Result<String, String> {
@@ -1415,6 +1472,18 @@ mod tests {
         assert_eq!(typeable("“Hi”"), "Hi");
         assert_eq!(typeable("He said \"hi\" twice"), "He said \"hi\" twice");
         assert_eq!(typeable("\"a\" and \"b\""), "\"a\" and \"b\"");
+    }
+
+    #[test]
+    fn take_notes_starts_a_recording_only_when_the_agent_writes_notes() {
+        let service = AgentService::default();
+        let say = |text: &str| service.intercept(&named("Vox"), false, text, &notes(), false);
+        assert!(!matches!(say("Hey Vox, take notes."), Some(Action::TakeNotes)));
+        service.set_takes_notes(true);
+        assert_eq!(say("Hey Vox, take notes."), Some(Action::TakeNotes));
+        assert_eq!(say("Hey Vox, please start recording notes"), Some(Action::TakeNotes));
+        assert!(!matches!(say("Hey Vox, take notes that the door is green"), Some(Action::TakeNotes)));
+        assert_eq!(say("I like to take notes."), None);
     }
 
     #[test]

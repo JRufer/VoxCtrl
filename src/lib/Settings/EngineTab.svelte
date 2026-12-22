@@ -88,19 +88,22 @@
     },
     {
       value: "remote-openai",
-      label: "Remote Speech Engine",
+      label: "My own server",
       badge: "LAN · API",
-      desc: "VoxCtrl server or OpenAI-compatible endpoint.",
+      desc: "Your VoxCtrl server, or any OpenAI-compatible speech service.",
       icon: "globe",
     },
   ];
 
   // ── Hosted mode (signed in, Vox Services on) ──────────────────────────────
   // Dictation runs on the service unless the user picks an engine here: their
-  // own VoxCtrl server (Remote Speech Engine) or a model on this computer. The
+  // own server (the remote-openai backend) or a model on this computer. The
   // account's renewals then leave the engine alone (account.own_speech_engine).
+  // An account may also run the agent only (account.speech_not_offered): then
+  // Vox Services is not a choice, and the engine picked here does the work.
   const hosted = $derived(!!cfg.account?.hosted_mode);
-  const onService = $derived(hosted && !cfg.account?.own_speech_engine);
+  const serviceOffered = $derived(hosted && !cfg.account?.speech_not_offered);
+  const onService = $derived(serviceOffered && !cfg.account?.own_speech_engine);
   let serviceSwitching = $state(false);
   let serviceError = $state<string | null>(null);
 
@@ -123,12 +126,14 @@
 
   function selectBackend(value: string) {
     if (hosted && cfg.account && !cfg.account.own_speech_engine) {
+      const fromService = onService;
       cfg.account.own_speech_engine = true;
-      if (value === "remote-openai") {
+      if (fromService && value === "remote-openai") {
         // Start from an empty server: the address and key shown so far were
         // the service's, handed out with the account.
         ensureRemoteConfig();
         cfg.engine.remote_openai.endpoint = "";
+        serverText = "";
         cfg.engine.remote_openai.api_key = null;
         cfg.engine.remote_openai.tls_fingerprint = null;
         pairedFingerprint = null;
@@ -137,6 +142,7 @@
       return;
     }
     cfg.engine.backend = value;
+    if (value === "remote-openai") serverText = cfg.engine.remote_openai?.endpoint ?? "";
     markDirty();
     if (value === "remote-openai" && cfg.engine.remote_openai?.cleanup_on_server) {
       checkServerCleanup();
@@ -300,7 +306,7 @@
     }
   }
 
-  // ── Remote Speech Engine (OpenAI API) ────────────────────────────────────
+  // ── My own server (backend "remote-openai") ────────────────────────────────────
   interface RemoteSttTestResult {
     success: boolean;
     message: string;
@@ -376,22 +382,45 @@
     markDirty();
   }
 
-  function onEndpointChanged() {
-    cfg.engine.remote_openai.endpoint = normalizeServerAddress(
-      cfg.engine.remote_openai.endpoint ?? "",
-      !!cfg.engine.remote_openai.tls_fingerprint,
-    );
+  // One box takes an address or a pairing code. What is typed stays here until
+  // it is entered, so a code (it holds the key) never reaches the settings file.
+  let serverText = $state(cfg.engine.remote_openai?.endpoint ?? "");
+  let entering: Promise<void> | null = null;
+
+  function enterServer() {
+    const typed = serverText.trim();
+    if (typed === (cfg.engine.remote_openai.endpoint ?? "")) return;
+    if (typed.startsWith("vxpair_")) {
+      if (entering) return;
+      // A refused code is cleared too: the note says why.
+      entering = applyPairingCode(typed).finally(() => {
+        entering = null;
+        serverText = cfg.engine.remote_openai.endpoint ?? "";
+      });
+      return;
+    }
+    pairingNote = null;
+    cfg.engine.remote_openai.endpoint = normalizeServerAddress(typed, !!cfg.engine.remote_openai.tls_fingerprint);
+    serverText = cfg.engine.remote_openai.endpoint;
     markDirty();
   }
 
-  let pairingCode = $state("");
+  async function connect() {
+    enterServer();
+    // Applying a code tests the connection itself, and a refused one changes nothing to test.
+    if (entering) return entering;
+    await testRemoteConnection();
+    if (remoteTestStatus && !remoteTestStatus.success) advancedOpen = true;
+  }
+
+  // The rest of the connection: open when something in it isn't the usual.
+  let advancedOpen = $state(cfg.engine.remote_openai?.protocol === "realtime");
+
   let pairingNote = $state<{ ok: boolean; text: string } | null>(null);
   let pairedFingerprint = $state<string | null>(cfg.engine.remote_openai?.tls_fingerprint || null);
 
-  async function applyPairingCode() {
+  async function applyPairingCode(code: string) {
     ensureRemoteConfig();
-    const code = pairingCode.trim();
-    if (!code) return;
     try {
       const details = await invoke<PairingDetails>("read_pairing_code", {
         code,
@@ -401,7 +430,6 @@
       // A pairing code comes from a VoxCtrl server, which takes uploads only.
       cfg.engine.remote_openai.protocol = "http";
       pairedFingerprint = details.tls_fingerprint;
-      pairingCode = "";
       pairingNote = {
         ok: true,
         text: details.tls_fingerprint
@@ -695,14 +723,33 @@
   });
 </script>
 
+{#snippet tile(opt: BackendOption)}
+    {@const active = !onService && cfg.engine.backend === opt.value}
+    <button
+      type="button"
+      role="radio"
+      aria-checked={active}
+      class="backend-tile"
+      class:active
+      data-testid="backend-tile-{opt.value}"
+      onclick={() => selectBackend(opt.value)}
+    >
+      <div class="backend-tile-top">
+        <span class="backend-icon"><VxIcon name={opt.icon} size={16} /></span>
+        <span class="backend-badge">{opt.badge}</span>
+      </div>
+      <span class="backend-name">{opt.label}</span>
+      <span class="backend-desc">{opt.desc}</span>
+    </button>
+{/snippet}
+
 <section>
   <div class="vx-page-head">
     <div>
       <span class="vx-eyebrow">// speech · inference engine</span>
-      <h2 class="vx-page-title">Inference Engine</h2>
+      <h2 class="vx-page-title">Where dictation runs</h2>
       <p class="vx-page-sub">
-        Choose a local or remote speech-to-text backend, such as your own VoxCtrl server, manage models, and test
-        hardware speed.
+        Turn your speech into text on this computer or on a server, manage models, and test hardware speed.
       </p>
     </div>
   </div>
@@ -731,9 +778,13 @@
   {/if}
 
   <div class="field-group">
-    <h3>Speech Backend</h3>
-    <div class="backend-grid" role="radiogroup" aria-label="Speech backend">
-      {#if hosted}
+    <div class="backend-grid" role="radiogroup" aria-label="Where dictation runs">
+      <h3 class="backend-group">On this computer (recommended)</h3>
+      {#each backendOptions.filter((o) => o.value !== "remote-openai") as opt (opt.value)}
+        {@render tile(opt)}
+      {/each}
+      <h3 class="backend-group">On a server</h3>
+      {#if serviceOffered}
         <button
           type="button"
           role="radio"
@@ -752,24 +803,8 @@
           <span class="backend-desc">Dictation on the VoxCtrl service with your account.</span>
         </button>
       {/if}
-      {#each backendOptions as opt (opt.value)}
-        {@const active = !onService && cfg.engine.backend === opt.value}
-        <button
-          type="button"
-          role="radio"
-          aria-checked={active}
-          class="backend-tile"
-          class:active
-          data-testid="backend-tile-{opt.value}"
-          onclick={() => selectBackend(opt.value)}
-        >
-          <div class="backend-tile-top">
-            <span class="backend-icon"><VxIcon name={opt.icon} size={16} /></span>
-            <span class="backend-badge">{opt.badge}</span>
-          </div>
-          <span class="backend-name">{opt.label}</span>
-          <span class="backend-desc">{opt.desc}</span>
-        </button>
+      {#each backendOptions.filter((o) => o.value === "remote-openai") as opt (opt.value)}
+        {@render tile(opt)}
       {/each}
     </div>
   </div>
@@ -780,6 +815,11 @@
         <VxIcon name="alert" size={15} />
         <span>{serviceError}</span>
       </div>
+    {:else if !serviceOffered}
+      <p class="hint" data-testid="agent-only-hint">
+        You're signed in, and your account runs your agent. It doesn't include dictation, so that runs with the
+        engine you pick here.
+      </p>
     {:else if !onService}
       <p class="hint" data-testid="own-engine-hint">
         You're signed in to Vox Services, but dictation uses the engine you picked here. The agent and your account
@@ -793,7 +833,7 @@
       <h3>Vox Services</h3>
       <p class="hint">
         Dictation runs on the VoxCtrl service with your account, so there is nothing to set up here. To use your
-        own VoxCtrl server instead (for example one running in Docker), pick <strong>Remote Speech Engine</strong>
+        own VoxCtrl server instead (for example one running in Docker), pick <strong>My own server</strong>
         and paste its pairing code. The agent and your account voice keep using the service.
       </p>
     </div>
@@ -1131,40 +1171,52 @@
   {:else if cfg.engine.backend === "remote-openai"}
     {@const _ = ensureRemoteConfig()}
     <div class="field-group">
-      <h3>Remote Speech Engine Settings</h3>
-      <p class="hint">
-        Connect to a network speech-to-text service supporting the OpenAI
-        <code>/v1/audio/transcriptions</code> API (e.g., Faster-Whisper-Server, vLLM, LocalAI, Whisper-standalone, or OpenAI Whisper).
-        Audio will begin streaming to the endpoint as soon as your keybind is triggered.
-      </p>
-
+      <h3>My own server</h3>
       <label class="field">
-        <span>Pairing code</span>
+        <span>Pairing code or address</span>
         <div class="pairing-row">
           <input
-            type="password"
-            bind:value={pairingCode}
-            placeholder="vxpair_…"
+            type="text"
+            bind:value={serverText}
+            placeholder="vxpair_… or 192.168.1.50"
             autocomplete="off"
-            data-testid="pairing-code"
-            onkeydown={(e) => e.key === "Enter" && applyPairingCode()}
+            spellcheck="false"
+            onchange={enterServer}
+            onkeydown={(e) => e.key === "Enter" && connect()}
+            data-testid="remote-endpoint"
           />
           <button
             type="button"
             class="vx-btn vx-primary vx-sm"
-            onclick={applyPairingCode}
-            disabled={!pairingCode.trim()}
-            data-testid="pairing-apply"
+            onclick={connect}
+            disabled={remoteTesting}
+            data-testid="remote-connect"
           >
-            Pair
+            {#if remoteTesting}
+              <span class="vx-spinner" aria-hidden="true"></span> Connecting…
+            {:else}
+              Connect
+            {/if}
           </button>
         </div>
       </label>
       <p class="hint">
-        The quickest way to connect to a VoxCtrl server: paste the code it prints (<code>voxctrl-server
-        --pairing-code</code>) and the address, key and encryption below are filled in. Needed for a server
-        with encryption on. For any other service, skip this and fill in the fields yourself.
+        For a VoxCtrl server, paste the code it prints (<code>voxctrl-server --pairing-code</code>): it fills in
+        the address, key and encryption. Or type the machine's name or IP address. For another
+        OpenAI-compatible service, enter its full address, such as <code>https://api.openai.com/v1</code>.
       </p>
+
+      {#if remoteTestStatus}
+        <span
+          data-testid="remote-test-status"
+          class="vx-pill"
+          class:good={remoteTestStatus.success}
+          class:bad={!remoteTestStatus.success}
+        >
+          <VxIcon name={remoteTestStatus.success ? "check" : "alert"} size={13} />
+          {remoteTestStatus.message}
+        </span>
+      {/if}
 
       {#if pairingNote}
         <div
@@ -1191,103 +1243,90 @@
         </div>
       {/if}
 
-      <label class="field">
-        <span>Endpoint URL</span>
-        <input
-          type="text"
-          bind:value={cfg.engine.remote_openai.endpoint}
-          placeholder="http://192.168.1.50:8787/v1"
-          onchange={onEndpointChanged}
-          data-testid="remote-endpoint"
-        />
-      </label>
-      <p class="hint">
-        For a VoxCtrl server the machine's name or IP address is enough (<code>192.168.1.50</code>); it is
-        completed to <code>http://192.168.1.50:8787/v1</code>. For another service, enter its base URL or
-        full transcriptions path (e.g. <code>https://api.openai.com/v1</code>).
-      </p>
-
-      <label class="field">
-        <span>Protocol</span>
-        <CustomSelect
-          bind:value={
-            () => cfg.engine.remote_openai.protocol ?? "http",
-            (choice) => (cfg.engine.remote_openai.protocol = choice)
-          }
-          options={[
-            { value: "http", label: "Upload (HTTP)" },
-            {
-              value: "realtime",
-              label: pairedFingerprint ? "Realtime (WebSocket): not on a VoxCtrl server" : "Realtime (WebSocket)",
-              disabled: !!pairedFingerprint,
-            },
-          ]}
-          onchange={markDirty}
-        />
-      </label>
-      <p class="hint" data-testid="remote-protocol-hint">
-        {#if (cfg.engine.remote_openai.protocol ?? "http") === "realtime"}
-          Streams your voice to <code>/v1/realtime</code> and gets the words back as you speak, from
-          llama.cpp's <code>llama-server</code> with a streaming speech model (Voxtral Realtime, LFM3-Audio).
-          Live text comes from the server; early command detection is off. A model that can't stream gets
-          the recording over HTTP instead.
-        {:else}
-          Uploads each dictation to <code>/v1/audio/transcriptions</code>. Works with any OpenAI-compatible
-          service, VoxCtrl's server included.
-        {/if}
-      </p>
-
-      <label class="field">
-        <span>API Key (optional)</span>
-        <input
-          type="password"
-          bind:value={cfg.engine.remote_openai.api_key}
-          placeholder="Bearer token or leave blank"
-          onchange={markDirty}
-        />
-      </label>
-      <p class="hint">
-        Leave blank if your local network server does not require authentication.
-      </p>
-
-      <label class="field">
-        <span>Model</span>
-        <RemoteModelPicker
-          bind:value={cfg.engine.remote_openai.model}
-          discovered={remoteDiscoveredModels}
-          onchange={markDirty}
-        />
-      </label>
-      <p class="hint" data-testid="remote-model-hint">
-        Pick the engine your service runs and the detail level you want: lighter levels answer faster,
-        larger ones are more accurate. Testing the connection adds the models your server lists at the
-        top. A VoxCtrl server runs the model set up on the server whatever is picked here.
-      </p>
-
-      <div class="vx-grid-2">
+      <details class="advanced" bind:open={advancedOpen} data-testid="remote-advanced">
+        <summary>Advanced: API key, model, protocol, language, timeout</summary>
         <label class="field">
-          <span>Language (optional)</span>
-          <input
-            type="text"
-            bind:value={cfg.engine.remote_openai.language}
-            placeholder="auto"
+          <span>Protocol</span>
+          <CustomSelect
+            bind:value={
+              () => cfg.engine.remote_openai.protocol ?? "http",
+              (choice) => (cfg.engine.remote_openai.protocol = choice)
+            }
+            options={[
+              { value: "http", label: "Upload (HTTP)" },
+              {
+                value: "realtime",
+                label: pairedFingerprint ? "Realtime (WebSocket): not on a VoxCtrl server" : "Realtime (WebSocket)",
+                disabled: !!pairedFingerprint,
+              },
+            ]}
             onchange={markDirty}
           />
         </label>
+        <p class="hint" data-testid="remote-protocol-hint">
+          {#if (cfg.engine.remote_openai.protocol ?? "http") === "realtime"}
+            Streams your voice to <code>/v1/realtime</code> and gets the words back as you speak, from
+            llama.cpp's <code>llama-server</code> with a streaming speech model (Voxtral Realtime, LFM3-Audio).
+            Live text comes from the server; early command detection is off. A model that can't stream gets
+            the recording over HTTP instead.
+          {:else}
+            Uploads each dictation to <code>/v1/audio/transcriptions</code>. Works with any OpenAI-compatible
+            service, VoxCtrl's server included.
+          {/if}
+        </p>
+
         <label class="field">
-          <span>Timeout (seconds)</span>
+          <span>API Key (optional)</span>
           <input
-            type="number"
-            min="5"
-            max="300"
-            bind:value={cfg.engine.remote_openai.timeout_secs}
+            type="password"
+            bind:value={cfg.engine.remote_openai.api_key}
+            placeholder="Bearer token or leave blank"
             onchange={markDirty}
           />
         </label>
-      </div>
-      <p class="hint">
-        Language code (e.g. <code>en</code>, <code>es</code>, <code>fr</code>) or leave blank/auto for automatic detection.
-      </p>
+        <p class="hint">
+          Leave blank if your local network server does not require authentication.
+        </p>
+
+        <label class="field">
+          <span>Model</span>
+          <RemoteModelPicker
+            bind:value={cfg.engine.remote_openai.model}
+            discovered={remoteDiscoveredModels}
+            onchange={markDirty}
+          />
+        </label>
+        <p class="hint" data-testid="remote-model-hint">
+          Pick the engine your service runs and the detail level you want: lighter levels answer faster,
+          larger ones are more accurate. Testing the connection adds the models your server lists at the
+          top. A VoxCtrl server runs the model set up on the server whatever is picked here.
+        </p>
+
+        <div class="vx-grid-2">
+          <label class="field">
+            <span>Language (optional)</span>
+            <input
+              type="text"
+              bind:value={cfg.engine.remote_openai.language}
+              placeholder="auto"
+              onchange={markDirty}
+            />
+          </label>
+          <label class="field">
+            <span>Timeout (seconds)</span>
+            <input
+              type="number"
+              min="5"
+              max="300"
+              bind:value={cfg.engine.remote_openai.timeout_secs}
+              onchange={markDirty}
+            />
+          </label>
+        </div>
+        <p class="hint">
+          Language code (e.g. <code>en</code>, <code>es</code>, <code>fr</code>) or leave blank/auto for automatic detection.
+        </p>
+      </details>
 
       <label class="field">
         <span>Fallback engine</span>
@@ -1303,7 +1342,7 @@
       <p class="hint">
         What transcribes your dictation when the server can't be reached. The fallback is loaded only
         while the server is unreachable, so it uses no memory the rest of the time. It runs the model
-        chosen in that engine's own settings: to change it, switch <strong>Speech Backend</strong> to that
+        chosen in that engine's own settings: to change it, pick that
         engine, pick the model, then switch back.
       </p>
 
@@ -1414,33 +1453,6 @@
           <span>{remoteSummary.text}</span>
         </div>
       {/if}
-
-      <div class="test-row">
-        <button
-          type="button"
-          class="vx-btn vx-primary"
-          onclick={testRemoteConnection}
-          disabled={remoteTesting}
-        >
-          {#if remoteTesting}
-            <span class="vx-spinner" aria-hidden="true"></span> Testing Connection…
-          {:else}
-            <VxIcon name="zap" size={14} /> Test Connection
-          {/if}
-        </button>
-
-        {#if remoteTestStatus}
-          <span
-            data-testid="remote-test-status"
-            class="vx-pill"
-            class:good={remoteTestStatus.success}
-            class:bad={!remoteTestStatus.success}
-          >
-            <VxIcon name={remoteTestStatus.success ? "check" : "alert"} size={13} />
-            {remoteTestStatus.message}
-          </span>
-        {/if}
-      </div>
     </div>
   {/if}
 
@@ -1485,6 +1497,22 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
+  }
+
+  .backend-group {
+    grid-column: 1 / -1;
+    margin: 4px 0 0;
+  }
+
+  .advanced {
+    margin: 10px 0;
+  }
+
+  .advanced summary {
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--vx-txt-1);
   }
 
   .backend-tile {
@@ -1619,14 +1647,6 @@
   .pairing-row input {
     flex: 1;
     min-width: 0;
-  }
-
-  .test-row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-top: 12px;
-    flex-wrap: wrap;
   }
 
   .field-title-col {

@@ -246,6 +246,14 @@ describe("Overlay.svelte (root layout)", () => {
     expect(container.textContent).not.toContain("SYSTEM RESPONDING");
   });
 
+  test("recording notes shows only a pill with the time", async () => {
+    setStatus({ notes_secs: 65 });
+    const { container, getByTestId } = render(Overlay);
+    await settle();
+    expect(getByTestId("notes-pill").textContent).toContain("1:05");
+    expect(container.querySelector(".scope")).toBeNull();
+  });
+
   test("recording over a spoken reply shows the visualizer, not SYSTEM RESPONDING", async () => {
     // begin_recording stops playback, but the speaking flag can lag behind it.
     setStatus({ speaking: true, recording: true });

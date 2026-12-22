@@ -111,6 +111,7 @@ VoxCtrl is designed with strict modularity, memory isolation, and high concurren
 | **`voxctrl-config`** | Hot-reloadable TOML and JSON configuration management and validation. |
 | **`voxctrl-text`** | Snippet expansion, custom-vocabulary correction, spoken numbers, and the repetition-loop guard every transcript passes through. |
 | **`voxctrl-history`** | Dictation history: in memory by default, encrypted on disk when the user opts in. |
+| **`voxctrl-notes`** | Recording notes: cutting a long recording into parts, the note files, and having the agent write them in pieces. |
 | **`voxctrl-dbus`** | The `ai.voxctrl` session-bus interface: status, control, and dictation signals. |
 | **`voxctrl-ort`** | The one ONNX Runtime environment shared by every ONNX engine in the process. |
 | **`voxctrl-update`** | GitHub release checking, SHA-256 and minisign signature verification, and atomic self-updating. |

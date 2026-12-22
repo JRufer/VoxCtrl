@@ -331,13 +331,14 @@ impl SealedLink {
         path: &str,
         headers: &[(&str, &str)],
         body: Option<&Value>,
+        timeout: Duration,
     ) -> Result<(u16, Value), String> {
         let body = body.map(Value::to_string).unwrap_or_default();
         let mut all: Vec<(&str, &str)> = headers.to_vec();
         if !body.is_empty() {
             all.push(("content-type", "application/json"));
         }
-        let answer = tokio::time::timeout(CALL_TIMEOUT, self.client.request(method, path, &all, &body))
+        let answer = tokio::time::timeout(timeout.max(CALL_TIMEOUT), self.client.request(method, path, &all, &body))
             .await
             .map_err(|_| "no answer in time".to_string())?;
         match answer {

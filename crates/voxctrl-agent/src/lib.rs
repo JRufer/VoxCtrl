@@ -21,6 +21,7 @@
 
 mod clock;
 pub mod hosted;
+mod notes;
 pub mod reminders;
 #[cfg(feature = "sealed")]
 mod sealed;
@@ -29,9 +30,10 @@ pub use sealed::DeviceKeys;
 pub mod speech;
 pub use clock::Clock;
 pub use hosted::{
-    ImportReport, LocalTarget, MemoryFile, SkillInfo, SkillList, SkillText, Soul, Usage, UsageCounter,
+    GallerySkill, ImportReport, LocalTarget, MemoryFile, SkillInfo, SkillList, SkillText, Soul, Usage, UsageCounter,
     MAX_TOOL_OUTPUT_BYTES,
 };
+pub use notes::Offers;
 pub use reminders::{Alarm, Reminder};
 pub use speech::{speakable, SentenceBuffer};
 
@@ -691,13 +693,25 @@ impl Agent {
         headers: &[(&str, &str)],
         body: Option<&Value>,
     ) -> std::result::Result<Answer, String> {
+        self.api_within(CALL_TIMEOUT, method, path, headers, body).await
+    }
+
+    /// [`api`](Self::api) for a call that takes the agent longer than most.
+    async fn api_within(
+        &self,
+        timeout: Duration,
+        method: reqwest::Method,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Option<&Value>,
+    ) -> std::result::Result<Answer, String> {
         match self.transport().await? {
             Transport::Plain => {
                 let mut request = self
                     .http
                     .request(method, format!("{}{path}", self.base))
                     .bearer_auth(&self.api_key)
-                    .timeout(CALL_TIMEOUT);
+                    .timeout(timeout);
                 for (name, value) in headers {
                     request = request.header(*name, *value);
                 }
@@ -713,7 +727,7 @@ impl Agent {
             }
             #[cfg(feature = "sealed")]
             Transport::Sealed(link) => link
-                .request(method.as_str(), path, headers, body)
+                .request(method.as_str(), path, headers, body, timeout)
                 .await
                 .map_err(|e| format!("{} could not be reached ({e}).", self.name)),
         }
@@ -1285,6 +1299,29 @@ impl Agent {
             405 => Err(format!("{} is too old to delete skills.", self.name)),
             _ => Err(format!("{}: {}", self.name, error_message(&answer, status))),
         }
+    }
+
+    /// The ready-made skills the user can add (`GET /v1/gallery`). A hosted
+    /// agent without a gallery has none to offer, which is not an error.
+    pub async fn gallery(&self) -> std::result::Result<Vec<GallerySkill>, String> {
+        if self.kind != hosted::KIND {
+            return Ok(Vec::new());
+        }
+        let (status, answer) = self.api(reqwest::Method::GET, "/v1/gallery", &[], None).await?;
+        match status {
+            200..=299 => Ok(GallerySkill::list(&answer)),
+            404 | 405 => Ok(Vec::new()),
+            _ => Err(format!("{}: {}", self.name, error_message(&answer, status))),
+        }
+    }
+
+    /// Add a ready-made skill to the user's own (`POST /v1/gallery/{slug}/copy`).
+    pub async fn add_gallery_skill(&self, slug: &str) -> std::result::Result<SkillInfo, String> {
+        if !hosted::valid_slug(slug) {
+            return Err("That is not a gallery skill.".into());
+        }
+        let answer = self.skill_call(reqwest::Method::POST, &format!("/v1/gallery/{slug}/copy"), None).await?;
+        serde_json::from_value(answer).map_err(|_| format!("{} gave an answer without the added skill.", self.name))
     }
 
     /// Everything the hosted agent keeps for the user (`POST /v1/me/export`):
@@ -2124,6 +2161,38 @@ impl AgentLink {
         }
     }
 
+    /// The ready-made skills to add. A VoxCtrl server does not pass them on,
+    /// so through one there are none.
+    pub async fn gallery(&self) -> std::result::Result<Vec<GallerySkill>, String> {
+        match self {
+            AgentLink::Direct(a) => a.gallery().await,
+            AgentLink::Server(_) => Ok(Vec::new()),
+        }
+    }
+
+    pub async fn add_gallery_skill(&self, slug: &str) -> std::result::Result<SkillInfo, String> {
+        self.direct()?.add_gallery_skill(slug).await
+    }
+
+    /// What this agent offers beyond conversation ([`Offers`]).
+    pub async fn offers(&self) -> std::result::Result<Offers, String> {
+        match self {
+            AgentLink::Direct(a) => a.offers().await,
+            AgentLink::Server(_) => Ok(Offers::default()),
+        }
+    }
+
+    /// The agent this app reaches itself, for what a VoxCtrl server does not
+    /// pass on.
+    pub fn direct(&self) -> std::result::Result<&Agent, String> {
+        match self {
+            AgentLink::Direct(a) => Ok(a),
+            AgentLink::Server(a) => {
+                Err(format!("{} runs through your VoxCtrl server, which does not offer this.", a.name()))
+            }
+        }
+    }
+
     pub async fn export_all(&self) -> std::result::Result<Value, String> {
         match self {
             AgentLink::Direct(a) => a.export_all().await,
@@ -2394,6 +2463,10 @@ pub mod testing {
         pub memory: Mutex<String>,
         /// The skills kept through `/v1/skills`: each one's info and `SKILL.md`.
         pub skills: Mutex<Vec<(Value, String)>>,
+        /// Bodies sent to `POST /v1/notes`.
+        pub notes: Mutex<Vec<Value>>,
+        /// To-dos added through `POST /v1/tasks`.
+        pub tasks: Mutex<Vec<Value>>,
         /// Bodies sent to `POST /v1/me/import`.
         pub imports: Mutex<Vec<Value>>,
     }
@@ -2425,7 +2498,8 @@ pub mod testing {
             script,
             json!({"object": "voxctrl.agent.capabilities", "platform": "voxagent", "privacy_mode": "dev",
                 "features": {"run_submission": true, "run_events_sse": true, "run_status": true,
-                "run_stop": true, "run_approval": true, "local_actions": true, "sealed_transport": false}}),
+                "run_stop": true, "run_approval": true, "local_actions": true, "sealed_transport": false,
+                "recording_notes": true, "task_create": true}}),
         )
         .await
     }
@@ -2543,6 +2617,10 @@ pub mod testing {
                          "created_from": "timer"},
                         {"id": "t3", "title": "Buy milk", "status": "open", "created_from": "chat"}]}))
                     .into_response()
+                })
+                .post(|State(seen): State<Arc<Seen>>, Json(body): Json<Value>| async move {
+                    seen.tasks.lock().unwrap().push(body.clone());
+                    (StatusCode::CREATED, Json(json!({"id": "t9", "title": body["title"], "status": "open"})))
                 }),
             )
             .route(
@@ -2616,6 +2694,43 @@ pub mod testing {
                         "enabled": true, "version": 1, "updated_at": "2026-12-14T10:00:00Z"});
                     skills.push((info.clone(), md));
                     (StatusCode::CREATED, Json(info)).into_response()
+                }),
+            )
+            .route(
+                "/v1/gallery",
+                get(|| async {
+                    Json(json!({"skills": [{"slug": "trip-packer", "version": 1, "name": "trip-packer",
+                        "description": "Packs for the weather.", "schedule": null, "skill_md": "x"},
+                        {"slug": "../me", "version": 1, "name": "bad"}]}))
+                }),
+            )
+            .route(
+                "/v1/gallery/{slug}/copy",
+                post(|State(seen): State<Arc<Seen>>, Path(slug): Path<String>| async move {
+                    let mut skills = seen.skills.lock().unwrap();
+                    if skills.iter().any(|(s, _)| s["name"] == slug.as_str()) {
+                        let refusal = json!({"error": {"message": "You already have a skill with that name.",
+                            "type": "conflict"}});
+                        return (StatusCode::CONFLICT, Json(refusal)).into_response();
+                    }
+                    let id = format!("00000000-0000-4000-8000-{:012}", skills.len() + 1);
+                    let info = json!({"id": id, "name": slug, "description": "Packs for the weather.",
+                        "enabled": true, "version": 1, "gallery_slug": slug});
+                    skills.push((info.clone(), "x".into()));
+                    (StatusCode::CREATED, Json(info)).into_response()
+                }),
+            )
+            .route(
+                "/v1/notes",
+                post(|State(seen): State<Arc<Seen>>, Json(body): Json<Value>| async move {
+                    if body["transcript"] == OVER_LIMIT {
+                        let refusal = json!({"error": {"message": OVER_LIMIT_MESSAGE, "type": "plan_limit"}});
+                        return (StatusCode::TOO_MANY_REQUESTS, Json(refusal)).into_response();
+                    }
+                    seen.notes.lock().unwrap().push(body);
+                    Json(json!({"title": "Release", "summary": "The release is on Friday.",
+                        "decisions": ["Ship on Friday"], "todos": ["Write the notes"]}))
+                    .into_response()
                 }),
             )
             .route(
@@ -3437,6 +3552,22 @@ mod tests {
         let hermes = Agent::prepare(&config(&url)).await.unwrap();
         assert!(hermes.export_all().await.unwrap_err().contains("only the hosted VoxCtrl agent"));
         assert!(hermes.import_all("{}").await.unwrap_err().contains("only the hosted VoxCtrl agent"));
+    }
+
+    #[tokio::test]
+    async fn a_ready_made_skill_is_added_once() {
+        let (url, _) = testing::fake_voxagent(testing::SIMPLE_REPLY).await;
+        let agent = Agent::prepare(&hosted(&url)).await.unwrap();
+        // The one with a slug that is not one is left out.
+        let gallery = agent.gallery().await.unwrap();
+        assert_eq!(gallery.iter().map(|g| g.slug.as_str()).collect::<Vec<_>>(), ["trip-packer"]);
+        let added = agent.add_gallery_skill("trip-packer").await.unwrap();
+        assert_eq!(added.gallery_slug.as_deref(), Some("trip-packer"));
+        assert_eq!(agent.skills().await.unwrap().skills, vec![added]);
+        assert!(agent.add_gallery_skill("trip-packer").await.unwrap_err().contains("already have"));
+        assert!(agent.add_gallery_skill("../me").await.is_err());
+        let (url, _) = testing::fake_hermes(testing::SIMPLE_REPLY).await;
+        assert!(Agent::prepare(&config(&url)).await.unwrap().gallery().await.unwrap().is_empty());
     }
 
     #[tokio::test]

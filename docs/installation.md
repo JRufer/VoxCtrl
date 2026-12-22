@@ -334,7 +334,7 @@ VoxCtrl can send audio to a server on your network instead of transcribing it
 locally, which frees the RAM and GPU the model would use on this computer.
 `voxctrl-server` is that server: it runs whisper.cpp, Moonshine or Parakeet in
 Docker or as a systemd service, and the app connects to it through
-**Settings → Engine → Backend → Remote Speech Engine (OpenAI API)**. The full
+**Settings → Engine → Backend → My own server**. The full
 walkthrough is in [VoxCtrl Server](./server.md).
 
 ### LLM Post-Processing (OpenAI-compatible API)

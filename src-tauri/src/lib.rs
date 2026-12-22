@@ -25,6 +25,7 @@ mod installer;
 mod live_text;
 mod mint_shortcuts;
 mod model_cleanup;
+mod notes;
 mod pipeline;
 mod reminders;
 mod remote_commands;
@@ -432,6 +433,7 @@ pub fn run() {
         updating: Arc::new(AtomicBool::new(false)),
         history: Arc::new(crate::history::HistoryService::system()),
         agent: Arc::new(crate::agent::AgentService::default()),
+        notes: Arc::new(notes::NotesService::new(notes::NotesService::default_folder(), inference_tx.clone())),
     });
     // The wake phrases ("Hey Carl" for an agent called Carl) before the first
     // dictation, so early command detection and the speech prompt have them.
@@ -496,6 +498,9 @@ pub fn run() {
     // app, so `stop_key`'s arbiter adds it — here, immediately, on the backends
     // that grab nothing, and only while VoxCtrl speaks on the ones that do.
     let mut all_bindings = bindings;
+    if !cfg_data.notes.shortcut.is_empty() {
+        all_bindings.push(notes::shortcut_binding(cfg_data.notes.shortcut.clone()));
+    }
     let initial_grab = crate::stop_key::stop_key_grab(hotkey_health.backend(), &cfg_data.tts.stop_key);
     if crate::stop_key::stop_key_wanted(initial_grab, app_state.is_speaking()) {
         app_state.stop_key_held.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -707,6 +712,7 @@ pub fn run() {
             remote_monitor::spawn(app.handle().clone(), app_state.clone());
             agent::spawn_other_turns_sync(app_state.clone());
             reminders::spawn(app_state.clone());
+            notes::spawn(app_state.clone());
             account::spawn_renewal(app.handle().clone());
             remote_commands::spawn(app_state.clone());
 
@@ -755,6 +761,18 @@ pub fn run() {
             agent_skill,
             save_agent_skill,
             delete_agent_skill,
+            agent_gallery,
+            add_gallery_skill,
+            list_notes,
+            get_note,
+            start_notes,
+            stop_notes,
+            write_notes,
+            add_note_todos,
+            delete_note,
+            note_markdown,
+            save_note,
+            open_notes,
             export_agent,
             import_agent,
             agent_stop,

@@ -13,9 +13,10 @@ VoxCtrl opens several `WebviewWindow`s managed by Tauri:
 | Setup / Diagnostics | `/udev-warning` | 580 × 600 (min 480 × 420) | Always-on-top |
 | Update | `/update` | 560 × 620 (min 460 × 420) | Resizable, built on demand |
 | History | `/history` | 720 × 780 (min 480 × 420) | Resizable, built on demand from the tray menu |
+| Notes | `/notes` | 860 × 720 (min 560 × 420) | Resizable, built on demand from the tray menu; see [Recording notes](./recording-notes.md) |
 | Overlay | `/overlay` | 592 × 222 | Transparent, always-on-top, no decorations, click-through |
 
-Settings, the Wizard, and Setup/Diagnostics are declared in `src-tauri/tauri.conf.json`, start hidden (`visible: false`), and are shown programmatically. The Overlay, Update and History windows are built entirely in code (`window::open_overlay_window` / `window::open_update_window` / `window::open_history_window` in `src-tauri/src/window.rs`) rather than declared statically.
+Settings, the Wizard, and Setup/Diagnostics are declared in `src-tauri/tauri.conf.json`, start hidden (`visible: false`), and are shown programmatically. The Overlay, Update, History and Notes windows are built entirely in code (`window::open_overlay_window` / `window::open_update_window` / `window::open_history_window` / `window::open_notes_window` in `src-tauri/src/window.rs`) rather than declared statically.
 
 ### Window Lifecycle
 
@@ -51,8 +52,8 @@ mode on or off. Full detail in [Your account and hosted mode](./account.md).
   this computer when offline**
 - In hosted mode the OpenAI API tab is not listed, and the TTS, Vox AI Agent
   and General tabs show only what is decided on this computer. The Engine tab
-  stays, with **Vox Services** as its first choice; picking another engine
-  (such as Remote Speech Engine for your own VoxCtrl server) dictates with it
+  stays, with **Vox Services** among the servers when the account includes
+  dictation; picking another engine (such as My own server) dictates with it
   instead
 
 ### General Tab
@@ -86,7 +87,8 @@ mode on or off. Full detail in [Your account and hosted mode](./account.md).
 - Thread count control
 - Moonshine model and language settings (CPU by default)
 - Parakeet TDT model selector and download controls (CPU by default)
-- Remote Speech Engine settings (endpoint URL, Bearer API token, a Model dropdown grouped by engine and detail level with an "Other model…" text field, ISO language, and interactive "Test Connection" button whose discovered server models head the Model dropdown)
+- The choices in two groups: **On this computer (recommended)** and **On a server**
+- **My own server** (`backend = "remote-openai"`; called Remote Speech Engine before 1.0.62): one box for a pairing code or an address, with a **Connect** button that saves and tests it; the fallback engine and what else to use the server for; and under **Advanced** the API key, protocol, language, timeout and a Model dropdown grouped by engine and detail level (with an "Other model…" text field; the models the server lists come first). Advanced opens by itself when a connection fails
 - **Missing Model Warning & Auto-Redirection**: Startup check programmatically determines if the configured voice model file is downloaded. If missing, it immediately switches the active Settings tab to "Engine" and presents a yellow warning alert prompting the user to select and download a model.
 
 ### Post-Processing Tab

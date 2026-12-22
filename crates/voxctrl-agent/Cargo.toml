@@ -20,6 +20,8 @@ chrono = { workspace = true }
 iana-time-zone = "0.1"
 # What the agent is told it is called, in the same words VoxCtrl Keys uses.
 voxctrl-commands = { workspace = true }
+# The notes on a recording, as the app keeps them.
+voxctrl-notes = { workspace = true }
 # The paired certificate of a VoxCtrl server, for `RemoteAgent::connect`.
 voxctrl-pairing = { workspace = true }
 # The stand-in Hermes in `testing`, for this crate's tests and the server's.
@@ -27,7 +29,7 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 
 # Sealed sessions with the hosted VoxCtrl agent (end-to-end encrypted,
 # attested). Pinned by commit until the client is tagged.
-voxagent-client = { git = "https://github.com/JRufer/voxagent-client", rev = "8c113aaf5bf6f812bce6ff8c77e1b463e330e05d", optional = true }
+voxagent-client = { git = "https://github.com/JRufer/voxagent-client", rev = "f2cf7460e747ea4cb895c3ec626ebde01a6491f0", optional = true }
 uuid = { version = "1", optional = true }
 base64 = { workspace = true, optional = true }
 zeroize = { version = "1", optional = true }

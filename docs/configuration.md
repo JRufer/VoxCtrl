@@ -204,6 +204,9 @@ Full schema with defaults:
     "max_entries": 50,
     "max_age_hours": 24,
     "mcp_access": false
+  },
+  "notes": {
+    "shortcut": []
   }
 }
 ```
@@ -545,6 +548,14 @@ The History window (tray menu → History). Private by default: memory only, clo
 | `max_age_hours` | int | `24` | Dictations older than this are dropped. `0` keeps them until `max_entries` pushes them out. |
 | `mcp_access` | bool | `false` | Let MCP clients read recent dictations through `get_recent_transcripts`. While off, the tool isn't listed. |
 
+### `notes` section
+
+[Recording notes](recording-notes.md) (tray menu → Notes).
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `shortcut` | list of strings | `[]` | Keys that start and stop recording notes, such as `["ctrl", "alt", "n"]`. Set in the Notes window → **Shortcut**. Empty means no shortcut |
+
 ### Updates
 
 ```json
@@ -627,6 +638,7 @@ Account; see [account.md](account.md). The session token is not here: it is in
 | `offline_fallback` | bool | `false` | In hosted mode, transcribe with Parakeet on this computer while the service can't be reached (sets `engine.remote_openai.fallback`). |
 | `own_tts_engine` | bool | `false` | In hosted mode, speak with the `tts.engine` picked under Settings → Text-to-Speech instead of the account's Phonon voice; hosted mode then leaves `tts.engine` alone, also when it is turned off. Set by picking an engine other than Phonon there; picking Phonon clears it (1.0.33). |
 | `own_speech_engine` | bool | `false` | In hosted mode, dictate with the engine picked under Settings → Engine (your own VoxCtrl server, or a model here) instead of the service; hosted mode then leaves `engine.backend` and `engine.remote_openai` alone, also when it is turned off. Set by picking an engine there; picking Vox Services clears it (1.0.41). |
+| `speech_not_offered` | bool | `false` | In hosted mode, the account hands out no speech server, so dictation uses `engine.backend` as picked. Written by the app from what the account last said (1.0.62). |
 
 
 ---

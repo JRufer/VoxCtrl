@@ -15,6 +15,14 @@ export interface AppConfig {
   agent: AgentConfig;
   /** Absent in configs written before 1.0.15; the backend fills in defaults. */
   account?: AccountConfig;
+  /** Absent in configs written before 1.0.63. */
+  notes?: NotesConfig;
+}
+
+/** Recording notes (tray → Notes). */
+export interface NotesConfig {
+  /** Starts and stops recording; empty for no shortcut. */
+  shortcut: string[];
 }
 
 /** Signing in to a VoxCtrl account, and hosted mode (Settings → Account). */
@@ -31,6 +39,8 @@ export interface AccountConfig {
   own_tts_engine: boolean;
   /** In hosted mode, dictate with the engine picked under Engine (e.g. your own VoxCtrl server) instead of the service. */
   own_speech_engine?: boolean;
+  /** In hosted mode, the account hands out no speech server: dictation uses the engine under Engine. Set by the app. */
+  speech_not_offered?: boolean;
 }
 
 /** Voice conversations with an AI agent ("Hey Carl, …"; "Hey Vox, …" with no name). */
@@ -545,6 +555,7 @@ const defaultConfig: AppConfig = {
   },
   mcp: { server_enabled: false, record_timeout: 15.0, visual_feedback: true, speech_feed: false },
   history: { enabled: true, persist: false, max_entries: 50, max_age_hours: 24, mcp_access: false },
+  notes: { shortcut: [] },
   updates: { check_automatically: false, skipped_version: null },
   agent: {
     enabled: false,
@@ -572,6 +583,7 @@ const defaultConfig: AppConfig = {
     offline_fallback: false,
     own_tts_engine: false,
     own_speech_engine: false,
+    speech_not_offered: false,
   },
 };
 

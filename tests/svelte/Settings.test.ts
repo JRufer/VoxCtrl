@@ -100,7 +100,7 @@ describe("Settings.svelte Startup Redirect", () => {
     render(Settings);
     
     // Check if the "Engine" tab is active/selected
-    const engineHeader = await screen.findByText("Inference Engine");
+    const engineHeader = await screen.findByText("Where dictation runs");
     expect(engineHeader).not.toBeNull();
 
     // Verify window was shown and focused (waiting for async import and tasks to settle)
@@ -124,7 +124,7 @@ describe("Settings.svelte Startup Redirect", () => {
 
     render(Settings);
 
-    const engineHeader = await screen.findByText("Inference Engine");
+    const engineHeader = await screen.findByText("Where dictation runs");
     expect(engineHeader).not.toBeNull();
 
     await new Promise((resolve) => setTimeout(resolve, 50));

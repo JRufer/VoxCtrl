@@ -151,7 +151,7 @@ describe("Engine tab: Remote Speech Engine server setup", () => {
   test("testing the connection reports everything the server offers and takes its model name", async () => {
     const cfg = config();
     render(EngineTab, { cfg });
-    await fireEvent.click(await screen.findByText(/Test Connection/));
+    await fireEvent.click(await screen.findByTestId("remote-connect"));
     await waitFor(() =>
       expect(screen.getByTestId("remote-test-status").textContent).toContain(
         "This server offers speech recognition, dictation cleanup, text-to-speech and AI processing.",
@@ -166,11 +166,34 @@ describe("Engine tab: Remote Speech Engine server setup", () => {
   test("a failed connection says why and asks the server nothing more", async () => {
     stt = { success: false, message: "The server rejected the API key (HTTP 401).", models: [] };
     render(EngineTab, { cfg: config() });
-    await fireEvent.click(await screen.findByText(/Test Connection/));
+    await fireEvent.click(await screen.findByTestId("remote-connect"));
     await waitFor(() =>
       expect(screen.getByTestId("remote-test-status").textContent).toContain("rejected the API key"),
     );
     expect(calls.some((c) => c.cmd === "check_server_tts")).toBe(false);
+    // The API key is in there.
+    expect((screen.getByTestId("remote-advanced") as HTMLDetailsElement).open).toBe(true);
+  });
+
+  test("the less common settings start closed, and open for a realtime server", async () => {
+    const { unmount } = render(EngineTab, { cfg: config() });
+    expect(((await screen.findByTestId("remote-advanced")) as HTMLDetailsElement).open).toBe(false);
+    unmount();
+    const cfg = config();
+    cfg.engine.remote_openai.protocol = "realtime";
+    render(EngineTab, { cfg });
+    expect(((await screen.findByTestId("remote-advanced")) as HTMLDetailsElement).open).toBe(true);
+  });
+
+  test("an address typed and entered with Connect is saved, then tested", async () => {
+    const cfg = config();
+    render(EngineTab, { cfg });
+    await fireEvent.input(await screen.findByTestId("remote-endpoint"), { target: { value: "newbox" } });
+    await fireEvent.click(screen.getByTestId("remote-connect"));
+    await waitFor(() =>
+      expect(calls.find((c) => c.cmd === "test_remote_stt")!.args).toMatchObject({ endpoint: "http://newbox:8787/v1" }),
+    );
+    expect(cfg.engine.remote_openai.endpoint).toBe("http://newbox:8787/v1");
   });
 
   test("what the server lacks is explained next to its option", async () => {
@@ -178,7 +201,7 @@ describe("Engine tab: Remote Speech Engine server setup", () => {
     speech = { available: false, message: "Text-to-speech is turned off on this server." };
     llm = { available: false, model: null, message: "AI processing is turned off on this server." };
     render(EngineTab, { cfg: config() });
-    await fireEvent.click(await screen.findByText(/Test Connection/));
+    await fireEvent.click(await screen.findByTestId("remote-connect"));
     await waitFor(() => expect(screen.getByText("Text-to-speech is turned off on this server.")).toBeTruthy());
     expect(screen.getByText(/Cleanup is turned off on this server\./)).toBeTruthy();
     expect(screen.getByText("AI processing is turned off on this server.")).toBeTruthy();
@@ -227,10 +250,9 @@ describe("Engine tab: pairing with a server", () => {
   test("a pairing code fills in the address, key and certificate, then tests the connection", async () => {
     const cfg = config({ endpoint: "192.168.1.162" });
     render(EngineTab, { cfg });
-    const field = (await screen.findByTestId("pairing-code")) as HTMLInputElement;
-    expect((screen.getByTestId("pairing-apply") as HTMLButtonElement).disabled).toBe(true);
+    const field = (await screen.findByTestId("remote-endpoint")) as HTMLInputElement;
     await fireEvent.input(field, { target: { value: " vxpair_abc " } });
-    await fireEvent.click(screen.getByTestId("pairing-apply"));
+    await fireEvent.click(screen.getByTestId("remote-connect"));
 
     await waitFor(() => expect(screen.getByTestId("pairing-status").textContent).toContain("01:23:45:67"));
     expect(calls.find((c) => c.cmd === "read_pairing_code")!.args).toEqual({
@@ -243,7 +265,7 @@ describe("Engine tab: pairing with a server", () => {
       tls_fingerprint: FINGERPRINT,
     });
     // The code holds the key, so it does not stay in the field.
-    expect(field.value).toBe("");
+    await waitFor(() => expect(field.value).toBe("https://192.168.1.162:8787/v1"));
     await waitFor(() =>
       expect(calls.find((c) => c.cmd === "test_remote_stt")!.args).toMatchObject({
         endpoint: "https://192.168.1.162:8787/v1",
@@ -257,8 +279,8 @@ describe("Engine tab: pairing with a server", () => {
     pairing = { endpoint: "http://box:8787/v1", api_key: "vx_from_code", tls_fingerprint: null };
     const cfg = config();
     render(EngineTab, { cfg });
-    await fireEvent.input(await screen.findByTestId("pairing-code"), { target: { value: "vxpair_abc" } });
-    await fireEvent.click(screen.getByTestId("pairing-apply"));
+    await fireEvent.input(await screen.findByTestId("remote-endpoint"), { target: { value: "vxpair_abc" } });
+    await fireEvent.click(screen.getByTestId("remote-connect"));
     await waitFor(() =>
       expect(screen.getByTestId("pairing-note").textContent).toContain("does not encrypt connections"),
     );
@@ -270,8 +292,8 @@ describe("Engine tab: pairing with a server", () => {
     pairing = new Error('That is not a pairing code. A pairing code starts with "vxpair_".');
     const cfg = config();
     render(EngineTab, { cfg });
-    await fireEvent.input(await screen.findByTestId("pairing-code"), { target: { value: "vx_key" } });
-    await fireEvent.click(screen.getByTestId("pairing-apply"));
+    await fireEvent.input(await screen.findByTestId("remote-endpoint"), { target: { value: "vxpair_damaged" } });
+    await fireEvent.click(screen.getByTestId("remote-connect"));
     await waitFor(() => expect(screen.getByTestId("pairing-note").textContent).toContain("not a pairing code"));
     expect(cfg.engine.remote_openai.endpoint).toBe("http://box:8787/v1");
     expect(calls.some((c) => c.cmd === "test_remote_stt")).toBe(false);

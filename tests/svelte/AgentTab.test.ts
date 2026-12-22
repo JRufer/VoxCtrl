@@ -251,6 +251,39 @@ describe("AI Agent skills", () => {
     expect(trigger().disabled).toBe(false);
   });
 
+  test("Browse skills adds a ready-made one, and is not there without a gallery", async () => {
+    const plain = render(AgentTab, { cfg: hostedCfg() });
+    await box();
+    expect(screen.queryByTestId("agent-skill-browse")).toBeNull();
+    plain.unmount();
+
+    const usual = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd: string, args?: any) => {
+      if (cmd === "agent_gallery") {
+        return [
+          { slug: "groceries", name: "groceries", description: "A list by aisle" },
+          { slug: "meal-plan", name: "meal-plan", description: "A week of dinners" },
+        ];
+      }
+      if (cmd === "add_gallery_skill") {
+        const made = { ...standup, id: "00000000-0000-4000-8000-000000000009", name: args.slug, gallery_slug: args.slug };
+        skills.push(made);
+        text[made.id] = "---\nname: meal-plan\n---\nDinners.\n";
+        return made;
+      }
+      return usual(cmd, args);
+    });
+    render(AgentTab, { cfg: hostedCfg() });
+    await fireEvent.click(await screen.findByTestId("agent-skill-browse"));
+    expect(screen.getByText("A week of dinners")).toBeTruthy();
+    expect((screen.getByLabelText("groceries is added") as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.click(screen.getByLabelText("Add meal-plan"));
+    expect(invoke).toHaveBeenCalledWith("add_gallery_skill", expect.objectContaining({ slug: "meal-plan" }));
+    expect(await screen.findByText(/Added meal-plan\. Carl can use it/)).toBeTruthy();
+    expect((await box()).value).toContain("Dinners.");
+    expect(screen.getByLabelText("meal-plan is added")).toBeTruthy();
+  });
+
   test("New skill starts from a template and is created on save", async () => {
     render(AgentTab, { cfg: hostedCfg() });
     await box();

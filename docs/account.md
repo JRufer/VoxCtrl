@@ -51,7 +51,8 @@ to set up (see [Who can use the agent](./agents.md#who-can-use-the-agent)).
 A subscriber can turn on **Use the VoxCtrl service** under Hosted mode. When it
 is on, VoxCtrl:
 
-- sends dictation to the service's speech server, with your own key
+- if your account includes dictation, sends it to the service's speech server,
+  with your own key
   (`engine.backend = "remote-openai"`);
 - speaks agent replies **on this computer** with Phonon (`tts.engine =
   "phonon"`), in the reply voice kept with your account, so no reply audio
@@ -72,7 +73,7 @@ Settings then shows only what you decide on this computer:
 
 | Shown | Hidden |
 |---|---|
-| Audio input, hotkeys, output commands, visual feedback, **Engine** (with Vox Services as the first choice) | |
+| Audio input, hotkeys, output commands, visual feedback, **Engine** (with Vox Services as a choice, if the account includes dictation) | |
 | Post-processing: S1-mini cleanup (runs here), text cleanup, dictionary, snippets | **OpenAI API** |
 | Text-to-speech: on or off, **engine**, speed, volume, the reply voice, **Make a voice from a recording**, playback, pronunciation; with an engine of your own, its GPU switch and model memory | Phonon's model folder, Hugging Face token |
 | AI agent: on or off, **name you say**, replies, what to say, targets it may use, usage | Agent type, address, key, "Use the VoxCtrl server", test attestation |
@@ -80,7 +81,7 @@ Settings then shows only what you decide on this computer:
 
 **Your own speech server.** Settings → Engine stays in hosted mode, with
 **Vox Services** as its first choice. Dictation uses the service until you pick
-another engine there: **Remote Speech Engine** to connect to your own VoxCtrl
+another engine there: **My own server** to connect to your VoxCtrl
 server (for example one in Docker; paste its pairing code), or a model on this
 computer. Picking one starts with an empty server address and key, since the
 ones shown so far were the service's. VoxCtrl remembers the choice
@@ -88,6 +89,14 @@ ones shown so far were the service's. VoxCtrl remembers the choice
 this computer when offline** doesn't change its fallback, and turning hosted
 mode off or signing out keeps it. The agent and your account voice keep using
 the service. Pick **Vox Services** again to dictate on the service (1.0.41).
+
+**An account without dictation.** The service may run your agent only
+(`speech: null`). Then Settings → Engine doesn't offer **Vox Services**:
+dictation uses the engine picked there, with all its settings, as it would
+signed out (`account.speech_not_offered`, set from what the account last said).
+If the account later includes dictation, it moves to the service unless you had
+picked an engine by hand while signed in; if it stops, your own engine comes
+back (1.0.62).
 
 **Your agent's name** is saved to your account, so VoxCtrl Keys on your phone
 answers to the same name. Change it under Settings → Vox AI Agent.

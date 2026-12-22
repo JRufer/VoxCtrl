@@ -15,6 +15,8 @@ export interface AppStatus {
   live_text_capable?: boolean;
   /** A remote speech engine is selected and its server is unreachable. */
   remote_offline?: boolean;
+  /** How long notes have been recording, while they are (tray → Notes). */
+  notes_secs?: number | null;
 }
 
 export const status = writable<AppStatus>({

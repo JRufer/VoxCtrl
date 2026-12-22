@@ -219,4 +219,5 @@ App.svelte  (route switcher)
 | `$XDG_RUNTIME_DIR/voxctrl-mcp.sock` | MCP Unix domain socket (Linux); `/tmp/voxctrl-mcp.sock` links to it |
 | `$XDG_RUNTIME_DIR/voxctrl-mcp-observe.sock` | Observe-only MCP socket (Linux): `get_status` and `wait_for_speech` only |
 | `~/.local/share/voxctrl/history/history.bin` | Dictation history, only with "Keep history between restarts" on; encrypted, key in the system keyring |
+| `~/.local/share/voxctrl/notes/` | Recorded notes, one JSON file each, owner-only, not encrypted ([Recording notes](./recording-notes.md)) |
 | `\\.\pipe\voxctrl-mcp` | MCP named pipe (Windows) |

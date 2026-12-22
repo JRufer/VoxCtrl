@@ -108,7 +108,7 @@ export const STT_ENGINES: SttEngineInfo[] = [
   },
   {
     id: "remote-openai",
-    name: "Remote Speech Engine",
+    name: "My own server",
     glyph: "🌐",
     tagline:
       "Connect to an OpenAI-compatible speech-to-text server on your network or cloud (Faster-Whisper, vLLM, etc.).",

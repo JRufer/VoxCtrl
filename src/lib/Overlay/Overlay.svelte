@@ -12,6 +12,7 @@
     EMPTY_LIVE_TRANSCRIPT,
     type LiveTranscript,
   } from "../../stores/liveTranscript";
+  import { clock } from "../Notes/notes";
   import AgentCard, { type AgentCardState } from "./AgentCard.svelte";
   import VoiceCard from "./VoiceCard.svelte";
   import Waveform from "./Waveform.svelte";
@@ -59,8 +60,12 @@
   let unlistenCommandWithdrawn: (() => void) | null = null;
   let unlistenOverlayStyleSelected: (() => void) | null = null;
 
+  // Recording notes (tray → Notes): only the time is shown, as it may be an hour.
+  let notesSecs = $derived($config.ui.show_overlay ? ($status.notes_secs ?? null) : null);
+
   // Delay unmounting the visualizer when recording/speaking/command stops to allow CSS outro animation to finish
   let isRecordingOrSpeaking = $derived(
+    notesSecs !== null ||
     ($recording && $config.ui.show_overlay) ||
     ($speaking && $config.tts.enabled && $config.tts.response_overlay) ||
     ($mcpRecording && $config.mcp.visual_feedback) ||
@@ -539,6 +544,16 @@
           <span class="pill-text">
             <span class="pill-title">SYSTEM RESPONDING</span>
             <span class="pill-target">▸ {targetLabel}</span>
+          </span>
+        </div>
+      {/if}
+
+      {#if notesSecs !== null}
+        <div class="system-response-box mcp" class:on={animateActive} data-testid="notes-pill">
+          <span class="pulse-dot"></span>
+          <span class="pill-text">
+            <span class="pill-title">RECORDING NOTES</span>
+            <span class="pill-target">▸ {clock(notesSecs)} · stop from the tray</span>
           </span>
         </div>
       {/if}
