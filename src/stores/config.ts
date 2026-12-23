@@ -197,6 +197,7 @@ export interface UiConfig {
 export interface FeaturesConfig {
   remove_fillers: boolean;
   custom_vocabulary: string[];
+  sync_vocabulary?: boolean;
   spoken_punctuation: boolean;
   auto_format_lists: boolean;
   snippets: Record<string, string>;
@@ -449,6 +450,7 @@ const defaultConfig: AppConfig = {
   features: {
     remove_fillers: true,
     custom_vocabulary: ["VoxCtrl", "Hey Vox"],
+    sync_vocabulary: false,
     spoken_punctuation: true,
     auto_format_lists: true,
     snippets: {},

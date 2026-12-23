@@ -26,6 +26,8 @@ pub struct Offers {
     pub conversation_messages: bool,
     /// Skills that run by themselves, on this device.
     pub skill_schedules: bool,
+    /// One word list for all the user's devices.
+    pub words: bool,
 }
 
 impl Agent {
@@ -42,6 +44,7 @@ impl Agent {
             task_repeat: feature("task_repeat"),
             conversation_messages: feature("conversation_messages"),
             skill_schedules: feature("skill_schedules"),
+            words: feature("words_api"),
         })
     }
 

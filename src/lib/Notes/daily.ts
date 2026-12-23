@@ -7,6 +7,7 @@ export interface Offers {
   task_repeat: boolean;
   conversation_messages: boolean;
   skill_schedules: boolean;
+  words?: boolean;
 }
 
 export type Repeat = "daily" | "weekdays" | "weekly" | "monthly";

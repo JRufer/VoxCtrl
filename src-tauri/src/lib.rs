@@ -40,6 +40,7 @@ mod tray;
 mod updater;
 mod voice_isolation;
 mod window;
+mod words;
 
 #[cfg(test)]
 mod tests;
@@ -715,6 +716,7 @@ pub fn run() {
             reminders::spawn(app_state.clone());
             notes::spawn(app_state.clone());
             schedules::spawn(app_state.clone());
+            words::spawn(app_state.clone());
             account::spawn_renewal(app.handle().clone());
             remote_commands::spawn(app_state.clone());
 
@@ -776,6 +778,7 @@ pub fn run() {
             save_note,
             open_notes,
             daily_offers,
+            words::words_sync_problem,
             opened_conversation,
             list_todos,
             save_todo,

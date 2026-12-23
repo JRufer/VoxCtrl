@@ -542,6 +542,8 @@ async fn end_session(app: &tauri::AppHandle, tell_server: bool) -> Result<(), St
     }
     cfg.account.hosted_mode = false;
     cfg.account.username = String::new();
+    // The next account's words are not mixed with this one's unasked.
+    cfg.features.sync_vocabulary = false;
     if let Some(s) = &session {
         // Keep the address for next time.
         cfg.account.server = s.server.clone();

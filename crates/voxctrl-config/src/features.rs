@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 pub struct FeaturesConfig {
     pub remove_fillers: bool,
     pub custom_vocabulary: Vec<String>,
+    /// Keep `custom_vocabulary` the same on the user's devices, through their
+    /// account (docs/synced-words.md).
+    #[serde(default)]
+    pub sync_vocabulary: bool,
     pub spoken_punctuation: bool,
     pub auto_format_lists: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -93,6 +97,7 @@ impl Default for FeaturesConfig {
         Self {
             remove_fillers: true,
             custom_vocabulary: vec!["VoxCtrl".into(), "Hey Vox".into()],
+            sync_vocabulary: false,
             spoken_punctuation: true,
             auto_format_lists: true,
             show_notification: None,
