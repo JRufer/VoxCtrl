@@ -550,6 +550,36 @@ pub fn show_lasting_notification(summary: &str, body: &str) {
     });
 }
 
+/// A notification that stays until it is dismissed, and runs `open` when it is
+/// clicked. Only a Linux desktop tells the app about a click.
+pub fn show_opening_notification(summary: &str, body: &str, open: impl FnOnce() + Send + 'static) {
+    let summary = summary.to_string();
+    let body = body.to_string();
+    std::thread::spawn(move || {
+        #[cfg(target_os = "linux")]
+        {
+            let shown = notify_rust::Notification::new()
+                .summary(&summary)
+                .body(&body)
+                .action("default", "Open")
+                .timeout(notify_rust::Timeout::Never)
+                .show();
+            if let Ok(shown) = shown {
+                let mut clicked = false;
+                shown.wait_for_action(|action| clicked = action == "default");
+                if clicked {
+                    open();
+                }
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            drop(open);
+            let _ = notify_rust::Notification::new().summary(&summary).body(&body).show();
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

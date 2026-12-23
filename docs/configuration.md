@@ -91,6 +91,7 @@ Full schema with defaults:
   "features": {
     "remove_fillers": true,
     "custom_vocabulary": [],
+    "sync_vocabulary": false,
     "spoken_punctuation": true,
     "auto_format_lists": true,
     "snippets": {},
@@ -336,6 +337,7 @@ The `.en` variants are English-only but slightly faster. `large-v3-turbo` is a d
 | `spoken_punctuation` | bool | `true` | Convert spoken punctuation words to symbols (e.g. "period" → ".") |
 | `auto_format_lists` | bool | `true` | Detect "first/second/third" patterns and reformat as a numbered list |
 | `custom_vocabulary` | string[] | `[]` | Custom words; VoxCtrl uses fuzzy Levenshtein matching to correct near-matches post-transcription |
+| `sync_vocabulary` | bool | `false` | Keep `custom_vocabulary` the same on your devices through your account (1.0.67). Signing out turns it off. See [Synced words](synced-words.md) |
 | `snippets` | object | `{}` | Short code → expansion map |
 | `early_command_detection` | bool | `true` | Transcribe the first 6 seconds of a recording while it is still going, so a voice command shows its overlay and starts loading the TTS model before the hotkey is released. Routing is still decided by the final transcript. Skipped for the remote backend and CPU-only medium/large Whisper models |
 | `paste_instead_of_typing` | bool | `true` | Deliver dictation to the focused window as one paste (your whole clipboard is backed up and restored) instead of typing it key by key. Falls back to typing if a paste cannot be sent. Has no effect on Linux Mint, where text is always typed. See [Pasting Dictation](paste.md) |
@@ -550,7 +552,7 @@ The History window (tray menu → History). Private by default: memory only, clo
 
 ### `notes` section
 
-[Recording notes](recording-notes.md) (tray menu → Notes).
+[Recording notes](recording-notes.md) (tray menu → Notes and to-dos).
 
 | Key | Type | Default | Description |
 |---|---|---|---|
@@ -600,6 +602,7 @@ Voice conversations with an AI agent. See [Talking to an AI agent](./agents.md).
   "kind": "hermes",
   "local_targets": [],
   "remote_commands": false,
+  "run_schedules": false,
   "allow_test_attestation": false
 }
 ```
@@ -623,6 +626,7 @@ Voice conversations with an AI agent. See [Talking to an AI agent](./agents.md).
 | `allow_test_attestation` | bool | `false` | Trust a hosted agent's development test attestation, which proves nothing about what it runs. Direct connection only; development servers only. See [agents.md](agents.md#attestation). |
 | `local_targets` | string[] | `[]` | Ids of output targets a hosted agent may ask to send text to, each only after you say yes. The agent sees their ids and labels, never what they run. See [agents.md](agents.md#the-hosted-voxctrl-agent). |
 | `remote_commands` | bool | `false` | While signed in to a VoxCtrl account, let the account's phone (VoxCtrl Keys) have its agent use the `local_targets` on this computer, each approved on the phone (1.0.34). See [agents.md](agents.md#remote-agent-commands). |
+| `run_schedules` | bool | `false` | Run the hosted agent's skills that have a schedule from this computer, at their times (1.0.66). Each run is a turn of the plan, so turn it on for one device. See [Skills on a schedule](daily.md#skills-on-a-schedule). |
 
 ### `account` section
 

@@ -284,6 +284,39 @@ describe("AI Agent skills", () => {
     expect(screen.getByLabelText("meal-plan is added")).toBeTruthy();
   });
 
+  test("a skill is given a time to run by itself, on this computer when asked", async () => {
+    const plain = render(AgentTab, { cfg: hostedCfg() });
+    await box();
+    expect(screen.queryByTestId("agent-skill-schedule")).toBeNull();
+    plain.unmount();
+
+    const usual = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd: string, args?: any) => {
+      if (cmd === "daily_offers") return { skill_schedules: true };
+      if (cmd === "schedule_agent_skill") {
+        const skill = skills.find((s: any) => s.id === args.id)! as any;
+        skill.schedule = args.schedule;
+        return skill;
+      }
+      return usual(cmd, args);
+    });
+    const cfg = hostedCfg();
+    render(AgentTab, { cfg });
+    const row = await screen.findByTestId("agent-skill-schedule");
+    expect(row.textContent).toContain("Runs only when you ask for it");
+    await fireEvent.click(screen.getByText("Set a time"));
+    // Weekdays at eight to begin with; Friday off.
+    await fireEvent.click(screen.getByLabelText("Friday"));
+    await fireEvent.click(screen.getByText("Save time"));
+    expect(invoke).toHaveBeenCalledWith("schedule_agent_skill", expect.objectContaining({ schedule: "0 8 * * 1,2,3,4" }));
+    expect(await screen.findByText(/Runs by itself: Mon, Tue, Wed, Thu at 8:00/)).toBeTruthy();
+    expect(screen.getByText(/won't run by itself until one of your devices has this on/)).toBeTruthy();
+    await fireEvent.click(screen.getByTestId("agent-run-schedules"));
+    expect(cfg.agent.run_schedules).toBe(true);
+    await fireEvent.click(screen.getByText("Turn off"));
+    expect(invoke).toHaveBeenCalledWith("schedule_agent_skill", expect.objectContaining({ schedule: null }));
+  });
+
   test("New skill starts from a template and is created on save", async () => {
     render(AgentTab, { cfg: hostedCfg() });
     await box();

@@ -31,6 +31,7 @@ mod reminders;
 mod remote_commands;
 mod remote_monitor;
 pub mod render_env;
+mod schedules;
 mod services;
 mod startup_log;
 mod state;
@@ -39,6 +40,7 @@ mod tray;
 mod updater;
 mod voice_isolation;
 mod window;
+mod words;
 
 #[cfg(test)]
 mod tests;
@@ -713,6 +715,8 @@ pub fn run() {
             agent::spawn_other_turns_sync(app_state.clone());
             reminders::spawn(app_state.clone());
             notes::spawn(app_state.clone());
+            schedules::spawn(app_state.clone());
+            words::spawn(app_state.clone());
             account::spawn_renewal(app.handle().clone());
             remote_commands::spawn(app_state.clone());
 
@@ -773,6 +777,20 @@ pub fn run() {
             note_markdown,
             save_note,
             open_notes,
+            daily_offers,
+            words::words_sync_problem,
+            opened_conversation,
+            list_todos,
+            save_todo,
+            finish_todo,
+            delete_todo,
+            list_conversations,
+            get_conversation,
+            continue_conversation,
+            delete_conversation,
+            message_retention,
+            set_message_retention,
+            schedule_agent_skill,
             export_agent,
             import_agent,
             agent_stop,

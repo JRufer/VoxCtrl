@@ -1,10 +1,10 @@
 # Recording notes
 
 Record a meeting or a voice memo and get a title, a summary, what was decided
-and suggested to-dos (1.0.63). Open it from the tray menu: **📝 Notes**, or
+and suggested to-dos (1.0.63). Open it from the tray menu: **📝 Notes and to-dos**, or
 **🎙 Record notes** to start straight away. Both appear once your agent says it
 writes notes (`features.recording_notes`, a hosted agent such as Vox AI that
-the app talks to directly), and **Notes** stays for as long as there are notes
+the app talks to directly), and the first stays for as long as there are notes
 on this computer.
 
 ![The Notes window](screenshots/notes.png)

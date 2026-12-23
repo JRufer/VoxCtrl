@@ -58,6 +58,10 @@ pub struct AgentConfig {
     /// account's phone (VoxCtrl Keys) have its agent use `local_targets` on
     /// this computer, as if asked here. Off by default.
     pub remote_commands: bool,
+    /// Run the hosted agent's skills that have a schedule from this computer,
+    /// at their times. Off by default: each run is a turn of the plan, and one
+    /// device is enough.
+    pub run_schedules: bool,
     /// Accept a hosted agent's development test attestation, which proves
     /// nothing about what the service runs (direct connection only). Off, a
     /// hosted agent that needs sealed sessions is refused until VoxCtrl can
@@ -84,6 +88,7 @@ impl Default for AgentConfig {
             keep_card_pinned: false,
             local_targets: Vec::new(),
             remote_commands: false,
+            run_schedules: false,
             allow_test_attestation: false,
         }
     }

@@ -733,7 +733,7 @@ pub fn open_notes_window(app: &tauri::AppHandle) -> Result<(), String> {
     }
 
     let window = tauri::WebviewWindowBuilder::new(app, NOTES_WINDOW, tauri::WebviewUrl::App("/notes".into()))
-        .title("VoxCtrl Notes")
+        .title("VoxCtrl Notes and to-dos")
         .inner_size(860.0, 720.0)
         .min_inner_size(560.0, 420.0)
         .center()

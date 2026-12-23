@@ -20,6 +20,14 @@ pub struct Offers {
     pub recording_notes: bool,
     /// To-dos added from an app.
     pub task_create: bool,
+    /// To-dos that come back daily, on weekdays, weekly or monthly.
+    pub task_repeat: bool,
+    /// Past conversations can be read.
+    pub conversation_messages: bool,
+    /// Skills that run by themselves, on this device.
+    pub skill_schedules: bool,
+    /// One word list for all the user's devices.
+    pub words: bool,
 }
 
 impl Agent {
@@ -30,7 +38,14 @@ impl Agent {
         }
         let body = self.hosted_call(self.api(reqwest::Method::GET, "/v1/capabilities", &[], None).await?)?;
         let feature = |key: &str| body.pointer(&format!("/features/{key}")).and_then(Value::as_bool) == Some(true);
-        Ok(Offers { recording_notes: feature("recording_notes"), task_create: feature("task_create") })
+        Ok(Offers {
+            recording_notes: feature("recording_notes"),
+            task_create: feature("task_create"),
+            task_repeat: feature("task_repeat"),
+            conversation_messages: feature("conversation_messages"),
+            skill_schedules: feature("skill_schedules"),
+            words: feature("words_api"),
+        })
     }
 
     /// Notes on (a piece of) a transcript. Costs a turn of the plan.
@@ -59,7 +74,7 @@ impl Agent {
         self.hosted_call(self.api(reqwest::Method::POST, "/v1/tasks", &[], Some(&body)).await?).map(|_| ())
     }
 
-    fn hosted_call(&self, (status, answer): (u16, Value)) -> Result<Value, String> {
+    pub(crate) fn hosted_call(&self, (status, answer): (u16, Value)) -> Result<Value, String> {
         if !(200..300).contains(&status) {
             return Err(format!("{}: {}", self.name, error_message(&answer, status)));
         }
@@ -89,7 +104,7 @@ mod tests {
         let (url, seen) = fake_voxagent(SIMPLE_REPLY).await;
         let agent = agent(&url, hosted::KIND).await;
         let offers = agent.offers().await.unwrap();
-        assert!(offers.recording_notes && offers.task_create);
+        assert!(offers.recording_notes && offers.task_create && offers.conversation_messages);
         let notes = agent.recording_notes("We ship on Friday.").await.unwrap();
         assert_eq!(notes.todos, vec!["Write the notes"]);
         agent.combine_notes(&[notes.clone(), notes.clone()]).await.unwrap();

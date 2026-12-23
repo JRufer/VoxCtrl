@@ -217,6 +217,31 @@ encrypted**, until you delete them. Nothing that was said is logged.
 
 ---
 
+## To-dos, conversations and skills on a schedule
+
+Your hosted agent's service keeps your to-dos and what was said to it, not this
+computer: the [To-dos and Conversations tabs](daily.md) fetch them each time
+and store nothing. Searching conversations happens on this computer. You can
+delete a conversation, or have the service keep all of them for less time.
+
+A skill runs by itself only after you turned on **Run on this computer**, and
+sends the agent no more than its name. A notification then shows the start of
+the answer, which others may see on your screen. Only which skill last ran when
+is written down here.
+
+---
+
+## Synced words
+
+Your custom dictionary stays on this computer unless you turn on **Sync with my
+account** ([Synced words](synced-words.md)). Then the whole list goes to your
+hosted agent's service, which keeps it encrypted with your account's key, for
+your other devices. It is not shown to the model. A copy of the list as last
+synced is kept beside your settings (`words.json`) while it is on. The log says
+only how many words there are.
+
+---
+
 ## Dictation history
 
 The History window (tray menu → History) lists your recent dictations so you can copy one, type it

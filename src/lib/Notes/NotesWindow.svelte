@@ -7,10 +7,27 @@
   import StopKeyRecorder from "../Settings/StopKeyRecorder.svelte";
   import VxTopbar from "../ui/VxTopbar.svelte";
   import VxIcon from "../ui/VxIcon.svelte";
+  import ConversationsPane from "./ConversationsPane.svelte";
+  import TodosPane from "./TodosPane.svelte";
+  import type { Offers } from "./daily";
   import { clock, fallbackTitle, fileName, type Note, type NoteLine, type NotesView } from "./notes";
 
-  /** Tray → Notes: record a meeting, and read, copy and save the notes on it
-   * (docs/recording-notes.md). */
+  /** Tray → Notes and to-dos: record a meeting, and read, copy and save the
+   * notes on it (docs/recording-notes.md); the to-do list; past conversations. */
+
+  type Tab = "notes" | "todos" | "conversations";
+  let offers = $state<Offers | null>(null);
+  let tab = $state<Tab>("notes");
+  /** The conversation a clicked notification was about. */
+  let conversation = $state<string | null>(null);
+  const tabs = $derived(
+    [
+      { id: "notes" as Tab, label: "Notes" },
+      ...(offers?.task_create ? [{ id: "todos" as Tab, label: "To-dos" }] : []),
+      ...(offers?.conversation_messages ? [{ id: "conversations" as Tab, label: "Conversations" }] : []),
+    ],
+  );
+  const shown = $derived(tabs.some((t) => t.id === tab) ? tab : "notes");
 
   let view = $state<NotesView | null>(null);
   let selected = $state<string | null>(null);
@@ -33,8 +50,17 @@
     return n.title || fallbackTitle(n.started_at);
   }
 
+  async function showOpened() {
+    const id = await invoke<string | null>("opened_conversation");
+    if (id) {
+      conversation = id;
+      tab = "conversations";
+    }
+  }
+
   async function refresh() {
     try {
+      offers = await invoke<Offers>("daily_offers");
       view = await invoke<NotesView>("list_notes");
       if (selected && !view.notes.some((n) => n.id === selected)) close();
       if (!selected && view.notes.length > 0) await open(view.notes[0].id);
@@ -147,9 +173,10 @@
 
   onMount(() => {
     refresh();
-    const unlisten = listen("notes-changed", () => refresh());
+    showOpened();
+    const listening = [listen("notes-changed", refresh), listen("show-conversation", showOpened)];
     return () => {
-      unlisten.then((f) => f());
+      for (const l of listening) l.then((unlisten) => unlisten());
     };
   });
 </script>
@@ -157,7 +184,7 @@
 <main class="vx-win">
   <VxTopbar scope="notes">
     {#snippet right()}
-      {#if view?.offered}
+      {#if view?.offered && shown === "notes"}
         <button
           type="button"
           class={showShortcut ? "vx-btn vx-primary vx-sm" : "vx-btn vx-sm"}
@@ -172,7 +199,15 @@
   </VxTopbar>
 
   <div class="shell">
-    {#if showShortcut}
+    {#if tabs.length > 1}
+      <div class="tabs" role="tablist" aria-label="Notes and to-dos">
+        {#each tabs as t (t.id)}
+          <button type="button" role="tab" aria-selected={shown === t.id} onclick={() => (tab = t.id)}>{t.label}</button>
+        {/each}
+      </div>
+    {/if}
+
+    {#if showShortcut && shown === "notes"}
       <div class="vx-card shortcut">
         <div class="vx-card-body padded">
           <p class="hint">Press it anywhere to start recording notes, and again to stop.</p>
@@ -195,7 +230,7 @@
           <VxIcon name="stop" size={14} /> Stop
         </button>
       </div>
-    {:else if view?.offered}
+    {:else if view?.offered && shown === "notes"}
       <div class="record">
         <div class="copy">
           <strong>Record a meeting or a voice memo</strong>
@@ -216,7 +251,11 @@
       <div class="vx-banner cyan" role="status"><VxIcon name="info" size={15} /><span>{notice}</span></div>
     {/if}
 
-    {#if view && view.notes.length === 0}
+    {#if shown === "todos"}
+      <TodosPane canRepeat={!!offers?.task_repeat} />
+    {:else if shown === "conversations"}
+      <ConversationsPane open={conversation} />
+    {:else if view && view.notes.length === 0}
       <div class="empty">
         <VxIcon name="mic" size={20} />
         <p>
@@ -367,8 +406,39 @@
     overflow: hidden;
   }
 
-  .shell > * {
+  .shell > :global(*) {
     flex: none;
+  }
+
+  .shell > :global(.pane),
+  .shell > :global(.panes) {
+    flex: 1;
+  }
+
+  .tabs {
+    display: flex;
+    gap: 4px;
+    border-bottom: 1px solid var(--vx-line);
+  }
+
+  .tabs button {
+    padding: 7px 12px;
+    font: inherit;
+    font-size: 13px;
+    color: var(--vx-txt-2);
+    background: none;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    cursor: pointer;
+  }
+
+  .tabs button:hover {
+    color: var(--vx-txt-0);
+  }
+
+  .tabs button[aria-selected="true"] {
+    color: var(--vx-txt-0);
+    border-bottom-color: var(--vx-cyan-0);
   }
 
   .shortcut .vx-card-body {
