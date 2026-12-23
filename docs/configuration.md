@@ -550,7 +550,7 @@ The History window (tray menu → History). Private by default: memory only, clo
 
 ### `notes` section
 
-[Recording notes](recording-notes.md) (tray menu → Notes).
+[Recording notes](recording-notes.md) (tray menu → Notes and to-dos).
 
 | Key | Type | Default | Description |
 |---|---|---|---|
@@ -600,6 +600,7 @@ Voice conversations with an AI agent. See [Talking to an AI agent](./agents.md).
   "kind": "hermes",
   "local_targets": [],
   "remote_commands": false,
+  "run_schedules": false,
   "allow_test_attestation": false
 }
 ```
@@ -623,6 +624,7 @@ Voice conversations with an AI agent. See [Talking to an AI agent](./agents.md).
 | `allow_test_attestation` | bool | `false` | Trust a hosted agent's development test attestation, which proves nothing about what it runs. Direct connection only; development servers only. See [agents.md](agents.md#attestation). |
 | `local_targets` | string[] | `[]` | Ids of output targets a hosted agent may ask to send text to, each only after you say yes. The agent sees their ids and labels, never what they run. See [agents.md](agents.md#the-hosted-voxctrl-agent). |
 | `remote_commands` | bool | `false` | While signed in to a VoxCtrl account, let the account's phone (VoxCtrl Keys) have its agent use the `local_targets` on this computer, each approved on the phone (1.0.34). See [agents.md](agents.md#remote-agent-commands). |
+| `run_schedules` | bool | `false` | Run the hosted agent's skills that have a schedule from this computer, at their times (1.0.66). Each run is a turn of the plan, so turn it on for one device. See [Skills on a schedule](daily.md#skills-on-a-schedule). |
 
 ### `account` section
 

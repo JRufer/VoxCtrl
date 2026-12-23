@@ -422,6 +422,11 @@ async fn speak(state: &AppState, speak_replies: bool, agent: &str, text: &str) {
             return;
         }
     }
+    say(state, agent, text).await;
+}
+
+/// Say `text` as `agent`, whatever became of the turn under way.
+pub(crate) async fn say(state: &AppState, agent: &str, text: &str) {
     if let Some(tts) = state.tts_handle.lock().await.as_ref() {
         tts.speak_utterance(voxctrl_tts::Utterance {
             text: text.to_string(),
@@ -960,6 +965,8 @@ async fn run_turn_once(
                 }
                 // The turn may have set or changed a reminder or a timer.
                 crate::reminders::refresh();
+                // Or taught the agent a skill with a schedule.
+                crate::schedules::refresh();
                 // Lengths and outcomes, never the words.
                 tracing::info!(
                     "Agent turn: {said_chars} characters to {name}, {status} in {} ms, {} characters back",
@@ -1279,6 +1286,16 @@ pub async fn save_skill(
 ) -> Result<voxctrl_agent::SkillInfo, String> {
     let service = AgentService::default();
     service.link(cfg).await?.save_skill(id, skill_md, expected_version).await
+}
+
+/// Set when a skill runs by itself, or `None` to have it wait to be asked.
+pub async fn schedule_skill(
+    cfg: &voxctrl_config::AppConfig,
+    id: &str,
+    schedule: Option<&str>,
+) -> Result<voxctrl_agent::SkillInfo, String> {
+    let service = AgentService::default();
+    service.link(cfg).await?.schedule_skill(id, schedule).await
 }
 
 /// Delete a skill for good (Settings → Vox AI Agent → Skills → Delete skill).

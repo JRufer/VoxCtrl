@@ -307,8 +307,9 @@ async fn watch(state: &Arc<AppState>, id: &str) {
 /// Tell the tray and the Notes window that something changed.
 pub fn changed(state: &AppState) {
     if let Some(app) = crate::window::get_app_handle() {
-        let offered = state.notes.offers().recording_notes;
-        let any = offered || !state.notes.store.list().is_empty();
+        let offers = state.notes.offers();
+        let offered = offers.recording_notes;
+        let any = offered || offers.task_create || offers.conversation_messages || !state.notes.store.list().is_empty();
         crate::tray::update_tray_notes(&app, any, offered || state.notes.active(), state.notes.active());
     }
     emit_change();

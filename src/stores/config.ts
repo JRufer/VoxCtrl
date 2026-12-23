@@ -70,6 +70,8 @@ export interface AgentConfig {
   local_targets: string[];
   /** Signed in: the account's phone may use local_targets on this computer. */
   remote_commands: boolean;
+  /** Run skills that have a schedule from this computer, at their times. */
+  run_schedules: boolean;
   /** Accept a hosted agent's development test attestation (development servers only). */
   allow_test_attestation: boolean;
 }
@@ -574,6 +576,7 @@ const defaultConfig: AppConfig = {
     keep_card_pinned: false,
     local_targets: [],
     remote_commands: false,
+    run_schedules: false,
     allow_test_attestation: false,
   },
   account: {

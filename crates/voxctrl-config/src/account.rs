@@ -142,7 +142,7 @@ impl HostedBackup {
     /// Put these settings back. What the user changed in hosted mode that it
     /// doesn't manage (agent replies, targets, the TTS voice choice on the
     /// service) is kept only where it has a home outside hosted mode: the
-    /// agent's reply settings, allowed targets and remote agent commands carry over.
+    /// agent's reply settings, allowed targets, remote agent commands and scheduled skills carry over.
     pub fn restore(&self, cfg: &mut AppConfig) {
         let in_hosted = cfg.agent.clone();
         // A speech engine the user picked themselves in hosted mode stays,
@@ -166,6 +166,7 @@ impl HostedBackup {
         cfg.agent.keep_card_pinned = in_hosted.keep_card_pinned;
         cfg.agent.local_targets = in_hosted.local_targets;
         cfg.agent.remote_commands = in_hosted.remote_commands;
+        cfg.agent.run_schedules = in_hosted.run_schedules;
         cfg.openai.enabled = self.openai_enabled;
         cfg.openai.on_server = self.openai_on_server;
     }

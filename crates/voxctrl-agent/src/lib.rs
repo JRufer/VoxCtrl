@@ -20,15 +20,18 @@
 //! on restart; the agent keeps its own transcript, as it does for any chat.
 
 mod clock;
+mod daily;
 pub mod hosted;
 mod notes;
 pub mod reminders;
+pub mod schedule;
 #[cfg(feature = "sealed")]
 mod sealed;
 #[cfg(feature = "sealed")]
 pub use sealed::DeviceKeys;
 pub mod speech;
 pub use clock::Clock;
+pub use daily::{PastConversation, PastMessage, PastMessages, Retention, Todo, TodoDraft};
 pub use hosted::{
     GallerySkill, ImportReport, LocalTarget, MemoryFile, SkillInfo, SkillList, SkillText, Soul, Usage, UsageCounter,
     MAX_TOOL_OUTPUT_BYTES,
@@ -877,9 +880,13 @@ impl Agent {
                 return (c.session_id.clone(), false);
             }
         }
-        let session_id = format!("voxctrl-{}", random_hex(12));
+        let session_id = Self::new_session();
         *conversation = Some(Conversation { session_id: session_id.clone(), last_used: Instant::now() });
         (session_id, true)
+    }
+
+    fn new_session() -> String {
+        format!("voxctrl-{}", random_hex(12))
     }
 
     fn touch(&self, session_id: &str) {
@@ -997,7 +1004,22 @@ impl Agent {
             (None, true) => access.instructions(),
             (None, false) => None,
         };
-        let run_id = match self.submit(&input, &session_id, extra.as_deref(), targets, clock).await {
+        self.run_in(&session_id, fresh, &input, extra.as_deref(), targets, clock, tx).await
+    }
+
+    /// Run one turn in the conversation `session_id`, `fresh` when it has just begun.
+    #[allow(clippy::too_many_arguments)]
+    async fn run_in(
+        &self,
+        session_id: &str,
+        fresh: bool,
+        input: &str,
+        extra: Option<&str>,
+        targets: &[LocalTarget],
+        clock: &Clock,
+        tx: &mpsc::Sender<TurnEvent>,
+    ) -> TurnEvent {
+        let run_id = match self.submit(input, session_id, extra, targets, clock).await {
             Ok(run_id) => run_id,
             Err(message) => {
                 warn!("Agent turn not started: {message}");
@@ -1008,7 +1030,7 @@ impl Agent {
 
         let mut text = String::new();
         let streamed = tokio::time::timeout(self.timeout, self.follow(&run_id, &mut text, tx)).await;
-        self.touch(&session_id);
+        self.touch(session_id);
         match streamed {
             Ok(Some(done)) => done,
             Ok(None) => self.settle(&run_id, text).await,
@@ -1282,6 +1304,14 @@ impl Agent {
             Some(_) => return Err("That is not a skill id.".into()),
         };
         serde_json::from_value(answer).map_err(|_| format!("{} gave an answer without the saved skill.", self.name))
+    }
+
+    /// Set when a skill runs by itself (a five-field cron line), or `None` to
+    /// have it wait to be asked. The rest of its text stays as it is.
+    pub async fn schedule_skill(&self, id: &str, schedule: Option<&str>) -> std::result::Result<SkillInfo, String> {
+        let text = self.skill(id).await?;
+        let skill_md = schedule::with_schedule(&text.skill_md, schedule)?;
+        self.save_skill(Some(id), &skill_md, Some(text.skill.version)).await
     }
 
     /// Delete a skill and its history (`DELETE /v1/skills/{id}`). One
@@ -2154,6 +2184,11 @@ impl AgentLink {
         }
     }
 
+    /// Set when a skill runs by itself, or `None` to have it wait to be asked.
+    pub async fn schedule_skill(&self, id: &str, schedule: Option<&str>) -> std::result::Result<SkillInfo, String> {
+        self.direct()?.schedule_skill(id, schedule).await
+    }
+
     pub async fn delete_skill(&self, id: &str) -> std::result::Result<(), String> {
         match self {
             AgentLink::Direct(a) => a.delete_skill(id).await,
@@ -2442,7 +2477,7 @@ pub mod testing {
     use axum::extract::{Path, State};
     use axum::http::{HeaderMap, StatusCode};
     use axum::response::IntoResponse;
-    use axum::routing::{get, post};
+    use axum::routing::{delete, get, patch, post};
     use axum::{Json, Router};
     use serde_json::{json, Value};
 
@@ -2467,6 +2502,8 @@ pub mod testing {
         pub notes: Mutex<Vec<Value>>,
         /// To-dos added through `POST /v1/tasks`.
         pub tasks: Mutex<Vec<Value>>,
+        /// Changes to a to-do, a conversation or the settings: method and path, body.
+        pub changed: Mutex<Vec<(String, Value)>>,
         /// Bodies sent to `POST /v1/me/import`.
         pub imports: Mutex<Vec<Value>>,
     }
@@ -2499,7 +2536,8 @@ pub mod testing {
             json!({"object": "voxctrl.agent.capabilities", "platform": "voxagent", "privacy_mode": "dev",
                 "features": {"run_submission": true, "run_events_sse": true, "run_status": true,
                 "run_stop": true, "run_approval": true, "local_actions": true, "sealed_transport": false,
-                "recording_notes": true, "task_create": true}}),
+                "recording_notes": true, "task_create": true, "task_repeat": true,
+                "conversation_messages": true, "skill_schedules": true}}),
         )
         .await
     }
@@ -2624,6 +2662,51 @@ pub mod testing {
                 }),
             )
             .route(
+                "/v1/tasks/{id}",
+                patch(|State(seen): State<Arc<Seen>>, Path(id): Path<String>, Json(body): Json<Value>| async move {
+                    seen.changed.lock().unwrap().push((format!("PATCH /v1/tasks/{id}"), body));
+                    Json(json!({"id": id}))
+                })
+                .delete(|State(seen): State<Arc<Seen>>, Path(id): Path<String>| async move {
+                    seen.changed.lock().unwrap().push((format!("DELETE /v1/tasks/{id}"), Value::Null));
+                    StatusCode::NO_CONTENT
+                }),
+            )
+            .route(
+                "/v1/conversations",
+                get(|| async {
+                    Json(json!({"conversations": [{"session_id": "s1", "messages": 4, "preview": "What is a haiku?",
+                        "created_at": "2026-12-20T10:00:00Z", "last_used_at": "2026-12-20T10:05:00Z"}]}))
+                }),
+            )
+            .route(
+                "/v1/conversations/{id}",
+                delete(|State(seen): State<Arc<Seen>>, Path(id): Path<String>| async move {
+                    seen.changed.lock().unwrap().push((format!("DELETE /v1/conversations/{id}"), Value::Null));
+                    StatusCode::NO_CONTENT
+                }),
+            )
+            .route(
+                "/v1/conversations/{id}/messages",
+                get(|uri: axum::http::Uri| async move {
+                    let older = uri.query() == Some("before=3");
+                    let (seq, before) = if older { (1, None) } else { (3, Some(3)) };
+                    let at = "2026-12-20T10:00:00Z";
+                    Json(json!({"before": before, "messages": [
+                        {"seq": seq, "role": "user", "content": "What is a haiku?", "created_at": at},
+                        {"seq": seq + 1, "role": "assistant", "content": "A short poem.", "created_at": at}]}))
+                }),
+            )
+            .route(
+                "/v1/me/settings",
+                get(|| async { Json(json!({"message_retention_days": 90, "max_message_retention_days": 90})) }).put(
+                    |Json(body): Json<Value>| async move {
+                        Json(json!({"message_retention_days": body["message_retention_days"],
+                            "max_message_retention_days": 90}))
+                    },
+                ),
+            )
+            .route(
                 "/v1/me/export",
                 post(|State(seen): State<Arc<Seen>>| async move {
                     let soul = seen.soul.lock().unwrap().clone();
@@ -2691,7 +2774,7 @@ pub mod testing {
                     let mut skills = seen.skills.lock().unwrap();
                     let id = format!("00000000-0000-4000-8000-{:012}", skills.len() + 1);
                     let info = json!({"id": id, "name": name, "description": skill_field(&md, "description"),
-                        "enabled": true, "version": 1, "updated_at": "2026-12-14T10:00:00Z"});
+                        "schedule": skill_field(&md, "schedule"), "enabled": true, "version": 1, "updated_at": "2026-12-14T10:00:00Z"});
                     skills.push((info.clone(), md));
                     (StatusCode::CREATED, Json(info)).into_response()
                 }),
@@ -2755,6 +2838,7 @@ pub mod testing {
                     *md = body["skill_md"].as_str().unwrap_or("").to_string();
                     info["name"] = json!(skill_field(md, "name"));
                     info["description"] = json!(skill_field(md, "description"));
+                    info["schedule"] = json!(skill_field(md, "schedule"));
                     info["version"] = json!(info["version"].as_i64().unwrap_or(1) + 1);
                     Json(info.clone()).into_response()
                 })

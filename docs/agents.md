@@ -191,6 +191,9 @@ sound (1.0.26).
   app session; one moved to a new time shows again then.
 - VoxCtrl Keys notifies on the phone the same way, so a reminder can show on
   both.
+- A reminder can repeat every day, on weekdays, weekly or monthly. Ask for it
+  ("remind me every Tuesday at 7 to take the bins out"), or set it in the
+  [to-do list](daily.md#to-dos) (1.0.66).
 - Hermes sets no reminders here.
 
 The hosted agent also does exact arithmetic and unit conversions, tells the
