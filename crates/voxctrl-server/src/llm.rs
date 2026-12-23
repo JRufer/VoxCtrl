@@ -271,10 +271,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_service_that_is_down_is_explained_not_fatal() {
-        let closed = {
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            format!("http://{}", listener.local_addr().unwrap())
-        };
+        // Bound but not listening, so connections are refused. Holding it keeps
+        // a test running beside this one from being given the same port.
+        let reserved = tokio::net::TcpSocket::new_v4().unwrap();
+        reserved.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let closed = format!("http://{}", reserved.local_addr().unwrap());
         // Starting with the service down is allowed: it may come up later.
         let relay = LlmRelay::prepare(&config(&closed, "llama3.2:1b")).await.unwrap();
         let error = relay.relay(json!({ "messages": [{ "role": "user", "content": "hi" }] })).await.unwrap_err();
