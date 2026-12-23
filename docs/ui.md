@@ -13,7 +13,7 @@ VoxCtrl opens several `WebviewWindow`s managed by Tauri:
 | Setup / Diagnostics | `/udev-warning` | 580 × 600 (min 480 × 420) | Always-on-top |
 | Update | `/update` | 560 × 620 (min 460 × 420) | Resizable, built on demand |
 | History | `/history` | 720 × 780 (min 480 × 420) | Resizable, built on demand from the tray menu |
-| Notes | `/notes` | 860 × 720 (min 560 × 420) | Resizable, built on demand from the tray menu; see [Recording notes](./recording-notes.md) |
+| Notes | `/notes` | 860 × 720 (min 560 × 420) | Resizable, built on demand from the tray menu; see [Recording notes](./recording-notes.md) and [To-dos and conversations](./daily.md) |
 | Overlay | `/overlay` | 592 × 222 | Transparent, always-on-top, no decorations, click-through |
 
 Settings, the Wizard, and Setup/Diagnostics are declared in `src-tauri/tauri.conf.json`, start hidden (`visible: false`), and are shown programmatically. The Overlay, Update, History and Notes windows are built entirely in code (`window::open_overlay_window` / `window::open_update_window` / `window::open_history_window` / `window::open_notes_window` in `src-tauri/src/window.rs`) rather than declared statically.

@@ -332,6 +332,9 @@ pub struct SkillInfo {
     /// Set when it was copied from the gallery.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gallery_slug: Option<String>,
+    /// When it runs by itself (five-field cron); the user's devices run it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
 }
@@ -345,6 +348,9 @@ fn yes() -> bool {
 pub struct SkillList {
     pub skills: Vec<SkillInfo>,
     pub limit: Option<i64>,
+    /// How many may run on a schedule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled_limit: Option<i64>,
 }
 
 impl SkillList {
@@ -354,6 +360,7 @@ impl SkillList {
         Some(Self {
             skills: skills.iter().filter_map(|s| serde_json::from_value(s.clone()).ok()).collect(),
             limit: body.get("limit").and_then(Value::as_i64),
+            scheduled_limit: body.get("scheduled_limit").and_then(Value::as_i64),
         })
     }
 }

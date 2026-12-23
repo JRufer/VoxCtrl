@@ -218,7 +218,7 @@ pub fn create_tray(app: &tauri::App) -> Result<tauri::tray::TrayIcon, tauri::Err
     let _ = NOTES_ITEMS.set(NotesItems {
         menu: menu.clone(),
         record: tauri::menu::MenuItem::with_id(app, "record_notes", TRAY_RECORD_NOTES, true, None::<&str>)?,
-        window: tauri::menu::MenuItem::with_id(app, "notes", "📝  Notes", true, None::<&str>)?,
+        window: tauri::menu::MenuItem::with_id(app, "notes", "📝  Notes and to-dos", true, None::<&str>)?,
         shown: std::sync::Mutex::new((false, false)),
     });
     let _ = SETUP_MENU_ITEM.set(setup_i);

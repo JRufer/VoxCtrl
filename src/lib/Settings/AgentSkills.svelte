@@ -12,6 +12,16 @@ Write what the agent should do, step by step, in plain words.
   import type { AppConfig } from "../../stores/config";
   import { invoke } from "@tauri-apps/api/core";
   import { untrack } from "svelte";
+  import { configDirty } from "../../stores/config";
+  import {
+    DAY_NAMES,
+    DEFAULT_SCHEDULE,
+    fromCron,
+    scheduleText,
+    toCron,
+    type Offers,
+    type Schedule,
+  } from "../Notes/daily";
   import VxIcon from "../ui/VxIcon.svelte";
   import CustomSelect from "./CustomSelect.svelte";
 
@@ -27,11 +37,15 @@ Write what the agent should do, step by step, in plain words.
     enabled: boolean;
     version: number;
     gallery_slug?: string | null;
+    /** When it runs by itself, as a cron line. */
+    schedule?: string | null;
     updated_at?: string | null;
   }
   interface SkillList {
     skills: SkillInfo[];
     limit: number | null;
+    /** How many may run by themselves. */
+    scheduled_limit?: number | null;
   }
   /** A ready-made skill to add (`GET /v1/gallery`). */
   interface GallerySkill {
@@ -72,6 +86,12 @@ Write what the agent should do, step by step, in plain words.
   /** The slug being added. */
   let adding = $state<string | null>(null);
 
+  /** The agent keeps schedules for skills. */
+  let canSchedule = $state(false);
+  /** The days and time being picked; null while they are not being changed. */
+  let picking = $state<Schedule | null>(null);
+  let scheduling = $state(false);
+
   const isNew = $derived(open !== null && open.id === null);
   const changed = $derived(open !== null && (isNew || draft !== open.original));
   const bytes = $derived(new TextEncoder().encode(draft).length);
@@ -92,6 +112,36 @@ Write what the agent should do, step by step, in plain words.
   const source = $derived(
     [cfg.agent.on_server, cfg.agent.kind, cfg.agent.url, cfg.agent.api_key, cfg.engine?.remote_openai?.endpoint].join("|"),
   );
+
+  async function saveSchedule(schedule: string | null) {
+    if (!open?.id) return;
+    const id = open.id;
+    scheduling = true;
+    error = null;
+    note = null;
+    try {
+      const saved = await invoke<SkillInfo>("schedule_agent_skill", { config: cfg, id, schedule });
+      await load(id);
+      note = saved.schedule
+        ? `${saved.name} runs by itself: ${scheduleText(saved.schedule)}.`
+        : `${saved.name} runs only when you ask for it.`;
+    } catch (e: any) {
+      error = e.toString();
+    } finally {
+      scheduling = false;
+    }
+  }
+
+  function toggleDay(day: number) {
+    if (!picking) return;
+    const days = picking.days;
+    picking.days = days.includes(day) ? days.filter((d) => d !== day) : [...days, day];
+  }
+
+  function runHere(e: Event) {
+    cfg.agent.run_schedules = (e.currentTarget as HTMLInputElement).checked;
+    configDirty.set(true);
+  }
 
   /** Without a gallery (an older service, or your own server) the button stays away. */
   async function loadGallery() {
@@ -147,6 +197,7 @@ Write what the agent should do, step by step, in plain words.
   /** Fill the box with one skill's SKILL.md. */
   async function pickSkill(id: string) {
     confirmingDelete = false;
+    picking = null;
     selected = id;
     opening = true;
     error = null;
@@ -241,6 +292,9 @@ Write what the agent should do, step by step, in plain words.
       untrack(() => {
         load();
         loadGallery();
+        invoke<Offers>("daily_offers")
+          .then((o) => (canSchedule = !!o?.skill_schedules))
+          .catch(() => (canSchedule = false));
       });
     }
   });
@@ -333,6 +387,84 @@ Write what the agent should do, step by step, in plain words.
 
     {#if stateText}
       <span class="hint state" data-testid="agent-skill-state">{stateText}</span>
+    {/if}
+
+    {#if canSchedule && current && open?.id && !changed}
+      <div class="schedule" data-testid="agent-skill-schedule">
+        <div class="schedule-row">
+          <span class="copy">
+            <span class="label">Schedule</span>
+            <span class="hint">
+              {current.schedule ? `Runs by itself: ${scheduleText(current.schedule)}.` : "Runs only when you ask for it."}
+            </span>
+          </span>
+          {#if !picking}
+            <span class="buttons">
+              {#if current.schedule}
+                <button type="button" class="vx-btn vx-sm" onclick={() => saveSchedule(null)} disabled={scheduling || opening}>
+                  Turn off
+                </button>
+              {/if}
+              <button
+                type="button"
+                class="vx-btn vx-sm"
+                onclick={() => (picking = { ...((current.schedule && fromCron(current.schedule)) || DEFAULT_SCHEDULE) })}
+                disabled={scheduling || opening}
+              >
+                <VxIcon name="clock" size={12} /> {current.schedule ? "Change" : "Set a time"}
+              </button>
+            </span>
+          {/if}
+        </div>
+        {#if picking}
+          <div class="schedule-row pick">
+            <span class="days" role="group" aria-label="Days">
+              {#each [1, 2, 3, 4, 5, 6, 0] as day (day)}
+                <button
+                  type="button"
+                  class="vx-btn vx-sm"
+                  class:vx-primary={picking.days.includes(day)}
+                  aria-pressed={picking.days.includes(day)}
+                  aria-label={DAY_NAMES[day]}
+                  onclick={() => toggleDay(day)}
+                >
+                  {DAY_NAMES[day].slice(0, 2)}
+                </button>
+              {/each}
+            </span>
+            <input type="time" aria-label="Time" bind:value={picking.time} />
+            <span class="buttons">
+              <button type="button" class="vx-btn vx-sm" onclick={() => (picking = null)} disabled={scheduling}>Cancel</button>
+              <button
+                type="button"
+                class="vx-btn vx-primary vx-sm"
+                onclick={() => picking && saveSchedule(toCron(picking))}
+                disabled={scheduling || picking.days.length === 0 || !picking.time}
+              >
+                {#if scheduling}<span class="vx-spinner"></span>{/if} Save time
+              </button>
+            </span>
+          </div>
+        {/if}
+        <label class="schedule-row here">
+          <span class="copy">
+            <span class="label">Run on this computer</span>
+            <span class="hint">
+              Skills with a schedule run from here while VoxCtrl is open, and the answer arrives as a notification.
+              Each run counts as one of your plan's turns, so turn this on for one device only.
+              {#if current.schedule && !cfg.agent.run_schedules}
+                <strong>{current.name} won't run by itself until one of your devices has this on.</strong>
+              {/if}
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            checked={cfg.agent.run_schedules}
+            onchange={runHere}
+            data-testid="agent-run-schedules"
+          />
+        </label>
+      </div>
     {/if}
 
     {#if open}
@@ -481,6 +613,48 @@ Write what the agent should do, step by step, in plain words.
   .state {
     display: block;
     padding: 6px 0 2px;
+  }
+  .schedule {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 8px 0 4px;
+    padding: 11px 12px;
+    border: 1px solid var(--vx-line);
+    border-radius: var(--vx-r-md);
+  }
+  .schedule .copy {
+    padding: 0;
+  }
+  .schedule-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+  }
+  .schedule-row.pick {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 10px;
+  }
+  .pick input[type="time"] {
+    padding: 5px 9px;
+    font: inherit;
+    font-size: 13px;
+    color: var(--vx-txt-0);
+    color-scheme: dark;
+    background: var(--vx-bg-0);
+    border: 1px solid var(--vx-line-2);
+    border-radius: var(--vx-r-md);
+  }
+  .days {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .here {
+    padding-top: 10px;
+    border-top: 1px solid var(--vx-line);
   }
   .skill-text {
     margin-top: 8px;

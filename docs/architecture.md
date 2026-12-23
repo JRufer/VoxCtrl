@@ -220,4 +220,5 @@ App.svelte  (route switcher)
 | `$XDG_RUNTIME_DIR/voxctrl-mcp-observe.sock` | Observe-only MCP socket (Linux): `get_status` and `wait_for_speech` only |
 | `~/.local/share/voxctrl/history/history.bin` | Dictation history, only with "Keep history between restarts" on; encrypted, key in the system keyring |
 | `~/.local/share/voxctrl/notes/` | Recorded notes, one JSON file each, owner-only, not encrypted ([Recording notes](./recording-notes.md)) |
+| `~/.local/share/voxctrl/schedules.json` | When each scheduled skill last ran: skill ids and times ([Schedules](./daily.md#skills-on-a-schedule)) |
 | `\\.\pipe\voxctrl-mcp` | MCP named pipe (Windows) |
