@@ -221,4 +221,5 @@ App.svelte  (route switcher)
 | `~/.local/share/voxctrl/history/history.bin` | Dictation history, only with "Keep history between restarts" on; encrypted, key in the system keyring |
 | `~/.local/share/voxctrl/notes/` | Recorded notes, one JSON file each, owner-only, not encrypted ([Recording notes](./recording-notes.md)) |
 | `~/.local/share/voxctrl/schedules.json` | When each scheduled skill last ran: skill ids and times ([Schedules](./daily.md#skills-on-a-schedule)) |
+| `~/.local/share/voxctrl/words.json` | The custom dictionary as last agreed with the account, only with Sync with my account on ([Synced words](./synced-words.md)) |
 | `\\.\pipe\voxctrl-mcp` | MCP named pipe (Windows) |

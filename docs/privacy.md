@@ -231,6 +231,17 @@ is written down here.
 
 ---
 
+## Synced words
+
+Your custom dictionary stays on this computer unless you turn on **Sync with my
+account** ([Synced words](synced-words.md)). Then the whole list goes to your
+hosted agent's service, which keeps it encrypted with your account's key, for
+your other devices. It is not shown to the model. A copy of the list as last
+synced is kept beside your settings (`words.json`) while it is on. The log says
+only how many words there are.
+
+---
+
 ## Dictation history
 
 The History window (tray menu → History) lists your recent dictations so you can copy one, type it

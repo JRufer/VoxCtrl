@@ -30,6 +30,7 @@ mod sealed;
 #[cfg(feature = "sealed")]
 pub use sealed::DeviceKeys;
 pub mod speech;
+mod words;
 pub use clock::Clock;
 pub use daily::{PastConversation, PastMessage, PastMessages, Retention, Todo, TodoDraft};
 pub use hosted::{
@@ -39,6 +40,7 @@ pub use hosted::{
 pub use notes::Offers;
 pub use reminders::{Alarm, Reminder};
 pub use speech::{speakable, SentenceBuffer};
+pub use words::{SyncedWords, WordBase};
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -2504,6 +2506,10 @@ pub mod testing {
         pub tasks: Mutex<Vec<Value>>,
         /// Changes to a to-do, a conversation or the settings: method and path, body.
         pub changed: Mutex<Vec<(String, Value)>>,
+        /// The word list and its version (`/v1/me/words`).
+        pub words: Mutex<(Vec<String>, i64)>,
+        /// What another device saves just before the next `PUT /v1/me/words`.
+        pub words_race: Mutex<Option<Vec<String>>>,
         /// Bodies sent to `POST /v1/me/import`.
         pub imports: Mutex<Vec<Value>>,
     }
@@ -2537,7 +2543,8 @@ pub mod testing {
                 "features": {"run_submission": true, "run_events_sse": true, "run_status": true,
                 "run_stop": true, "run_approval": true, "local_actions": true, "sealed_transport": false,
                 "recording_notes": true, "task_create": true, "task_repeat": true,
-                "conversation_messages": true, "skill_schedules": true}}),
+                "conversation_messages": true, "skill_schedules": true,
+                "words_api": true}}),
         )
         .await
     }
@@ -2705,6 +2712,25 @@ pub mod testing {
                             "max_message_retention_days": 90}))
                     },
                 ),
+            )
+            .route(
+                "/v1/me/words",
+                get(|State(seen): State<Arc<Seen>>| async move {
+                    let (words, version) = seen.words.lock().unwrap().clone();
+                    Json(json!({"words": words, "version": version, "max_words": 500, "max_word_chars": 60}))
+                })
+                .put(|State(seen): State<Arc<Seen>>, Json(body): Json<Value>| async move {
+                    let mut kept = seen.words.lock().unwrap();
+                    if let Some(first) = seen.words_race.lock().unwrap().take() {
+                        *kept = (first, kept.1 + 1);
+                    }
+                    if body["expected_version"] != kept.1 {
+                        let error = json!({"error": {"message": "The word list changed on another device."}});
+                        return (StatusCode::CONFLICT, Json(error)).into_response();
+                    }
+                    *kept = (serde_json::from_value(body["words"].clone()).unwrap(), kept.1 + 1);
+                    Json(json!({"words": kept.0, "version": kept.1})).into_response()
+                }),
             )
             .route(
                 "/v1/me/export",

@@ -91,6 +91,7 @@ Full schema with defaults:
   "features": {
     "remove_fillers": true,
     "custom_vocabulary": [],
+    "sync_vocabulary": false,
     "spoken_punctuation": true,
     "auto_format_lists": true,
     "snippets": {},
@@ -336,6 +337,7 @@ The `.en` variants are English-only but slightly faster. `large-v3-turbo` is a d
 | `spoken_punctuation` | bool | `true` | Convert spoken punctuation words to symbols (e.g. "period" → ".") |
 | `auto_format_lists` | bool | `true` | Detect "first/second/third" patterns and reformat as a numbered list |
 | `custom_vocabulary` | string[] | `[]` | Custom words; VoxCtrl uses fuzzy Levenshtein matching to correct near-matches post-transcription |
+| `sync_vocabulary` | bool | `false` | Keep `custom_vocabulary` the same on your devices through your account (1.0.67). Signing out turns it off. See [Synced words](synced-words.md) |
 | `snippets` | object | `{}` | Short code → expansion map |
 | `early_command_detection` | bool | `true` | Transcribe the first 6 seconds of a recording while it is still going, so a voice command shows its overlay and starts loading the TTS model before the hotkey is released. Routing is still decided by the final transcript. Skipped for the remote backend and CPU-only medium/large Whisper models |
 | `paste_instead_of_typing` | bool | `true` | Deliver dictation to the focused window as one paste (your whole clipboard is backed up and restored) instead of typing it key by key. Falls back to typing if a paste cannot be sent. Has no effect on Linux Mint, where text is always typed. See [Pasting Dictation](paste.md) |

@@ -2,7 +2,8 @@
   import type { AppConfig } from "../../stores/config";
   import { config, configDirty } from "../../stores/config";
   import { invoke } from "@tauri-apps/api/core";
-  import { onMount } from "svelte";
+  import { listen } from "@tauri-apps/api/event";
+  import { onDestroy, onMount } from "svelte";
 
   import VxIcon from "../ui/VxIcon.svelte";
   import CustomSelect from "./CustomSelect.svelte";
@@ -12,6 +13,7 @@
   import KeyValueListEditor from "./KeyValueListEditor.svelte";
   import AppStylesEditor from "./AppStylesEditor.svelte";
   import { autoResize } from "../actions";
+  import type { Offers } from "../Notes/daily";
 
   let { cfg = $bindable() } = $props<{ cfg: AppConfig }>();
   if (cfg.engine && !cfg.engine.s1_mini) {
@@ -100,8 +102,31 @@
 
   let s1MiniEnabled = $derived(!!cfg.engine.s1_mini?.enabled);
 
+  // One word list on all the user's devices (docs/synced-words.md). The
+  // switch stays while it is on, so it can be turned off without the agent.
+  let wordsOffered = $state(false);
+  let syncProblem = $state<string | null>(null);
+  let syncShown = $derived(wordsOffered || !!cfg.features.sync_vocabulary);
+
+  async function loadWordSync() {
+    try {
+      wordsOffered = (await invoke<Offers>("daily_offers"))?.words === true;
+      syncProblem = (await invoke<string | null>("words_sync_problem")) || null;
+    } catch (e) {
+      console.error("Failed to query word sync", e);
+    }
+  }
+
+  const unlisten = listen<string | null>("words-sync-changed", (event) => {
+    syncProblem = event.payload;
+  });
+  onDestroy(() => {
+    unlisten.then((stop) => stop()).catch(() => {});
+  });
+
   onMount(async () => {
     ensureS1MiniConfig();
+    loadWordSync();
     checkS1MiniDownloaded();
     try {
       const support = await invoke<{ s1_mini_gpu: string | null }>("accelerator_support");
@@ -271,6 +296,29 @@
         oninput={onCustomVocabChange}
         use:autoResize
       ></textarea>
+      {#if syncShown}
+        <label class="vx-row">
+          <div class="vx-row-copy">
+            <span class="vx-row-label">Sync with my account</span>
+            <span class="vx-row-hint">
+              Keeps this list the same on every device where this is on. The first time, the lists are combined; after
+              that, a word you add or remove on one changes the others. Your account keeps the list encrypted.
+            </span>
+          </div>
+          <input
+            type="checkbox"
+            data-testid="sync-words"
+            bind:checked={cfg.features.sync_vocabulary}
+            onchange={markDirty}
+          />
+        </label>
+        {#if cfg.features.sync_vocabulary && syncProblem}
+          <div class="vx-banner bad" role="alert">
+            <VxIcon name="alert" size={15} />
+            <span>The list isn't synced right now. {syncProblem}</span>
+          </div>
+        {/if}
+      {/if}
     </div>
   </div>
 

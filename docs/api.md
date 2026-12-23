@@ -723,6 +723,15 @@ Puts those suggestions on the to-do list. One already there is left alone.
 
 #### `open_notes()`
 
+### Synced words
+
+[Synced words](synced-words.md) follow the `features.sync_vocabulary` setting.
+A list that came from another device arrives with `config-changed`.
+
+#### `words_sync_problem() → string | null`
+Why the last sync did not work. `words-sync-changed` is emitted with the same
+when it changes.
+
 ### Account
 
 See [Your account and hosted mode](./account.md). Each command that changes
