@@ -569,6 +569,8 @@ pub fn run() {
         .on_window_event(crate::window::release_hotkeys_when_recorder_closes)
         .setup(move |app| {
             set_app_handle(app.handle().clone());
+            #[cfg(target_os = "linux")]
+            crate::window::watch_text_scale();
 
             // Set window icon programmatically on Linux/Wayland
             #[cfg(target_os = "linux")]
