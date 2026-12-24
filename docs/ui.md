@@ -24,6 +24,10 @@ separately, to the display's usable area (less its panels and the title bar).
 A 1080p display at 125% scaling has only 1536 × 864 logical pixels, so a fixed
 size would open with its bottom buttons off-screen.
 
+Sizes here are CSS pixels. KDE at 150% (and GNOME's larger text) enlarges X11
+apps through the font DPI, which WebKitGTK applies to the whole page, so
+`window::text_scale` enlarges the window by the same amount.
+
 ### Window Lifecycle
 
 Windows close like any other window: the close button destroys them rather than

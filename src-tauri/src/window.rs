@@ -63,7 +63,51 @@ pub fn fitted_size(design: (f64, f64), usable: (f64, f64)) -> (f64, f64) {
     (design.0.min(usable.0 - FRAME_WIDTH).max(1.0), design.1.min(usable.1 - FRAME_HEIGHT).max(1.0))
 }
 
+fn scaled(size: (f64, f64), by: f64) -> (f64, f64) {
+    (size.0 * by, size.1 * by)
+}
+
+/// How much the desktop enlarges a page beyond the display's own scale factor,
+/// in thousandths. See [`text_scale`].
+static TEXT_SCALE_MILLI: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1000);
+
+/// How many logical window pixels one CSS pixel takes.
+///
+/// GTK on X11 only knows whole scale factors. KDE at 150% leaves the factor at
+/// 1 and raises the font DPI to 144 instead, and GNOME's larger text does the
+/// same. WebKitGTK enlarges the whole page by that DPI, so a 1280 pixel window
+/// has room for just 853 CSS pixels unless the window grows with it.
+fn text_scale() -> f64 {
+    f64::from(TEXT_SCALE_MILLI.load(std::sync::atomic::Ordering::Relaxed)) / 1000.0
+}
+
+/// Thousandths for a `gtk-xft-dpi` value, which is DPI times 1024 and -1 when
+/// unset. Bounded, so a broken setting cannot make a window absurd.
+#[cfg(target_os = "linux")]
+fn text_scale_milli(xft_dpi: i32) -> u32 {
+    if xft_dpi <= 0 {
+        return 1000;
+    }
+    (f64::from(xft_dpi) / 1024.0 / 96.0 * 1000.0).round().clamp(500.0, 4000.0) as u32
+}
+
+/// Read the text scale and follow it when the user changes it. Main thread only.
+#[cfg(target_os = "linux")]
+pub fn watch_text_scale() {
+    use gtk::prelude::*;
+    let Some(settings) = gtk::Settings::default() else { return };
+    let read = |s: &gtk::Settings| {
+        let milli = text_scale_milli(s.property::<i32>("gtk-xft-dpi"));
+        TEXT_SCALE_MILLI.store(milli, std::sync::atomic::Ordering::Relaxed);
+    };
+    read(&settings);
+    settings.connect_notify_local(Some("gtk-xft-dpi"), move |s, _| read(s));
+}
+
 /// Size a window for the display it is on, and centre it.
+///
+/// `design` and `min` are in CSS pixels, which is what the pages are laid out
+/// in.
 ///
 /// The position is worked out here rather than left to `center()`, which goes
 /// by the window's current size. A window that is still hidden has not been
@@ -71,7 +115,9 @@ pub fn fitted_size(design: (f64, f64), usable: (f64, f64)) -> (f64, f64) {
 /// middle of the screen instead of its middle.
 ///
 /// Leaves the size as built when no display can be read.
-fn fit_to_display(window: &tauri::WebviewWindow, design: (f64, f64)) {
+fn fit_to_display(window: &tauri::WebviewWindow, design: (f64, f64), min: (f64, f64)) {
+    let text = text_scale();
+    let design = scaled(design, text);
     let monitor = window.current_monitor().ok().flatten().or_else(|| window.primary_monitor().ok().flatten());
     let Some(monitor) = monitor else {
         let _ = window.center();
@@ -83,6 +129,8 @@ fn fit_to_display(window: &tauri::WebviewWindow, design: (f64, f64)) {
     let usable = area.size.to_logical::<f64>(scale);
     let (w, h) = fitted_size(design, (usable.width, usable.height));
     let (x, y) = centred(w, h, (usable.width, usable.height));
+    let (min_w, min_h) = scaled(min, text);
+    let _ = window.set_min_size(Some(tauri::LogicalSize::new(min_w.min(w), min_h.min(h))));
     let _ = window.set_size(tauri::LogicalSize::new(w, h));
     let _ = window.set_position(tauri::LogicalPosition::new(origin.x + x, origin.y + y));
 }
@@ -127,7 +175,7 @@ pub fn open_settings_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWind
     if let Some(existing) = app.get_webview_window("settings") {
         // Declared in tauri.conf.json and hidden until now: its first showing.
         if !existing.is_visible().unwrap_or(true) {
-            fit_to_display(&existing, (SETTINGS_WIDTH, SETTINGS_HEIGHT));
+            fit_to_display(&existing, (SETTINGS_WIDTH, SETTINGS_HEIGHT), (SETTINGS_MIN_WIDTH, SETTINGS_MIN_HEIGHT));
         }
         show_and_focus_window(&existing);
         return Ok(existing);
@@ -142,7 +190,7 @@ pub fn open_settings_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWind
         .decorations(true)
         .build()
         .map_err(|e| format!("Could not open Settings: {e}"))?;
-    fit_to_display(&window, (SETTINGS_WIDTH, SETTINGS_HEIGHT));
+    fit_to_display(&window, (SETTINGS_WIDTH, SETTINGS_HEIGHT), (SETTINGS_MIN_WIDTH, SETTINGS_MIN_HEIGHT));
     Ok(window)
 }
 
@@ -190,7 +238,7 @@ pub fn release_hotkeys_when_recorder_closes(window: &tauri::Window, event: &taur
 /// is what the first launch of a fresh install uses.
 pub fn open_wizard_window(app: &tauri::AppHandle) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window(WIZARD_WINDOW) {
-        fit_to_display(&existing, (WIZARD_WIDTH, WIZARD_HEIGHT));
+        fit_to_display(&existing, (WIZARD_WIDTH, WIZARD_HEIGHT), (WIZARD_MIN_WIDTH, WIZARD_MIN_HEIGHT));
         show_and_focus_window(&existing);
         return Ok(());
     }
@@ -205,7 +253,7 @@ pub fn open_wizard_window(app: &tauri::AppHandle) -> Result<(), String> {
         .build()
         .map_err(|e| format!("Could not open the setup wizard: {e}"))?;
 
-    fit_to_display(&window, (WIZARD_WIDTH, WIZARD_HEIGHT));
+    fit_to_display(&window, (WIZARD_WIDTH, WIZARD_HEIGHT), (WIZARD_MIN_WIDTH, WIZARD_MIN_HEIGHT));
 
     Ok(())
 }
@@ -705,7 +753,7 @@ pub fn open_update_window(app: &tauri::AppHandle) -> Result<(), String> {
         .build()
         .map_err(|e| format!("Could not open the update window: {e}"))?;
 
-    fit_to_display(&window, (560.0, 620.0));
+    fit_to_display(&window, (560.0, 620.0), (460.0, 420.0));
     show_and_focus_window(&window);
     Ok(())
 }
@@ -730,7 +778,7 @@ pub fn open_history_window(app: &tauri::AppHandle) -> Result<(), String> {
         .build()
         .map_err(|e| format!("Could not open History: {e}"))?;
 
-    fit_to_display(&window, (720.0, 780.0));
+    fit_to_display(&window, (720.0, 780.0), (480.0, 420.0));
     show_and_focus_window(&window);
     Ok(())
 }
@@ -752,7 +800,7 @@ pub fn open_notes_window(app: &tauri::AppHandle) -> Result<(), String> {
         .build()
         .map_err(|e| format!("Could not open Notes: {e}"))?;
 
-    fit_to_display(&window, (860.0, 720.0));
+    fit_to_display(&window, (860.0, 720.0), (560.0, 420.0));
     show_and_focus_window(&window);
     Ok(())
 }
@@ -764,7 +812,7 @@ pub fn show_setup_window() {
     };
     if let Some(w) = handle.get_webview_window(SETUP_WINDOW) {
         if !w.is_visible().unwrap_or(true) {
-            fit_to_display(&w, (SETUP_WIDTH, SETUP_HEIGHT));
+            fit_to_display(&w, (SETUP_WIDTH, SETUP_HEIGHT), (SETUP_MIN_WIDTH, SETUP_MIN_HEIGHT));
         }
         raise_window(&w, true);
         return;
@@ -779,7 +827,7 @@ pub fn show_setup_window() {
         .resizable(true)
         .build();
     match built {
-        Ok(w) => fit_to_display(&w, (SETUP_WIDTH, SETUP_HEIGHT)),
+        Ok(w) => fit_to_display(&w, (SETUP_WIDTH, SETUP_HEIGHT), (SETUP_MIN_WIDTH, SETUP_MIN_HEIGHT)),
         Err(e) => tracing::error!("Could not open the setup window: {e}"),
     }
 }
@@ -914,6 +962,19 @@ mod tests {
     fn a_short_display_keeps_the_full_width() {
         let (w, h) = fitted_size((WIZARD_WIDTH, WIZARD_HEIGHT), (1536.0, 820.0));
         assert_eq!((w, h), (WIZARD_WIDTH, 820.0 - FRAME_HEIGHT));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn windows_grow_with_the_desktops_text_scale() {
+        assert_eq!(text_scale_milli(96 * 1024), 1000);
+        assert_eq!(text_scale_milli(144 * 1024), 1500);
+        assert_eq!(text_scale_milli(-1), 1000);
+
+        // A 2560 x 1440 monitor on KDE with X11 apps at 150%.
+        let usable = (3840.0, 2100.0);
+        let (w, h) = fitted_size(scaled((WIZARD_WIDTH, WIZARD_HEIGHT), 1.5), usable);
+        assert_eq!((w / 1.5, h / 1.5), (WIZARD_WIDTH, WIZARD_HEIGHT));
     }
 
     #[test]
