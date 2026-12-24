@@ -247,6 +247,7 @@ impl AppState {
 
     pub fn set_hotkeys_inhibited(&self, v: bool) {
         self.hotkeys_inhibited.store(v, Ordering::SeqCst);
+        self.hotkey_health.set_recorder_open(v);
     }
 
     pub fn is_processing(&self) -> bool {

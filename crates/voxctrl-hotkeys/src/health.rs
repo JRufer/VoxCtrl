@@ -112,6 +112,11 @@ pub struct ListenerHealth {
     /// any key while that window has focus — the hook stays installed and the
     /// pump thread stays alive, so nothing else here would ever notice.
     elevated_window_focused: AtomicBool,
+    /// A shortcut recorder is open in one of VoxCtrl's windows.
+    recorder_open: AtomicBool,
+    /// Where a shortcut pressed for the recorder goes, see
+    /// [`ListenerHealth::offer_to_recorder`].
+    recorder: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Vec<String>>>>,
 }
 
 impl ListenerHealth {
@@ -221,6 +226,31 @@ impl ListenerHealth {
     /// to it.
     pub fn is_private(&self) -> bool {
         matches!(self.backend(), Backend::Portal | Backend::MintDbus)
+    }
+
+    /// Where [`Self::offer_to_recorder`] sends the keys of a pressed shortcut.
+    pub fn set_recorder(&self, tx: tokio::sync::mpsc::UnboundedSender<Vec<String>>) {
+        if let Ok(mut r) = self.recorder.lock() {
+            *r = Some(tx);
+        }
+    }
+
+    pub fn set_recorder_open(&self, open: bool) {
+        self.recorder_open.store(open, Ordering::SeqCst);
+    }
+
+    /// Hand a pressed shortcut to the open recorder. True when it was taken,
+    /// and must then not count as a gesture.
+    ///
+    /// Where the desktop owns the key grab, a combination VoxCtrl already has
+    /// registered never reaches its windows: the recorder sees Ctrl of
+    /// Ctrl+Space and nothing else. The desktop's own report of the shortcut is
+    /// the only sign of what was pressed.
+    pub fn offer_to_recorder(&self, keys: &[String]) -> bool {
+        if !self.recorder_open.load(Ordering::SeqCst) {
+            return false;
+        }
+        self.recorder.lock().ok().is_some_and(|r| r.as_ref().is_some_and(|tx| tx.send(keys.to_vec()).is_ok()))
     }
 
     pub fn set_supported(&self, supported: bool) {

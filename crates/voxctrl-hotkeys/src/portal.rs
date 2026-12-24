@@ -479,6 +479,18 @@ fn injection_overlaps(engine: &GestureEngine, binding_id: &str) -> bool {
     engine.bindings().find(|b| b.id == binding_id).is_some_and(|b| voxctrl_winput::injection_overlaps(&b.keys))
 }
 
+/// Give a pressed shortcut to an open recorder instead of the gesture engine.
+///
+/// The engine must not see it: a tap gesture flips on every press, so a press
+/// spent on recording would leave the next real one ending a dictation that
+/// never began. The stop key is left alone; it has its own recorder.
+fn offered_to_recorder(engine: &GestureEngine, ids: &[String], health: &ListenerHealth) -> bool {
+    engine
+        .bindings()
+        .find(|b| b.id != TTS_STOP_BINDING_ID && ids.contains(&b.id))
+        .is_some_and(|b| health.offer_to_recorder(&b.keys))
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run(
     portal: GlobalShortcuts,
@@ -548,6 +560,9 @@ async fn run(
                             event.shortcut_id(),
                             ids.join(", ")
                         );
+                        if offered_to_recorder(&engine, ids, &health) {
+                            continue;
+                        }
                         for id in ids {
                             // The grab came back while a release for it was
                             // being held: that release was the compositor
@@ -785,6 +800,29 @@ mod tests {
             openai_system_prompt: None,
             s1_mini_enabled: None,
         }
+    }
+
+    #[test]
+    fn a_registered_shortcut_goes_to_the_recorder_only_while_one_is_open() {
+        let engine = GestureEngine::new(vec![
+            binding("dictate", &["KEY_LEFTCTRL", "KEY_SPACE"], GestureType::Toggle),
+            binding(TTS_STOP_BINDING_ID, &["KEY_ESC"], GestureType::Hold),
+        ]);
+        let health = ListenerHealth::default();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        health.set_recorder(tx);
+        let ids = ["dictate".to_string()];
+
+        assert!(!offered_to_recorder(&engine, &ids, &health));
+        assert!(rx.try_recv().is_err());
+
+        health.set_recorder_open(true);
+        assert!(offered_to_recorder(&engine, &ids, &health));
+        assert_eq!(rx.try_recv().unwrap(), ["KEY_LEFTCTRL", "KEY_SPACE"]);
+        assert!(!offered_to_recorder(&engine, &[TTS_STOP_BINDING_ID.to_string()], &health));
+
+        health.set_recorder_open(false);
+        assert!(!offered_to_recorder(&engine, &ids, &health));
     }
 
     #[test]

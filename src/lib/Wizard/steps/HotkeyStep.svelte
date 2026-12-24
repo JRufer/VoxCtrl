@@ -88,11 +88,56 @@
     wizard.recording = true;
     wizard.held = [];
     wizard.captureHint = null;
+    draining.clear();
+    down.clear();
     void invoke("set_hotkeys_inhibited", { inhibited: true }).catch(() => {});
   }
 
   function stopRecording() {
     wizard.endCapture();
+  }
+
+  /** Keys of the last capture that are still down. Until each is let go it
+   *  belongs to the recorder: a Space left to itself would press the focused
+   *  recorder button again, or scroll the step. */
+  const draining = new Set<string>();
+
+  /** Physical keys pressed during this recording. */
+  const down = new Set<string>();
+
+  function finishRecording() {
+    for (const code of down) draining.add(code);
+    down.clear();
+    stopRecording();
+  }
+
+  /**
+   * Only modifiers were let go. Where VoxCtrl reads the keyboard itself that is
+   * a usable shortcut. Where the desktop owns the grab it is not, and it also
+   * is what a combination another shortcut already holds looks like from here,
+   * so keep listening and say so. A shortcut VoxCtrl itself holds arrives as
+   * "hotkey-recorded" instead.
+   */
+  async function commitModifiers(keys: string[]) {
+    wizard.held = [];
+    const check = await invoke<KeysCheck>("check_hotkey_keys", { keys }).catch(() => null);
+    if (!wizard.recording || wizard.held.length > 0) return;
+    if (check?.accepted) {
+      finishRecording();
+      await commitCapture(keys);
+    } else {
+      const names = keys.map(keycapLabel).join(" + ");
+      wizard.captureHint =
+        `Only ${names} reached VoxCtrl. Press it together with a regular key. If you did, ` +
+        "your desktop or another app already uses that combination, so try a different one.";
+    }
+  }
+
+  /** The desktop reported a shortcut VoxCtrl already holds, pressed for us. */
+  function onRecordedByDesktop(keys: string[]) {
+    if (!wizard.recording) return;
+    finishRecording();
+    void commitCapture(keys);
   }
 
   /**
@@ -126,23 +171,45 @@
   }
 
   function onKeyDown(e: KeyboardEvent) {
-    if (!wizard.recording) return;
+    if (!wizard.recording) {
+      if (draining.has(e.code)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     const key = mapBrowserKeyToEvdev(e.key, e.code);
     if (e.key === "Escape" && wizard.held.length === 0) {
-      stopRecording();
+      down.add(e.code);
+      finishRecording();
       return;
     }
+    down.add(e.code);
     if (!wizard.held.includes(key)) wizard.held = [...wizard.held, key];
   }
 
   function onKeyUp(e: KeyboardEvent) {
-    if (!wizard.recording) return;
+    if (!wizard.recording) {
+      if (draining.delete(e.code)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
+    down.delete(e.code);
     const captured = [...wizard.held];
-    stopRecording();
+    // The rest of a combination already dealt with, or the key that started
+    // the recording being let go.
+    if (captured.length === 0) return;
+    if (isModifiersOnly(captured)) {
+      void commitModifiers(captured);
+      return;
+    }
+    finishRecording();
     void commitCapture(captured);
   }
 
@@ -233,6 +300,9 @@
     // The backend watches the shortcut listener and announces when it starts
     // working, so approving the portal dialog unblocks this step on its own.
     const unlisten = listen<boolean>("setup-status-changed", () => void refreshStatus());
+    const unlistenRecorded = listen<string[]>("hotkey-recorded", (e) =>
+      onRecordedByDesktop(e.payload),
+    );
     // Belt and braces: some desktops accept a shortcut without the watcher
     // noticing until its next sweep.
     const poll = setInterval(() => {
@@ -246,6 +316,7 @@
     return () => {
       clearInterval(poll);
       void unlisten.then((off) => off()).catch(() => {});
+      void unlistenRecorded.then((off) => off()).catch(() => {});
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp, true);
       // Unconditionally: leaving this step means nobody is recording, however

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
   import type { OutputTarget, HotkeyBinding } from "./routing-types";
   import { config } from "../../stores/config";
   import TargetEditorModal from "./TargetEditorModal.svelte";
@@ -334,6 +335,18 @@
         invoke("set_hotkeys_inhibited", { inhibited: false }).catch(() => {});
       }
     };
+  });
+
+  // Where the desktop owns the key grab, a shortcut VoxCtrl already holds never
+  // reaches this window: only its modifiers do. The backend reports the press.
+  $effect(() => {
+    const unlisten = listen<string[]>("hotkey-recorded", (e) => {
+      if (recordingTarget !== "keys") return;
+      currentlyPressedKeys = [];
+      recordingTarget = null;
+      void commitCapture(e.payload);
+    });
+    return () => void unlisten.then((off) => off()).catch(() => {});
   });
 
   // Result of validating the last captured combination (see `KeysCheck`).
