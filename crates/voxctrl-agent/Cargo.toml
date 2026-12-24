@@ -29,7 +29,7 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 
 # Sealed sessions with the hosted VoxCtrl agent (end-to-end encrypted,
 # attested). Pinned by commit until the client is tagged.
-voxagent-client = { git = "https://github.com/JRufer/voxagent-client", rev = "1aeb0d483b6530ca3b7bf3fcc818fe69aa19bd8e", optional = true }
+voxagent-client = { git = "https://github.com/JRufer/voxagent-client", rev = "9b6f41b93fc8b7f23c96373581137d45850d3c8a", optional = true }
 uuid = { version = "1", optional = true }
 base64 = { workspace = true, optional = true }
 zeroize = { version = "1", optional = true }
