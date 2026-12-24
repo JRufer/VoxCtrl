@@ -43,6 +43,19 @@
   let advancing = $state(false);
   let advanceError = $state<string | null>(null);
 
+  let screen = $state<HTMLElement | null>(null);
+  /** More of this step lies below the bottom edge of the window. */
+  let moreBelow = $state(false);
+
+  function measureScroll() {
+    if (!screen) return;
+    moreBelow = screen.scrollHeight - screen.clientHeight - screen.scrollTop > 24;
+  }
+
+  function scrollOn() {
+    screen?.scrollBy({ top: screen.clientHeight * 0.8, behavior: "smooth" });
+  }
+
   const step = $derived(wizard.step);
   const blocker = $derived(blockers[step] ?? null);
 
@@ -57,6 +70,14 @@
             : "Finish"
           : "Continue →",
   );
+
+  // The scroll position belongs to the area, not to the step in it: without
+  // this a step opens scrolled to wherever the one before it was left.
+  $effect(() => {
+    void step;
+    if (screen) screen.scrollTop = 0;
+    measureScroll();
+  });
 
   async function next() {
     if (advancing) return;
@@ -159,7 +180,15 @@
       })
       .catch((e) => console.error("Wizard: could not check for the error-test flag:", e));
 
+    // Cards open, notices appear and the window is resized: each changes
+    // whether anything is left below the edge.
+    const mutations = new MutationObserver(measureScroll);
+    if (screen) mutations.observe(screen, { childList: true, subtree: true });
+    window.addEventListener("resize", measureScroll);
+
     return () => {
+      mutations.disconnect();
+      window.removeEventListener("resize", measureScroll);
       window.removeEventListener("error", onError);
       window.removeEventListener("unhandledrejection", onRejection);
     };
@@ -174,12 +203,12 @@
     <span class="vx-mono vx-dim">// setup</span>
     <div class="vx-spacer"></div>
     <span class="vx-mono vx-faint">
-      step {step + 1} / {STEP_LABELS.length} · every choice editable later in Settings
+      step {step + 1} / {STEP_LABELS.length}<span class="vx-aside">{" · every choice editable later in Settings"}</span>
     </span>
   </header>
 
   <!-- screen -->
-  <main class="vx-screen" class:vx-leaving={wizard.leaving}>
+  <main class="vx-screen" class:vx-leaving={wizard.leaving} bind:this={screen} onscroll={measureScroll}>
     {#if !$configLoaded}
       <div class="vx-loading"><span class="vx-spinner"></span> Loading your settings…</div>
     {:else if step === 0}
@@ -201,6 +230,13 @@
 
   <!-- progress tracker -->
   <footer class="vx-footer">
+    {#if moreBelow && !wizard.leaving}
+      <div class="vx-fade" aria-hidden="true"></div>
+      <button class="vx-more" onclick={scrollOn}>More below ↓</button>
+    {/if}
+    {#if blocker}
+      <span class="vx-blocker" role="status">{blocker}</span>
+    {/if}
     <div class="vx-nav-left">
       {#if step > 0}
         <button class="vx-btn vx-ghost" onclick={back} disabled={advancing}>← Back</button>
@@ -232,9 +268,6 @@
     </div>
 
     <div class="vx-nav-right">
-      {#if blocker && !advancing}
-        <span class="vx-blocker" title={blocker}>{blocker}</span>
-      {/if}
       <button
         class="vx-btn vx-primary"
         onclick={next}
@@ -298,6 +331,7 @@
     font-family: var(--vx-mono);
     font-size: 11px;
     letter-spacing: 0.1em;
+    white-space: nowrap;
   }
 
   .vx-dim {
@@ -324,6 +358,13 @@
     transition: opacity 0.2s ease, transform 0.2s var(--vx-ease);
   }
 
+  /* On a very wide window the step stays a readable width. */
+  .vx-screen > :global(*) {
+    width: 100%;
+    max-width: 1440px;
+    margin-inline: auto;
+  }
+
   .vx-screen.vx-leaving {
     opacity: 0;
     transform: translateY(10px);
@@ -340,10 +381,12 @@
 
   .vx-footer {
     flex: none;
+    position: relative;
     display: grid;
-    grid-template-columns: 170px 1fr auto;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-areas: "back track blocker next";
     align-items: center;
-    gap: 28px;
+    gap: 8px 20px;
     border-top: 1px solid var(--vx-line);
     background: rgba(14, 17, 22, 0.8);
     padding: 10px 32px 12px;
@@ -357,8 +400,43 @@
     gap: 12px;
   }
 
+  .vx-nav-left {
+    grid-area: back;
+  }
+
   .vx-nav-right {
+    grid-area: next;
     justify-content: flex-end;
+  }
+
+  .vx-more {
+    position: absolute;
+    left: 32px;
+    bottom: calc(100% + 10px);
+    padding: 6px 13px;
+    border-radius: 999px;
+    border: 1px solid var(--vx-cyan-b);
+    background: var(--vx-bg-2);
+    color: var(--vx-cyan-1);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+  }
+
+  /* Content running under the footer fades out instead of looking cut off. */
+  .vx-fade {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+    height: 24px;
+    background: linear-gradient(to top, var(--vx-bg-0), transparent);
+    pointer-events: none;
+  }
+
+  .vx-more:hover {
+    background: var(--vx-bg-3);
   }
 
   .vx-skip {
@@ -367,7 +445,8 @@
   }
 
   .vx-blocker {
-    max-width: 340px;
+    grid-area: blocker;
+    max-width: 230px;
     font-size: 12px;
     line-height: 1.35;
     color: var(--vx-txt-2);
@@ -375,6 +454,7 @@
   }
 
   .vx-track {
+    grid-area: track;
     display: flex;
     align-items: center;
     min-width: 0;
@@ -391,8 +471,8 @@
     flex-direction: column;
     align-items: center;
     gap: 6px;
-    min-width: 62px;
-    padding: 4px 6px;
+    min-width: 56px;
+    padding: 4px;
     border: 0;
     background: transparent;
     font: inherit;
@@ -494,15 +574,35 @@
     font-size: 13px;
   }
 
-  /* Narrow windows: the tracker labels are the first thing worth losing. */
-  @media (max-width: 1000px) {
+  /* Under this width the reason Continue is blocked gets a line of its own
+     instead of squeezing the tracker. */
+  @media (max-width: 1100px) {
     .vx-footer {
-      grid-template-columns: 110px 1fr auto;
-      gap: 16px;
-      padding: 10px 18px 12px;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      grid-template-areas:
+        "blocker blocker blocker"
+        "back track next";
     }
 
-    .vx-track-label {
+    .vx-blocker {
+      max-width: none;
+    }
+  }
+
+  /* Narrow windows: the tracker labels are the first thing worth losing. */
+  @media (max-width: 860px) {
+    .vx-footer {
+      gap: 8px 12px;
+      padding: 10px 16px 12px;
+    }
+
+    .vx-track-step {
+      min-width: 0;
+      padding: 4px 2px;
+    }
+
+    .vx-track-label,
+    .vx-aside {
       display: none;
     }
 
@@ -512,6 +612,26 @@
 
     .vx-screen {
       padding: 18px 20px 14px;
+    }
+
+    .vx-more {
+      left: 20px;
+    }
+  }
+
+  @media (max-width: 620px) {
+    .vx-ring {
+      width: 22px;
+      height: 22px;
+      font-size: 10px;
+    }
+
+    .vx-track-line {
+      min-width: 2px;
+    }
+
+    .vx-footer .vx-btn {
+      padding: 0 12px;
     }
   }
 </style>

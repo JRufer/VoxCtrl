@@ -127,6 +127,26 @@ describe("SetupWizard shell", () => {
     expect(screen.getByText(/step 1 \/ 7/)).toBeTruthy();
   });
 
+  test("says when a step continues below the window, and starts each step at the top", async () => {
+    render(SetupWizard);
+    await screen.findByText(/Speak to/);
+    expect(screen.queryByText(/More below/)).toBeNull();
+
+    const area = document.querySelector(".vx-screen") as HTMLElement;
+    Object.defineProperty(area, "scrollHeight", { value: 900, configurable: true });
+    Object.defineProperty(area, "clientHeight", { value: 400, configurable: true });
+    await fireEvent(window, new Event("resize"));
+    expect(await screen.findByText(/More below/)).toBeTruthy();
+
+    area.scrollTop = 500;
+    await fireEvent.scroll(area);
+    await waitFor(() => expect(screen.queryByText(/More below/)).toBeNull());
+
+    wizard.goTo(1);
+    await screen.findByText(/Which ears/);
+    await waitFor(() => expect(area.scrollTop).toBe(0));
+  });
+
   test("offers a way out that still leaves a configured app behind", async () => {
     render(SetupWizard);
     const skip = await screen.findByText("Skip setup");
@@ -192,6 +212,19 @@ describe("SetupWizard shell", () => {
 });
 
 describe("EngineStep", () => {
+  test("shows no engine as chosen until one is, so Continue's reason makes sense", async () => {
+    invoke.mockImplementation(async () => false);
+    const reasons: (string | null)[] = [];
+    render(EngineStep, { registerGate: noopGate, setBlocker: (_: number, r: string | null) => reasons.push(r) });
+    await waitFor(() => expect(reasons.at(-1)).toBe("Choose a transcription engine to continue."));
+    const card = screen.getByText("whisper.cpp", { selector: ".engine-name" }).closest(".engine-card") as HTMLElement;
+    expect(card.getAttribute("aria-checked")).toBe("false");
+
+    await fireEvent.click(card);
+    expect(card.getAttribute("aria-checked")).toBe("true");
+    await waitFor(() => expect(reasons.at(-1)).toBe("Choose a model size to continue."));
+  });
+
   test("says the chosen model will download before the next step", async () => {
     invoke.mockImplementation(async (cmd: string) => {
       if (cmd === "check_model_downloaded") return false;
@@ -228,6 +261,7 @@ describe("EngineStep", () => {
 
     const cards = await screen.findAllByRole("radio");
     const [whisper, moonshine, parakeet, cohere, remote] = cards;
+    await fireEvent.click(whisper);
     expect(whisper.getAttribute("aria-checked")).toBe("true");
 
     await fireEvent.click(moonshine);
@@ -770,6 +804,19 @@ describe("VoiceStep", () => {
     await fireEvent.click(button);
 
     await waitFor(() => expect(screen.getAllByTitle("Play a sample").length).toBeGreaterThan(0));
+  });
+
+  test("downloading a voice also picks it", async () => {
+    invoke.mockImplementation(async (cmd: string) => cmd === "inflect_micro_available");
+    render(VoiceStep, { setBlocker: noopBlocker });
+
+    const card = (await screen.findByText("Pocket TTS")).closest(".card") as HTMLElement;
+    await fireEvent.click(within(card).getByText(/Download 130 MB/));
+
+    let current: any;
+    config.subscribe((c) => (current = c))();
+    expect(current.tts.engine).toBe("pocket_tts");
+    expect(current.tts.enabled).toBe(true);
   });
 
   test("playing a sample saves the engine choice and speaks through the app", async () => {
@@ -1376,6 +1423,16 @@ describe("DoneStep", () => {
     render(DoneStep);
     await waitFor(() => expect(screen.getByText("ready")).toBeTruthy());
     expect(screen.queryByText("Copy diagnostics")).toBeNull();
+  });
+
+  test("names Cohere Transcribe when that is the chosen engine", async () => {
+    invoke.mockImplementation(async (cmd: string) => (cmd === "get_setup_status" ? setupStatus() : undefined));
+    const cfg = baseConfig();
+    cfg.engine.backend = "cohere";
+    cfg.engine.cohere = { model_size: "2b", language: "auto", device: "auto", style: "clean" };
+    config.set(cfg);
+    render(DoneStep);
+    expect(await screen.findByText("Cohere Transcribe · 2b")).toBeTruthy();
   });
 
   test("offers automatic update checks, unticked, and ticking it sets the opt-in", async () => {

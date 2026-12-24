@@ -10,11 +10,11 @@
    * lands the user on a screen that cannot work yet.
    */
   const cards = [
-    { glyph: "∇", n: "01", title: "Transcription engine", desc: "whisper.cpp or Moonshine, sized to your hardware." },
-    { glyph: "⌁", n: "02", title: "Hotkey", desc: "A gesture and a key combo to start talking." },
-    { glyph: "⌬", n: "03", title: "Overlay", desc: "A visual signal while the mic is live — or none." },
-    { glyph: "◉", n: "04", title: "Live test", desc: "Dictate into a box and watch it land." },
-    { glyph: "⊕", n: "05", title: "Voice output", desc: "Optional: let agents talk back through your speakers." },
+    { glyph: "∇", title: "Transcription engine", desc: "Turns speech into text, sized to your hardware." },
+    { glyph: "⌁", title: "Hotkey", desc: "A gesture and a key combo to start talking." },
+    { glyph: "⌬", title: "Overlay", desc: "A visual signal while the mic is live — or none." },
+    { glyph: "◉", title: "Live test", desc: "Dictate into a box and watch it land." },
+    { glyph: "⊕", title: "Voice output", desc: "Optional: let agents talk back through your speakers." },
   ];
 </script>
 
@@ -29,7 +29,8 @@
     <h1>Speak to <span>anything</span> on your machine.</h1>
     <p>
       A few minutes of setup. Pick a transcription engine, bind a hotkey, choose how VoxCtrl shows
-      itself, and test it end to end. Everything runs on this device — nothing leaves it.
+      itself, and test it end to end. Everything runs on this device unless you choose your own
+      server.
     </p>
     <div class="reassure">
       <span>↺</span> Nothing is permanent — every choice can be changed later in Settings.
@@ -37,11 +38,11 @@
   </div>
 
   <div class="cards">
-    {#each cards as c}
+    {#each cards as c, i}
       <div class="vx-card step-card">
         <div class="head">
           <span class="glyph">{c.glyph}</span>
-          <span class="num">{c.n}</span>
+          <span class="num">{String(i + 2).padStart(2, "0")}</span>
         </div>
         <div class="title">{c.title}</div>
         <div class="desc">{c.desc}</div>
@@ -52,10 +53,9 @@
 
 <style>
   .welcome {
-    flex: 1;
-    min-height: 0;
+    flex: 1 0 auto;
     display: grid;
-    grid-template-columns: 1.1fr 1fr;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
     gap: 48px;
     align-items: center;
   }
@@ -130,7 +130,7 @@
 
   .cards {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
   }
 
@@ -171,11 +171,37 @@
     color: var(--vx-txt-2);
   }
 
-  @media (max-width: 1000px) {
+  @media (max-width: 860px) {
     .welcome {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
       gap: 24px;
-      align-content: start;
+      align-content: center;
+    }
+
+    .cards {
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    }
+
+    .reassure {
+      border-radius: 14px;
+    }
+  }
+
+  /* Short windows: the logo gives way before the text does. */
+  @media (max-height: 720px) {
+    .halo {
+      width: 64px;
+      height: 64px;
+      margin-bottom: 14px;
+    }
+
+    .halo img {
+      width: 36px;
+      height: 36px;
+    }
+
+    .step-card {
+      padding: 12px 14px;
     }
   }
 </style>

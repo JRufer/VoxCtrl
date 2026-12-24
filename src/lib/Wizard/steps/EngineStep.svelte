@@ -128,8 +128,14 @@
       : !!whisperDownloaded[selectedModel],
   );
 
+  /** The config always names an engine and a size. Until the user has picked
+   *  them, or the model is already here, neither is shown as chosen: a ticked
+   *  card beside "Choose an engine to continue" contradicts itself. */
+  const engineConfirmed = $derived(wizard.engineChosen || selectedReady);
+  const modelConfirmed = $derived(wizard.modelChosen || selectedReady);
+
   function isSelected(engine: SttEngineId, model: ModelOption): boolean {
-    if (engine !== selectedEngine) return false;
+    if (engine !== selectedEngine || !modelConfirmed) return false;
     return model.id === (engine === "remote-openai"
       ? ($config.engine.remote_openai?.model || "whisper-1")
       : engine === "parakeet"
@@ -408,28 +414,6 @@
 
   /** Metrics for one engine card, recomputed from the model it has selected. */
   function metricsFor(engine: (typeof STT_ENGINES)[number]) {
-    if (engine.id === "remote-openai") {
-      const remoteModel = $config.engine.remote_openai?.model || "whisper-1";
-      return {
-        model: { id: remoteModel, mb: 0, speed: 0.95, accuracy: 0.95 },
-        rows: [
-          { label: "speed", pct: 95, value: "network", color: "var(--vx-cyan-0)", dim: false },
-          { label: "accuracy", pct: 95, value: "server", color: "var(--vx-cyan-2)", dim: false },
-          { label: "RAM", pct: 2, value: "offloaded", color: "var(--vx-gold-1)", dim: false },
-          {
-            label: "VRAM",
-            pct: 0,
-            value: "0 MB",
-            color: "var(--vx-gold-0)",
-            dim: true,
-          },
-        ],
-        quiet: accuracyBars(12, 0.95),
-        noisy: accuracyBars(12, 0.92),
-        quietPct: "server",
-        noisyPct: "server",
-      };
-    }
     const chosen =
       engine.id === "parakeet"
         ? $config.engine.parakeet.model_size
@@ -468,7 +452,7 @@
 <div class="engine-step">
   <div class="head">
     <div class="copy">
-      <span class="vx-eyebrow">// 01 · transcription engine</span>
+      <span class="vx-eyebrow">// 02 · transcription engine</span>
       <h2 class="vx-title">Which ears should VoxCtrl use?</h2>
       <p class="vx-lede">
         Choose between on-device engines (<b>whisper.cpp</b>, <b>Moonshine</b>, <b>Parakeet TDT</b>, <b>Cohere Transcribe</b>) or connect to <b>your own server</b> over your network.
@@ -513,7 +497,7 @@
   <div class="engines">
     {#each STT_ENGINES as engine}
       {@const m = metricsFor(engine)}
-      {@const on = selectedEngine === engine.id}
+      {@const on = engineConfirmed && selectedEngine === engine.id}
       <div
         class="vx-card engine-card"
         class:vx-on={on}
@@ -547,17 +531,17 @@
           {#if engine.id === "moonshine" && !moonshineAvailable}
             <div class="warn">
               This build was compiled without the Moonshine backend — choosing it runs whisper.cpp
-              with the model above instead.
+              instead.
             </div>
           {:else if engine.id === "parakeet" && !parakeetAvailable}
             <div class="warn">
               This build was compiled without the Parakeet backend — choosing it runs whisper.cpp
-              with the model above instead.
+              instead.
             </div>
           {:else if engine.id === "cohere" && !cohereAvailable}
             <div class="warn">
               This install has no <code>voxctrl-cohere-sidecar</code> — choosing it runs whisper.cpp
-              with the model above instead.
+              instead.
             </div>
           {/if}
         </div>
@@ -605,17 +589,6 @@
                 {/if}
               </button>
             </div>
-
-            <div class="metrics">
-              {#each m.rows as row}
-                <div class="metric" class:dim={row.dim}>
-                  <div class="metric-head"><span>{row.label}</span><span>{row.value}</span></div>
-                  <div class="vx-meter">
-                    <div style:width="{row.pct}%" style:background={row.color}></div>
-                  </div>
-                </div>
-              {/each}
-            </div>
           {:else}
             <div class="vx-label">model size</div>
             <div class="sizes">
@@ -649,24 +622,26 @@
           {/if}
         </div>
 
-        <div class="right-col">
-          <div class="spark">
-            <div class="spark-head"><span>◌ quiet room</span><span>{m.quietPct}</span></div>
-            <div class="spark-bars">
-              {#each m.quiet as b}
-                <div style:height="{b.h}%" style:opacity={b.o}></div>
-              {/each}
+        {#if engine.id !== "remote-openai"}
+          <div class="right-col">
+            <div class="spark">
+              <div class="spark-head"><span>◌ quiet room</span><span>{m.quietPct}</span></div>
+              <div class="spark-bars">
+                {#each m.quiet as b}
+                  <div style:height="{b.h}%" style:opacity={b.o}></div>
+                {/each}
+              </div>
+            </div>
+            <div class="spark">
+              <div class="spark-head"><span>≋ noisy room</span><span>{m.noisyPct}</span></div>
+              <div class="spark-bars">
+                {#each m.noisy as b}
+                  <div style:height="{b.h}%" style:opacity={b.o}></div>
+                {/each}
+              </div>
             </div>
           </div>
-          <div class="spark">
-            <div class="spark-head"><span>≋ noisy room</span><span>{m.noisyPct}</span></div>
-            <div class="spark-bars">
-              {#each m.noisy as b}
-                <div style:height="{b.h}%" style:opacity={b.o}></div>
-              {/each}
-            </div>
-          </div>
-        </div>
+        {/if}
       </div>
     {/each}
   </div>
@@ -705,8 +680,9 @@
 
 <style>
   .engine-step {
-    flex: 1;
-    min-height: 0;
+    /* Fill the window when there is room, never shrink below the content:
+       the wizard's screen area is what scrolls. */
+    flex: 1 0 auto;
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -738,8 +714,8 @@
   }
 
   .gpu-toggle {
-    flex: none;
-    width: 380px;
+    flex: 0 1 380px;
+    min-width: 300px;
     display: flex;
     align-items: center;
     gap: 12px;
@@ -790,6 +766,7 @@
 
   .gpu-title {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
     font-weight: 600;
@@ -805,6 +782,7 @@
     font-family: var(--vx-mono);
     font-size: 10px;
     letter-spacing: 0.1em;
+    white-space: nowrap;
     color: var(--vx-txt-3);
     transition: color 0.3s;
   }
@@ -822,23 +800,18 @@
   }
 
   .engines {
-    flex: 1;
-    min-height: 0;
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 10px;
-    /* Five engines make a third row; scroll it rather than push the footer off. */
-    overflow-y: auto;
   }
 
   .engine-card {
     position: relative;
-    padding: 14px 18px;
+    padding: 14px 16px;
     border-radius: 14px;
-    display: grid;
-    grid-template-columns: 1fr 144px;
-    gap: 10px 14px;
-    align-content: start;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
   }
 
   .left-col {
@@ -851,10 +824,6 @@
     right: 12px;
     width: 22px;
     height: 22px;
-  }
-
-  .engine-head {
-    grid-column: 1 / -1;
   }
 
   .name-row {
@@ -881,8 +850,7 @@
   .tagline {
     font-size: 12px;
     color: var(--vx-txt-2);
-    line-height: 1.35;
-    max-width: 92%;
+    line-height: 1.4;
   }
 
   .warn {
@@ -979,7 +947,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    max-width: 240px;
+    min-width: 0;
     text-align: right;
   }
 
@@ -1004,10 +972,10 @@
   }
 
   .metrics {
-    margin-top: 14px;
-    display: flex;
-    flex-direction: column;
-    gap: 7px;
+    margin-top: 12px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px 14px;
   }
 
   .metric {
@@ -1035,15 +1003,14 @@
   }
 
   .right-col {
-    width: 144px;
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
+    margin-top: auto;
   }
 
   .spark {
-    width: 144px;
-    height: 80px;
+    height: 68px;
     box-sizing: border-box;
     padding: 7px 9px;
     border-radius: 10px;
@@ -1084,12 +1051,33 @@
   }
 
   .status-row {
-    flex: none;
+    /* Pinned to the bottom of the scrolling area, so a download's progress or
+       failure is on screen wherever the page is scrolled to. */
+    position: sticky;
+    bottom: 0;
+    margin-top: auto;
+    /* Clear of the wizard's "More below" button. */
+    padding-left: 130px;
     display: flex;
     justify-content: flex-end;
+    pointer-events: none;
   }
 
-  @media (max-width: 1100px) {
+  .status-row .vx-pill {
+    background: var(--vx-bg-1);
+    border-radius: 14px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    pointer-events: auto;
+  }
+
+  @media (max-width: 1140px) {
+    .engines {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 900px) {
     .head {
       flex-direction: column;
       align-items: stretch;
@@ -1097,11 +1085,13 @@
     }
 
     .gpu-toggle {
-      width: 100%;
+      flex: none;
     }
+  }
 
+  @media (max-width: 720px) {
     .engines {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>
