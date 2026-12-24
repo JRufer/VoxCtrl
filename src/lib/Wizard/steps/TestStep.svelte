@@ -33,6 +33,8 @@
       ? `My own server · ${$config.engine.remote_openai?.model || "whisper-1"}`
       : $config.engine.backend === "parakeet"
       ? `Parakeet TDT · ${$config.engine.parakeet.model_size}`
+      : $config.engine.backend === "cohere"
+      ? `Cohere Transcribe · ${$config.engine.cohere?.model_size ?? "nano"}`
       : $config.engine.backend === "moonshine"
       ? `Moonshine · ${$config.engine.moonshine.model_size}`
       : `whisper.cpp · ${$config.engine.whisper_cpp.model_size} · ${
@@ -99,7 +101,7 @@
 <div class="test-step">
   <div class="head">
     <div class="copy">
-      <span class="vx-eyebrow">// 04 · live test</span>
+      <span class="vx-eyebrow">// 05 · live test</span>
       <h2 class="vx-title">Say something.</h2>
       <p class="vx-lede">
         Click into the box, then <b>{gesture.verb}</b> your binding and speak. Your words land where
@@ -160,8 +162,9 @@
 
 <style>
   .test-step {
-    flex: 1;
-    min-height: 0;
+    /* Fill the window when there is room, never shrink below the content:
+       the wizard's screen area is what scrolls. */
+    flex: 1 0 auto;
     display: flex;
     flex-direction: column;
     gap: 14px;
@@ -183,9 +186,10 @@
 
   .combo {
     display: flex;
+    flex-wrap: wrap;
     gap: 10px;
     align-items: center;
-    flex: none;
+    flex: 0 1 auto;
   }
 
   .gesture-pill {
@@ -200,8 +204,9 @@
 
   .box {
     position: relative;
-    flex: 1;
-    min-height: 0;
+    flex: 1 0 auto;
+    min-height: 280px;
+    max-height: 560px;
     border-radius: 18px;
     border: 1px solid var(--vx-line);
     background: var(--vx-bg-1);
@@ -352,7 +357,8 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 20px;
+    flex-wrap: wrap;
+    gap: 6px 20px;
     font-size: 12.5px;
     color: var(--vx-txt-2);
   }

@@ -8,15 +8,21 @@ VoxCtrl opens several `WebviewWindow`s managed by Tauri:
 
 | Window | Route | Default Size | Properties |
 |---|---|---|---|
-| Settings | `/settings` | 720 × 640 (min 600 × 450) | Resizable, standard chrome |
-| Setup Wizard | `/wizard` | Fitted to the display, 16:9 (min 1280 × 720) | Resizable, first run only |
-| Setup / Diagnostics | `/udev-warning` | 580 × 600 (min 480 × 420) | Always-on-top |
+| Settings | `/settings` | 880 × 1000 (min 720 × 480) | Resizable, standard chrome |
+| Setup Wizard | `/wizard` | 1280 × 960 (min 640 × 480) | Resizable, first run only |
+| Setup / Diagnostics | `/udev-warning` | 640 × 760 (min 480 × 420) | Always-on-top |
 | Update | `/update` | 560 × 620 (min 460 × 420) | Resizable, built on demand |
 | History | `/history` | 720 × 780 (min 480 × 420) | Resizable, built on demand from the tray menu |
 | Notes | `/notes` | 860 × 720 (min 560 × 420) | Resizable, built on demand from the tray menu; see [Recording notes](./recording-notes.md) and [To-dos and conversations](./daily.md) |
 | Overlay | `/overlay` | 592 × 222 | Transparent, always-on-top, no decorations, click-through |
 
 Settings, the Wizard, and Setup/Diagnostics are declared in `src-tauri/tauri.conf.json`, start hidden (`visible: false`), and are shown programmatically. The Overlay, Update, History and Notes windows are built entirely in code (`window::open_overlay_window` / `window::open_update_window` / `window::open_history_window` / `window::open_notes_window` in `src-tauri/src/window.rs`) rather than declared statically.
+
+The default size is what a window opens at when the display has room. On a
+smaller or scaled display `window::fit_to_display` cuts it down, on each axis
+separately, to the display's usable area (less its panels and the title bar).
+A 1080p display at 125% scaling has only 1536 × 864 logical pixels, so a fixed
+size would open with its bottom buttons off-screen.
 
 ### Window Lifecycle
 
@@ -262,11 +268,11 @@ config as it is made:
 | Step | Writes | Notes |
 |---|---|---|
 | Welcome | — | A read-only contents page; the cards preview the steps rather than linking to them |
-| Engine | `engine.backend`, model size, the selected engine's GPU toggle (`whisper_cpp.device` / `moonshine.device` / `parakeet.device`), `remote_openai.*` | Choose from 4 engines: `whisper.cpp`, `Moonshine`, `Parakeet TDT`, or `Remote Speech Engine`. For local models, Continue downloads the chosen model and waits for it. For Remote Speech Engine, an interactive connection test validates the endpoint and fetches available models before proceeding |
+| Engine | `engine.backend`, model size, the selected engine's GPU toggle (`whisper_cpp.device` / `moonshine.device` / `parakeet.device`), `remote_openai.*` | Choose from 5 engines: `whisper.cpp`, `Moonshine`, `Parakeet TDT`, `Cohere Transcribe`, or **My own server**. For local models, Continue downloads the chosen model and waits for it. For your own server, an interactive connection test validates the endpoint and fetches available models before proceeding |
 | Hotkey | `bindings.toml` | Only gestures the running shortcut backend can deliver are offered, and the combination is validated by the same Rust rules the portal registration uses. Blocked until the desktop has accepted the shortcut, because the next step is a live test |
 | Overlay | `ui.show_overlay`, `ui.overlay_style`, `ui.overlay_position` | Each style previews a recording of the real overlay, bundled at `src/assets/overlays/<style id>.webm`, falling back to a CSS animation |
 | Test | — | A real dictation: the transcript is injected into the focused window, and the readout follows the pipeline's own recording and processing state |
-| Voice | `tts.enabled`, `tts.engine`, `tts.hf_token` | Each engine downloads from its own card (Kitten TTS 2, Breeze-TTS-2, Pocket-TTS, Inflect-Micro-v2, VoxCPM2, Piper, eSpeak-NG); the play button unlocks once its assets are on disk. Pocket-TTS and Breeze-TTS-2 are gated downloads, so the step asks for a HuggingFace access token and keeps those two cards locked until one is entered. The token is saved to `tts.hf_token`. An exported `HF_TOKEN` is shown instead, read-only |
+| Voice | `tts.enabled`, `tts.engine`, `tts.hf_token` | Each engine downloads from its own card (Kitten TTS 2, Breeze-TTS-2, Qwen3-TTS, Pocket-TTS, Inflect-Micro-v2, VoxCPM2, Piper, eSpeak-NG), which also selects it; the play button unlocks once its assets are on disk. A HuggingFace access token is optional: no engine offered here needs one. It is saved to `tts.hf_token`. An exported `HF_TOKEN` is shown instead, read-only |
 | Done | `ui.setup_completed` | Lists anything that failed, with the raw backend error and a copyable diagnostics report |
 
 The first hotkey is bound to a `command` delivery target named "Command",
@@ -274,10 +280,17 @@ created by the wizard if it does not exist. Command delivery falls through to
 typing into the focused window when no "VoxCtrl &lt;target&gt;" phrase is present,
 so it behaves exactly like `inject` until a second target exists.
 
-The window opens at the largest 16:9 size that fits the display, capped at
-1600 × 900 and floored at 1280 × 720 — the size below which the layout starts
-to wrap. A fixed size is not safe: 1600 × 900 on a 1080p display at 125%
-scaling is 2000 × 1125 physical, and opens with its footer off-screen.
+The window opens at 1280 × 960, the size at which every step fits without
+scrolling, or smaller if the display is (see [Window Layout](#window-layout)).
+The minimum size is a request that tiling window managers and fractional
+scaling do not always honour, so the steps have to work at any size:
+
+- Only the area between the title bar and the footer scrolls. Steps grow to
+  fill it and never shrink below their content, so cards cannot overlap and
+  Back and Continue are always on screen.
+- Grids name a number of columns per width and leave the rows to the content.
+- Each step starts at the top. While part of it is below the edge, the footer
+  shows a **More below** button.
 
 Re-runnable afterwards with `voxctrl --setup` (also `--wizard`,
 `--setup-wizard`, `--first-run`), which works whether or not the app is already

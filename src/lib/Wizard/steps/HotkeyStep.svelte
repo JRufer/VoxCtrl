@@ -282,7 +282,7 @@
 
 <div class="hotkey-step">
   <div class="copy">
-    <span class="vx-eyebrow">// 02 · first key binding</span>
+    <span class="vx-eyebrow">// 03 · first key binding</span>
     <h2 class="vx-title">How do you want to start talking?</h2>
     <p class="vx-lede">
       Pick a gesture, then record the keys. Taps keep your hands free while speaking; holds can't be
@@ -392,8 +392,9 @@
 
 <style>
   .hotkey-step {
-    flex: 1;
-    min-height: 0;
+    /* Fill the window when there is room, never shrink below the content:
+       the wizard's screen area is what scrolls. */
+    flex: 1 0 auto;
     display: flex;
     flex-direction: column;
     gap: 14px;
@@ -405,10 +406,9 @@
   }
 
   .body {
-    flex: 1;
-    min-height: 0;
+    flex: 1 0 auto;
     display: grid;
-    grid-template-columns: minmax(300px, 1fr) 1.6fr;
+    grid-template-columns: minmax(300px, 1fr) minmax(0, 1.6fr);
     gap: 14px;
   }
 
@@ -422,7 +422,7 @@
   .gesture {
     padding: 12px 16px;
     display: grid;
-    grid-template-columns: 1fr 130px;
+    grid-template-columns: minmax(0, 1fr) minmax(90px, 130px);
     gap: 14px;
     align-items: center;
   }
@@ -491,14 +491,16 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
-    min-height: 0;
+    min-width: 0;
   }
 
   .recorder {
     position: relative;
     overflow: hidden;
-    flex: 1;
+    flex: 1 0 auto;
     min-height: 220px;
+    max-height: 460px;
+    padding: 18px 12px;
     border-radius: 18px;
     border: 1px dashed var(--vx-line-2);
     background: rgba(255, 255, 255, 0.015);
@@ -564,6 +566,8 @@
 
   .keycaps {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
     gap: 10px;
     align-items: center;
     min-height: 64px;
@@ -589,7 +593,8 @@
     border: 1px solid var(--vx-line);
     background: var(--vx-bg-1);
     display: flex;
-    gap: 16px;
+    flex-wrap: wrap;
+    gap: 12px 16px;
     align-items: center;
     animation: vxPop 0.3s var(--vx-ease);
   }
@@ -609,8 +614,9 @@
   }
 
   .sys-copy {
-    flex: 1;
+    flex: 1 1 240px;
     min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   .sys-title {
@@ -636,11 +642,30 @@
     display: flex;
     gap: 8px;
     flex: none;
+    margin-left: auto;
   }
 
-  @media (max-width: 1100px) {
+  /* Side by side for as long as possible: the recorder is the one thing this
+     step needs, so it must not start below the fold. */
+  @media (max-width: 860px) {
     .body {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto 1fr;
+    }
+
+    .gestures {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-auto-rows: auto;
+    }
+
+    .gesture {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 8px;
+      align-content: space-between;
+    }
+
+    .hidden-note {
+      grid-column: 1 / -1;
     }
   }
 </style>

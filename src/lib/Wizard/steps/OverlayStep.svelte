@@ -38,7 +38,7 @@
 <div class="overlay-step">
   <div class="head">
     <div class="copy">
-      <span class="vx-eyebrow">// 03 · on-screen overlay</span>
+      <span class="vx-eyebrow">// 04 · on-screen overlay</span>
       <h2 class="vx-title">Show a signal while listening?</h2>
       <p class="vx-lede">
         The overlay appears the moment your hotkey fires and shows live mic level plus the active
@@ -111,8 +111,9 @@
 
 <style>
   .overlay-step {
-    flex: 1;
-    min-height: 0;
+    /* Fill the window when there is room, never shrink below the content:
+       the wizard's screen area is what scrolls. */
+    flex: 1 0 auto;
     display: flex;
     flex-direction: column;
     gap: 14px;
@@ -134,15 +135,15 @@
 
   .choice {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
-    flex: none;
-    width: 520px;
+    flex: 0 1 520px;
+    min-width: 440px;
   }
 
   .mode {
-    height: 66px;
-    padding: 0 16px;
+    min-height: 66px;
+    padding: 8px 16px;
     display: flex;
     align-items: center;
     gap: 12px;
@@ -179,30 +180,28 @@
   }
 
   .body {
-    flex: 1;
-    min-height: 0;
     display: grid;
-    grid-template-columns: 1.7fr 1fr;
+    grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+    align-items: start;
     gap: 16px;
-    transition: opacity 0.4s, filter 0.4s;
+    transition: opacity 0.4s;
   }
 
   .body.muted {
-    opacity: 0.18;
-    filter: grayscale(1) blur(1px);
-    pointer-events: none;
+    /* Quieter, not disabled: picking a style turns the overlay back on. */
+    opacity: 0.5;
   }
 
   .styles,
   .position {
     display: flex;
     flex-direction: column;
-    min-height: 0;
+    min-width: 0;
   }
 
   .style-grid {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 10px;
     margin-top: 8px;
   }
@@ -212,7 +211,6 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    min-height: 0;
   }
 
   .thumb {
@@ -227,6 +225,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 8px;
     padding: 8px 12px;
   }
 
@@ -297,7 +296,7 @@
 
   .pos-buttons {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px;
     margin-top: 10px;
   }
@@ -334,21 +333,43 @@
   }
 
   @media (max-width: 1100px) {
+    .style-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 960px) {
     .head {
       flex-direction: column;
       align-items: stretch;
+      gap: 12px;
     }
 
     .choice {
-      width: 100%;
+      flex: none;
+      min-width: 0;
+    }
+  }
+
+  /* One column: the position picker goes first, or it would sit below ten
+     previews where nobody would find it. */
+  @media (max-width: 760px) {
+    .body {
+      grid-template-columns: minmax(0, 1fr);
     }
 
-    .body {
-      grid-template-columns: 1fr;
+    .position {
+      order: -1;
+    }
+
+    .screen {
+      width: 100%;
+      max-width: 340px;
+      align-self: center;
     }
 
     .style-grid {
-      grid-template-columns: repeat(2, 1fr);
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
     }
   }
 </style>
