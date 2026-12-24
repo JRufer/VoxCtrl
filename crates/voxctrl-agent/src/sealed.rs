@@ -18,10 +18,13 @@ use futures_util::stream::BoxStream;
 use futures_util::StreamExt;
 use serde_json::{json, Value};
 use voxagent_client::voxagent_crypto::{self as crypto, devices, wrap};
-use voxagent_client::{tdx::TdxPolicy, Config, Error, QuotePolicy, SealedClient};
+use voxagent_client::{approvals::Approvals, tdx::TdxPolicy, Config, Error, QuotePolicy, SealedClient};
 
 /// The file, in the agent's key folder, that holds this device's key.
 pub const DEVICE_KEY_FILE: &str = "voxagent-device-key.json";
+
+/// The file beside it that keeps the newest signed list of approved builds.
+const APPROVALS_FILE: &str = "voxagent-approvals.txt";
 
 /// What a sealed call may take, end to end.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -135,13 +138,17 @@ pub(crate) struct SealedLink {
 }
 
 /// How the service's attestation is checked: a production server's Intel TDX
-/// quote against Intel's root and the published images, or (developer servers
-/// only, when the person turned it on) a test quote that proves nothing.
-fn policy(allow_test_attestation: bool) -> QuotePolicy {
+/// quote against Intel's root and the approved images (built in, or on the
+/// signed public list, kept in `dir`), or (developer servers only, when the
+/// person turned it on) a test quote that proves nothing.
+fn policy(allow_test_attestation: bool, dir: &Path) -> QuotePolicy {
     if allow_test_attestation {
         QuotePolicy::DevelopmentTestQuote { measurement: None }
     } else {
-        QuotePolicy::Tdx(TdxPolicy::default())
+        QuotePolicy::Tdx(TdxPolicy {
+            approvals: Some(Approvals::published(dir.join(APPROVALS_FILE))),
+            ..TdxPolicy::default()
+        })
     }
 }
 
@@ -225,7 +232,7 @@ pub(crate) async fn use_recovery_code(
         .map_err(|_| "That is not a recovery code: it has 26 letters and digits.".to_string())?;
     let dir = key_dir.ok_or_else(|| format!("{name} needs a folder for this device's key, and none is set."))?;
     let device = DeviceKey::load_or_create(dir)?;
-    let (client, user) = probe(base, token, &policy(allow_test_attestation), name).await?;
+    let (client, user) = probe(base, token, &policy(allow_test_attestation, dir), name).await?;
     let listed = get_json(&client, "/v1/keys", "your account's keys", name).await?;
     let copies: Vec<(u16, Vec<u8>)> = entries(&listed)
         .iter()
@@ -256,7 +263,7 @@ impl SealedLink {
     ) -> Result<Self, String> {
         let dir = key_dir.ok_or_else(|| format!("{name} needs a folder for this device's key, and none is set."))?;
         let device = DeviceKey::load_or_create(dir)?;
-        let policy = policy(allow_test_attestation);
+        let policy = policy(allow_test_attestation, dir);
         // A first session without the data key, to fetch it.
         let (probe, user) = probe(base, token, &policy, name).await?;
         let listed = get_json(&probe, "/v1/keys", "your account's keys", name).await?;
