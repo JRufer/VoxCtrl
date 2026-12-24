@@ -622,10 +622,23 @@ signatures up to Intel's root (the certificates and revocation lists come
 from Intel's Provisioning Certification Service,
 `api.trustedservices.intel.com`, and Intel's root CRL at
 `certificates.trustedservices.intel.com`), an up-to-date platform, a report
-that names this very session, and an image measurement on the published list
-in voxagent-client. That list is empty until the first confidential image is
-published, so VoxCtrl does not yet connect to a production service: it says
-the service could not prove what it runs, and nothing is sent.
+that names this very session, and a server build VoxCtrl trusts. For any other
+build it says the service could not prove what it runs, and nothing is sent.
+
+Trusted builds are the ones built into this version (`measurements.json` in
+voxagent-client), and from 1.0.68 those on a signed public list, so a server
+update no longer needs an app update:
+
+- The list is [one file on GitHub](https://github.com/JRufer/voxagent-client/tree/main/approvals)
+  with every approval in its history. VoxCtrl never takes it from the server.
+- VoxCtrl accepts it only when it is signed by a key built into the app.
+  Somebody who controls the server or the GitHub file can't add a build.
+- A list stops approving builds after at most 120 days, can withdraw a build,
+  and never replaces a newer one.
+- VoxCtrl asks for it at most twice a day while Vox AI is in use, and at once
+  when the server runs a build it doesn't know. If GitHub can't be reached,
+  the built-in builds and the last list (`voxagent-approvals.txt`, beside the
+  device key) still work.
 
 Development servers send test quotes that prove nothing; VoxCtrl takes them
 only with **Trust test attestation** (`agent.allow_test_attestation`) on.
