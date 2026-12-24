@@ -586,9 +586,10 @@ pub fn check_hotkey_keys_with(keys: &[String], health: &voxctrl_hotkeys::Listene
     let enforced = !health.backend().sees_raw_keys();
 
     let hint = match problem {
-        TriggerProblem::ModifiersOnly => {
-            Some("Add a regular key to the combination — Super+Space and Ctrl+Alt+D both work.")
-        }
+        TriggerProblem::ModifiersOnly => Some(
+            "Add a regular key to the combination — Super+Space and Ctrl+Alt+D both work. If you \
+                 did press one, your desktop or another app already uses that combination.",
+        ),
         TriggerProblem::MultipleKeys => Some("Keep one regular key and use modifiers for the rest."),
         TriggerProblem::UnsupportedKey(_) => Some("Try a letter, number, function or arrow key."),
         TriggerProblem::Empty => None,

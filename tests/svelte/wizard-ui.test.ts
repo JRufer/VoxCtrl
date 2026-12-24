@@ -685,6 +685,70 @@ describe("HotkeyStep", () => {
     });
   });
 
+  /** A desktop that owns the key grab, with Ctrl+Space already registered. */
+  function desktopWithCtrlSpace() {
+    invoke.mockImplementation(async (cmd: string, args?: any) => {
+      if (cmd === "check_hotkey_status") return hotkeyStatus({ is_active: true });
+      if (cmd === "get_bindings") {
+        return [{ id: "wizard_dictate", keys: ["KEY_LEFTCTRL", "KEY_SPACE"], gesture: "toggle" }];
+      }
+      if (cmd === "get_targets") {
+        return [{ id: "default", label: "Focused Window", delivery: "inject" }];
+      }
+      if (cmd === "check_hotkey_keys") {
+        const accepted = args.keys.some((k: string) => !k.includes("CTRL"));
+        return { accepted, enforced: true, accelerator: null, problem: accepted ? null : "modifiers_only", message: accepted ? null : "refused" };
+      }
+      return undefined;
+    });
+  }
+
+  test("pressing the shortcut the desktop already holds records it without an error", async () => {
+    desktopWithCtrlSpace();
+    render(HotkeyStep, { registerGate: noopGate, setBlocker: noopBlocker });
+    await fireEvent.click(await screen.findByText("binding captured"));
+
+    // The desktop swallows Space and reports the shortcut instead.
+    await fireEvent.keyDown(window, { key: "Control", code: "ControlLeft" });
+    listeners.get("hotkey-recorded")?.({ payload: ["KEY_LEFTCTRL", "KEY_SPACE"] });
+    await fireEvent.keyUp(window, { key: "Control", code: "ControlLeft" });
+
+    expect(await screen.findByText("binding captured")).toBeTruthy();
+    expect(screen.queryByText(/reached VoxCtrl/)).toBeNull();
+    expect(wizard.combo).toEqual(["KEY_LEFTCTRL", "KEY_SPACE"]);
+    await waitFor(() => expect(invoke.mock.calls.some(([c]) => c === "save_bindings")).toBe(true));
+  });
+
+  test("the desktop's report still counts after the modifier was let go", async () => {
+    desktopWithCtrlSpace();
+    render(HotkeyStep, { registerGate: noopGate, setBlocker: noopBlocker });
+    await fireEvent.click(await screen.findByText("binding captured"));
+
+    await fireEvent.keyDown(window, { key: "Control", code: "ControlLeft" });
+    await fireEvent.keyUp(window, { key: "Control", code: "ControlLeft" });
+    expect(await screen.findByText(/reached VoxCtrl/)).toBeTruthy();
+    expect(wizard.recording).toBe(true);
+    listeners.get("hotkey-recorded")?.({ payload: ["KEY_LEFTCTRL", "KEY_SPACE"] });
+
+    await waitFor(() => expect(screen.queryByText(/reached VoxCtrl/)).toBeNull());
+    expect(wizard.recording).toBe(false);
+  });
+
+  test("the rest of a recorded combination does not reach the page", async () => {
+    desktopWithCtrlSpace();
+    render(HotkeyStep, { registerGate: noopGate, setBlocker: noopBlocker });
+    await fireEvent.click(await screen.findByText("binding captured"));
+
+    await fireEvent.keyDown(window, { key: "Control", code: "ControlLeft" });
+    await fireEvent.keyDown(window, { key: " ", code: "Space" });
+    await fireEvent.keyUp(window, { key: "Control", code: "ControlLeft" });
+    // Space is still down and repeating. fireEvent returns false when the
+    // default action (scroll, press the focused button) was prevented.
+    expect(await fireEvent.keyDown(window, { key: " ", code: "Space", repeat: true })).toBe(false);
+    expect(await fireEvent.keyUp(window, { key: " ", code: "Space" })).toBe(false);
+    expect(await fireEvent.keyDown(window, { key: " ", code: "Space" })).toBe(true);
+  });
+
   test("a combination the backend refuses is explained, not silently accepted", async () => {
     invoke.mockImplementation(async (cmd: string) => {
       if (cmd === "check_hotkey_status") return hotkeyStatus();
@@ -706,7 +770,7 @@ describe("HotkeyStep", () => {
     await fireEvent.keyDown(window, { key: "Control", code: "ControlLeft" });
     await fireEvent.keyUp(window, { key: "Control", code: "ControlLeft" });
 
-    expect(await screen.findByText("Modifiers alone cannot be a shortcut.")).toBeTruthy();
+    expect(await screen.findByText(/Only .* reached VoxCtrl/)).toBeTruthy();
     expect(wizard.combo).toBeNull();
     expect(invoke.mock.calls.some(([c]) => c === "save_bindings")).toBe(false);
   });

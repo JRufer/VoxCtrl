@@ -11,6 +11,14 @@ let keysCheckCalls: string[][] = [];
 let openShortcutSettingsCalls = 0;
 let openShortcutSettingsResult: "ok" | string = "ok";
 
+const listeners = vi.hoisted(() => new Map<string, (event: { payload: unknown }) => void>());
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async (name: string, cb: (event: { payload: unknown }) => void) => {
+    listeners.set(name, cb);
+    return () => listeners.delete(name);
+  }),
+}));
+
 // Mock tauri invoke
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (cmd, args) => {
@@ -214,6 +222,33 @@ describe("HotkeysTab.svelte Conflict Detection and Nested Modal", () => {
 
     // Told before they lift the key, not after the capture is thrown away.
     expect(await screen.findByText(/add a regular key/i)).toBeTruthy();
+  });
+
+  test("records a shortcut the desktop reports instead of delivering its keys", async () => {
+    mockBindings = [
+      {
+        id: "bind1",
+        keys: ["KEY_LEFTCTRL", "KEY_LEFTALT", "KEY_D"],
+        gesture: "hold",
+        target_id: "default",
+        tap_ms: 300,
+        hold_threshold_ms: 200,
+        label: "Dictate",
+        disabled: false,
+      },
+    ];
+    keysCheckCalls = [];
+
+    const { container } = render(HotkeysTab);
+    await fireEvent.click(await screen.findByRole("button", { name: /Edit/i }));
+    const recorder = container.querySelector('[aria-label="Base Hotkey recorder input"]')!;
+    await fireEvent.focus(recorder);
+    await fireEvent.keyDown(recorder, { key: "Control", code: "ControlLeft" });
+    listeners.get("hotkey-recorded")?.({ payload: ["KEY_LEFTCTRL", "KEY_SPACE"] });
+    await fireEvent.keyUp(recorder, { key: "Control", code: "ControlLeft" });
+
+    // The whole shortcut was checked, and the lone Ctrl never was.
+    await vi.waitFor(() => expect(keysCheckCalls).toEqual([["KEY_LEFTCTRL", "KEY_SPACE"]]));
   });
 
   test("flags a saved binding the desktop cannot register", async () => {
