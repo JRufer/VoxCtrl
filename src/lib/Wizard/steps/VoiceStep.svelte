@@ -409,7 +409,7 @@
 <div class="voice-step">
   <div class="head">
     <div class="copy">
-      <span class="vx-eyebrow">// 05 · text to speech · optional</span>
+      <span class="vx-eyebrow">// 06 · text to speech · optional</span>
       <h2 class="vx-title">Should VoxCtrl talk back?</h2>
       <p class="vx-lede">
         Agents can stream replies back through a response pipe and VoxCtrl speaks them aloud. Richer
@@ -523,7 +523,7 @@
           {:else if hasHfToken}
             ✓ token saved
           {:else}
-            token required for gated voices
+            {gatedEngines.length > 0 ? "token required for gated voices" : "no voice here needs one"}
           {/if}
         </span>
       </div>
@@ -553,7 +553,6 @@
     </label>
   {/if}
 
-  <!-- 3-Column × 2-Row Responsive Grid -->
   <div class="grid" class:muted={!enabled}>
     {#each TTS_ENGINES as engine}
       {@const on = enabled && selected === engine.id}
@@ -598,6 +597,9 @@
               disabled={!!downloading || unavailable || needsToken}
               onclick={(e) => {
                 e.stopPropagation();
+                // Downloading a voice is choosing it: otherwise Continue would
+                // still ask for whichever voice was picked before.
+                pick(engine.id);
                 void download(engine.id);
               }}
             >
@@ -613,8 +615,9 @@
             { label: "model size", pct: modelSizeShare(engine.mb), value: formatSize(engine.mb), color: "var(--vx-gold-1)" }
           ] as m}
             <div class="metric">
-              <div class="metric-head"><span>{m.label}</span><span>{m.value}</span></div>
+              <span>{m.label}</span>
               <div class="vx-meter"><div style:width="{m.pct}%" style:background={m.color}></div></div>
+              <span class="metric-value">{m.value}</span>
             </div>
           {/each}
         </div>
@@ -651,8 +654,9 @@
 
 <style>
   .voice-step {
-    flex: 1;
-    min-height: 0;
+    /* Fill the window when there is room, never shrink below the content:
+       the wizard's screen area is what scrolls. */
+    flex: 1 0 auto;
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -680,15 +684,15 @@
 
   .choice {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
-    flex: none;
-    width: 480px;
+    flex: 0 1 480px;
+    min-width: 440px;
   }
 
   .mode {
-    height: 58px;
-    padding: 0 14px;
+    min-height: 58px;
+    padding: 8px 14px;
     display: flex;
     align-items: center;
     gap: 10px;
@@ -941,7 +945,8 @@
     flex: none;
     display: flex;
     align-items: center;
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 4px 8px;
     font-size: 12.5px;
     padding: 2px 2px;
   }
@@ -951,29 +956,25 @@
     font-size: 11px;
   }
 
-  /* 3-Column × 2-Row Grid for 6 Engines */
+  /* Rows are left to size themselves from their cards. Naming a number of
+     rows here made cards overlap as soon as another engine was added. */
   .grid {
-    flex: 1;
-    min-height: 0;
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    grid-template-rows: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 10px;
-    transition: opacity 0.4s, filter 0.4s;
+    transition: opacity 0.4s;
   }
 
   .grid.muted {
-    opacity: 0.18;
-    filter: grayscale(1) blur(1px);
-    pointer-events: none;
+    /* Quieter, not disabled: picking a voice turns speech output on. */
+    opacity: 0.5;
   }
 
   .card {
     padding: 12px 14px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    min-height: 0;
+    gap: 10px;
     cursor: pointer;
     transition: all 0.2s;
   }
@@ -995,8 +996,8 @@
 
   .card-title-group {
     display: flex;
-    align-items: baseline;
-    gap: 8px;
+    flex-direction: column;
+    gap: 3px;
     min-width: 0;
   }
 
@@ -1009,11 +1010,9 @@
 
   .kind {
     font-family: var(--vx-mono);
-    font-size: 10px;
+    font-size: 10.5px;
+    line-height: 1.35;
     color: var(--vx-txt-2);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .actions {
@@ -1049,33 +1048,31 @@
   .metrics {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 7px;
   }
 
-  .metric-head {
-    display: flex;
-    justify-content: space-between;
+  .metric {
+    display: grid;
+    grid-template-columns: 80px minmax(0, 1fr) 54px;
+    align-items: center;
+    gap: 8px;
     font-family: var(--vx-mono);
     font-size: 10.5px;
+    line-height: 1.4;
+    white-space: nowrap;
     color: var(--vx-txt-2);
-    margin-bottom: 4px;
   }
 
-  .metric-head span:last-child {
+  .metric-value {
+    text-align: right;
     color: var(--vx-txt-1);
   }
 
   .note {
-    font-size: 11px;
+    font-size: 11.5px;
     color: var(--vx-txt-2);
-    line-height: 1.35;
-    margin-top: auto;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
   }
 
   .bad {
@@ -1093,34 +1090,53 @@
     color: var(--vx-bad);
   }
 
-  @media (max-width: 1100px) {
+  @media (max-width: 1140px) {
     .grid {
-      grid-template-columns: repeat(2, 1fr);
-      grid-template-rows: repeat(3, minmax(0, 1fr));
-    }
-
-    .head {
-      flex-direction: column;
-      align-items: stretch;
-    }
-
-    .choice {
-      width: 100%;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
 
-  @media (max-width: 800px) {
+  @media (max-width: 960px) {
+    .head {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 12px;
+    }
+
+    .choice {
+      flex: none;
+      min-width: 0;
+    }
+  }
+
+  @media (max-width: 760px) {
     .toolbar {
       flex-direction: column;
       align-items: stretch;
     }
 
+    .hf-bar {
+      flex-wrap: wrap;
+      padding: 8px 10px;
+    }
+
     .hf-header {
+      flex: 1 1 200px;
       text-align: left;
+    }
+
+    .hf-control {
+      flex: 1 1 200px;
     }
 
     .hf-input {
       width: 100%;
+    }
+  }
+
+  @media (max-width: 580px) {
+    .grid {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>

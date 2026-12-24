@@ -21,19 +21,17 @@ pub const HISTORY_WINDOW: &str = "history";
 /// Label of the window with recorded notes (tray → Notes).
 pub const NOTES_WINDOW: &str = "notes";
 
-/// The wizard's screens are laid out on a wide stage — two engine cards side by
-/// side, eight overlay thumbnails in a row, five voice cards in a row. The
-/// widest breakpoint in the step stylesheets is 1200px, and the tallest step
-/// (the overlay grid over the position preview) needs a shade under 1000px of
-/// height before its footer is pushed off the bottom. So the floor is the size
-/// at which every step is known to render at its intended breakpoint, and the
-/// window opens a little above it — enough slack for the layout to breathe
-/// without the dead space a much bigger window leaves behind. These must stay in step with the `wizard`
-/// entry in tauri.conf.json, which is what a fresh install's first launch uses.
+/// The wizard opens at the size at which every one of its steps fits without
+/// scrolling: three engine cards or four voice cards across, two rows of each.
+/// On a display without that much room it opens smaller (`fit_to_display`), and
+/// the steps reflow and scroll. Nothing may depend on the minimum being
+/// honoured: tiling window managers and fractional scaling both hand out
+/// smaller windows than were asked for. These must stay in step with the
+/// `wizard` entry in tauri.conf.json, which a fresh install's first launch uses.
 pub const WIZARD_WIDTH: f64 = 1280.0;
-pub const WIZARD_HEIGHT: f64 = 1057.0;
-pub const WIZARD_MIN_WIDTH: f64 = 1140.0;
-pub const WIZARD_MIN_HEIGHT: f64 = 900.0;
+pub const WIZARD_HEIGHT: f64 = 960.0;
+pub const WIZARD_MIN_WIDTH: f64 = 640.0;
+pub const WIZARD_MIN_HEIGHT: f64 = 480.0;
 
 /// Default and minimum geometry for the Settings window. Its sidebar plus the
 /// widest tab body need the width, and the longest tab needs the height before
@@ -41,52 +39,106 @@ pub const WIZARD_MIN_HEIGHT: f64 = 900.0;
 pub const SETTINGS_WIDTH: f64 = 880.0;
 pub const SETTINGS_HEIGHT: f64 = 1000.0;
 pub const SETTINGS_MIN_WIDTH: f64 = 720.0;
-pub const SETTINGS_MIN_HEIGHT: f64 = 640.0;
+pub const SETTINGS_MIN_HEIGHT: f64 = 480.0;
 
-/// Fraction of the display the window may occupy, leaving room for the title
-/// bar and a desktop panel. Height is the tighter of the two: panels are
-/// usually horizontal, and the title bar eats from the same axis.
-#[allow(dead_code)]
-const WIZARD_FIT_W: f64 = 0.94;
-#[allow(dead_code)]
-const WIZARD_FIT_H: f64 = 0.90;
+/// Default and minimum geometry for the Setup / Diagnostics window: all three
+/// of its checks at once when they pass.
+pub const SETUP_WIDTH: f64 = 640.0;
+pub const SETUP_HEIGHT: f64 = 760.0;
+pub const SETUP_MIN_WIDTH: f64 = 480.0;
+pub const SETUP_MIN_HEIGHT: f64 = 420.0;
 
-/// The largest window in the wizard's design proportions that fits the space
-/// available, capped at the design size and floored at the size below which the
-/// layout stops fitting.
+/// Room kept free around a window, in logical pixels: the window manager's
+/// frame at the sides, its title bar above.
+const FRAME_WIDTH: f64 = 16.0;
+const FRAME_HEIGHT: f64 = 48.0;
+
+/// The size to open a window at: its design size, cut down on whichever axis
+/// the display's usable area cannot hold.
 ///
-/// A fixed design size is only safe at 100% scaling: the same window on a 1080p
-/// display at 125% is scaled up in physical pixels, wider and taller than the
-/// screen, so the footer with the Continue button ends up past the bottom edge.
-/// Sizes are logical pixels, which is what the compositor scales.
-///
-/// The floor wins over fitting on purpose. A user can move or scroll a window
-/// that is slightly too big for their desktop; they cannot unwrap a layout that
-/// has dropped to a narrower breakpoint, which is what a smaller window gives
-/// them.
-pub fn wizard_size_for(available_width: f64, available_height: f64) -> (f64, f64) {
-    let aspect = WIZARD_WIDTH / WIZARD_HEIGHT;
-
-    let w = available_width.min(WIZARD_WIDTH);
-    let h = available_height.min(WIZARD_HEIGHT);
-
-    // Shrink whichever axis is over-long, so the window keeps its proportions
-    // rather than letterboxing the layout it was designed around.
-    let (w, h) = if w / h > aspect { (h * aspect, h) } else { (w, w / aspect) };
-
-    (w.max(WIZARD_MIN_WIDTH), h.max(WIZARD_MIN_HEIGHT))
+/// A fixed size is only safe at 100% scaling. Sizes are logical pixels, so a
+/// 1080p display at 125% has just 1536 x 864 of them, and a window made for
+/// 1000 would open with its bottom buttons past the edge of the screen.
+pub fn fitted_size(design: (f64, f64), usable: (f64, f64)) -> (f64, f64) {
+    (design.0.min(usable.0 - FRAME_WIDTH).max(1.0), design.1.min(usable.1 - FRAME_HEIGHT).max(1.0))
 }
 
-/// Resize a window to fit the display it is on, and re-centre it.
-#[allow(dead_code)]
-fn fit_to_display(window: &tauri::WebviewWindow) {
-    let Ok(Some(monitor)) = window.current_monitor() else {
+fn scaled(size: (f64, f64), by: f64) -> (f64, f64) {
+    (size.0 * by, size.1 * by)
+}
+
+/// How much the desktop enlarges a page beyond the display's own scale factor,
+/// in thousandths. See [`text_scale`].
+static TEXT_SCALE_MILLI: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1000);
+
+/// How many logical window pixels one CSS pixel takes.
+///
+/// GTK on X11 only knows whole scale factors. KDE at 150% leaves the factor at
+/// 1 and raises the font DPI to 144 instead, and GNOME's larger text does the
+/// same. WebKitGTK enlarges the whole page by that DPI, so a 1280 pixel window
+/// has room for just 853 CSS pixels unless the window grows with it.
+fn text_scale() -> f64 {
+    f64::from(TEXT_SCALE_MILLI.load(std::sync::atomic::Ordering::Relaxed)) / 1000.0
+}
+
+/// Thousandths for a `gtk-xft-dpi` value, which is DPI times 1024 and -1 when
+/// unset. Bounded, so a broken setting cannot make a window absurd.
+#[cfg(target_os = "linux")]
+fn text_scale_milli(xft_dpi: i32) -> u32 {
+    if xft_dpi <= 0 {
+        return 1000;
+    }
+    (f64::from(xft_dpi) / 1024.0 / 96.0 * 1000.0).round().clamp(500.0, 4000.0) as u32
+}
+
+/// Read the text scale and follow it when the user changes it. Main thread only.
+#[cfg(target_os = "linux")]
+pub fn watch_text_scale() {
+    use gtk::prelude::*;
+    let Some(settings) = gtk::Settings::default() else { return };
+    let read = |s: &gtk::Settings| {
+        let milli = text_scale_milli(s.property::<i32>("gtk-xft-dpi"));
+        TEXT_SCALE_MILLI.store(milli, std::sync::atomic::Ordering::Relaxed);
+    };
+    read(&settings);
+    settings.connect_notify_local(Some("gtk-xft-dpi"), move |s, _| read(s));
+}
+
+/// Size a window for the display it is on, and centre it.
+///
+/// `design` and `min` are in CSS pixels, which is what the pages are laid out
+/// in.
+///
+/// The position is worked out here rather than left to `center()`, which goes
+/// by the window's current size. A window that is still hidden has not been
+/// laid out yet and reports next to nothing, which put its corner in the
+/// middle of the screen instead of its middle.
+///
+/// Leaves the size as built when no display can be read.
+fn fit_to_display(window: &tauri::WebviewWindow, design: (f64, f64), min: (f64, f64)) {
+    let text = text_scale();
+    let design = scaled(design, text);
+    let monitor = window.current_monitor().ok().flatten().or_else(|| window.primary_monitor().ok().flatten());
+    let Some(monitor) = monitor else {
+        let _ = window.center();
         return;
     };
-    let logical = monitor.size().to_logical::<f64>(monitor.scale_factor());
-    let (w, h) = wizard_size_for(logical.width * WIZARD_FIT_W, logical.height * WIZARD_FIT_H);
+    let scale = monitor.scale_factor();
+    let area = monitor.work_area();
+    let origin = area.position.to_logical::<f64>(scale);
+    let usable = area.size.to_logical::<f64>(scale);
+    let (w, h) = fitted_size(design, (usable.width, usable.height));
+    let (x, y) = centred(w, h, (usable.width, usable.height));
+    let (min_w, min_h) = scaled(min, text);
+    let _ = window.set_min_size(Some(tauri::LogicalSize::new(min_w.min(w), min_h.min(h))));
     let _ = window.set_size(tauri::LogicalSize::new(w, h));
-    let _ = window.center();
+    let _ = window.set_position(tauri::LogicalPosition::new(origin.x + x, origin.y + y));
+}
+
+/// Where a window's top left corner goes for the window, frame included, to be
+/// in the middle of the usable area.
+fn centred(w: f64, h: f64, usable: (f64, f64)) -> (f64, f64) {
+    (((usable.0 - w - FRAME_WIDTH) / 2.0).max(0.0), ((usable.1 - h - FRAME_HEIGHT) / 2.0).max(0.0))
 }
 
 /// Minimum gap between "finish the setup" notifications, so holding a
@@ -121,11 +173,15 @@ pub fn get_app_handle() -> Option<tauri::AppHandle> {
 /// one. Geometry is kept in step with the `settings` entry in tauri.conf.json.
 pub fn open_settings_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, String> {
     if let Some(existing) = app.get_webview_window("settings") {
+        // Declared in tauri.conf.json and hidden until now: its first showing.
+        if !existing.is_visible().unwrap_or(true) {
+            fit_to_display(&existing, (SETTINGS_WIDTH, SETTINGS_HEIGHT), (SETTINGS_MIN_WIDTH, SETTINGS_MIN_HEIGHT));
+        }
         show_and_focus_window(&existing);
         return Ok(existing);
     }
 
-    tauri::WebviewWindowBuilder::new(app, "settings", tauri::WebviewUrl::App("/settings".into()))
+    let window = tauri::WebviewWindowBuilder::new(app, "settings", tauri::WebviewUrl::App("/settings".into()))
         .title("VoxCtrl Settings")
         .inner_size(SETTINGS_WIDTH, SETTINGS_HEIGHT)
         .min_inner_size(SETTINGS_MIN_WIDTH, SETTINGS_MIN_HEIGHT)
@@ -133,7 +189,9 @@ pub fn open_settings_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWind
         .resizable(true)
         .decorations(true)
         .build()
-        .map_err(|e| format!("Could not open Settings: {e}"))
+        .map_err(|e| format!("Could not open Settings: {e}"))?;
+    fit_to_display(&window, (SETTINGS_WIDTH, SETTINGS_HEIGHT), (SETTINGS_MIN_WIDTH, SETTINGS_MIN_HEIGHT));
+    Ok(window)
 }
 
 /// Whether `label` is a window with a keybind recorder in it: Settings (the
@@ -180,8 +238,7 @@ pub fn release_hotkeys_when_recorder_closes(window: &tauri::Window, event: &taur
 /// is what the first launch of a fresh install uses.
 pub fn open_wizard_window(app: &tauri::AppHandle) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window(WIZARD_WINDOW) {
-        let _ = existing.set_size(tauri::LogicalSize::new(WIZARD_WIDTH, WIZARD_HEIGHT));
-        let _ = existing.center();
+        fit_to_display(&existing, (WIZARD_WIDTH, WIZARD_HEIGHT), (WIZARD_MIN_WIDTH, WIZARD_MIN_HEIGHT));
         show_and_focus_window(&existing);
         return Ok(());
     }
@@ -196,8 +253,7 @@ pub fn open_wizard_window(app: &tauri::AppHandle) -> Result<(), String> {
         .build()
         .map_err(|e| format!("Could not open the setup wizard: {e}"))?;
 
-    let _ = window.set_size(tauri::LogicalSize::new(WIZARD_WIDTH, WIZARD_HEIGHT));
-    let _ = window.center();
+    fit_to_display(&window, (WIZARD_WIDTH, WIZARD_HEIGHT), (WIZARD_MIN_WIDTH, WIZARD_MIN_HEIGHT));
 
     Ok(())
 }
@@ -697,6 +753,7 @@ pub fn open_update_window(app: &tauri::AppHandle) -> Result<(), String> {
         .build()
         .map_err(|e| format!("Could not open the update window: {e}"))?;
 
+    fit_to_display(&window, (560.0, 620.0), (460.0, 420.0));
     show_and_focus_window(&window);
     Ok(())
 }
@@ -721,6 +778,7 @@ pub fn open_history_window(app: &tauri::AppHandle) -> Result<(), String> {
         .build()
         .map_err(|e| format!("Could not open History: {e}"))?;
 
+    fit_to_display(&window, (720.0, 780.0), (480.0, 420.0));
     show_and_focus_window(&window);
     Ok(())
 }
@@ -742,6 +800,7 @@ pub fn open_notes_window(app: &tauri::AppHandle) -> Result<(), String> {
         .build()
         .map_err(|e| format!("Could not open Notes: {e}"))?;
 
+    fit_to_display(&window, (860.0, 720.0), (560.0, 420.0));
     show_and_focus_window(&window);
     Ok(())
 }
@@ -752,20 +811,24 @@ pub fn show_setup_window() {
         return;
     };
     if let Some(w) = handle.get_webview_window(SETUP_WINDOW) {
+        if !w.is_visible().unwrap_or(true) {
+            fit_to_display(&w, (SETUP_WIDTH, SETUP_HEIGHT), (SETUP_MIN_WIDTH, SETUP_MIN_HEIGHT));
+        }
         raise_window(&w, true);
         return;
     }
 
     let built = tauri::WebviewWindowBuilder::new(handle, SETUP_WINDOW, tauri::WebviewUrl::App("/udev-warning".into()))
         .title("VoxCtrl Setup")
-        .inner_size(580.0, 600.0)
-        .min_inner_size(480.0, 420.0)
+        .inner_size(SETUP_WIDTH, SETUP_HEIGHT)
+        .min_inner_size(SETUP_MIN_WIDTH, SETUP_MIN_HEIGHT)
         .center()
         .always_on_top(true)
         .resizable(true)
         .build();
-    if let Err(e) = built {
-        tracing::error!("Could not open the setup window: {e}");
+    match built {
+        Ok(w) => fit_to_display(&w, (SETUP_WIDTH, SETUP_HEIGHT), (SETUP_MIN_WIDTH, SETUP_MIN_HEIGHT)),
+        Err(e) => tracing::error!("Could not open the setup window: {e}"),
     }
 }
 
@@ -875,60 +938,66 @@ mod tests {
         assert_eq!(overlay_mapping_change(false, false, false), None);
     }
 
-    /// 1080p at 100% scaling is the common case: wide enough for a comfortable
-    /// stage, and short enough that the height lands exactly on the floor.
+    /// The displays people really have, as usable logical pixels: no window
+    /// may open larger than the screen, which is what puts Continue out of
+    /// reach.
     #[test]
-    fn a_1080p_display_gets_a_usable_stage() {
-        let (w, h) = wizard_size_for(1920.0 * WIZARD_FIT_W, 1080.0 * WIZARD_FIT_H);
-        assert!((WIZARD_MIN_WIDTH..=WIZARD_WIDTH).contains(&w), "width {w}");
-        assert!((WIZARD_MIN_HEIGHT..=WIZARD_HEIGHT).contains(&h), "height {h}");
-        assert!(h <= 1080.0, "a {h}px window does not fit a 1080p display");
-    }
-
-    /// 1080p at 125% — the desktop is only 1536x864 logical pixels, which is
-    /// under the layout's floor. The floor wins: a window the user has to move
-    /// beats a layout that has wrapped.
-    #[test]
-    fn a_scaled_1080p_display_gets_at_least_the_layout_minimum() {
-        let (avail_w, avail_h) = (1536.0 * WIZARD_FIT_W, 864.0 * WIZARD_FIT_H);
-        let (w, h) = wizard_size_for(avail_w, avail_h);
-        assert!(w >= WIZARD_MIN_WIDTH && h >= WIZARD_MIN_HEIGHT);
-    }
-
-    #[test]
-    fn the_window_keeps_its_proportions_when_it_shrinks() {
-        // Wide enough to be capped by the design width, tall enough that the
-        // height floor does not kick in.
-        let (w, h) = wizard_size_for(2000.0, 3000.0);
-        let aspect = WIZARD_WIDTH / WIZARD_HEIGHT;
-        assert!(((w / h) - aspect).abs() < 0.01, "expected {aspect}:1, got {w}x{h}");
-    }
-
-    /// A display too small for the layout gets the minimum rather than a
-    /// window whose contents wrap: the user can move a window, but cannot
-    /// unwrap a layout.
-    #[test]
-    fn a_small_display_never_goes_below_the_layout_minimum() {
-        let (w, h) = wizard_size_for(900.0, 500.0);
-        assert_eq!((w, h), (WIZARD_MIN_WIDTH, WIZARD_MIN_HEIGHT));
-    }
-
-    /// The breakpoint the CSS actually cares about: every wizard step is
-    /// designed for a stage wider than its widest `max-width` media query, and
-    /// tall enough not to push the footer past the bottom edge.
-    #[test]
-    fn every_display_clears_the_widest_css_breakpoint() {
-        for (avail_w, avail_h) in [(1920.0, 1080.0), (1536.0, 864.0), (1280.0, 720.0), (3840.0, 2160.0), (900.0, 500.0)]
-        {
-            let (w, h) = wizard_size_for(avail_w * WIZARD_FIT_W, avail_h * WIZARD_FIT_H);
-            assert!(w >= WIZARD_MIN_WIDTH, "{avail_w}x{avail_h} gave a {w}px-wide window");
-            assert!(h >= WIZARD_MIN_HEIGHT, "{avail_w}x{avail_h} gave a {h}px-tall window");
+    fn a_window_never_opens_larger_than_the_display() {
+        for usable in [(1920.0, 1036.0), (1536.0, 820.0), (1366.0, 724.0), (1280.0, 676.0), (1024.0, 556.0)] {
+            for design in [(WIZARD_WIDTH, WIZARD_HEIGHT), (SETTINGS_WIDTH, SETTINGS_HEIGHT)] {
+                let (w, h) = fitted_size(design, usable);
+                assert!(w <= usable.0 && h + FRAME_HEIGHT <= usable.1, "{design:?} on {usable:?} gave {w}x{h}");
+            }
         }
     }
 
     #[test]
-    fn a_large_display_is_capped_at_the_design_size() {
-        let (w, h) = wizard_size_for(3840.0, 2160.0);
-        assert_eq!((w, h), (WIZARD_WIDTH, WIZARD_HEIGHT));
+    fn a_1080p_display_gets_the_wizard_at_its_design_size() {
+        assert_eq!(fitted_size((WIZARD_WIDTH, WIZARD_HEIGHT), (1920.0, 1036.0)), (WIZARD_WIDTH, WIZARD_HEIGHT));
+    }
+
+    /// Only the axis that does not fit gives way: a wide, short display keeps
+    /// the full width, so the step layouts do not drop a column for nothing.
+    #[test]
+    fn a_short_display_keeps_the_full_width() {
+        let (w, h) = fitted_size((WIZARD_WIDTH, WIZARD_HEIGHT), (1536.0, 820.0));
+        assert_eq!((w, h), (WIZARD_WIDTH, 820.0 - FRAME_HEIGHT));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn windows_grow_with_the_desktops_text_scale() {
+        assert_eq!(text_scale_milli(96 * 1024), 1000);
+        assert_eq!(text_scale_milli(144 * 1024), 1500);
+        assert_eq!(text_scale_milli(-1), 1000);
+
+        // A 2560 x 1440 monitor on KDE with X11 apps at 150%.
+        let usable = (3840.0, 2100.0);
+        let (w, h) = fitted_size(scaled((WIZARD_WIDTH, WIZARD_HEIGHT), 1.5), usable);
+        assert_eq!((w / 1.5, h / 1.5), (WIZARD_WIDTH, WIZARD_HEIGHT));
+    }
+
+    #[test]
+    fn a_window_opens_in_the_middle_of_the_usable_area() {
+        assert_eq!(centred(1280.0, 960.0, (1920.0, 1036.0)), (312.0, 14.0));
+        // Never off the top or left edge, where the title bar is out of reach.
+        assert_eq!(centred(1280.0, 960.0, (1024.0, 556.0)), (0.0, 0.0));
+    }
+
+    /// The first launch uses the sizes in tauri.conf.json, a re-run the ones
+    /// here. They have drifted apart before.
+    #[test]
+    fn window_sizes_match_tauri_conf() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        for (label, size) in [
+            ("wizard", [WIZARD_WIDTH, WIZARD_HEIGHT, WIZARD_MIN_WIDTH, WIZARD_MIN_HEIGHT]),
+            ("settings", [SETTINGS_WIDTH, SETTINGS_HEIGHT, SETTINGS_MIN_WIDTH, SETTINGS_MIN_HEIGHT]),
+            (SETUP_WINDOW, [SETUP_WIDTH, SETUP_HEIGHT, SETUP_MIN_WIDTH, SETUP_MIN_HEIGHT]),
+        ] {
+            let window =
+                conf["app"]["windows"].as_array().unwrap().iter().find(|w| w["label"] == label).unwrap().clone();
+            let declared = ["width", "height", "minWidth", "minHeight"].map(|k| window[k].as_f64().unwrap());
+            assert_eq!(declared, size, "{label}");
+        }
     }
 }

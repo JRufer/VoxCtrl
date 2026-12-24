@@ -260,7 +260,7 @@ On a machine with no `~/.config/voxctrl/config.json`, VoxCtrl will:
 The wizard covers everything needed to dictate, in seven steps:
 
 1. **Welcome** — what the remaining steps will ask
-2. **Engine** — whisper.cpp or Moonshine, and a model size. Continuing downloads
+2. **Engine** — a speech engine (on this computer, or your own server) and a model size. Continuing downloads
    the model and waits for it, so the later test has something to transcribe
 3. **Hotkey** — a gesture and a key combination, registered with your desktop.
    Only gestures your shortcut backend can actually deliver are offered

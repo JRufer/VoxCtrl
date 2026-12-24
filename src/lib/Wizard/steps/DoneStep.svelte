@@ -105,6 +105,8 @@
           ? `My own server · ${$config.engine.remote_openai?.model || "whisper-1"}`
           : $config.engine.backend === "parakeet"
           ? `Parakeet TDT · ${$config.engine.parakeet.model_size}`
+          : $config.engine.backend === "cohere"
+          ? `Cohere Transcribe · ${$config.engine.cohere?.model_size ?? "nano"}`
           : $config.engine.backend === "moonshine"
           ? `Moonshine · ${$config.engine.moonshine.model_size}`
           : `whisper.cpp · ${$config.engine.whisper_cpp.model_size}`,
@@ -133,6 +135,8 @@
           ? ($config.engine.remote_openai?.model || "whisper-1")
           : $config.engine.backend === "parakeet"
           ? $config.engine.parakeet.model_size
+          : $config.engine.backend === "cohere"
+          ? ($config.engine.cohere?.model_size ?? "nano")
           : $config.engine.backend === "moonshine"
           ? $config.engine.moonshine.model_size
           : $config.engine.whisper_cpp.model_size
@@ -232,7 +236,7 @@
   }
 </script>
 
-<div class="done-step">
+<div class="done-step" class:broken={!healthy}>
   <div class="hero">
     <div class="tick" class:warn={!healthy}>{healthy ? "✓" : "!"}</div>
     <span class="vx-eyebrow">{healthy ? "// configured" : "// finished with problems"}</span>
@@ -249,8 +253,8 @@
         your hotkey in any app.
       {:else}
         Sorry about that — {issues.length} problem{issues.length === 1 ? "" : "s"} came up during setup
-        and will stop VoxCtrl working end to end. Your choices are still saved. The details are on
-        the right — fix them here or in Settings, or send us the log and we'll take it from there.
+        and will stop VoxCtrl working end to end. Your choices are still saved. See “What still
+        needs fixing” — fix it here or in Settings, or send us the log and we'll take it from there.
       {/if}
     </p>
     <div class="summary">
@@ -390,12 +394,11 @@
 
 <style>
   .done-step {
-    flex: 1;
-    min-height: 0;
+    flex: 1 0 auto;
     display: grid;
-    grid-template-columns: 0.95fr 1fr 1fr;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 18px;
-    align-items: stretch;
+    align-content: center;
   }
 
   .hero {
@@ -450,7 +453,7 @@
 
   .summary {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px 14px;
     padding: 14px 16px;
     border-radius: 14px;
@@ -488,7 +491,7 @@
     background: var(--vx-bg-1);
     display: flex;
     flex-direction: column;
-    min-height: 0;
+    min-width: 0;
   }
 
   .panel.problems {
@@ -516,9 +519,6 @@
   }
 
   .issue-list {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
     margin: 10px 0 12px;
     display: grid;
     gap: 10px;
@@ -570,6 +570,7 @@
 
   .problem-actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     margin-top: auto;
   }
@@ -658,6 +659,7 @@
     right: 14px;
     bottom: 48px;
     width: 275px;
+    max-width: calc(100% - 28px);
     padding: 6px;
     border-radius: 8px;
     border: 1px solid rgba(255, 255, 255, 0.15);
@@ -817,8 +819,34 @@
 
   @media (max-width: 1100px) {
     .done-step {
-      grid-template-columns: 1fr;
-      align-content: start;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    /* What went wrong sits beside the summary, above the tray tour. */
+    .hero {
+      order: -2;
+    }
+
+    .panel.problems {
+      order: -1;
+    }
+
+    .panel:last-child:not(.problems),
+    .broken .panel:not(.problems) {
+      grid-column: 1 / -1;
+    }
+
+    .tick {
+      width: 56px;
+      height: 56px;
+      margin-bottom: 12px;
+      font-size: 24px;
+    }
+  }
+
+  @media (max-width: 720px) {
+    .done-step {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>

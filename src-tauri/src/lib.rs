@@ -569,6 +569,8 @@ pub fn run() {
         .on_window_event(crate::window::release_hotkeys_when_recorder_closes)
         .setup(move |app| {
             set_app_handle(app.handle().clone());
+            #[cfg(target_os = "linux")]
+            crate::window::watch_text_scale();
 
             // Set window icon programmatically on Linux/Wayland
             #[cfg(target_os = "linux")]
@@ -596,6 +598,17 @@ pub fn run() {
             // Setup watcher for hotkey permissions
             #[cfg(target_os = "linux")]
             pipeline::spawn_setup_watcher(app.handle().clone(), app_state.hotkey_health.clone());
+
+            // A shortcut the desktop already holds for VoxCtrl never reaches its
+            // windows as key events, so the recorders are told about it here.
+            let (recorder_tx, mut recorder_rx) = tokio::sync::mpsc::unbounded_channel();
+            app_state.hotkey_health.set_recorder(recorder_tx);
+            let recorder_app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                while let Some(keys) = recorder_rx.recv().await {
+                    let _ = tauri::Emitter::emit(&recorder_app, "hotkey-recorded", keys);
+                }
+            });
 
             // Forward audio levels to the settings window and the overlay
             pipeline::spawn_audio_level_forwarder(app.handle().clone(), app_state.clone(), audio_level_rx);
