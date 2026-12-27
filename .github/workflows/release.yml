@@ -121,11 +121,12 @@ jobs:
   build:
     needs: check-version-sync
     name: Build ${{ matrix.name }}
-    # develop's Linux builds run on the local build runner when LOCAL_RUNNER
-    # is on (ci/local-runner/README.md), on the row's local_label: a runner
-    # with the Ubuntu release that row needs. master's, which users download,
-    # are always built on GitHub's machines.
-    runs-on: ${{ matrix.local_label && github.ref == 'refs/heads/develop' && github.event_name == 'push' && vars.LOCAL_RUNNER == 'on' && fromJSON(format('["self-hosted","{0}"]', matrix.local_label)) || matrix.os }}
+    # The Linux builds, master's included, run on the local build runner when
+    # LOCAL_RUNNER is on (ci/local-runner/README.md), on the row's
+    # local_label: a runner with the Ubuntu release that row needs. This
+    # workflow never runs for a pull request, so a fork's code can't get here,
+    # and the update-signing key is only in the publish job, on GitHub's.
+    runs-on: ${{ matrix.local_label && vars.LOCAL_RUNNER == 'on' && fromJSON(format('["self-hosted","{0}","host-main"]', matrix.local_label)) || matrix.os }}
     strategy:
       fail-fast: false   # let all variants finish even if one fails
       matrix:
