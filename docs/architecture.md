@@ -51,7 +51,7 @@ VoxCtrl/
     ├── voxctrl-inject/     # Text delivery: paste (with clipboard restore) or type; key sending per platform
     ├── voxctrl-clipboard/  # Full-format clipboard backup/restore (Windows / X11 / Wayland)
     ├── voxctrl-winput/     # Windows SendInput: Unicode typing, paste shortcuts, window class
-    ├── voxctrl-tts/        # Neural & local TTS (Qwen3/Reverb/Kitten/Breeze/Piper/Pocket/Inflect/VoxCPM2/eSpeak). `playback` feature = the app's worker; without it, synthesis only (`synth`) for the server; `remote` = the client of a server's speech
+    ├── voxctrl-tts/        # Neural & local TTS (Phonon/NeuTTS/Qwen3/Reverb/Kitten/Breeze/Piper/Pocket/Inflect/VoxCPM2/eSpeak). `playback` feature = the app's worker; without it, synthesis only (`synth`) for the server; `remote` = the client of a server's speech
     ├── voxctrl-mcp/        # MCP JSON-RPC server (Unix socket / named pipe)
     ├── voxctrl-dbus/       # DBus service (Linux session bus)
     ├── voxctrl-llm/        # OpenAI-compatible LLM HTTP client
@@ -62,6 +62,7 @@ VoxCtrl/
     ├── voxctrl-pairing/    # Pairing codes and certificate pinning between the app and an encrypted server
     ├── voxctrl-llm-sidecar/# Vulkan-accelerated llama.cpp sidecar for S1-mini dictation cleanup
     ├── voxctrl-cohere-sidecar/# transcribe.cpp sidecar for Cohere Transcribe 2 / Nano (own process: its ggml differs from whisper.cpp's)
+    ├── voxctrl-neutts-sidecar/# NeuTTS speech, built from Neuphonic's sources (own process for the same reason; Linux only)
     └── voxctrl-server/     # Headless speech server: OpenAI-compatible HTTP API over voxctrl-inference, plus S1-mini cleanup (`/v1/cleanup`) text-to-speech (`/v1/audio/speech`) and clients' uploaded voices (`/v1/voices`), voice isolation per client (`/v1/voice-sample`), and AI processing passed on to a language model service (`/v1/chat/completions`)
 ```
 

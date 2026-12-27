@@ -11,6 +11,7 @@ fn main() {
     // binary via scripts/prepare-sidecar.mjs before Tauri bundles.
     ensure_sidecar_placeholder("voxctrl-llm-sidecar");
     ensure_sidecar_placeholder("voxctrl-cohere-sidecar");
+    ensure_sidecar_placeholder("voxctrl-neutts-sidecar");
 
     // `VOXCTRL_BUILD_SHA` is baked into the binary by `option_env!` (see
     // `lib.rs`'s `BUILD_SHA`), which is resolved at compile time — so without

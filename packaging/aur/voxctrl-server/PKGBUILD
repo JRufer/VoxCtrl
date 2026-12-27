@@ -9,7 +9,7 @@
 # https://github.com/JRufer/VoxCtrl/issues
 
 pkgname=voxctrl-server
-pkgver=1.0.69
+pkgver=1.0.70
 pkgrel=1
 pkgdesc='Headless speech server for VoxCtrl: speech recognition, cleanup and text-to-speech for clients on your network'
 arch=('x86_64')
@@ -55,6 +55,8 @@ build() {
   cargo build --frozen --release -p voxctrl-llm-sidecar --features vulkan
   # The transcribe.cpp helper for engine.backend = "cohere".
   cargo build --frozen --release -p voxctrl-cohere-sidecar --features vulkan
+  # The helper for tts.engine = "neutts". It fetches the NeuTTS sources.
+  cargo build --frozen --release -p voxctrl-neutts-sidecar
 }
 
 package() {
@@ -67,6 +69,7 @@ package() {
   install -Dm755 target/release/voxctrl-server      "$pkgdir/usr/lib/voxctrl-server/voxctrl-server"
   install -Dm755 target/release/voxctrl-llm-sidecar "$pkgdir/usr/lib/voxctrl-server/voxctrl-llm-sidecar"
   install -Dm755 target/release/voxctrl-cohere-sidecar "$pkgdir/usr/lib/voxctrl-server/voxctrl-cohere-sidecar"
+  install -Dm755 target/release/voxctrl-neutts-sidecar "$pkgdir/usr/lib/voxctrl-server/voxctrl-neutts-sidecar"
   install -d "$pkgdir/usr/bin"
   ln -s ../lib/voxctrl-server/voxctrl-server "$pkgdir/usr/bin/voxctrl-server"
 

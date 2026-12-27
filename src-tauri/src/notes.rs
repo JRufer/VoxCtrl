@@ -438,6 +438,22 @@ fn transcribe(state: &AppState, audio: Vec<f32>) -> Result<String, String> {
     }
 }
 
+/// What is said in 16 kHz mono `audio`, turned into text where dictation is.
+/// Answers right away when a server is out of reach. Blocks.
+pub fn hear(state: &AppState, audio: Vec<f32>) -> Result<String, String> {
+    let cfg = state.config.blocking_lock().data.clone();
+    if cfg.engine.backend != BackendChoice::RemoteOpenAi {
+        return on_device(&state.notes.engine, audio);
+    }
+    on_server(&cfg, &audio).or_else(|problem| {
+        if voxctrl_inference::is_standby_config(&cfg) {
+            on_device(&state.notes.engine, audio)
+        } else {
+            Err(problem)
+        }
+    })
+}
+
 fn on_server(cfg: &AppConfig, audio: &[f32]) -> Result<String, String> {
     use voxctrl_inference::backend::{TranscribeRequest, TranscriptionBackend};
     let server = voxctrl_inference::RemoteOpenAiBackend::for_room(cfg.engine.remote_openai.clone());

@@ -410,6 +410,52 @@ family on the managed runtime (`crates/voxctrl-tts/src/qwen3.rs`).
   Base, CustomVoice with nine preset speakers and style instructions,
   VoiceDesign) are not offered yet.
 
+### NeuTTS (Experimental, Neural, 7 Languages, Voice Cloning)
+
+[NeuTTS Mini 1](https://github.com/neuphonic/neutts) is Neuphonic's small
+speech model. It runs on the processor only, streams, and is the same engine
+[VoxCtrl Keys](https://github.com/JRufer/voxctrl-keys) has. It is **experimental**
+here. Linux only for now: the Windows build has no NeuTTS and does not offer it.
+
+- **Languages:** English, French, German, Spanish, Italian, Portuguese and
+  Korean (`tts.neutts.language`: `en`, `fr`, `de`, `es`, `it`, `pt`, `ko`).
+  Empty speaks a built-in voice's own language. The model also knows Chinese
+  and Japanese; their data (14 MB and 107 MB) is not included.
+- **Built-in voices** (`tts.neutts.voice`): 17, two or three per language, from
+  Amelia and Oscar (English) to Minji and Junho (Korean).
+- **Your own voice** (`voice_mode: "clone"`): a clip from the shared voice
+  folder (`tts.neutts.voice_dir`) with what is said in it in `<name>.txt`.
+  5 to 8 seconds work best and 20 is the most.
+  - **Add a voice** writes the words down by dictation as soon as a clip is
+    picked, and uses up to 10 seconds of a longer one, cut at a pause.
+  - A clip added for another engine is found too. Its words can be filled in by
+    dictation, and one longer than 20 seconds gets a short copy, so the
+    original stays whole for the other engines.
+  - The voice is made once from the clip, in a few seconds, and kept in
+    `.neutts/` inside the voice folder. A changed clip, transcript or language
+    makes it again. Settings says when the words don't match the clip, or when
+    the clip is noisy, echoes or sounds like a phone call.
+  - `language` says which language the clip is in, and the voice speaks that
+    one. Empty is English.
+- **Model download:** 128 MB (backbone, decoder and the encoder for own voices)
+  from `JRufer/neutts-mini-1` on Hugging Face, checked against pinned SHA-256
+  sums, into `~/.local/share/voxctrl/models/neutts-mini-1/`
+  (`tts.neutts.model_dir`). No HuggingFace token needed.
+- **License:** the **NeuTTS Open License 1.1**. Free to use, except commercially
+  by an organization with a yearly revenue of US$1 million or more, which needs
+  a license from Neuphonic. Settings shows this and the whole license, which
+  ships in the program too. Clone only voices you have the right to use.
+- **Why a helper program.** NeuTTS has its own ggml, which cannot be linked
+  beside whisper.cpp's, so it runs in **`voxctrl-neutts-sidecar`**
+  (`crates/voxctrl-neutts-sidecar/`), next to the VoxCtrl binary. They talk
+  newline-delimited JSON-RPC over stdin/stdout (`ping`, `load`, `speak`,
+  `cancel`, `create_voice`). It is started when the engine loads and killed when
+  it unloads. Word lists, voices and licenses are embedded in it and unpacked
+  into `runtime/` in the model folder. NeuTTS's usage reports are compiled out.
+- **Processor threads** (`tts.neutts.threads`): `0` uses 2.
+- **Limitations:** text is spoken in pieces of about 20 seconds, ended at a
+  sentence. No GPU.
+
 ### Espeak-ng (Lightweight)
 If Piper is unavailable or no voice is downloaded, VoxCtrl can use `espeak-ng`. It is invoked as a subprocess with the text as an argument. Quality is lower but espeak-ng is always available as a system package.
 
@@ -492,10 +538,11 @@ None — the model has a single fixed English voice, so Settings shows a seed an
 
 ### Adding a voice from Settings
 
-Every engine that clones from a clip (Pocket-TTS, Qwen3-TTS, Kitten TTS 2 and
-Reverb-TTS in clone mode, VoxCPM2, Breeze-TTS-2) has **Add a voice** under its
+Every engine that clones from a clip (Pocket-TTS, Qwen3-TTS, Kitten TTS 2,
+Reverb-TTS and NeuTTS in clone mode, VoxCPM2, Breeze-TTS-2) has **Add a voice** under its
 voice folder: choose a `.wav`, name it and, optionally (required for Kitten,
-Reverb and Breeze), type what is said in it. VoxCtrl copies the clip into that
+Reverb, NeuTTS and Breeze), type what is said in it or press **Fill in by
+dictation**, which runs where your dictation runs. VoxCtrl copies the clip into that
 engine's voice folder as `<name>.wav` (and `<name>.txt`), lists it and selects
 it. Names take letters, digits, spaces, `-` and `_`, up to 64.
 

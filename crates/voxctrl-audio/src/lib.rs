@@ -752,7 +752,7 @@ fn rms(samples: &[f32]) -> f32 {
 ///
 /// Writing into a caller-owned buffer lets the denoiser resample twice per
 /// chunk without allocating twice per chunk.
-pub(crate) fn resample_into(input: &[f32], from_hz: u32, to_hz: u32, out: &mut Vec<f32>) {
+pub fn resample_into(input: &[f32], from_hz: u32, to_hz: u32, out: &mut Vec<f32>) {
     if input.is_empty() {
         return;
     }

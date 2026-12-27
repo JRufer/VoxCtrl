@@ -159,6 +159,7 @@ fn custom_voice_dirs(cfg: &AppConfig, layout: &Layout) -> Vec<PathBuf> {
         &cfg.tts.kitten_tts_2.voice_dir,
         &cfg.tts.reverb.voice_dir,
         &cfg.tts.qwen3_tts.voice_dir,
+        &cfg.tts.neutts.voice_dir,
     ] {
         let configured = configured.trim();
         if !configured.is_empty() {
@@ -317,7 +318,7 @@ fn piper_items(cfg: &AppConfig, layout: &Layout) -> Vec<CleanupItem> {
 /// directory. One the user has moved to a folder of their own (`model_dir`)
 /// is left alone: that folder is theirs.
 fn tts_folder_items(cfg: &AppConfig, layout: &Layout) -> Vec<CleanupItem> {
-    let engines: [(&str, &str, &str, TtsEngine, bool); 8] = [
+    let engines: [(&str, &str, &str, TtsEngine, bool); 9] = [
         ("pocket-tts", "pocket-tts", "Pocket-TTS", TtsEngine::PocketTts, true),
         (
             "breeze-tts-2",
@@ -337,6 +338,7 @@ fn tts_folder_items(cfg: &AppConfig, layout: &Layout) -> Vec<CleanupItem> {
         ("reverb-tts", "reverb-tts", "Reverb-TTS", TtsEngine::Reverb, cfg.tts.reverb.model_dir.trim().is_empty()),
         ("qwen3-tts", "qwen3-tts", "Qwen3-TTS", TtsEngine::Qwen3Tts, cfg.tts.qwen3_tts.model_dir.trim().is_empty()),
         ("phonon", "phonon-31m-en", "Phonon", TtsEngine::Phonon, cfg.tts.phonon.model_dir.trim().is_empty()),
+        ("neutts", "neutts-mini-1", "NeuTTS", TtsEngine::NeuTts, cfg.tts.neutts.model_dir.trim().is_empty()),
         (
             "inflect-micro",
             "inflect-micro",

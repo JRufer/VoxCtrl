@@ -16,6 +16,7 @@ use crate::audiocpp::AudioCppSession;
 use crate::breeze::{ensure_breeze_tts_2_loaded, speak_breeze_tts_2};
 use crate::inflect::{ensure_inflect_micro_loaded, speak_inflect_micro};
 use crate::kitten::{ensure_kitten_tts_2_loaded, speak_kitten_tts_2};
+use crate::neutts::{ensure_neutts_loaded, speak_neutts, NeuTtsSession};
 use crate::phonon::{ensure_phonon_loaded, speak_phonon, PhononModel};
 use crate::pocket::{ensure_pocket_tts_loaded, speak_pocket_tts};
 use crate::qwen3::{ensure_qwen3_tts_loaded, speak_qwen3_tts};
@@ -149,6 +150,7 @@ fn prewarm_enabled(config: &TtsConfig) -> bool {
         TtsEngine::Reverb => config.reverb.prewarm,
         TtsEngine::Qwen3Tts => config.qwen3_tts.prewarm,
         TtsEngine::Phonon => config.phonon.prewarm,
+        TtsEngine::NeuTts => config.neutts.prewarm,
         _ => false,
     }
 }
@@ -160,9 +162,11 @@ fn load_selected_engine(
     inflect_model: &mut InflectModelSlot,
     audiocpp_session: &mut Option<AudioCppSession>,
     phonon_model: &mut Option<PhononModel>,
+    neutts_session: &mut Option<NeuTtsSession>,
 ) -> Option<Result<()>> {
     match config.engine {
         TtsEngine::Phonon if phonon_model.is_none() => Some(ensure_phonon_loaded(config, phonon_model)),
+        TtsEngine::NeuTts if neutts_session.is_none() => Some(ensure_neutts_loaded(config, neutts_session)),
         TtsEngine::InflectMicro if inflect_model.is_none() => Some(ensure_inflect_micro_loaded(config, inflect_model)),
         TtsEngine::PocketTts if audiocpp_session.is_none() => Some(ensure_pocket_tts_loaded(config, audiocpp_session)),
         TtsEngine::BreezeTts2 if audiocpp_session.is_none() => {
@@ -250,6 +254,8 @@ impl TtsEngineWorker {
         let mut audiocpp_session: Option<AudioCppSession> = None;
         // The loaded Phonon checkpoint, in-process.
         let mut phonon_model: Option<PhononModel> = None;
+        // The NeuTTS sidecar, with its model loaded.
+        let mut neutts_session: Option<NeuTtsSession> = None;
 
         // Persistent Rodio Output Stream - kept alive for the lifetime of this thread!
         let mut audio_context: Option<(rodio::OutputStream, rodio::OutputStreamHandle, Arc<rodio::Sink>)> = None;
@@ -282,7 +288,10 @@ impl TtsEngineWorker {
             // Inflect-Micro-v2 keeps an in-process model, and the
             // audio.cpp-backed engines keep a resident server session —
             // both count as "resident" for the idle-unload countdown.
-            let model_resident = inflect_model.is_some() || audiocpp_session.is_some() || phonon_model.is_some();
+            let model_resident = inflect_model.is_some()
+                || audiocpp_session.is_some()
+                || phonon_model.is_some()
+                || neutts_session.is_some();
 
             // Park until the next command, or until the idle window expires.
             let wait = if unload_when_idle && model_resident {
@@ -297,6 +306,7 @@ impl TtsEngineWorker {
                         inflect_model = None;
                         audiocpp_session = None;
                         phonon_model = None;
+                        neutts_session = None;
                         self.model_loaded.store(false, Ordering::SeqCst);
                         continue;
                     }
@@ -334,11 +344,15 @@ impl TtsEngineWorker {
                             &mut inflect_model,
                             &mut audiocpp_session,
                             &mut phonon_model,
+                            &mut neutts_session,
                         ) {
                             warn!("TTS pre-warm after switching to always-loaded failed: {e:#}");
                         }
                         self.model_loaded.store(
-                            inflect_model.is_some() || audiocpp_session.is_some() || phonon_model.is_some(),
+                            inflect_model.is_some()
+                                || audiocpp_session.is_some()
+                                || phonon_model.is_some()
+                                || neutts_session.is_some(),
                             Ordering::SeqCst,
                         );
                     }
@@ -488,6 +502,15 @@ impl TtsEngineWorker {
                                 &self.generation,
                                 generation,
                             ),
+                            TtsEngine::NeuTts => speak_neutts(
+                                &current_config,
+                                &utterance,
+                                &mut neutts_session,
+                                &on_playback_start,
+                                &sink,
+                                &self.generation,
+                                generation,
+                            ),
                             TtsEngine::Reverb => speak_reverb(
                                 &current_config,
                                 &utterance,
@@ -540,7 +563,10 @@ impl TtsEngineWorker {
                     }
 
                     self.model_loaded.store(
-                        inflect_model.is_some() || audiocpp_session.is_some() || phonon_model.is_some(),
+                        inflect_model.is_some()
+                            || audiocpp_session.is_some()
+                            || phonon_model.is_some()
+                            || neutts_session.is_some(),
                         Ordering::SeqCst,
                     );
                     // A long utterance must not count against the idle window.
@@ -558,6 +584,7 @@ impl TtsEngineWorker {
                         &mut inflect_model,
                         &mut audiocpp_session,
                         &mut phonon_model,
+                        &mut neutts_session,
                     );
                     match outcome {
                         Some(Err(e)) => debug!("TTS preload skipped: {e:#}"),
@@ -565,7 +592,10 @@ impl TtsEngineWorker {
                         None => {}
                     }
                     self.model_loaded.store(
-                        inflect_model.is_some() || audiocpp_session.is_some() || phonon_model.is_some(),
+                        inflect_model.is_some()
+                            || audiocpp_session.is_some()
+                            || phonon_model.is_some()
+                            || neutts_session.is_some(),
                         Ordering::SeqCst,
                     );
                     last_used = Instant::now();
