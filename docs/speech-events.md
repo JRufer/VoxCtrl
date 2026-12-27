@@ -75,7 +75,7 @@ speakers that know where each word falls.
 | Engine | `duration_seconds` |
 |---|---|
 | Qwen3-TTS, Reverb, Pocket-TTS, Kitten TTS 2, Breeze-TTS-2, VoxCPM2, Piper, Remote Speech Engine | Sent: the whole sentence is synthesized before it plays |
-| Phonon, Inflect-Micro, eSpeak-NG | Left out: these stream, so the length isn't known until they finish |
+| Phonon, NeuTTS, Inflect-Micro, eSpeak-NG | Left out: these stream, so the length isn't known until they finish |
 
 The feed is off by default, carries only the agent's replies, and is offered
 on the observe-only socket. See [MCP → `wait_for_speech`](mcp_documentation.md#wait_for_speech)

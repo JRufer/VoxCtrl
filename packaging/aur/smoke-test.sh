@@ -89,6 +89,8 @@ fi
 # The Cohere Transcribe sidecar ships from 1.0.7; older releases lack it.
 helpers=(/usr/bin/voxctrl-llm-sidecar)
 [ -e /usr/bin/voxctrl-cohere-sidecar ] && helpers+=(/usr/bin/voxctrl-cohere-sidecar)
+# The NeuTTS sidecar ships from 1.0.70.
+[ -e /usr/bin/voxctrl-neutts-sidecar ] && helpers+=(/usr/bin/voxctrl-neutts-sidecar)
 missing="$(ldd /usr/bin/voxctrl "${helpers[@]}" | grep 'not found' || true)"
 if [ -n "$missing" ]; then
   echo "error: unresolved libraries:" >&2

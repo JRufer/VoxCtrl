@@ -121,11 +121,12 @@ jobs:
   build:
     needs: check-version-sync
     name: Build ${{ matrix.name }}
-    # develop's Linux builds run on the local build runner when LOCAL_RUNNER
-    # is on (ci/local-runner/README.md), on the row's local_label: a runner
-    # with the Ubuntu release that row needs. master's, which users download,
-    # are always built on GitHub's machines.
-    runs-on: ${{ matrix.local_label && github.ref == 'refs/heads/develop' && github.event_name == 'push' && vars.LOCAL_RUNNER == 'on' && fromJSON(format('["self-hosted","{0}"]', matrix.local_label)) || matrix.os }}
+    # The Linux builds, master's included, run on the local build runner when
+    # LOCAL_RUNNER is on (ci/local-runner/README.md), on the row's
+    # local_label: a runner with the Ubuntu release that row needs. This
+    # workflow never runs for a pull request, so a fork's code can't get here,
+    # and the update-signing key is only in the publish job, on GitHub's.
+    runs-on: ${{ matrix.local_label && vars.LOCAL_RUNNER == 'on' && fromJSON(format('["self-hosted","{0}","host-main"]', matrix.local_label)) || matrix.os }}
     strategy:
       fail-fast: false   # let all variants finish even if one fails
       matrix:
@@ -301,6 +302,9 @@ jobs:
           # A runner with AVX-512 must not leak it into the sidecars: both
           # vendor their own ggml, and the Cohere one shipped with it in 1.0.43.
           ./scripts/check-x86-baseline.sh target/release/voxctrl-llm-sidecar target/release/voxctrl-cohere-sidecar
+          # Not checked: NeuTTS builds one kernel per processor family and
+          # picks at run time, so it holds AVX-512 on purpose.
+          cargo build --bin voxctrl-neutts-sidecar --release
 
       # This row builds on ubuntu-22.04 so it runs on 22.04 and Debian 12.
       # ort's prebuilt ONNX Runtime 1.31 is built against glibc 2.38 and GCC

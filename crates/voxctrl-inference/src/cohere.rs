@@ -109,7 +109,7 @@ pub async fn download_model(size: &str, model_dir: &str) -> Result<()> {
 // ── Sidecar ───────────────────────────────────────────────────────────────────
 
 pub fn find_sidecar_binary() -> Option<PathBuf> {
-    crate::util::find_helper_binary(SIDECAR_NAME)
+    voxctrl_config::find_helper_binary(SIDECAR_NAME)
 }
 
 /// Whether this install can run Cohere Transcribe at all: the sidecar ships

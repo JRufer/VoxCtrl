@@ -11,6 +11,8 @@
   import StopKeyRecorder from "./StopKeyRecorder.svelte";
   import VxIcon from "../ui/VxIcon.svelte";
   import AddOwnVoice from "./AddOwnVoice.svelte";
+  import NeuTtsVoice from "./NeuTtsVoice.svelte";
+  import type { NeuTtsInfo } from "./neutts";
 
   let { cfg = $bindable() } = $props<{ cfg: AppConfig }>();
   function markDirty() {
@@ -227,6 +229,9 @@
     } else if (cfg.tts.engine === "phonon") {
       engineName = "Phonon";
       voice = null;
+    } else if (cfg.tts.engine === "neutts") {
+      engineName = "NeuTTS";
+      voice = null;
     } else if (cfg.tts.engine === "inflect_micro") {
       engineName = "Inflect Micro";
       voice = null;
@@ -278,6 +283,7 @@
       if (phononDownloading) return "Downloading the model...";
       if (!phononReady) return "Download the model first.";
     }
+    if (cfg.tts.engine === "neutts") return neuttsProblem;
     if (cfg.tts.engine === "breeze_tts_2") {
       if (breezeChecking) return "Checking local model files...";
       if (breezeDownloading) return "Downloading the model...";
@@ -341,6 +347,7 @@
     if (cfg.tts.engine === "phonon") {
       return !phononCompiled || phononChecking || phononDownloading || !phononReady;
     }
+    if (cfg.tts.engine === "neutts") return neuttsProblem !== null;
     return false;
   }
 
@@ -476,7 +483,7 @@
   // ── Model memory ───────────────────────────────────────────────────────────
   //
   // Only the neural engines (Pocket-TTS, Breeze-TTS-2, VoxCPM2, Kitten TTS 2,
-  // Reverb-TTS, Qwen3-TTS, Inflect-Micro-v2) keep weights resident; Piper and eSpeak shell out to a
+  // Reverb-TTS, Qwen3-TTS, Phonon, NeuTTS, Inflect-Micro-v2) keep weights resident; Piper and eSpeak shell out to a
   // process per utterance and hold nothing between them.
 
   const memoryModeOptions = [
@@ -504,11 +511,25 @@
     markDirty();
   }
 
-  const engineOptions = [
+  // ── NeuTTS (its section is NeuTtsVoice.svelte) ─────────────────────────────
+
+  let neutts = $state<NeuTtsInfo | null>(null);
+  let neuttsProblem = $state<string | null>("Checking...");
+
+  async function loadNeutts() {
+    try {
+      neutts = await invoke<NeuTtsInfo>("neutts_info");
+    } catch (e) {
+      console.error("neutts_info:", e);
+    }
+  }
+
+  const allEngineOptions = [
     { value: "phonon", label: "Phonon (neural, fast, English, 65 MB)" },
     { value: "kitten_tts_2", label: "Kitten TTS 2 (neural, multilingual, voice cloning)" },
     { value: "reverb", label: "Reverb-TTS (neural, 7 languages, voice cloning, fast)" },
     { value: "qwen3_tts", label: "Qwen3-TTS (neural, 10 languages, voice cloning, 2 GB)" },
+    { value: "neutts", label: "NeuTTS (experimental, neural, 7 languages, voice cloning, 128 MB)" },
     { value: "vox_cpm_2", label: "VoxCPM2 (neural, voice cloning & design)" },
     { value: "breeze_tts_2", label: "Breeze-TTS-2 (neural, voice design)" },
     { value: "pocket_tts", label: "Pocket-TTS (neural, voice cloning)" },
@@ -517,6 +538,10 @@
     { value: "espeak", label: "eSpeak-NG (lightweight)" },
     { value: "server", label: "VoxCtrl server (speaks on your speech server)" }
   ];
+  // Offered only where this install can run it.
+  const engineOptions = $derived(
+    allEngineOptions.filter((o) => o.value !== "neutts" || neutts?.available || cfg.tts.engine === "neutts"),
+  );
 
   // ── VoxCtrl server ─────────────────────────────────────────────────────────
   //
@@ -1341,6 +1366,7 @@
 
   onMount(async () => {
     if (cfg.tts.engine === "server") checkServerTts();
+    loadNeutts();
 
     invoke<string | null>("hf_token_env")
       .then((t) => (envHfToken = t && t.trim() ? t.trim() : null))
@@ -2080,6 +2106,10 @@
     </label>
     <p class="hint">Loads the model at startup so the first reply doesn't pay the load cost.</p>
   </div>
+  {/if}
+
+  {#if cfg.tts.engine === "neutts"}
+    <NeuTtsVoice bind:cfg info={neutts} server={voiceServer} onchange={markDirty} bind:problem={neuttsProblem} />
   {/if}
 
   <!-- ── Kitten TTS 2 section ───────────────────────────────────────────── -->

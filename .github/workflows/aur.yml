@@ -106,6 +106,7 @@ jobs:
                       /usr/lib/voxctrl-server/voxctrl-server \
                       /usr/lib/voxctrl-server/voxctrl-llm-sidecar \
                       /usr/lib/voxctrl-server/voxctrl-cohere-sidecar \
+                      /usr/lib/voxctrl-server/voxctrl-neutts-sidecar \
                       /usr/lib/systemd/system/voxctrl-server.service \
                       /usr/lib/sysusers.d/voxctrl-server.conf \
                       /usr/lib/tmpfiles.d/voxctrl-server.conf \
@@ -119,7 +120,7 @@ jobs:
 
           echo "── libraries"
           for bin in /usr/lib/voxctrl-server/voxctrl-server /usr/lib/voxctrl-server/voxctrl-llm-sidecar \
-                     /usr/lib/voxctrl-server/voxctrl-cohere-sidecar; do
+                     /usr/lib/voxctrl-server/voxctrl-cohere-sidecar /usr/lib/voxctrl-server/voxctrl-neutts-sidecar; do
             ldd "$bin" | (! grep 'not found')
           done
 

@@ -77,6 +77,13 @@ fn scan_custom_pocket_tts_voices(voice_dir: &str) -> Vec<(String, PathBuf)> {
     found
 }
 
+/// The ids of the user's own clips in `voice_dir`, sorted.
+pub fn custom_voice_clips(voice_dir: &str) -> Vec<(String, PathBuf)> {
+    let mut clips = scan_custom_pocket_tts_voices(voice_dir);
+    clips.sort();
+    clips
+}
+
 fn prettify_voice_label(id: &str) -> String {
     id.replace(['_', '-'], " ")
         .split_whitespace()

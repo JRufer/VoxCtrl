@@ -61,7 +61,7 @@ if (isDirectRun) {
   mkdirSync(destDir, { recursive: true });
 
   // Stage every sidecar listed in tauri.conf.json's externalBin.
-  for (const name of ['voxctrl-llm-sidecar', 'voxctrl-cohere-sidecar']) {
+  for (const name of ['voxctrl-llm-sidecar', 'voxctrl-cohere-sidecar', 'voxctrl-neutts-sidecar']) {
     const candidates = [
       join(repoRoot, 'target', 'release', `${name}${exeSuffix}`),
       join(repoRoot, 'target', 'debug', `${name}${exeSuffix}`),

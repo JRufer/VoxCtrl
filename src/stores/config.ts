@@ -319,6 +319,20 @@ export interface Qwen3TtsConfig {
   gpu: boolean;
 }
 
+export interface NeuTtsConfig {
+  /** "preset" (a built-in voice) or "clone" (one of the user's own clips). */
+  voice_mode: string;
+  voice: string;
+  cloned_voice: string;
+  voice_dir: string;
+  /** "en", "fr", "de", "es", "it", "pt" or "ko"; "" = the built-in voice's own, or English for a clip. */
+  language: string;
+  model_dir: string;
+  /** Processor threads; 0 = automatic. */
+  threads: number;
+  prewarm: boolean;
+}
+
 export interface TtsConfig {
   enabled: boolean;
   /** "server" speaks on the VoxCtrl server set as the Remote Speech Engine. */
@@ -333,6 +347,7 @@ export interface TtsConfig {
     | "reverb"
     | "qwen3_tts"
     | "phonon"
+    | "neutts"
     | "server";
   /** With the "server" engine: which of the server's engines. "" = its default. */
   server_engine?: string;
@@ -359,6 +374,7 @@ export interface TtsConfig {
   reverb: ReverbConfig;
   qwen3_tts: Qwen3TtsConfig;
   phonon: PhononConfig;
+  neutts: NeuTtsConfig;
   /**
    * An audiocpp_server binary to use instead of the one VoxCtrl manages.
    * Reverb-TTS needs one built with the `reverb` family. "" = managed.
@@ -549,6 +565,16 @@ const defaultConfig: AppConfig = {
       model_dir: "",
       prewarm: false,
       gpu: false,
+    },
+    neutts: {
+      voice_mode: "preset",
+      voice: "Amelia",
+      cloned_voice: "",
+      voice_dir: "",
+      language: "",
+      model_dir: "",
+      threads: 0,
+      prewarm: false,
     },
     audiocpp_server: "",
     memory_mode: "always_loaded",

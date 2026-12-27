@@ -243,7 +243,7 @@ impl S1MiniEngine {
 }
 
 pub fn find_llm_sidecar_binary() -> Option<PathBuf> {
-    crate::util::find_helper_binary("voxctrl-llm-sidecar")
+    voxctrl_config::find_helper_binary("voxctrl-llm-sidecar")
 }
 
 pub fn sidecar_available() -> bool {

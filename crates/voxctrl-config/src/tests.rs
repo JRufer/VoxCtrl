@@ -547,6 +547,15 @@ fn kitten_tts_2_section_defaults_when_absent() {
 }
 
 #[test]
+fn neutts_is_spelled_one_way_and_has_defaults() {
+    assert_eq!(serde_json::to_string(&TtsEngine::NeuTts).unwrap(), r#""neutts""#);
+    assert_eq!(serde_json::from_str::<TtsEngine>(r#""neu_tts""#).unwrap(), TtsEngine::NeuTts);
+    let old: TtsConfig = serde_json::from_str(r#"{"enabled": true, "engine": "neutts", "voice": "x"}"#).unwrap();
+    assert_eq!(old.neutts, NeuTtsConfig::default());
+    assert_eq!((old.neutts.voice_mode.as_str(), old.neutts.voice.as_str()), ("preset", "Amelia"));
+}
+
+#[test]
 fn test_reverb_serde() {
     let json = serde_json::to_string(&TtsEngine::Reverb).unwrap();
     assert_eq!(json, r#""reverb""#);

@@ -10,18 +10,22 @@ a cold cache.
 A job goes to this runner only when **all** of these are true:
 
 - the repository variable `LOCAL_RUNNER` is `on`
-- the run is a push to one of the repository's own branches, or a pull
-  request whose branch is in the repository itself
+- the run is a push to one of the repository's own branches, one started by
+  hand, or a pull request whose branch is in the repository itself
 - the job is one the workflows route here
 
-Everything else stays on GitHub: pull requests from forks, master's and
-main's release builds (what users download is never built on a personal
-machine), Windows, the server image, Keys' signed release, and the emulator
-checks.
+Jobs ask for the label `host-main` too, which only the desktop `main` has, so
+no other computer's runners take them.
+
+Everything else stays on GitHub: pull requests from forks, Windows, the jobs
+that need Docker (the server image, the AUR packages, the Qwen3-TTS check),
+Keys' signed release (the job holds the signing key), and Keys' emulator
+checks. VoxCtrl's Linux release builds run here, but the job that signs and
+publishes them, with the update-signing key, runs on GitHub.
 
 | Repository | Jobs routed here |
 |---|---|
-| VoxCtrl | CI: `cargo check (ubuntu-22.04)`, `cargo test`. Release on develop: `Build linux-vulkan`, and `Build linux-vulkan-webgpu` on the Ubuntu 24.04 runner |
+| VoxCtrl | CI: `cargo check (ubuntu-22.04)`, `cargo test`, `Frontend type check`. Phonon check. Release, on every branch: `Build linux-vulkan`, and `Build linux-vulkan-webgpu` on the Ubuntu 24.04 runner |
 | voxctrl-keys | CI: `Test and build` |
 
 Turn it off with `LOCAL_RUNNER` set to anything else, or deleted (repository
@@ -81,59 +85,35 @@ loginctl enable-linger "$USER"   # keep them running when you're logged out
 Then set `LOCAL_RUNNER` to `on` in both repositories. The runners appear
 under Settings → Actions → Runners as `main-voxctrl-…` and
 `main-voxctrl-keys-…`, with the label `main-local`, and
-`main-voxctrl-noble-…` with `main-local-noble`. VoxCtrl has two 22.04
+`main-voxctrl-noble-…` with `main-local-noble`. Each also has
+`host-<RUNNER_HOST>`, here `host-main`. VoxCtrl has two 22.04
 runners (`voxctrl-runner@VoxCtrl` and `@VoxCtrl.2`, each with its own cache
 volume) so its CI jobs and develop's linux-vulkan build can run side by side
 within the two build slots. Each one is replaced
 after every job.
 
-## Two computers: a primary and a fallback
+## One computer builds
 
-The runners can run on more than one computer. Jobs go to the primary while
-it's up, and to the fallback only while the primary has no runner online.
-Each computer has a `~/.config/voxctrl-runner.env`, which the units read:
+All local builds run on the desktop, `main`. Its `~/.config/voxctrl-runner.env`,
+which the units read:
 
 ```sh
-# On the primary (the server)
-RUNNER_HOST=cachymeifyoucan
-BUILD_SLOTS=1
-RUNNER_CPUS=14
-RUNNER_MEMORY=10g
-# ...except for the WebGPU AppImage (Ubuntu 24.04 runner): the desktop first
-FALLBACK_FOR_NOBLE=main
-
-# On the fallback (the desktop)
 RUNNER_HOST=main
-FALLBACK_FOR=cachymeifyoucan
-# The WebGPU AppImage comes here first
-FALLBACK_FOR_NOBLE=
+BUILD_SLOTS=2
+RUNNER_CPUS=10
+RUNNER_MEMORY=20g
 ```
 
-The WebGPU AppImage is the heaviest build, and the server builds one job at
-a time. Server first, it waited behind CI there for 11 minutes and took 24
-to build. So when the desktop is on, it builds that one (about 13 minutes),
-and the server takes over while the desktop is off.
+The workflows ask for `host-main` by name. To build on another computer
+instead, change that label in both repositories' workflows. To let any
+computer with runners take jobs, remove it.
 
-With `FALLBACK_FOR` set, `run-runner.sh` checks GitHub's runner list
-before it registers. If the primary has a runner online with the same
-label, it waits, unless a job for that label has been queued for more than
-`FALLBACK_AFTER` seconds (default 300): then the primary is busy, and the
-fallback takes jobs too. If the primary comes back, or catches up, while one
-of the fallback's runners is idle, that runner is removed. A job already started on the
-fallback is left to finish. Runner names start with `RUNNER_HOST`, which is
-how the primary's are recognised. The containers carry
-`com.centurylinklabs.watchtower.enable=false`, so Watchtower leaves them
-alone.
+`run-runner.sh` can still make one computer a fallback for another
+(`FALLBACK_FOR`, described at its top). That only matters for jobs that don't
+name a host.
 
-A job that a runner has taken waits for a free build slot on that computer
-and can't move to the other one. So give the primary one runner per label
-(`voxctrl-runner@VoxCtrl`, `voxctrl-runner-noble@VoxCtrl`,
-`voxctrl-runner@voxctrl-keys`, with no `.2`). Then extra jobs stay queued
-at GitHub, where the fallback can pick them up after `FALLBACK_AFTER`.
-
-Both computers install the same way (below). The server also needs the
-Android SDK in `~/Android/Sdk`, or `ANDROID_SDK_HOST` pointing at it, for
-the Keys runner.
+The containers carry `com.centurylinklabs.watchtower.enable=false`, so
+Watchtower leaves them alone.
 
 Logs: `journalctl --user -u voxctrl-runner@VoxCtrl -f`. To update the
 runner, raise `RUNNER_VERSION` and its checksum in the Dockerfile, then

@@ -12,7 +12,9 @@
 # Settings, from the environment (the units read ~/.config/voxctrl-runner.env):
 #   RUNNER_CPUS, RUNNER_MEMORY  limits for each container (default 10, 20g)
 #   BUILD_SLOTS                 builds at once on this computer (default 2)
-#   RUNNER_HOST                 start of each runner's name (default: hostname)
+#   RUNNER_HOST                 start of each runner's name (default: hostname),
+#                               and its host-<name> label: the workflows ask
+#                               for host-main, so only that computer builds
 #   FALLBACK_FOR                another computer's RUNNER_HOST. While that
 #                               computer has a runner online with the same
 #                               label, this one stands down, and an idle one
@@ -157,7 +159,7 @@ while true; do
     -e REPO_URL="https://github.com/$repo" \
     -e RUNNER_TOKEN \
     -e RUNNER_NAME="$name" \
-    -e RUNNER_LABELS="$label" \
+    -e RUNNER_LABELS="$label,host-$host" \
     -e BUILD_SLOTS="$slots" \
     -v "runner-cache-$slug:/cache" \
     -v "runner-lock:/lock" \

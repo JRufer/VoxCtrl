@@ -17,6 +17,8 @@
 //! - [`reverb`]   — Reverb-TTS asset management + audio.cpp synthesis
 //! - [`qwen3`]    — Qwen3-TTS asset management + audio.cpp synthesis
 //! - [`phonon`]   — Phonon (Gradium), in-process through the `ptts` crate
+//! - [`neutts`]   — NeuTTS Mini 1 (Neuphonic), through `voxctrl-neutts-sidecar`
+//! - [`clip`]     — reading and cutting voice clips
 //! - [`inflect`]  — Inflect-Micro-v2 (ONNX VITS) phoneme frontend + synthesis
 //! - [`engine`]   — utterance queue, worker thread, Piper/eSpeak synthesis
 //! - [`fifo`]     — named-pipe responder for external speak triggers
@@ -31,6 +33,7 @@
 
 mod audiocpp;
 pub mod breeze;
+pub mod clip;
 #[cfg(feature = "playback")]
 mod engine;
 #[cfg(feature = "playback")]
@@ -38,6 +41,7 @@ mod fifo;
 pub mod hf;
 pub mod inflect;
 pub mod kitten;
+pub mod neutts;
 pub mod phonon;
 mod piper;
 mod pocket;
@@ -50,6 +54,7 @@ pub mod voxcpm;
 
 pub use audiocpp::{set_audiocpp_server_override, set_helper_niceness};
 pub use breeze::{breeze_tts_2_model_dir, download_breeze_tts_2_assets, is_breeze_tts_2_ready};
+pub use clip::Clip;
 #[cfg(feature = "playback")]
 pub use engine::{stop_current_playback, TtsCommand, TtsEngineHandle, TtsEngineWorker};
 #[cfg(feature = "playback")]
@@ -65,6 +70,10 @@ pub use kitten::{
     download_kitten_tts_2_assets, is_kitten_tts_2_ready, kitten_tts_2_model_dir, KITTEN_TTS_2_LICENSE_NOTE,
     KITTEN_TTS_2_VOICES,
 };
+pub use neutts::{
+    download_neutts_assets, is_neutts_ready, make_neutts_voice, neutts_available, neutts_model_dir, NEUTTS_LANGUAGES,
+    NEUTTS_LICENSE, NEUTTS_LICENSE_NOTE, NEUTTS_VOICES,
+};
 pub use phonon::{
     download_phonon_assets, is_phonon_ready, phonon_custom_id, phonon_custom_voice_path, phonon_model_dir, PhononVoice,
     PHONON_COMPILED, PHONON_CUSTOM_PREFIX, PHONON_LICENSE_NOTE, PHONON_VOICES,
@@ -74,7 +83,7 @@ pub use piper::{
     piper_voices_dir, PiperVoiceOption, VoiceInfo, PIPER_VOICES,
 };
 pub use pocket::{
-    cloned_tts_voices_dir, download_pocket_tts_assets, is_pocket_tts_ready, pocket_tts_voice,
+    cloned_tts_voices_dir, custom_voice_clips, download_pocket_tts_assets, is_pocket_tts_ready, pocket_tts_voice,
     pocket_tts_voice_catalogue, resolve_cloned_tts_voices_dir, PocketTtsVoiceInfo, PocketTtsVoiceOption,
     POCKET_TTS_VOICES,
 };

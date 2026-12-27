@@ -202,7 +202,8 @@ pub async fn inflect_micro_inspect(model_dir: String) -> Result<serde_json::Valu
 }
 
 /// The resolved, absolute path to the shared voice-cloning reference-clip
-/// folder (Pocket-TTS, Breeze-TTS-2, VoxCPM2, Kitten TTS 2, Reverb, Qwen3-TTS), for display in Settings.
+/// folder (Pocket-TTS, Breeze-TTS-2, VoxCPM2, Kitten TTS 2, Reverb, Qwen3-TTS,
+/// NeuTTS), for display in Settings.
 #[tauri::command]
 pub fn get_cloned_tts_voices_dir() -> String {
     voxctrl_tts::cloned_tts_voices_dir().display().to_string()
@@ -283,18 +284,28 @@ pub async fn sync_server_voices(
     .map_err(|e| e.to_string())?
 }
 
+/// The clip at `path`, at most `max_seconds` of it.
+fn read_clip(path: &std::path::Path, max_seconds: Option<f32>) -> Result<voxctrl_tts::Clip, String> {
+    let clip = voxctrl_tts::Clip::read(path).map_err(|e| format!("{e:#}"))?;
+    Ok(match max_seconds {
+        Some(max) => clip.cut_to(max.clamp(2.0, 60.0)),
+        None => clip,
+    })
+}
+
 /// Add a voice clip (a `.wav` file) to this computer's cloned voices folder
 /// (`voice_dir`, the engine's own folder setting; blank or absent is the
-/// default), under `name`, with what is said in it when known. Returns the
-/// name, which is also the voice's id in the engines' pickers. Used by "Add a
-/// voice" in the TTS tab; the clip reaches a speech server with the next voice
-/// sync.
+/// default), under `name`, with what is said in it when known. A clip longer
+/// than `max_seconds` is cut at a pause. Returns the name, which is also the
+/// voice's id in the engines' pickers. Used by "Add a voice" in the TTS tab;
+/// the clip reaches a speech server with the next voice sync.
 #[tauri::command]
 pub async fn add_custom_voice(
     path: String,
     name: String,
     transcript: Option<String>,
     voice_dir: Option<String>,
+    max_seconds: Option<f32>,
 ) -> Result<String, String> {
     let name = name.trim().to_string();
     if !voxctrl_tts::remote::uploadable_voice_name(&name) {
@@ -314,9 +325,188 @@ pub async fn add_custom_voice(
     if dest.exists() {
         return Err(format!("You already have a voice called {name}."));
     }
-    std::fs::copy(&src, &dest).map_err(|e| format!("Couldn't copy the clip: {e}"))?;
-    if let Some(t) = transcript.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
-        std::fs::write(dest.with_extension("txt"), t).map_err(|e| e.to_string())?;
+    let long = max_seconds.is_some_and(|max| voxctrl_tts::Clip::read(&src).is_ok_and(|c| c.seconds() > max));
+    if long {
+        std::fs::write(&dest, read_clip(&src, max_seconds)?.to_wav()).map_err(|e| e.to_string())?;
+    } else {
+        std::fs::copy(&src, &dest).map_err(|e| format!("Couldn't copy the clip: {e}"))?;
     }
+    write_transcript(&dest, transcript.as_deref().unwrap_or(""))?;
     Ok(name)
+}
+
+/// Keep what is said in the clip `wav` beside it, where every engine that
+/// clones looks for it.
+fn write_transcript(wav: &std::path::Path, text: &str) -> Result<(), String> {
+    let file = wav.with_extension("txt");
+    match text.trim() {
+        "" if file.exists() => std::fs::remove_file(file).map_err(|e| e.to_string()),
+        "" => Ok(()),
+        text => std::fs::write(file, text).map_err(|e| e.to_string()),
+    }
+}
+
+/// One of the user's own voice clips.
+#[derive(serde::Serialize)]
+pub struct VoiceClip {
+    pub name: String,
+    pub path: String,
+    /// Absent when the file can't be read as audio.
+    pub seconds: Option<f32>,
+    pub transcript: String,
+}
+
+/// The user's own clips in `voice_dir` (blank is the default folder), with
+/// their length and what is said in them.
+#[tauri::command]
+pub async fn list_voice_clips(voice_dir: String) -> Result<Vec<VoiceClip>, String> {
+    tokio::task::spawn_blocking(move || {
+        voxctrl_tts::custom_voice_clips(&voice_dir)
+            .into_iter()
+            .map(|(name, path)| VoiceClip {
+                name,
+                seconds: voxctrl_tts::Clip::read(&path).ok().map(|c| c.seconds()),
+                transcript: std::fs::read_to_string(path.with_extension("txt")).unwrap_or_default().trim().to_string(),
+                path: path.to_string_lossy().into_owned(),
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+fn own_clip_path(voice_dir: &str, name: &str) -> Result<std::path::PathBuf, String> {
+    voxctrl_tts::custom_voice_clips(voice_dir)
+        .into_iter()
+        .find(|(clip, _)| clip == name)
+        .map(|(_, path)| path)
+        .ok_or_else(|| format!("The voice clip {name} is no longer in the voice folder."))
+}
+
+/// Write down what is said in one of the user's own clips.
+#[tauri::command]
+pub async fn set_voice_transcript(voice_dir: String, name: String, transcript: String) -> Result<(), String> {
+    write_transcript(&own_clip_path(&voice_dir, &name)?, &transcript)
+}
+
+/// Copy the first `max_seconds` of an own clip, cut at a pause, to a clip of
+/// its own, for an engine that takes only short ones. Returns its name.
+#[tauri::command]
+pub async fn shorten_voice_clip(voice_dir: String, name: String, max_seconds: f32) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        let path = own_clip_path(&voice_dir, &name)?;
+        let short = read_clip(&path, Some(max_seconds))?.to_wav();
+        // Room for the ending within the longest name a server takes.
+        let base: String = name.chars().take(56).collect();
+        let (new, dest) = (1..)
+            .map(|n| if n == 1 { format!("{base} short") } else { format!("{base} short {n}") })
+            .map(|new| (new.clone(), path.with_file_name(format!("{new}.wav"))))
+            .find(|(_, dest)| !dest.exists())
+            .expect("a free name");
+        std::fs::write(dest, short).map_err(|e| e.to_string())?;
+        Ok(new)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// What is said in a voice clip (its first `max_seconds`, cut where
+/// [`add_custom_voice`] cuts it), written down by dictation: on this computer,
+/// or on the speech server when dictation runs there.
+#[tauri::command]
+pub async fn transcribe_voice_clip(
+    state: State<'_, Arc<AppState>>,
+    path: String,
+    max_seconds: Option<f32>,
+) -> Result<String, String> {
+    let state = state.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        // A minute is more than any engine clones from.
+        let clip = read_clip(std::path::Path::new(&path), Some(max_seconds.unwrap_or(60.0)))?;
+        let mut audio = Vec::new();
+        voxctrl_audio::resample_into(&clip.samples, clip.rate, 16_000, &mut audio);
+        let text = crate::notes::hear(&state, audio)?;
+        match text.trim() {
+            "" => Err("No words were heard in the clip. Type them in.".to_string()),
+            text => Ok(text.to_string()),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+// ── NeuTTS ────────────────────────────────────────────────────────────────────
+
+/// What the Settings page needs to offer NeuTTS: whether this install can run
+/// it, its voices and languages, and its licence, which has to be shown.
+#[tauri::command]
+pub fn neutts_info() -> serde_json::Value {
+    let languages: Vec<_> = voxctrl_tts::NEUTTS_LANGUAGES
+        .iter()
+        .map(|(code, name)| serde_json::json!({ "code": code, "name": name }))
+        .collect();
+    serde_json::json!({
+        "available": voxctrl_tts::neutts_available(),
+        "voices": voxctrl_tts::NEUTTS_VOICES,
+        "languages": languages,
+        "license_note": voxctrl_tts::NEUTTS_LICENSE_NOTE,
+        "license": voxctrl_tts::NEUTTS_LICENSE,
+    })
+}
+
+#[tauri::command]
+pub async fn check_neutts_ready(model_dir: String) -> Result<bool, String> {
+    Ok(voxctrl_tts::is_neutts_ready(&model_dir))
+}
+
+#[tauri::command]
+pub async fn download_neutts(model_dir: String, hf_token: Option<String>) -> Result<(), String> {
+    voxctrl_tts::download_neutts_assets(&model_dir, hf_token).await.map_err(|e| format!("{e:#}"))
+}
+
+/// Make the voice for the own clip that `neutts` (the settings as shown, which
+/// may not be saved yet) picks. Returns what is worth knowing about it.
+#[tauri::command]
+pub async fn make_neutts_voice(neutts: voxctrl_config::NeuTtsConfig) -> Result<Vec<&'static str>, String> {
+    tokio::task::spawn_blocking(move || {
+        let config = voxctrl_config::TtsConfig { neutts, ..Default::default() };
+        voxctrl_tts::make_neutts_voice(&config).map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_long_clip_is_cut_and_its_words_are_kept_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("voices").to_string_lossy().into_owned();
+        let src = dir.path().join("long.wav");
+        let tone: Vec<f32> = (0..16_000 * 30).map(|i| (i as f32 * 0.05).sin() * 0.3).collect();
+        std::fs::write(&src, voxctrl_tts::Clip { samples: tone, rate: 16_000 }.to_wav()).unwrap();
+        let src = src.to_string_lossy().into_owned();
+        let add = |name: &str, words: Option<&str>, max| {
+            add_custom_voice(src.clone(), name.into(), words.map(Into::into), Some(folder.clone()), max)
+        };
+
+        add("Whole", Some(" Hello there. "), None).await.unwrap();
+        add("Cut", None, Some(10.0)).await.unwrap();
+        assert_eq!(shorten_voice_clip(folder.clone(), "Whole".into(), 10.0).await.unwrap(), "Whole short");
+        assert_eq!(shorten_voice_clip(folder.clone(), "Whole".into(), 10.0).await.unwrap(), "Whole short 2");
+        set_voice_transcript(folder.clone(), "Cut".into(), "Hi.".into()).await.unwrap();
+
+        let clips = list_voice_clips(folder.clone()).await.unwrap();
+        let clip = |name: &str| clips.iter().find(|c| c.name == name).unwrap();
+        assert_eq!(clip("Whole").seconds.map(f32::round), Some(30.0));
+        assert_eq!((clip("Whole").transcript.as_str(), clip("Cut").transcript.as_str()), ("Hello there.", "Hi."));
+        assert!(clip("Cut").seconds.unwrap() <= 10.0 && clip("Whole short").seconds.unwrap() <= 10.0);
+        assert_eq!(clip("Whole short").transcript, "", "the words of the whole clip don't fit a part of it");
+
+        set_voice_transcript(folder.clone(), "Cut".into(), String::new()).await.unwrap();
+        assert!(!std::path::Path::new(&folder).join("Cut.txt").exists());
+        assert!(set_voice_transcript(folder, "Gone".into(), "x".into()).await.is_err());
+    }
 }

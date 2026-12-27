@@ -474,6 +474,7 @@ cd VoxCtrl
 cargo build --release -p voxctrl-server
 cargo build --release -p voxctrl-llm-sidecar   # only needed for dictation cleanup
 cargo build --release -p voxctrl-cohere-sidecar  # only needed for the cohere engine
+cargo build --release -p voxctrl-neutts-sidecar  # only needed for the neutts voice
 ```
 
 Only the server and the crates it needs are compiled; the desktop app and its
@@ -481,7 +482,8 @@ GTK/WebKit dependencies are not. The results are `target/release/voxctrl-server`
 and `target/release/voxctrl-llm-sidecar`. The second is the helper that runs
 the cleanup model; skip it if you won't turn on
 [cleanup](#dictation-cleanup-on-the-server). `voxctrl-cohere-sidecar` runs
-Cohere Transcribe; skip it unless `backend = "cohere"`.
+Cohere Transcribe; skip it unless `backend = "cohere"`. `voxctrl-neutts-sidecar`
+runs NeuTTS; skip it unless clients should speak with that engine.
 
 The default build includes all three engines and downloads ONNX Runtime while
 compiling (for Moonshine and Parakeet). For a whisper.cpp-only build that needs
@@ -505,6 +507,8 @@ sudo install -m 755 target/release/voxctrl-server /usr/local/bin/voxctrl-server
 sudo install -m 755 target/release/voxctrl-llm-sidecar /usr/local/bin/voxctrl-llm-sidecar
 # Likewise the Cohere Transcribe helper, if you built it.
 sudo install -m 755 target/release/voxctrl-cohere-sidecar /usr/local/bin/voxctrl-cohere-sidecar
+# And the NeuTTS helper.
+sudo install -m 755 target/release/voxctrl-neutts-sidecar /usr/local/bin/voxctrl-neutts-sidecar
 sudo useradd --system --create-home --home-dir /var/lib/voxctrl \
      --shell /usr/sbin/nologin voxctrl
 sudo install -m 644 packaging/systemd/voxctrl-server.service /etc/systemd/system/
@@ -804,6 +808,7 @@ nothing on a server.
 | `phonon` | The Phonon 31m model (65 MB). Runs inside the server, on the CPU. Its 24 English catalog voices are offered and each is fetched the first time it is used | `[tts.phonon] voice` |
 | `reverb` | The Reverb-TTS model. Needs an audio.cpp build with the `reverb` family, since no release has it yet: a self-built image with it ([With Reverb-TTS](#with-reverb-tts)), or `[tts] audiocpp_server` (`VOXCTRL_SERVER_AUDIOCPP_SERVER`) | `[tts.reverb] voice` |
 | `qwen3_tts` | The audio.cpp runtime and the Qwen3-TTS 0.6B model (2 GB). Offers the five built-in clips (`alba`, `anna`, `vera`, `charles`, `michael`), each fetched the first time it is used, and uploaded voices | `[tts.qwen3_tts] voice` |
+| `neutts` | The NeuTTS model (128 MB). Experimental. Runs on the CPU in `voxctrl-neutts-sidecar`, which has to be beside the server binary (the Docker image and the packages include it). Offers its 17 built-in voices in 7 languages, and uploaded voices up to 20 seconds long | `[tts.neutts] voice` |
 | `breeze_tts_2` | The audio.cpp runtime and the Breeze-TTS-2 model | set in `[tts.breeze_tts_2]` |
 | `vox_cpm_2` | The audio.cpp runtime and the VoxCPM2 model | set in `[tts.vox_cpm_2]` |
 
@@ -845,7 +850,7 @@ The panel under it then offers:
 
 - **Engine**: the engines this server has set up, its default first.
 - **Voice**: the server's default for that engine, the engine's own voices, and
-  (for Pocket-TTS, Kitten TTS 2, Reverb-TTS, Qwen3-TTS, Breeze-TTS-2 and VoxCPM2) **your own voices**.
+  (for Pocket-TTS, Kitten TTS 2, Reverb-TTS, Qwen3-TTS, NeuTTS, Breeze-TTS-2 and VoxCPM2) **your own voices**.
 
 The server used is the one under **Settings → Engine → My own server
 Settings**; its address and key are used even if the client transcribes with a
@@ -855,7 +860,7 @@ local engine. If the server does not speak, the panel says what to change on it.
 
 Your voices are the clips in the client's cloned voices folder
 (`~/.local/share/voxctrl/cloned-tts-voices/`): `<name>.wav`, with `<name>.txt`
-beside it holding the words spoken in the clip, which Kitten TTS 2 and Reverb-TTS require
+beside it holding the words spoken in the clip, which Kitten TTS 2, Reverb-TTS and NeuTTS require
 and Qwen3-TTS uses for a closer copy.
 They are the same clips the client's own engines use, so a voice you already
 cloned locally is there to pick.
@@ -1126,11 +1131,12 @@ gpu = true
 # true = speak for clients whose TTS engine is "VoxCtrl server".
 enabled = false
 # "piper", "espeak", "pocket_tts", "breeze_tts_2", "vox_cpm_2", "kitten_tts_2",
-# "reverb" or "qwen3_tts"
+# "reverb", "qwen3_tts", "phonon" or "neutts"
 engine = "espeak"
 # The Piper voice. Other engines keep their voice in their own sub-section,
 # with the same keys as the app's config: [tts.pocket_tts], [tts.kitten_tts_2],
-# [tts.reverb], [tts.qwen3_tts], [tts.breeze_tts_2], [tts.vox_cpm_2].
+# [tts.reverb], [tts.qwen3_tts], [tts.phonon], [tts.neutts], [tts.breeze_tts_2],
+# [tts.vox_cpm_2].
 voice = "en-us-lessac-medium"
 # An audiocpp_server of your own for the audio.cpp engines; Reverb-TTS needs
 # one with the reverb family. Empty = the managed runtime.
@@ -1214,7 +1220,7 @@ server. Changes to `server.toml` take effect when the server is restarted.
 | `VOXCTRL_SERVER_TTS` | `tts.enabled` | `true` |
 | `VOXCTRL_SERVER_TTS_ENGINE` | `tts.engine` | `piper` |
 | `VOXCTRL_SERVER_TTS_ENGINES` | `speech.engines`: every engine clients may choose between, comma-separated. The first is the default unless `VOXCTRL_SERVER_TTS_ENGINE` is set | `kitten_tts_2,piper` |
-| `VOXCTRL_SERVER_TTS_VOICE` | The default voice of the default engine (`piper`, `pocket_tts`, `kitten_tts_2`, `reverb`, `qwen3_tts`, `phonon`) | `en-us-lessac-medium` |
+| `VOXCTRL_SERVER_TTS_VOICE` | The default voice of the default engine (`piper`, `pocket_tts`, `kitten_tts_2`, `reverb`, `qwen3_tts`, `phonon`, `neutts`) | `en-us-lessac-medium` |
 | `VOXCTRL_SERVER_AUDIOCPP_SERVER` | `tts.audiocpp_server`: an `audiocpp_server` binary to use instead of the one in the image or the managed one. In Docker, mount it into the container; it must be built against the image's glibc | `/opt/audiocpp/audiocpp_server` |
 | `VOXCTRL_SERVER_LLM` | `llm.enabled` | `true` |
 | `VOXCTRL_SERVER_LLM_ENDPOINT` | `llm.endpoint` | `http://host.docker.internal:11434` |

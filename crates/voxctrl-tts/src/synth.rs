@@ -45,6 +45,8 @@ pub struct Synthesizer {
     audiocpp: Option<AudioCppSession>,
     /// The loaded Phonon checkpoint, in-process.
     phonon: Option<crate::phonon::PhononModel>,
+    /// The NeuTTS sidecar, with its model loaded.
+    neutts: Option<crate::neutts::NeuTtsSession>,
 }
 
 impl Synthesizer {
@@ -64,6 +66,7 @@ impl Synthesizer {
             TtsEngine::Reverb => crate::reverb::ensure_reverb_loaded(config, &mut self.audiocpp),
             TtsEngine::Qwen3Tts => crate::qwen3::ensure_qwen3_tts_loaded(config, &mut self.audiocpp),
             TtsEngine::Phonon => crate::phonon::ensure_phonon_loaded(config, &mut self.phonon),
+            TtsEngine::NeuTts => crate::neutts::ensure_neutts_loaded(config, &mut self.neutts),
             TtsEngine::Piper | TtsEngine::Espeak | TtsEngine::InflectMicro | TtsEngine::Server => Ok(()),
         }
     }
@@ -87,6 +90,7 @@ impl Synthesizer {
             TtsEngine::Reverb => crate::reverb::synth_reverb(config, &u, &mut self.audiocpp),
             TtsEngine::Qwen3Tts => crate::qwen3::synth_qwen3_tts(config, &u, &mut self.audiocpp),
             TtsEngine::Phonon => crate::phonon::synth_phonon(config, &u, &mut self.phonon),
+            TtsEngine::NeuTts => crate::neutts::synth_neutts(config, &u, &mut self.neutts),
             TtsEngine::InflectMicro | TtsEngine::Server => Err(unsupported(&config.engine)),
         }
     }
@@ -180,6 +184,18 @@ pub async fn ensure_assets(config: &TtsConfig) -> Result<()> {
                 crate::phonon::download_phonon_assets(&config.phonon.model_dir, &config.phonon.voice, token)
                     .await
                     .context("downloading Phonon")?;
+            }
+            Ok(())
+        }
+        TtsEngine::NeuTts => {
+            // Without the sidecar the model would be of no use.
+            if !crate::neutts::neutts_available() {
+                anyhow::bail!(crate::neutts::NEUTTS_MISSING);
+            }
+            if !crate::neutts::is_neutts_ready(&config.neutts.model_dir) {
+                crate::neutts::download_neutts_assets(&config.neutts.model_dir, token)
+                    .await
+                    .context("downloading NeuTTS")?;
             }
             Ok(())
         }
@@ -332,6 +348,7 @@ mod tests {
         assert_eq!(engine_id(&TtsEngine::Reverb), "reverb");
         assert_eq!(engine_id(&TtsEngine::Qwen3Tts), "qwen3_tts");
         assert_eq!(engine_id(&TtsEngine::Phonon), "phonon");
+        assert_eq!(engine_id(&TtsEngine::NeuTts), "neutts");
     }
 
     #[test]
@@ -351,6 +368,7 @@ mod tests {
             TtsEngine::Reverb,
             TtsEngine::Qwen3Tts,
             TtsEngine::Phonon,
+            TtsEngine::NeuTts,
         ] {
             assert!(supports(&engine), "{engine:?}");
         }

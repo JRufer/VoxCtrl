@@ -108,7 +108,7 @@ impl EngineSpeaker {
             if !synth::supports(engine) {
                 anyhow::bail!(
                     "The TTS engine \"{}\" cannot run on the server. Use piper, espeak, pocket_tts, breeze_tts_2, \
-                     vox_cpm_2, kitten_tts_2, reverb or phonon.",
+                     vox_cpm_2, kitten_tts_2, reverb, qwen3_tts, phonon or neutts.",
                     synth::engine_id(engine)
                 );
             }
@@ -195,13 +195,14 @@ fn engine_name(engine: &TtsEngine) -> &'static str {
         TtsEngine::Reverb => "Reverb-TTS",
         TtsEngine::Qwen3Tts => "Qwen3-TTS",
         TtsEngine::Phonon => "Phonon",
+        TtsEngine::NeuTts => "NeuTTS",
         TtsEngine::InflectMicro => "Inflect-Micro",
         TtsEngine::Server => "VoxCtrl server",
     }
 }
 
-/// Engines that can speak with a reference clip. Kitten TTS 2 and Reverb also
-/// need the clip's transcript, which uploads carry as `<name>.txt`; Qwen3-TTS
+/// Engines that can speak with a reference clip. Kitten TTS 2, Reverb and
+/// NeuTTS also need the clip's transcript, which uploads carry as `<name>.txt`; Qwen3-TTS
 /// uses one when it is there.
 fn clones(engine: &TtsEngine) -> bool {
     matches!(
@@ -212,6 +213,7 @@ fn clones(engine: &TtsEngine) -> bool {
             | TtsEngine::KittenTts2
             | TtsEngine::Reverb
             | TtsEngine::Qwen3Tts
+            | TtsEngine::NeuTts
     )
 }
 
@@ -236,6 +238,7 @@ fn builtin_voices(config: &TtsConfig, engine: &TtsEngine) -> Vec<String> {
         TtsEngine::Reverb => voxctrl_tts::REVERB_VOICES.iter().map(|v| v.to_string()).collect(),
         // Five fixed reference clips, fetched once when first used.
         TtsEngine::Qwen3Tts => voxctrl_tts::QWEN3_TTS_VOICES.iter().map(|v| v.to_string()).collect(),
+        TtsEngine::NeuTts => voxctrl_tts::NEUTTS_VOICES.iter().map(|v| v.name.to_string()).collect(),
         // A fixed list of small files from one pinned catalog, fetched when
         // first used, so offering them all lets no client choose a download.
         TtsEngine::Phonon => std::iter::once(voxctrl_tts::phonon::PHONON_DEFAULT_VOICE.to_string())
@@ -310,6 +313,11 @@ fn plan(base: &TtsConfig, offered: &[TtsEngine], request: &SpeechRequest) -> Res
                 config.qwen3_tts.voice = custom.to_string();
                 config.qwen3_tts.voice_dir = folder;
             }
+            TtsEngine::NeuTts => {
+                config.neutts.voice_mode = "clone".into();
+                config.neutts.cloned_voice = custom.to_string();
+                config.neutts.voice_dir = folder;
+            }
             _ => unreachable!("clones() covers exactly these engines"),
         }
         return Ok(config);
@@ -340,6 +348,10 @@ fn plan(base: &TtsConfig, offered: &[TtsEngine], request: &SpeechRequest) -> Res
         }
         TtsEngine::Qwen3Tts => config.qwen3_tts.voice = voice.to_string(),
         TtsEngine::Phonon => config.phonon.voice = voice.to_string(),
+        TtsEngine::NeuTts => {
+            config.neutts.voice_mode = "preset".into();
+            config.neutts.voice = voice.to_string();
+        }
         _ => {}
     }
     Ok(config)
@@ -424,6 +436,7 @@ pub fn configured_voice(config: &TtsConfig) -> Option<String> {
         TtsEngine::Reverb => named(&config.reverb.voice),
         TtsEngine::Qwen3Tts => named(&config.qwen3_tts.voice),
         TtsEngine::Phonon => named(&config.phonon.voice),
+        TtsEngine::NeuTts => named(&config.neutts.voice),
         _ => None,
     }
 }
@@ -457,6 +470,24 @@ mod tests {
 
     fn say(text: &str) -> PlannedSpeech {
         PlannedSpeech { config: TtsConfig::default(), text: text.to_string(), abandoned: Default::default() }
+    }
+
+    #[test]
+    fn neutts_offers_its_voices_and_speaks_with_an_uploaded_one() {
+        let config = TtsConfig { engine: TtsEngine::NeuTts, ..Default::default() };
+        let offered = vec![TtsEngine::NeuTts];
+        let neutts = offer(&config, &TtsEngine::NeuTts);
+        assert_eq!((neutts.id.as_str(), neutts.name.as_str()), ("neutts", "NeuTTS"));
+        assert_eq!(neutts.default_voice.as_deref(), Some("Amelia"));
+        assert!(neutts.custom_voices && neutts.voices.contains(&"Lena".to_string()));
+        let planned = plan(&config, &offered, &request(Some("neutts"), Some("Lena"), None)).unwrap();
+        assert_eq!((planned.neutts.voice_mode.as_str(), planned.neutts.voice.as_str()), ("preset", "Lena"));
+
+        let mine = tempfile::tempdir().unwrap();
+        std::fs::write(mine.path().join("Rick.wav"), b"RIFF").unwrap();
+        let cloned = plan(&config, &offered, &request(Some("neutts"), Some("custom:Rick"), Some(mine.path()))).unwrap();
+        assert_eq!((cloned.neutts.voice_mode.as_str(), cloned.neutts.cloned_voice.as_str()), ("clone", "Rick"));
+        assert_eq!(cloned.neutts.voice_dir, mine.path().to_string_lossy());
     }
 
     #[test]
