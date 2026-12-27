@@ -140,9 +140,14 @@ pub fn parse_release(body: &str) -> Result<Release> {
 /// Trim release notes to something a dialog can show without becoming a wall of
 /// text, cutting at a line boundary so a heading or list item is never sliced
 /// in half.
+///
+/// The release workflow follows the notes with a Downloads section (see
+/// `.github/release-body/downloads.md`): which file to pick and how to install
+/// it. The app does both itself, so that part and all after it is left out.
 pub fn summarize_notes(body: &str, max_chars: usize) -> String {
-    let body = body.replace("\r\n", "\n");
-    let trimmed = body.trim();
+    let body = format!("\n{}", body.replace("\r\n", "\n"));
+    let notes = body.split("\n## Downloads\n").next().unwrap_or_default();
+    let trimmed = notes.trim();
     if trimmed.chars().count() <= max_chars {
         return trimmed.to_string();
     }
@@ -214,6 +219,13 @@ mod tests {
     #[test]
     fn short_notes_are_left_alone() {
         assert_eq!(summarize_notes("  Fixes a thing.  ", 100), "Fixes a thing.");
+    }
+
+    #[test]
+    fn the_download_instructions_are_not_part_of_the_notes() {
+        let body = "## What's new in 1.0.1\r\n\r\nFixes.\r\n\r\n## Downloads\r\n\r\nPick a build.\r\n";
+        assert_eq!(summarize_notes(body, 1000), "## What's new in 1.0.1\n\nFixes.");
+        assert_eq!(summarize_notes("## Downloads\n\nPick a build.", 1000), "");
     }
 
     #[test]
