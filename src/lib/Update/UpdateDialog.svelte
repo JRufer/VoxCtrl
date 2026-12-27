@@ -148,7 +148,7 @@
         </div>
       {:else if info}
         {#if info.notes}
-          <section class="vx-card">
+          <section class="vx-card notes-card">
             <div class="vx-card-head">
               <h2 class="vx-card-title">What's new since {info.current_version}</h2>
             </div>
@@ -255,9 +255,23 @@
     width: 100%;
     max-width: 560px;
     margin: 0 auto;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     gap: 14px;
+  }
+
+  /* The change log is the one part that gives way when the window is short:
+     it scrolls inside its card, so everything around it stays in view. */
+  .update-container > :global(*) {
+    flex: none;
+  }
+
+  .update-container > .notes-card {
+    flex: 0 1 auto;
+    min-height: 140px;
+    display: flex;
+    flex-direction: column;
   }
 
   .update-head h1 {
@@ -295,7 +309,8 @@
     color: var(--vx-txt-1);
     white-space: pre-wrap;
     word-break: break-word;
-    max-height: 280px;
+    flex: 0 1 auto;
+    min-height: 0;
     overflow-y: auto;
   }
 

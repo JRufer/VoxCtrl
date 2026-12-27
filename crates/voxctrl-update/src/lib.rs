@@ -31,10 +31,10 @@ pub use install::InstallKind;
 pub use release::{Release, ReleaseAsset, Result, UpdateError, RELEASES_PAGE_URL};
 pub use version::Version;
 
-/// How much of the release notes the update dialog is given. Enough for the
-/// headline and the first few points; the full notes are one click away on the
-/// release page.
-const NOTES_BUDGET: usize = 1200;
+/// How much of each release's notes the update dialog is given. The dialog
+/// scrolls them, so this is room for the longest notes VoxCtrl has had (about
+/// 4200 characters) and only stops a runaway release body.
+const NOTES_BUDGET: usize = 8000;
 
 /// What a check found, in the shape the UI needs it.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -381,6 +381,16 @@ mod tests {
         newest.body = Some("new".into());
         let notes = combined_notes(&[newest, mid, older], "0.3.10", "v0.4.0").unwrap();
         assert_eq!(notes, "## v0.4.0\nnew\n\n## v0.3.11\nmid");
+    }
+
+    #[test]
+    fn long_release_notes_are_shown_whole() {
+        // As long as the longest notes so far (0.9.0).
+        let body = "- One more thing that changed in this release.\n".repeat(90);
+        let mut rel = release_with("v0.4.0", vec![]);
+        rel.body = Some(body.clone());
+        let notes = combined_notes(&[rel], "0.3.10", "v0.4.0").unwrap();
+        assert_eq!(notes, format!("## v0.4.0\n{}", body.trim()));
     }
 
     #[test]
