@@ -439,3 +439,90 @@ fn match_loop(
 
     engine.reset(&tx);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gestures::GestureKind;
+    use voxctrl_routing::GestureType;
+
+    fn binding(id: &str, gesture: GestureType, keys: &[&str]) -> HotkeyBinding {
+        HotkeyBinding {
+            id: id.to_string(),
+            label: format!("{id} label"),
+            keys: keys.iter().map(|k| k.to_string()).collect(),
+            gesture,
+            target_id: "target".to_string(),
+            target_ids: vec!["target".to_string()],
+            tap_ms: 300,
+            hold_threshold_ms: 50,
+            disabled: false,
+            openai_enabled: Some(false),
+            openai_model: None,
+            openai_mode: None,
+            openai_prompt: None,
+            openai_system_prompt: None,
+            s1_mini_enabled: None,
+        }
+    }
+
+    async fn next(rx: &mut crate::GestureReceiver) -> (String, GestureKind) {
+        let event = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .expect("the matcher sent no gesture")
+            .expect("the matcher thread is gone");
+        (event.binding_id, event.kind)
+    }
+
+    /// Issue 361: the matcher ran outside the Tokio runtime, so the first
+    /// press of a `hold` or `double_tap_hold` binding panicked it and no
+    /// shortcut worked again until a restart.
+    ///
+    /// Goes through `start`, not `match_loop`, because the fault was in how
+    /// the threads are set up. Keys are fed in where the hook would put them.
+    #[tokio::test]
+    async fn timed_gestures_work_on_the_matcher_thread() {
+        let (tx, mut rx) = crate::channel();
+        let (reload_tx, reload_rx) = crossbeam_channel::unbounded();
+        let bindings = vec![
+            binding("hold", GestureType::Hold, &["KEY_LEFTCTRL", "KEY_SPACE"]),
+            binding("dth", GestureType::DoubleTapHold, &["KEY_F9"]),
+            binding("toggle", GestureType::Toggle, &["KEY_F10"]),
+        ];
+        start(bindings.clone(), tx, reload_rx, Arc::new(ListenerHealth::default()));
+
+        let mut keys = None;
+        for _ in 0..100 {
+            keys = raw_tx_from_static();
+            if keys.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let keys = keys.expect("the listener never started");
+        let key = |name: &str, down: bool| {
+            let id = keymap::index_of(name).expect("a known key");
+            keys.send(RawKey { id, down }).expect("the matcher thread is gone");
+        };
+
+        key("KEY_LEFTCTRL", true);
+        key("KEY_SPACE", true);
+        assert_eq!(next(&mut rx).await, ("hold".to_string(), GestureKind::Start));
+        key("KEY_SPACE", false);
+        key("KEY_LEFTCTRL", false);
+        assert_eq!(next(&mut rx).await, ("hold".to_string(), GestureKind::Stop));
+
+        key("KEY_F9", true);
+        key("KEY_F9", false);
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        key("KEY_F9", true);
+        assert_eq!(next(&mut rx).await, ("dth".to_string(), GestureKind::Start));
+        key("KEY_F9", false);
+        assert_eq!(next(&mut rx).await, ("dth".to_string(), GestureKind::Stop));
+
+        // Still alive: other shortcuts answer and bindings still reload.
+        key("KEY_F10", true);
+        assert_eq!(next(&mut rx).await, ("toggle".to_string(), GestureKind::Start));
+        reload_tx.send(bindings).expect("the matcher thread is gone");
+    }
+}
