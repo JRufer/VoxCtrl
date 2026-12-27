@@ -186,6 +186,16 @@ Full schema with defaults:
       "prewarm": false,
       "gpu": false
     },
+    "neutts": {
+      "voice_mode": "preset",
+      "voice": "Amelia",
+      "cloned_voice": "",
+      "voice_dir": "",
+      "language": "",
+      "model_dir": "",
+      "threads": 0,
+      "prewarm": false
+    },
     "audiocpp_server": "",
     "memory_mode": "always_loaded",
     "idle_unload_secs": 900,
@@ -393,7 +403,7 @@ text) and the **user prompt** (the message itself). The user prompt must contain
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `enabled` | bool | `false` | Enable TTS subsystem. Turning it off stops the TTS worker straight away, so nothing (agent replies, MCP `speak_text`, Speak targets, response pipes) is spoken until it is on again |
-| `engine` | string | `"espeak"` | Synthesis engine: `"phonon"`, `"kitten_tts_2"`, `"reverb"`, `"qwen3_tts"`, `"breeze_tts_2"`, `"vox_cpm_2"`, `"piper"`, `"pocket_tts"`, `"inflect_micro"`, `"espeak"`, or `"server"`. `"server"` has the VoxCtrl server at `engine.remote_openai.endpoint` synthesize with its own engine and voice, and plays the result here; see [VoxCtrl server](./tts.md#voxctrl-server) |
+| `engine` | string | `"espeak"` | Synthesis engine: `"phonon"`, `"neutts"`, `"kitten_tts_2"`, `"reverb"`, `"qwen3_tts"`, `"breeze_tts_2"`, `"vox_cpm_2"`, `"piper"`, `"pocket_tts"`, `"inflect_micro"`, `"espeak"`, or `"server"`. `"server"` has the VoxCtrl server at `engine.remote_openai.endpoint` synthesize with its own engine and voice, and plays the result here; see [VoxCtrl server](./tts.md#voxctrl-server) |
 | `voice` | string | `"en-us-lessac-medium"` | Active Piper voice name (hyphen-delimited, e.g. `"en-us-ryan-high"`) |
 | `voice_dir` | string | `""` | Directory for Piper voice files; empty = `~/.local/share/voxctrl/piper-voices/`. Supports `~` expansion. |
 | `stop_key` | string[] | `["KEY_ESCAPE"]` | Keys that cancel current TTS playback |
@@ -407,6 +417,7 @@ text) and the **user prompt** (the message itself). The user prompt must contain
 | `phonon` | object | | Phonon engine sub-configuration (see below) |
 | `reverb` | object | | Reverb-TTS engine sub-configuration (see below) |
 | `qwen3_tts` | object | | Qwen3-TTS engine sub-configuration (see below) |
+| `neutts` | object | | NeuTTS engine sub-configuration (see below) |
 | `audiocpp_server` | string | `""` | Path to an `audiocpp_server` binary used by every audio.cpp engine instead of the one VoxCtrl manages. Reverb-TTS needs one built with the `reverb` family; see [tts.md](tts.md#reverb-tts-neural-7-languages-voice-cloning). Empty = managed |
 | `server_engine` | string | `""` | With `engine: "server"`: which of the server's engines to speak with, by id (e.g. `"kitten_tts_2"`). Empty means the server's default |
 | `server_voice` | string | `""` | With `engine: "server"`: a voice of that engine, or `"custom:<name>"` for one of this computer's own voice clips, which is uploaded to the server. Empty means the engine's default on the server |
@@ -498,6 +509,21 @@ text) and the **user prompt** (the message itself). The user prompt must contain
 | `model_dir` | string | `""` | Directory holding the GGUF model; empty = `~/.local/share/voxctrl/models/qwen3-tts/` |
 | `prewarm` | bool | `false` | Pre-warm the model on startup for faster first synthesis (see [tts.md](tts.md#pre-warming)) |
 | `gpu` | bool | `false` | Enable Vulkan GPU acceleration |
+
+**`neutts` sub-object:**
+
+[NeuTTS Mini 1](https://github.com/neuphonic/neutts) is Neuphonic's small model for seven languages, under the **NeuTTS Open License 1.1**. Experimental, Linux only. See [tts.md](tts.md#neutts-experimental-neural-7-languages-voice-cloning).
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `voice_mode` | string | `"preset"` | `"preset"` for a built-in voice, `"clone"` for a clip of your own |
+| `voice` | string | `"Amelia"` | The built-in voice, by name |
+| `cloned_voice` | string | `""` | In clone mode: the filename stem of a clip in `voice_dir`, with what is said in it in `<id>.txt` |
+| `voice_dir` | string | `""` | Directory holding custom `.wav` reference clips; empty = `~/.local/share/voxctrl/cloned-tts-voices/` |
+| `language` | string | `""` | `"en"`, `"fr"`, `"de"`, `"es"`, `"it"`, `"pt"` or `"ko"`; empty = the built-in voice's own language, or English for a clip |
+| `model_dir` | string | `""` | Directory holding the model; empty = `~/.local/share/voxctrl/models/neutts-mini-1/` |
+| `threads` | int | `0` | Processor threads; 0 = automatic (2) |
+| `prewarm` | bool | `false` | Load the model on startup for a faster first reply (see [tts.md](tts.md#pre-warming)) |
 
 **`pocket_tts` sub-object:**
 

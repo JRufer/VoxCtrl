@@ -98,6 +98,7 @@ fn known_voices() -> Vec<String> {
     voices.extend(voxctrl_tts::QWEN3_TTS_VOICES.iter().map(|v| v.to_string()));
     voices.extend(voxctrl_tts::REVERB_VOICES.iter().map(|v| v.to_string()));
     voices.extend(voxctrl_tts::KITTEN_TTS_2_VOICES.iter().map(|v| v.to_string()));
+    voices.extend(voxctrl_tts::NEUTTS_VOICES.iter().map(|v| v.name.to_string()));
     voices.push(voxctrl_tts::phonon::PHONON_DEFAULT_VOICE.to_string());
     voices
 }

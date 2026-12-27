@@ -25,6 +25,10 @@ pub enum TtsEngine {
     /// Phonon (Gradium), run in-process by the `ptts` crate: small, fast,
     /// English, streamed frame by frame.
     Phonon,
+    /// NeuTTS Mini 1 (Neuphonic), run by `voxctrl-neutts-sidecar`: seven
+    /// languages, small, clones from a short clip. Experimental.
+    #[serde(rename = "neutts", alias = "neu_tts", alias = "neutts_mini")]
+    NeuTts,
     /// Speak on the VoxCtrl server set as the Remote Speech Engine, with the
     /// engine and voice chosen there; this machine only plays the audio.
     Server,
@@ -426,6 +430,67 @@ impl Default for Qwen3TtsConfig {
     }
 }
 
+/// NeuTTS Mini 1 (Neuphonic) — a 37M-parameter model for English, French,
+/// German, Spanish, Portuguese, Italian and Korean, run on the CPU by
+/// `voxctrl-neutts-sidecar`. It has 17 voices and makes one from a clip and
+/// the words said in it. Under the NeuTTS Open License 1.1.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct NeuTtsConfig {
+    /// Voice selection mode: "preset" (a voice that comes with it) or "clone"
+    /// (a clip from the shared voice folder).
+    #[serde(default = "default_neutts_voice_mode")]
+    pub voice_mode: String,
+    /// A voice that comes with it, e.g. "Amelia".
+    #[serde(default = "default_neutts_voice")]
+    pub voice: String,
+    /// Clip ID from the shared voice folder, for "clone" mode. Needs a
+    /// matching `<id>.txt` transcript next to `<id>.wav`.
+    #[serde(default)]
+    pub cloned_voice: String,
+    /// Shared voice directory for custom clips (empty = platform default
+    /// `~/.local/share/voxctrl/cloned-tts-voices/`).
+    #[serde(default)]
+    pub voice_dir: String,
+    /// Language of the text: "en", "fr", "de", "es", "pt", "it" or "ko". For
+    /// a clone, also the language spoken in the clip. Empty = the voice's own
+    /// language (English for a clone).
+    #[serde(default)]
+    pub language: String,
+    /// Directory holding the model. Empty = platform default
+    /// (`~/.local/share/voxctrl/models/neutts-mini-1/`).
+    #[serde(default)]
+    pub model_dir: String,
+    /// CPU threads for synthesis. 0 = VoxCtrl's choice (two).
+    #[serde(default)]
+    pub threads: u32,
+    /// Pre-warm the model on startup so the first synthesis is instant.
+    #[serde(default)]
+    pub prewarm: bool,
+}
+
+fn default_neutts_voice_mode() -> String {
+    "preset".into()
+}
+
+fn default_neutts_voice() -> String {
+    "Amelia".into()
+}
+
+impl Default for NeuTtsConfig {
+    fn default() -> Self {
+        Self {
+            voice_mode: default_neutts_voice_mode(),
+            voice: default_neutts_voice(),
+            cloned_voice: String::new(),
+            voice_dir: String::new(),
+            language: String::new(),
+            model_dir: String::new(),
+            threads: 0,
+            prewarm: false,
+        }
+    }
+}
+
 impl Default for KittenTts2Config {
     fn default() -> Self {
         Self {
@@ -536,6 +601,8 @@ pub struct TtsConfig {
     pub qwen3_tts: Qwen3TtsConfig,
     #[serde(default)]
     pub phonon: PhononConfig,
+    #[serde(default)]
+    pub neutts: NeuTtsConfig,
     /// An `audiocpp_server` to run the audio.cpp engines with, in place of
     /// VoxCtrl's managed install (`~/.local/share/voxctrl/audiocpp/`) and
     /// PATH — for example one built from source with a model family no
@@ -582,6 +649,7 @@ impl Default for TtsConfig {
             reverb: ReverbConfig::default(),
             qwen3_tts: Qwen3TtsConfig::default(),
             phonon: PhononConfig::default(),
+            neutts: NeuTtsConfig::default(),
             audiocpp_server: String::new(),
             server_engine: String::new(),
             server_voice: String::new(),

@@ -588,7 +588,7 @@ fn free_local_port() -> Result<u16> {
 /// (and, if the model had loaded, its GPU/RAM footprint) running forever.
 /// `PR_SET_PDEATHSIG` is Linux-only, matching `download_audiocpp_binary`.
 #[cfg(target_os = "linux")]
-fn die_with_this_process(cmd: &mut std::process::Command) {
+pub(crate) fn die_with_this_process(cmd: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
     let niceness = HELPER_NICENESS.load(std::sync::atomic::Ordering::Relaxed);
     // SAFETY: `prctl` and `setpriority` are async-signal-safe and touch only

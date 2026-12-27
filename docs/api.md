@@ -408,6 +408,18 @@ Returns whether the Qwen3-TTS GGUF exists locally and the audio.cpp runtime can 
 #### `download_qwen3_tts(modelDir: string, hfToken: string | null) → void`
 Downloads `qwen3-tts-12hz-0.6b-base-q8_0.gguf` (1.99 GB) from the ungated `audio-cpp/audio.cpp-gguf` mirror, installing or upgrading the audio.cpp runtime first. `hfToken` is optional.
 
+#### `neutts_info() → { available, voices, languages, license_note, license }`
+Whether this install can run NeuTTS (Linux, with `voxctrl-neutts-sidecar` beside the app), its built-in voices (`{ name, gender, language, transcript }`), its languages (`{ code, name }`), and its license in short and whole.
+
+#### `check_neutts_ready(modelDir: string) → boolean`
+Returns whether every NeuTTS model file exists locally, whole.
+
+#### `download_neutts(modelDir: string, hfToken: string | null) → void`
+Downloads the NeuTTS model (128 MB) and checks it against pinned SHA-256 sums. `hfToken` is optional.
+
+#### `make_neutts_voice(neutts: NeuTtsConfig) → string[]`
+Makes the voice for the clip `neutts.cloned_voice` names, unless it is made already. Returns what is worth knowing about the clip, in words (noise, echo, words that don't match).
+
 #### `check_breeze_tts_2_ready(modelDir: string) → boolean`
 Returns whether Breeze-TTS-2 model weights and tokenizer exist locally.
 
@@ -758,11 +770,27 @@ Saves the name to the account (shared with the user's other apps) and to `agent.
 
 #### `account_change_password(current: string, new: string)`
 
-#### `add_custom_voice(path: string, name: string, transcript: string | null, voiceDir?: string | null) → string`
+#### `add_custom_voice(path: string, name: string, transcript: string | null, voiceDir?: string | null, maxSeconds?: number) → string`
 Copies a `.wav` clip into the cloned voices folder (`voiceDir`, or the default
 one when absent or blank) as `<name>.wav` (and `<name>.txt`), for **Add a
 voice** in the VoxCtrl server panel and under every cloning engine. Returns
-the name, which is the voice's id in the pickers.
+the name, which is the voice's id in the pickers. A clip longer than
+`maxSeconds` is cut at a pause; without it the file is copied as it is.
+
+#### `list_voice_clips(voiceDir: string) → { name, path, seconds, transcript }[]`
+The user's own clips in a voice folder. `seconds` is null when the file can't
+be read as audio.
+
+#### `set_voice_transcript(voiceDir: string, name: string, transcript: string) → void`
+Writes down what is said in one of those clips; an empty text removes it.
+
+#### `shorten_voice_clip(voiceDir: string, name: string, maxSeconds: number) → string`
+Copies the start of a clip, cut at a pause, to a clip of its own, and returns
+its name.
+
+#### `transcribe_voice_clip(path: string, maxSeconds?: number) → string`
+What is said in a clip, written down where dictation runs: on this computer or
+on the speech server.
 
 Events: `account-changed` after a background check, and
 `account-hosted-ended` (payload: the account's status) when hosted mode was
@@ -1253,6 +1281,17 @@ interface Qwen3TtsConfig {
   gpu: boolean;
 }
 
+interface NeuTtsConfig {
+  voice_mode: "preset" | "clone";
+  voice: string;            // built-in voice, e.g. "Amelia"
+  cloned_voice: string;     // clip id in voice_dir, with <id>.txt
+  voice_dir: string;
+  language: string;         // en|fr|de|es|it|pt|ko, "" = the voice's own (a clip: en)
+  model_dir: string;
+  threads: number;          // 0 = automatic
+  prewarm: boolean;
+}
+
 interface VoxCpm2Config {
   voice_mode: "prompt" | "clone";
   speaker_prompt: string;
@@ -1266,7 +1305,7 @@ interface VoxCpm2Config {
 
 interface TtsConfig {
   enabled: boolean;
-  engine: "piper" | "espeak" | "pocket_tts" | "inflect_micro" | "breeze_tts_2" | "vox_cpm_2" | "kitten_tts_2" | "reverb" | "qwen3_tts" | "server";
+  engine: "piper" | "espeak" | "pocket_tts" | "inflect_micro" | "breeze_tts_2" | "vox_cpm_2" | "kitten_tts_2" | "reverb" | "qwen3_tts" | "phonon" | "neutts" | "server";
   voice: string;
   voice_dir: string;
   stop_key: string[];       // singular field name, plural value
@@ -1282,6 +1321,7 @@ interface TtsConfig {
   kitten_tts_2: KittenTts2Config;
   reverb: ReverbConfig;
   qwen3_tts: Qwen3TtsConfig;
+  neutts: NeuTtsConfig;
   audiocpp_server: string;  // "" = the managed audio.cpp runtime
   memory_mode: "always_loaded" | "on_demand"; // "on_demand" unloads model after 15 min idle
   idle_unload_secs: number;  // idle seconds before unloading (default 900)

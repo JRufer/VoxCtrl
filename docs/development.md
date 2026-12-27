@@ -88,6 +88,7 @@ VoxCtrl/
 │   ├── voxctrl-bugreport/  # Diagnostic collection, allowlist redaction, telemetry-free reporting
 │   ├── voxctrl-llm-sidecar/# Vulkan-accelerated llama.cpp sidecar for S1-mini dictation cleanup
 │   ├── voxctrl-cohere-sidecar/# transcribe.cpp sidecar for Cohere Transcribe 2 / Nano
+│   ├── voxctrl-neutts-sidecar/# NeuTTS speech, built from Neuphonic's sources
 │   └── voxctrl-server/     # Headless speech server binary (docs/server.md)
 │
 ├── packaging/third-party-licenses/ # Licence texts shipped with bundled native libraries
@@ -251,6 +252,8 @@ GPU support is decided at compile time and differs by engine — which is why th
 `.cargo/config.toml` pins whisper.cpp's ggml to AVX2 + FMA + F16C (`GGML_NATIVE=OFF`). Left at its default, ggml compiles for the *build machine's* CPU, and a release built on a CI runner with AVX-512 crashes with SIGILL on CPUs without it (v0.8.0/0.8.1 on a Ryzen 5800X3D). Do not enable `GGML_NATIVE` or AVX-512 in anything that ships. A local build for your own machine can opt back in with `GGML_NATIVE=ON cargo build …`.
 
 transcribe.cpp (the Cohere Transcribe sidecar) vendors its own ggml and its build script ignores those `GGML_*` variables: off Apple it reads only `TRANSCRIBE_CMAKE_ARGS`, so `.cargo/config.toml` sets the same baseline there. 1.0.43 shipped a sidecar without it, and every Cohere dictation failed with "sidecar exited unexpectedly" (SIGILL on model load) on a Ryzen 5800X3D. The release workflow runs `scripts/check-x86-baseline.sh` on both sidecars after building them and fails when either holds an AVX-512 (`zmm`) instruction.
+
+NeuTTS (`voxctrl-neutts-sidecar`) is not in that check. It needs AVX2 and picks a faster kernel at run time on a processor that has one, so it holds AVX-512 on purpose. Its build (`native/CMakeLists.txt`) fetches one pinned commit of Neuphonic's sources from GitHub, plus ggml and ICU, checked against their SHA-256; `VOXCTRL_NEUTTS_DIR` names a copy on disk instead. The first build takes about 3 minutes on four cores. On Windows the crate builds a program without the engine. To hear it end to end, run `crates/voxctrl-tts/tests/neutts_live.rs`; its first lines say how.
 
 ### AUR packages
 

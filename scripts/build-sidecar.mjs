@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Build the sidecars (`voxctrl-llm-sidecar`, `voxctrl-cohere-sidecar`) for
-// Tauri's beforeBuildCommand / beforeDevCommand, then stage them with
+// Build the sidecars (`voxctrl-llm-sidecar`, `voxctrl-cohere-sidecar`,
+// `voxctrl-neutts-sidecar`) for Tauri's beforeBuildCommand / beforeDevCommand, then stage them with
 // prepare-sidecar.mjs.
 //
 // This exists because the command used to be a bare
@@ -25,11 +25,12 @@ const release = process.argv.includes('--release');
 const features = (process.env.VOXCTRL_SIDECAR_FEATURES ?? '').trim();
 
 // One cargo run per sidecar: `--features` names features of the package being
-// built, and each sidecar declares its own `vulkan`.
-for (const bin of ['voxctrl-llm-sidecar', 'voxctrl-cohere-sidecar']) {
+// built, and the GPU sidecars each declare their own `vulkan`.
+for (const bin of ['voxctrl-llm-sidecar', 'voxctrl-cohere-sidecar', 'voxctrl-neutts-sidecar']) {
   const args = ['build', '--bin', bin];
   if (release) args.push('--release');
-  if (features) args.push('--features', features);
+  // NeuTTS runs on the CPU only.
+  if (features && bin !== 'voxctrl-neutts-sidecar') args.push('--features', features);
 
   console.log(`[build-sidecar] cargo ${args.join(' ')}`);
   execFileSync('cargo', args, { cwd: repoRoot, stdio: 'inherit' });

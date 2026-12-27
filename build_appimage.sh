@@ -350,6 +350,8 @@ if [ "$BUILD_MODE" = "vulkan" ]; then
     cargo build --bin voxctrl-llm-sidecar --release --features vulkan
     info "Compiling voxctrl-cohere-sidecar (Cohere Transcribe) with Vulkan GPU acceleration..."
     cargo build --bin voxctrl-cohere-sidecar --release --features vulkan
+    info "Compiling voxctrl-neutts-sidecar (NeuTTS, CPU only)..."
+    cargo build --bin voxctrl-neutts-sidecar --release
     # Tauri's beforeBuildCommand rebuilds the sidecar; without this it would do
     # so without Vulkan and bundle that CPU-only copy over the one built above.
     export VOXCTRL_SIDECAR_FEATURES=vulkan
@@ -368,6 +370,7 @@ else
     # `custom-protocol` need naming here.
     cargo build --bin voxctrl-llm-sidecar --release
     cargo build --bin voxctrl-cohere-sidecar --release
+    cargo build --bin voxctrl-neutts-sidecar --release
     npx tauri build --verbose
 fi
 
