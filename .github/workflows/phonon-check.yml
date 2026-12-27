@@ -21,8 +21,11 @@ concurrency:
 jobs:
   phonon:
     name: Phonon speaks
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # On the local build runner when LOCAL_RUNNER is on, never for a fork's
+    # pull request (ci/local-runner/README.md).
+    runs-on: ${{ vars.LOCAL_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","main-local","host-main"]') || 'ubuntu-latest' }}
+    # Long enough to wait there for a free build slot too.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Install system packages

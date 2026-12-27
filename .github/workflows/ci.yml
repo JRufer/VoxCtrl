@@ -43,7 +43,7 @@ jobs:
     # The Linux lane runs on the local build runner when LOCAL_RUNNER is on
     # and the run is this repository's own branch (ci/local-runner/README.md);
     # otherwise, and always for a fork's pull request, on GitHub's.
-    runs-on: ${{ matrix.os == 'ubuntu-22.04' && vars.LOCAL_RUNNER == 'on' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","main-local"]') || matrix.os }}
+    runs-on: ${{ matrix.os == 'ubuntu-22.04' && vars.LOCAL_RUNNER == 'on' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","main-local","host-main"]') || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -190,7 +190,7 @@ jobs:
     # Runs on the local build runner when LOCAL_RUNNER is on
     # and the run is this repository's own branch (ci/local-runner/README.md);
     # otherwise, and always for a fork's pull request, on GitHub's.
-    runs-on: ${{ vars.LOCAL_RUNNER == 'on' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","main-local"]') || 'ubuntu-22.04' }}
+    runs-on: ${{ vars.LOCAL_RUNNER == 'on' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","main-local","host-main"]') || 'ubuntu-22.04' }}
 
     steps:
       - uses: actions/checkout@v4
@@ -298,7 +298,8 @@ jobs:
   # ── Frontend type check ───────────────────────────────────────────────────────
   frontend-check:
     name: Frontend type check
-    runs-on: ubuntu-latest
+    # On the local build runner under the same conditions as the jobs above.
+    runs-on: ${{ vars.LOCAL_RUNNER == 'on' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","main-local","host-main"]') || 'ubuntu-latest' }}
 
     steps:
       - uses: actions/checkout@v4
