@@ -181,9 +181,14 @@ pub fn start(
     health.set_keyboards_open(1);
     health.set_backend(Backend::WindowsHook);
 
+    // Taken here, on the caller's thread: the two spawned below are plain OS
+    // threads, which belong to no runtime of their own.
+    let rt = tokio::runtime::Handle::try_current().ok();
+
     let failed = health.clone();
-    if let Err(e) =
-        std::thread::Builder::new().name("voxctrl-winhook".into()).spawn(move || run(bindings, tx, rx_reload, health))
+    if let Err(e) = std::thread::Builder::new()
+        .name("voxctrl-winhook".into())
+        .spawn(move || run(bindings, tx, rx_reload, health, rt))
     {
         failed.set_backend_failed(format!("cannot start the keyboard hook: {e}"));
     }
@@ -194,6 +199,7 @@ fn run(
     tx: GestureSender,
     rx_reload: crate::ReloaderReceiver,
     health: Arc<ListenerHealth>,
+    rt: Option<tokio::runtime::Handle>,
 ) {
     let (raw_tx, raw_rx) = crossbeam_channel::unbounded::<RawKey>();
     *PLAN.write().unwrap() = Some(SuppressPlan::build(&bindings));
@@ -202,9 +208,13 @@ fn run(
 
     // Worker: everything the hook is too time-constrained to do itself.
     let worker_health = health.clone();
-    let worker = std::thread::Builder::new()
-        .name("voxctrl-winhook-match".into())
-        .spawn(move || match_loop(bindings, tx, rx_reload, raw_rx, worker_health));
+    let worker = std::thread::Builder::new().name("voxctrl-winhook-match".into()).spawn(move || {
+        // The gesture engine times holds with `tokio::spawn`, which panics on
+        // a thread outside the runtime. That ended this thread, and with it
+        // every shortcut, on the first press of a `hold` binding (issue 361).
+        let _guard = rt.as_ref().map(|h| h.enter());
+        match_loop(bindings, tx, rx_reload, raw_rx, worker_health)
+    });
     if let Err(e) = worker {
         health.set_backend_failed(format!("cannot start the hotkey matcher: {e}"));
         return;
