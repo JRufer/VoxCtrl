@@ -11,7 +11,7 @@ VoxCtrl opens several `WebviewWindow`s managed by Tauri:
 | Settings | `/settings` | 880 × 1000 (min 720 × 480) | Resizable, standard chrome |
 | Setup Wizard | `/wizard` | 1280 × 960 (min 640 × 480) | Resizable, first run only |
 | Setup / Diagnostics | `/udev-warning` | 640 × 760 (min 480 × 420) | Always-on-top |
-| Update | `/update` | 440 × 640 (min 420 × 420) | Resizable, built on demand; stays in front of Settings on Linux; only the change log scrolls |
+| Update | `/update` | 440 × 640 (min 420 × 420) | Resizable, built on demand; stays in front of Settings on Linux; only the change log scrolls. `Update/release-notes.ts` formats the small part of Markdown that release notes use |
 | History | `/history` | 720 × 780 (min 480 × 420) | Resizable, built on demand from the tray menu |
 | Notes | `/notes` | 860 × 720 (min 560 × 420) | Resizable, built on demand from the tray menu; see [Recording notes](./recording-notes.md) and [To-dos and conversations](./daily.md) |
 | Overlay | `/overlay` | 592 × 222 | Transparent, always-on-top, no decorations, click-through |
