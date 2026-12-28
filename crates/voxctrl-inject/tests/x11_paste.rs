@@ -302,11 +302,18 @@ async fn a_clipboard_manager_taking_over_the_text_does_not_stop_the_restore() {
     let app = spawn_app("firefox");
 
     // A clipboard manager: it notices the dictation, then takes the clipboard
-    // over with an identical copy, so VoxCtrl no longer owns it.
-    let manager = std::thread::spawn(|| {
+    // over with an identical copy, so VoxCtrl no longer owns it. Like a real
+    // one it reads only once the owner has changed. A read sent just as the old
+    // owner goes away is never answered, and waiting that out (1.5 s) outlasts
+    // the dictation's time on the clipboard.
+    let (conn, _) = RustConnection::connect(None).unwrap();
+    let clipboard = intern(&conn, "CLIPBOARD");
+    let owner = move || conn.get_selection_owner(clipboard).unwrap().reply().unwrap().owner;
+    let before = owner();
+    let manager = std::thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
-            if voxctrl_clipboard::current_text().as_deref() == Some("dictated words") {
+            if owner() != before && voxctrl_clipboard::current_text().as_deref() == Some("dictated words") {
                 return voxctrl_clipboard::set_text("dictated words").ok();
             }
             std::thread::sleep(Duration::from_millis(5));
