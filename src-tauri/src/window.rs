@@ -48,6 +48,13 @@ pub const SETUP_HEIGHT: f64 = 760.0;
 pub const SETUP_MIN_WIDTH: f64 = 480.0;
 pub const SETUP_MIN_HEIGHT: f64 = 420.0;
 
+/// Default and minimum geometry for the update window: a tall, narrow column
+/// with the change log scrolling in the middle and everything else in view.
+pub const UPDATE_WIDTH: f64 = 440.0;
+pub const UPDATE_HEIGHT: f64 = 640.0;
+pub const UPDATE_MIN_WIDTH: f64 = 420.0;
+pub const UPDATE_MIN_HEIGHT: f64 = 420.0;
+
 /// Room kept free around a window, in logical pixels: the window manager's
 /// frame at the sides, its title bar above.
 const FRAME_WIDTH: f64 = 16.0;
@@ -178,6 +185,7 @@ pub fn open_settings_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWind
             fit_to_display(&existing, (SETTINGS_WIDTH, SETTINGS_HEIGHT), (SETTINGS_MIN_WIDTH, SETTINGS_MIN_HEIGHT));
         }
         show_and_focus_window(&existing);
+        keep_update_above_settings(app);
         return Ok(existing);
     }
 
@@ -191,7 +199,34 @@ pub fn open_settings_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWind
         .build()
         .map_err(|e| format!("Could not open Settings: {e}"))?;
     fit_to_display(&window, (SETTINGS_WIDTH, SETTINGS_HEIGHT), (SETTINGS_MIN_WIDTH, SETTINGS_MIN_HEIGHT));
+    keep_update_above_settings(app);
     Ok(window)
+}
+
+/// Have the window manager keep the update window in front of Settings, which
+/// is where most people open it from and is large enough to hide it.
+///
+/// Transient rather than always-on-top: it stays above Settings, even when
+/// Settings is clicked, but not above anyone else's windows. GTK drops the tie
+/// by itself when Settings is closed, and leaves the update window open.
+fn keep_update_above_settings(app: &tauri::AppHandle) {
+    #[cfg(target_os = "linux")]
+    {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            use gtk::prelude::*;
+            let (Some(update), Some(settings)) =
+                (handle.get_webview_window(UPDATE_WINDOW), handle.get_webview_window("settings"))
+            else {
+                return;
+            };
+            if let (Ok(update), Ok(settings)) = (update.gtk_window(), settings.gtk_window()) {
+                update.set_transient_for(Some(&settings));
+            }
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = app;
 }
 
 /// Whether `label` is a window with a keybind recorder in it: Settings (the
@@ -736,7 +771,8 @@ fn compute_overlay_window_position(
 /// anything, so it is a plain window rather than an always-on-top one: an
 /// update is worth mentioning, not worth interrupting whatever is on screen.
 /// VoxCtrl is a tray app that usually has nothing open at all, which is why the
-/// news cannot simply go into Settings.
+/// news cannot simply go into Settings. When Settings is open the window stays
+/// in front of it, see [`keep_update_above_settings`].
 pub fn open_update_window(app: &tauri::AppHandle) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window(UPDATE_WINDOW) {
         show_and_focus_window(&existing);
@@ -745,15 +781,22 @@ pub fn open_update_window(app: &tauri::AppHandle) -> Result<(), String> {
 
     let window = tauri::WebviewWindowBuilder::new(app, UPDATE_WINDOW, tauri::WebviewUrl::App("/update".into()))
         .title("VoxCtrl — Update Available")
-        .inner_size(560.0, 620.0)
-        .min_inner_size(460.0, 420.0)
+        .inner_size(UPDATE_WIDTH, UPDATE_HEIGHT)
+        .min_inner_size(UPDATE_MIN_WIDTH, UPDATE_MIN_HEIGHT)
         .center()
         .resizable(true)
         .decorations(true)
+        // Sized before it is shown: a resize sent to a window that is just
+        // being mapped can lose to the window manager's own placement.
+        .visible(false)
         .build()
         .map_err(|e| format!("Could not open the update window: {e}"))?;
 
-    fit_to_display(&window, (560.0, 620.0), (460.0, 420.0));
+    fit_to_display(&window, (UPDATE_WIDTH, UPDATE_HEIGHT), (UPDATE_MIN_WIDTH, UPDATE_MIN_HEIGHT));
+    // Settings exists but hidden until it is first opened; nothing to sit above.
+    if app.get_webview_window("settings").is_some_and(|w| w.is_visible().unwrap_or(false)) {
+        keep_update_above_settings(app);
+    }
     show_and_focus_window(&window);
     Ok(())
 }
@@ -944,7 +987,9 @@ mod tests {
     #[test]
     fn a_window_never_opens_larger_than_the_display() {
         for usable in [(1920.0, 1036.0), (1536.0, 820.0), (1366.0, 724.0), (1280.0, 676.0), (1024.0, 556.0)] {
-            for design in [(WIZARD_WIDTH, WIZARD_HEIGHT), (SETTINGS_WIDTH, SETTINGS_HEIGHT)] {
+            for design in
+                [(WIZARD_WIDTH, WIZARD_HEIGHT), (SETTINGS_WIDTH, SETTINGS_HEIGHT), (UPDATE_WIDTH, UPDATE_HEIGHT)]
+            {
                 let (w, h) = fitted_size(design, usable);
                 assert!(w <= usable.0 && h + FRAME_HEIGHT <= usable.1, "{design:?} on {usable:?} gave {w}x{h}");
             }

@@ -5,6 +5,7 @@
   import { open as openExternal } from "@tauri-apps/plugin-shell";
   import VxTopbar from "../ui/VxTopbar.svelte";
   import VxIcon from "../ui/VxIcon.svelte";
+  import ReleaseNotes from "./ReleaseNotes.svelte";
   import {
     formatBytes,
     progressPercent,
@@ -148,18 +149,12 @@
         </div>
       {:else if info}
         {#if info.notes}
-          <section class="vx-card">
+          <section class="vx-card notes-card">
             <div class="vx-card-head">
               <h2 class="vx-card-title">What's new since {info.current_version}</h2>
             </div>
             <div class="notes">
-              {#each info.notes.split("\n") as line}
-                {#if line.startsWith("## ")}
-                  <h3 class="note-version">{line.slice(3)}</h3>
-                {:else}
-                  <div>{line || "\u00a0"}</div>
-                {/if}
-              {/each}
+              <ReleaseNotes notes={info.notes} />
             </div>
           </section>
         {/if}
@@ -255,9 +250,24 @@
     width: 100%;
     max-width: 560px;
     margin: 0 auto;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     gap: 14px;
+  }
+
+  /* The change log is the one part that gives way when the window is short:
+     it scrolls inside its card, so everything around it stays in view. */
+  .update-container > :global(*) {
+    flex: none;
+  }
+
+  .update-container > .notes-card {
+    flex: 0 1 auto;
+    min-height: 140px;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
   }
 
   .update-head h1 {
@@ -293,22 +303,10 @@
     font-size: 12.5px;
     line-height: 1.55;
     color: var(--vx-txt-1);
-    white-space: pre-wrap;
-    word-break: break-word;
-    max-height: 280px;
+    overflow-wrap: anywhere;
+    flex: 0 1 auto;
+    min-height: 0;
     overflow-y: auto;
-  }
-
-  .note-version {
-    font-family: var(--vx-mono);
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--vx-cyan-1);
-    margin: 10px 0 4px;
-  }
-
-  .note-version:first-child {
-    margin-top: 0;
   }
 
   .progress-block {
