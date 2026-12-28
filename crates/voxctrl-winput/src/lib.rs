@@ -119,6 +119,55 @@ impl Shortcut {
     }
 }
 
+/// A key VoxCtrl presses to take a dictation back out ("scratch that").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Ctrl,
+    Shift,
+    Left,
+    Right,
+    Insert,
+    Backspace,
+}
+
+impl Key {
+    /// The evdev name, as [`Shortcut::key_names`] gives them.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ctrl => "KEY_LEFTCTRL",
+            Self::Shift => "KEY_LEFTSHIFT",
+            Self::Left => "KEY_LEFT",
+            Self::Right => "KEY_RIGHT",
+            Self::Insert => "KEY_INSERT",
+            Self::Backspace => "KEY_BACKSPACE",
+        }
+    }
+
+    /// The Linux evdev keycode.
+    pub fn code(self) -> u8 {
+        match self {
+            Self::Ctrl => 29,
+            Self::Shift => 42,
+            Self::Left => 105,
+            Self::Right => 106,
+            Self::Insert => 110,
+            Self::Backspace => 14,
+        }
+    }
+
+    /// The X11 keysym, and its name for `wtype` and `xdotool`.
+    pub fn keysym(self) -> (u32, &'static str) {
+        match self {
+            Self::Ctrl => (0xffe3, "Control_L"),
+            Self::Shift => (0xffe1, "Shift_L"),
+            Self::Left => (0xff51, "Left"),
+            Self::Right => (0xff53, "Right"),
+            Self::Insert => (0xff63, "Insert"),
+            Self::Backspace => (0xff08, "BackSpace"),
+        }
+    }
+}
+
 /// Window classes (Windows) whose paste shortcut is Shift+Insert.
 ///
 /// `ConsoleWindowClass` is the classic console host, where Ctrl+V works only
@@ -255,11 +304,12 @@ mod imp {
 
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
-        KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VK_CONTROL, VK_INSERT, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_V,
+        KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VK_BACK, VK_CONTROL, VK_INSERT, VK_LEFT, VK_LWIN, VK_MENU, VK_RIGHT,
+        VK_RWIN, VK_SHIFT, VK_V,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow};
 
-    use super::{chunk_boundaries, windows_class_wants_shift_insert, Shortcut, CHUNK_UNITS, INJECTED_TAG};
+    use super::{chunk_boundaries, windows_class_wants_shift_insert, Key, Shortcut, CHUNK_UNITS, INJECTED_TAG};
 
     /// Type `text` into whatever currently has focus, character by character.
     pub fn type_text(text: &str) -> Result<()> {
@@ -387,6 +437,30 @@ mod imp {
         submit(&held)
     }
 
+    /// Press `key` `times` times in the focused window, with `held` down.
+    pub fn press_keys(held: Option<Key>, key: Key, times: usize) -> Result<()> {
+        // The arrows and Insert are extended keys; without the flag the
+        // numpad's (NumLock-dependent) are sent instead.
+        let event = |key: Key, up: bool| {
+            let (vk, flags) = match key {
+                Key::Ctrl => (VK_CONTROL, 0),
+                Key::Shift => (VK_SHIFT, 0),
+                Key::Backspace => (VK_BACK, 0),
+                Key::Left => (VK_LEFT, KEYEVENTF_EXTENDEDKEY),
+                Key::Right => (VK_RIGHT, KEYEVENTF_EXTENDEDKEY),
+                Key::Insert => (VK_INSERT, KEYEVENTF_EXTENDEDKEY),
+            };
+            key_event(vk, 0, if up { flags | KEYEVENTF_KEYUP } else { flags })
+        };
+        release_held_modifiers()?;
+        let mut inputs: Vec<INPUT> = held.map(|k| event(k, false)).into_iter().collect();
+        for _ in 0..times {
+            inputs.extend([event(key, false), event(key, true)]);
+        }
+        inputs.extend(held.map(|k| event(k, true)));
+        submit(&inputs)
+    }
+
     /// Press the paste shortcut in the focused window.
     ///
     /// The clipboard handling around it (backup, restore) lives in
@@ -422,7 +496,7 @@ mod imp {
 }
 
 #[cfg(target_os = "windows")]
-pub use imp::{auto_shortcut, foreground_app, foreground_class, press_paste, type_text};
+pub use imp::{auto_shortcut, foreground_app, foreground_class, press_keys, press_paste, type_text};
 
 /// A program's name from its full path: the file name without its extension,
 /// lowercased (`C:\\...\\Slack.exe` → `slack`).

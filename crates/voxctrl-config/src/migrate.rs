@@ -126,3 +126,14 @@ pub(crate) fn migrate_legacy_agent_name(data: &mut AppConfig) -> bool {
     }
     true
 }
+
+/// Keep snippets made before "insert" was needed expanding without it. Returns
+/// whether anything changed, so the caller rewrites the file and this runs
+/// only once.
+pub(crate) fn migrate_snippets_without_insert(data: &mut AppConfig) -> bool {
+    if data.features.snippets_without_insert.is_some() {
+        return false;
+    }
+    data.features.snippets_without_insert = Some(!data.features.snippets.is_empty());
+    true
+}

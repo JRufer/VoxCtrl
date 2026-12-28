@@ -48,6 +48,27 @@ After "Vox Control" the long forms work for any name: "tell Carl …", "reply
 to Carl …", "new Carl conversation …", "done with Carl". There the name must
 follow the command words, so "Vox Control, notes I emailed Carl" is a note.
 
+## "Scratch that"
+
+Said as the whole dictation, "scratch that" takes the last dictation back out
+of the text field. Said again, it takes out the one before, up to 20. In a
+longer sentence the words are just words. In hands-free mode say "scratch
+that, send". There is no button for it. New in 1.0.72; VoxCtrl Keys 0.51.0 has
+it too.
+
+It works on dictation typed into the focused window. A dictation bound for
+anything else (a file, a chat, the clipboard) is delivered as the words that
+were said, and while the agent is waiting for an answer the words go to the
+agent. What the agent typed is not a dictation and is not taken back.
+
+If you have typed something since, moved the cursor or changed window, nothing
+is deleted and a notification says so. How that is checked, and what is
+different in a terminal, is in
+[Pasting Dictation](paste.md#taking-a-dictation-back-scratch-that). The text
+stays in History, and what was typed is remembered in memory only.
+
+`is_scratch_that` in the crate holds the wording.
+
 ## Hands-free mode: "send"
 
 With **Keep listening after "send"** on (Settings → Commands, beta; off by

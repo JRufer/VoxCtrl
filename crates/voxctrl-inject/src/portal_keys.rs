@@ -20,7 +20,7 @@ use ashpd::desktop::{
     PersistMode, Session,
 };
 use tracing::{debug, info, warn};
-use voxctrl_winput::Shortcut;
+use voxctrl_winput::{Key, Shortcut};
 
 // evdev key codes — the portal takes these, not X11 keycodes.
 const KEY_LEFTCTRL: i32 = 29;
@@ -178,12 +178,45 @@ pub async fn prepare() -> Result<()> {
     }
 }
 
+/// Press `key` `times` times with `held` down.
+async fn press_repeated(live: &Live, held: Option<Key>, key: Key, times: usize) -> Result<()> {
+    let gap = || tokio::time::sleep(Duration::from_millis(2));
+    if let Some(held) = held {
+        tap(live, held.code().into(), KeyState::Pressed).await?;
+        gap().await;
+    }
+    let mut pressed = Ok(());
+    for _ in 0..times {
+        for state in [KeyState::Pressed, KeyState::Released] {
+            pressed = tap(live, key.code().into(), state).await;
+            gap().await;
+        }
+        if pressed.is_err() {
+            break;
+        }
+    }
+    // Also after a failure: a modifier left down would change what the user types.
+    if let Some(held) = held {
+        tap(live, held.code().into(), KeyState::Released).await?;
+    }
+    pressed
+}
+
 /// Send the paste shortcut through the portal.
 pub async fn send_paste(shortcut: Shortcut) -> Result<()> {
+    with_session(async |live| press(live, shortcut).await).await
+}
+
+/// Press `key` `times` times, with `held` down, through the portal.
+pub async fn send_keys(held: Option<Key>, key: Key, times: usize) -> Result<()> {
+    with_session(async |live| press_repeated(live, held, key, times).await).await
+}
+
+async fn with_session(send: impl AsyncFnOnce(&Live) -> Result<()>) -> Result<()> {
     prepare().await?;
     let mut guard = LIVE.lock().await;
     let live = guard.as_ref().ok_or_else(|| anyhow!("no portal session"))?;
-    match press(live, shortcut).await {
+    match send(live).await {
         Ok(()) => Ok(()),
         Err(e) => {
             // The session may have been revoked or closed by the compositor.

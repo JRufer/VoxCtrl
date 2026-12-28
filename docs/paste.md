@@ -45,6 +45,39 @@ The key counts as down from the moment it is pressed, before the hold threshold 
 
 Toggle bindings never cause a wait: nothing is held while they record. Neither do the X11, evdev and Windows backends, which see individual keys and ignore VoxCtrl's own.
 
+## Taking a dictation back ("scratch that")
+
+"Scratch that" ([Voice commands](voice-commands.md#scratch-that)) removes the
+last dictation from the focused window. VoxCtrl can't read another
+application's text field, so it checks with the keyboard first:
+
+1. Back up the clipboard. If that fails, stop: nothing is worth losing what you
+   had copied.
+2. Select the last 3 characters before the cursor (Shift+Left) and copy them
+   (Ctrl+Insert, which unlike Ctrl+C can't stop a program in a terminal VoxCtrl
+   didn't recognise). If they are the end of the dictation, select and copy the
+   rest.
+3. Only if the copy is the dictation, delete the selection. Otherwise let go of
+   it, leave the text alone and show a notification.
+4. Restore the clipboard.
+
+The copy in step 2 is made by the application, so a clipboard manager may keep
+it, unlike the text VoxCtrl pastes.
+
+- **Terminals** can't select this way. There the text is backspaced without the
+  check, and only into the same terminal app, within a minute of the dictation,
+  and when it had no line breaks. Anything typed in that minute is what gets
+  deleted first, so say it before typing.
+- **On GNOME under Wayland** a terminal can't be recognised, so the check runs,
+  finds nothing and nothing is deleted. The three Shift+Left presses may leave
+  stray characters at the prompt.
+- An application that changes text as it is pasted (smart quotes, for example)
+  no longer holds the dictation, so nothing is deleted.
+- Dictations over 2,000 characters are not taken back.
+
+The keys are sent by the same routes as the paste shortcut, except that X11 is
+never tried on Wayland, where it could reach a window that isn't focused.
+
 ## Settings
 
 **Settings → Features → Text Delivery**, or `config.json` (see

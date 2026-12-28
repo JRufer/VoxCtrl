@@ -8,6 +8,7 @@
   edits made here, not for the initial normalization.
 -->
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import VxIcon from "../ui/VxIcon.svelte";
 
   let {
@@ -20,6 +21,7 @@
     emptyText,
     class: className = "",
     onchange,
+    children,
   }: {
     value: Record<string, string> | undefined;
     title: string;
@@ -30,6 +32,8 @@
     emptyText: string;
     class?: string;
     onchange?: () => void;
+    /** Settings that belong with the list, shown under it. */
+    children?: Snippet;
   } = $props();
 
   let rows = $state<{ key: string; val: string }[]>(
@@ -107,6 +111,7 @@
       </div>
     {/if}
   </div>
+  {@render children?.()}
 </div>
 
 <style>
