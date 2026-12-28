@@ -1000,6 +1000,31 @@ pub fn spawn_text_delivery_worker(
                 // An ordinary dictation takes a pinned reply off the overlay.
                 state.agent.dismiss_pinned();
 
+                // "Scratch that", on its own, bound for the focused window: the
+                // last dictation comes back out. Anywhere else (a file, a chat)
+                // there is nothing to take back, and it is text like any other.
+                if written.is_none()
+                    && voxctrl_commands::is_scratch_that(&output.text)
+                    && types_into_window(&targets, &output.target_id)
+                {
+                    withdraw_early_command();
+                    rt_handle.spawn(async {
+                        let kept = match voxctrl_inject::scratch_last().await {
+                            Ok(voxctrl_inject::Scratched::Removed) => {
+                                tracing::info!("\"Scratch that\": the last dictation was removed");
+                                return;
+                            }
+                            Ok(voxctrl_inject::Scratched::Kept(reason)) => reason,
+                            Err(e) => {
+                                tracing::warn!("\"Scratch that\" failed: {e:#}");
+                                "VoxCtrl couldn't check the text before the cursor."
+                            }
+                        };
+                        voxctrl_inject::show_notification("VoxCtrl: nothing was removed", kept);
+                    });
+                    continue;
+                }
+
                 let (target_id, raw_text) = if let Some(text) = written {
                     withdraw_early_command();
                     (output.target_id.clone(), text)
@@ -1019,7 +1044,10 @@ pub fn spawn_text_delivery_worker(
                     targets.iter().any(|t| t.id == target_id && t.delivery == voxctrl_routing::DeliveryType::Speak);
                 let transcript_after_release = state.ms_since_release();
                 let cleanup_started = std::time::Instant::now();
-                let cleaned = !is_speak_target && s1_mini_enabled && !raw_text.trim().is_empty();
+                // A snippet said on its own is typed exactly as it was saved.
+                let is_snippet =
+                    state.config.blocking_lock().data.features.snippets.values().any(|saved| *saved == raw_text);
+                let cleaned = !is_speak_target && !is_snippet && s1_mini_enabled && !raw_text.trim().is_empty();
                 let text = match (cleaned, cleanup_server) {
                     (false, _) => raw_text,
                     (true, None) => {
@@ -1415,6 +1443,14 @@ pub fn spawn_audio_level_forwarder(
             }
         }
     });
+}
+
+/// Whether a dictation to `target_ids` is typed into the focused window.
+fn types_into_window(targets: &[voxctrl_routing::OutputTarget], target_ids: &str) -> bool {
+    target_ids
+        .split(',')
+        .map(str::trim)
+        .any(|id| targets.iter().any(|t| t.id == id && t.delivery == voxctrl_routing::DeliveryType::Inject))
 }
 
 /// Whether `target_id` is a `chat` target the Vox AI Agent answers.

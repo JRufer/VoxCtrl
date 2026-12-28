@@ -121,6 +121,10 @@ impl Config {
         // The old default agent name, "Hermes", becomes no name ("Vox").
         migrated |= migrate_legacy_agent_name(&mut data);
 
+        // Snippets are now said after "insert"; ones from before keep working
+        // without it.
+        migrated |= migrate_snippets_without_insert(&mut data);
+
         let config = Self { data, path };
         if migrated {
             if let Err(e) = config.save() {

@@ -1205,6 +1205,7 @@ interface FeaturesConfig {
   spoken_punctuation: boolean;
   auto_format_lists: boolean;
   snippets: Record<string, string>;
+  snippets_without_insert: boolean | null;
   early_command_detection: boolean;
   hands_free: boolean;
   hands_free_phrases: string[];

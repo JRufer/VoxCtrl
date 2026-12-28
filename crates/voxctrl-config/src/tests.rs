@@ -710,6 +710,29 @@ fn hands_free_defaults_off_for_older_configs() {
     assert!(features.hands_free_echo_cancel);
 }
 
+/// Snippets from before "insert" was needed keep expanding without it; anyone
+/// who had none starts with the new rule.
+#[test]
+fn older_snippets_keep_expanding_without_insert() {
+    let older = |snippets: &str| -> AppConfig {
+        let features = serde_json::from_str(&format!(
+            r#"{{"remove_fillers": true, "custom_vocabulary": [], "spoken_punctuation": true,
+                "auto_format_lists": true, "snippets": {snippets}}}"#
+        ))
+        .unwrap();
+        AppConfig { features, ..Default::default() }
+    };
+    let mut with = older(r#"{"addr": "12 Hill Rd"}"#);
+    assert!(migrate_snippets_without_insert(&mut with));
+    assert_eq!(with.features.snippets_without_insert, Some(true));
+    assert!(!migrate_snippets_without_insert(&mut with), "runs only once");
+
+    let mut without = older("{}");
+    assert!(migrate_snippets_without_insert(&mut without));
+    assert_eq!(without.features.snippets_without_insert, Some(false));
+    assert_eq!(AppConfig::default().features.snippets_without_insert, Some(false));
+}
+
 #[test]
 fn paste_instead_of_typing_defaults_on_for_older_configs() {
     use super::FeaturesConfig;

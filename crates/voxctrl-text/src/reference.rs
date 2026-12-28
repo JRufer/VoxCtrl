@@ -60,148 +60,11 @@ pub fn ref_expand_snippets(text: &str, snippets: &HashMap<String, String>) -> St
     result
 }
 
-/// Fuzzy-corrects occurrences of `custom_vocab` entries in `text` using
-/// Levenshtein distance, so phonetic mis-transcriptions/mis-readings of
-/// proper nouns and domain-specific terms get normalized back to the
-/// configured spelling.
-///
-/// Multi-word phrases are corrected first (longest phrase first, so a
-/// longer match "wins" over a shorter one contained within it), followed
-/// by single-word corrections. The allowed edit distance scales with word
-/// length: exact match only for 1-3 chars, distance <= 1 for mid-length
-/// words, distance <= 2 for longer words.
-pub fn ref_correct_custom_vocabulary(text: &str, custom_vocab: &[String]) -> String {
+/// Rewrites a mis-heard "<word> control" to the brand name.
+pub fn ref_normalize_brand_name(text: &str) -> String {
     let mut result = text.to_string();
 
-    let mut multi_word: Vec<&String> = Vec::new();
-    let mut single_word: Vec<&String> = Vec::new();
-    for vocab_word in custom_vocab {
-        if vocab_word.trim().is_empty() {
-            continue;
-        }
-        if vocab_word.contains(' ') {
-            multi_word.push(vocab_word);
-        } else {
-            single_word.push(vocab_word);
-        }
-    }
-
-    // 1. Process multi-word phrases first (longest first)
-    multi_word.sort_by(|a, b| b.len().cmp(&a.len()));
-
-    if !multi_word.is_empty() {
-        let re_word = match Regex::new(r"[a-zA-Z0-9'\-]+") {
-            Ok(re) => re,
-            Err(_) => return result,
-        };
-        for phrase in multi_word {
-            let phrase_lower = phrase.to_lowercase();
-            let phrase_words: Vec<&str> = phrase_lower.split_whitespace().collect();
-            let n = phrase_words.len();
-            if n == 0 {
-                continue;
-            }
-
-            let mut replaced_any = true;
-            while replaced_any {
-                replaced_any = false;
-                let tokens: Vec<_> = re_word.find_iter(&result).collect();
-                if tokens.len() < n {
-                    break;
-                }
-
-                for i in 0..=(tokens.len() - n) {
-                    let start_tok = &tokens[i];
-                    let end_tok = &tokens[i + n - 1];
-                    let start_byte = start_tok.start();
-                    let end_byte = end_tok.end();
-
-                    let candidate_str = &result[start_byte..end_byte];
-                    let candidate_words: Vec<&str> = candidate_str
-                        .split_whitespace()
-                        .map(|w| w.trim_matches(|c: char| c.is_ascii_punctuation()))
-                        .filter(|w| !w.is_empty())
-                        .collect();
-
-                    if candidate_words.len() != n {
-                        continue;
-                    }
-
-                    let candidate_norm = candidate_words.join(" ").to_lowercase();
-                    let dist = ref_levenshtein_distance(&candidate_norm, &phrase_lower);
-
-                    let phrase_len = phrase_lower.chars().count();
-                    let max_allowed = if phrase_len <= 4 {
-                        0
-                    } else if phrase_len <= 6 {
-                        1
-                    } else {
-                        3
-                    };
-
-                    if dist <= max_allowed {
-                        if candidate_str != *phrase {
-                            result.replace_range(start_byte..end_byte, phrase);
-                            replaced_any = true;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // 2. Process single-word corrections
-    if !single_word.is_empty() {
-        let re_word = match Regex::new(r"[a-zA-Z0-9'\-]+") {
-            Ok(re) => re,
-            Err(_) => return result,
-        };
-
-        result = re_word
-            .replace_all(&result, |caps: &regex::Captures| {
-                let matched = caps.get(0).unwrap().as_str();
-
-                let mut best_match: Option<&str> = None;
-                let mut best_dist = usize::MAX;
-
-                let matched_lower = matched.to_lowercase();
-
-                for vocab_word in &single_word {
-                    let vocab_lower = vocab_word.to_lowercase();
-                    let len = vocab_lower.chars().count();
-
-                    if matched_lower == vocab_lower {
-                        best_match = Some(vocab_word.as_str());
-                        break;
-                    }
-
-                    let dist = ref_levenshtein_distance(&matched_lower, &vocab_lower);
-
-                    let max_allowed = if len <= 3 {
-                        0
-                    } else if len == 4 {
-                        1
-                    } else {
-                        2
-                    };
-
-                    if dist <= max_allowed && dist < best_dist {
-                        best_dist = dist;
-                        best_match = Some(vocab_word.as_str());
-                    }
-                }
-
-                if let Some(replacement) = best_match {
-                    replacement.to_string()
-                } else {
-                    matched.to_string()
-                }
-            })
-            .to_string();
-    }
-
-    // 3. Dynamic VoxCtrl brand homophone fallback
+    // Dynamic VoxCtrl brand homophone fallback
     // Matches any remaining "<word> control/ctrl" phrase within edit distance <= 3 of "vox control"
     if let Ok(re_ctrl) = Regex::new(r"(?i)\b[a-z0-9'-]{2,}\s+(control|ctrl|ctl|kontrol)\b") {
         result = re_ctrl
@@ -225,7 +88,7 @@ pub fn ref_correct_custom_vocabulary(text: &str, custom_vocab: &[String]) -> Str
 #[cfg(test)]
 mod differential {
     use super::*;
-    use crate::{correct_custom_vocabulary, expand_snippets, levenshtein_distance, normalize_brand_name};
+    use crate::{expand_snippets, levenshtein_distance, normalize_brand_name};
 
     /// Deterministic pseudo-random corpus generator.
     struct Rng(u64);
@@ -238,9 +101,6 @@ mod differential {
         }
         fn pick<T: Copy>(&mut self, xs: &[T]) -> T {
             xs[(self.next() % xs.len() as u64) as usize]
-        }
-        fn pick_owned(&mut self, xs: &[String]) -> String {
-            xs[(self.next() % xs.len() as u64) as usize].clone()
         }
     }
 
@@ -263,30 +123,13 @@ mod differential {
         s
     }
 
-    /// The optimized vocabulary correction must agree with the original on
-    /// every input, including the vocabulary-driven paths the earlier
-    /// end-to-end comparison never reached.
     #[test]
-    fn vocabulary_correction_matches_the_original() {
+    fn brand_repair_matches_the_original() {
         let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-        let vocab_pool: Vec<String> =
-            ["VoxCtrl", "Waylin", "Rufer", "Enola", "Kenz", "Vox Ctrl", "Vox Control", "say", "Say", "notes", "hello"]
-                .iter()
-                .map(|s| s.to_string())
-                .collect();
-
         for _ in 0..4000 {
             let n = 1 + (rng.next() % 8) as usize;
             let text = corpus(&mut rng, n);
-            let vocab_len = (rng.next() % 5) as usize;
-            let vocab: Vec<String> = (0..vocab_len).map(|_| rng.pick_owned(&vocab_pool)).collect();
-
-            // The brand normalisation used to be the tail of this function and
-            // is now its own; applied in the same order, the pair has to come
-            // out exactly where the original did.
-            let mine = normalize_brand_name(&correct_custom_vocabulary(&text, &vocab)).into_owned();
-            let theirs = ref_correct_custom_vocabulary(&text, &vocab);
-            assert_eq!(mine, theirs, "vocabulary correction diverged\n  text:  {text:?}\n  vocab: {vocab:?}");
+            assert_eq!(normalize_brand_name(&text), ref_normalize_brand_name(&text), "brand repair diverged: {text:?}");
         }
     }
 

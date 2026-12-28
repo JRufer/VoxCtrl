@@ -5,10 +5,14 @@
 //! single source of truth for that logic so a fix or tuning change only
 //! needs to happen once.
 
+mod names;
 #[cfg(test)]
 mod reference;
+mod shortcuts;
 mod spoken;
 
+pub use names::correct_custom_vocabulary;
+pub use shortcuts::expand_inserted;
 pub use spoken::{number_to_words, spell_out_numbers_en};
 
 use std::borrow::Cow;
@@ -128,7 +132,7 @@ pub fn expand_snippets(text: &str, snippets: &HashMap<String, String>) -> String
         with_trigger_regex(trigger, |re| {
             if let Some(re) = re {
                 if re.is_match(&result) {
-                    result = std::borrow::Cow::Owned(re.replace_all(&result, expansion.as_str()).into_owned());
+                    result = std::borrow::Cow::Owned(re.replace_all(&result, regex::NoExpand(expansion)).into_owned());
                 }
             }
         });
@@ -189,143 +193,9 @@ fn with_trigger_regex<R>(trigger: &str, f: impl FnOnce(Option<&Regex>) -> R) -> 
     f(map.entry(trigger.to_string()).or_insert(compiled).as_ref())
 }
 
-fn word_re() -> &'static Regex {
-    static WORD_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    WORD_RE.get_or_init(|| Regex::new(r"[a-zA-Z0-9'\-]+").unwrap())
-}
-
 fn brand_re() -> &'static Regex {
     static BRAND_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     BRAND_RE.get_or_init(|| Regex::new(r"(?i)\b[a-z0-9'-]{2,}\s+(control|ctrl|ctl|kontrol)\b").unwrap())
-}
-
-/// Fuzzy-corrects occurrences of `custom_vocab` entries in `text` using
-/// Levenshtein distance, so phonetic mis-transcriptions/mis-readings of
-/// proper nouns and domain-specific terms get normalized back to the
-/// configured spelling.
-///
-/// Multi-word phrases are corrected first (longest phrase first, so a
-/// longer match "wins" over a shorter one contained within it), followed
-/// by single-word corrections. The allowed edit distance scales with word
-/// length: exact match only for 1-3 chars, distance <= 1 for mid-length
-/// words, distance <= 2 for longer words.
-pub fn correct_custom_vocabulary(text: &str, custom_vocab: &[String]) -> String {
-    let mut result = text.to_string();
-
-    let mut multi_word: Vec<&String> = Vec::new();
-    // Lowercased once here rather than once per (word, entry) comparison
-    // inside the replace loop below.
-    let mut single_word: Vec<(&str, String)> = Vec::new();
-    for vocab_word in custom_vocab {
-        if vocab_word.trim().is_empty() {
-            continue;
-        }
-        if vocab_word.contains(' ') {
-            multi_word.push(vocab_word);
-        } else {
-            single_word.push((vocab_word.as_str(), vocab_word.to_lowercase()));
-        }
-    }
-
-    // 1. Process multi-word phrases first (longest first)
-    multi_word.sort_by_key(|w| std::cmp::Reverse(w.len()));
-
-    if !multi_word.is_empty() {
-        let re_word = word_re();
-        for phrase in multi_word {
-            let phrase_lower = phrase.to_lowercase();
-            let word_count = phrase_lower.split_whitespace().count();
-            if word_count == 0 {
-                continue;
-            }
-            let phrase_len = phrase_lower.chars().count();
-            let max_allowed = if phrase_len <= 4 {
-                0
-            } else if phrase_len <= 6 {
-                1
-            } else {
-                3
-            };
-
-            let mut replaced_any = true;
-            while replaced_any {
-                replaced_any = false;
-                let tokens: Vec<_> = re_word.find_iter(&result).collect();
-                if tokens.len() < word_count {
-                    break;
-                }
-
-                for i in 0..=(tokens.len() - word_count) {
-                    let start_byte = tokens[i].start();
-                    let end_byte = tokens[i + word_count - 1].end();
-
-                    let candidate_str = &result[start_byte..end_byte];
-                    let candidate_words: Vec<&str> = candidate_str
-                        .split_whitespace()
-                        .map(|w| w.trim_matches(|c: char| c.is_ascii_punctuation()))
-                        .filter(|w| !w.is_empty())
-                        .collect();
-
-                    if candidate_words.len() != word_count {
-                        continue;
-                    }
-
-                    let candidate_norm = candidate_words.join(" ").to_lowercase();
-                    if !within(&candidate_norm, &phrase_lower, max_allowed) {
-                        continue;
-                    }
-
-                    if candidate_str != *phrase {
-                        result.replace_range(start_byte..end_byte, phrase);
-                        replaced_any = true;
-                        break;
-                    }
-                }
-            }
-        }
-    }
-
-    // 2. Process single-word corrections
-    if !single_word.is_empty() {
-        result = word_re()
-            .replace_all(&result, |caps: &regex::Captures| {
-                let matched = caps.get(0).unwrap().as_str();
-
-                let mut best_match: Option<&str> = None;
-                let mut best_dist = usize::MAX;
-
-                let matched_lower = matched.to_lowercase();
-
-                for (vocab_word, vocab_lower) in &single_word {
-                    if matched_lower == *vocab_lower {
-                        best_match = Some(vocab_word);
-                        break;
-                    }
-
-                    let len = vocab_lower.chars().count();
-                    let max_allowed = if len <= 3 {
-                        0
-                    } else if len == 4 {
-                        1
-                    } else {
-                        2
-                    };
-                    // Nothing under `best_dist` can be found above it either,
-                    // so the search narrows as a better match is found.
-                    let ceiling = max_allowed.min(best_dist.saturating_sub(1));
-
-                    if let Some(dist) = distance_within(&matched_lower, vocab_lower, ceiling) {
-                        best_dist = dist;
-                        best_match = Some(vocab_word);
-                    }
-                }
-
-                best_match.unwrap_or(matched).to_string()
-            })
-            .into_owned();
-    }
-
-    result
 }
 
 /// Rewrite a mis-heard "<word> control" to the brand name.
@@ -538,6 +408,12 @@ mod tests {
         snips.insert("addr".into(), "123 Main Street".into());
         let result = expand_snippets("Send to addr please", &snips);
         assert_eq!(result, "Send to 123 Main Street please");
+    }
+
+    #[test]
+    fn a_dollar_sign_in_an_expansion_is_kept() {
+        let snips = HashMap::from([("fee".to_string(), "$100 a month".to_string())]);
+        assert_eq!(expand_snippets("the fee is due", &snips), "the $100 a month is due");
     }
 
     #[test]

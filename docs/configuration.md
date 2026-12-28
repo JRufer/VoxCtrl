@@ -95,6 +95,7 @@ Full schema with defaults:
     "spoken_punctuation": true,
     "auto_format_lists": true,
     "snippets": {},
+    "snippets_without_insert": false,
     "early_command_detection": true,
     "paste_instead_of_typing": true,
     "paste_shortcut": "auto",
@@ -346,9 +347,10 @@ The `.en` variants are English-only but slightly faster. `large-v3-turbo` is a d
 | `remove_fillers` | bool | `true` | Strip filler words (`uh`, `um`, `hmm`, `er`, `ah`, etc.) |
 | `spoken_punctuation` | bool | `true` | Convert spoken punctuation words to symbols (e.g. "period" → ".") |
 | `auto_format_lists` | bool | `true` | Detect "first/second/third" patterns and reformat as a numbered list |
-| `custom_vocabulary` | string[] | `[]` | Custom words; VoxCtrl uses fuzzy Levenshtein matching to correct near-matches post-transcription |
+| `custom_vocabulary` | string[] | `[]` | Names and jargon. Words close to one of them are corrected to its spelling after transcription; ordinary English words are left alone. See [Speech recognition](speech-recognition.md#custom-vocabulary-correction) |
 | `sync_vocabulary` | bool | `false` | Keep `custom_vocabulary` the same on your devices through your account (1.0.67). Signing out turns it off. See [Synced words](synced-words.md) |
-| `snippets` | object | `{}` | Short code → expansion map |
+| `snippets` | object | `{}` | Name → text map. "Insert my address" types the text saved as `my address`. See [Speech recognition](speech-recognition.md#snippet-expansion) |
+| `snippets_without_insert` | bool | `false` | Also expand a snippet whose name is said without "insert" (1.0.72). Set to `true` once, when a config from before 1.0.72 has snippets, so they keep working as they did |
 | `early_command_detection` | bool | `true` | Transcribe the first 6 seconds of a recording while it is still going, so a voice command shows its overlay and starts loading the TTS model before the hotkey is released. Routing is still decided by the final transcript. Skipped for the remote backend and CPU-only medium/large Whisper models |
 | `paste_instead_of_typing` | bool | `true` | Deliver dictation to the focused window as one paste (your whole clipboard is backed up and restored) instead of typing it key by key. Falls back to typing if a paste cannot be sent. Has no effect on Linux Mint, where text is always typed. See [Pasting Dictation](paste.md) |
 | `hands_free` | bool | `false` | Keep listening after "send" (Settings → Commands): during a `toggle` or `double_tap` recording, a lone "send" after a finished sentence delivers what was said so far and the recording carries on. Needs an on-device engine (the selected one, or the speech server's fallback), because "send" is only listened for on this computer. See [Voice commands](voice-commands.md#hands-free-mode-send) |
@@ -365,8 +367,8 @@ Example with snippets:
   "remove_fillers": true,
   "spoken_punctuation": true,
   "snippets": {
-    "addr": "742 Evergreen Terrace, Springfield",
-    "sig": "Best regards,\nAlice"
+    "my address": "742 Evergreen Terrace, Springfield",
+    "sign off": "Best regards,\nAlice"
   }
 }
 ```

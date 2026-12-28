@@ -9,6 +9,8 @@
 //!
 //! * [`inject_text`] delivers text according to the current settings
 //!   ([`set_paste_mode`], [`set_paste_shortcut`]).
+//! * [`inject_dictation`] does the same and remembers the text, and
+//!   [`scratch_last`] takes it back out ("scratch that").
 //! * [`paste_unsupported_reason`] says where pasting is disabled.
 //! * [`show_notification`] raises a desktop notification.
 
@@ -23,6 +25,9 @@ pub use voxctrl_winput::Shortcut;
 mod keys_linux;
 #[cfg(target_os = "linux")]
 mod portal_keys;
+mod scratch;
+
+pub use scratch::{inject_dictation, scratch_last, Scratched};
 
 /// Send the paste shortcut through the RemoteDesktop portal. Exposed so the
 /// portal flow can be exercised against a stand-in portal in tests.
@@ -237,12 +242,17 @@ pub async fn inject_text_with(text: &str, paste: bool) -> Result<()> {
     if text.is_empty() {
         return Ok(());
     }
+    let _one_at_a_time = INJECT_LOCK.lock().await;
+    inject_locked(text, paste).await
+}
+
+/// [`inject_text_with`], for a caller that holds [`INJECT_LOCK`].
+async fn inject_locked(text: &str, paste: bool) -> Result<()> {
     // Very long text is pasted whichever mode is chosen: typing it makes the
     // target process one message per character.
     // Where pasting is disabled, that includes the long-text case.
     let paste = (paste || voxctrl_winput::prefers_paste(text)) && paste_unsupported_reason().is_none();
 
-    let _one_at_a_time = INJECT_LOCK.lock().await;
     // Inside the lock, so text that is waiting keeps its place: a dictation
     // finished behind it is delivered after it, not past it.
     wait_for_key_up().await;

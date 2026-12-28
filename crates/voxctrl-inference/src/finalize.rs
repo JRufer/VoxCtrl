@@ -117,10 +117,8 @@ pub fn post_process_config<'a>(processing: &TargetProcessingConfig, app: &'a App
         remove_fillers: processing.remove_fillers.unwrap_or(features.remove_fillers),
         spoken_punctuation: processing.spoken_punctuation.unwrap_or(features.spoken_punctuation),
         auto_format_lists: processing.auto_format_lists.unwrap_or(features.auto_format_lists),
-        // Snippets always expand; the only thing that turns them off is having
-        // none defined.
-        apply_snippets: !features.snippets.is_empty(),
         snippets: &features.snippets,
+        snippets_without_insert: features.snippets_without_insert.unwrap_or(true),
         code_mode: processing.code_mode.unwrap_or(false),
         custom_vocabulary: &features.custom_vocabulary,
     }

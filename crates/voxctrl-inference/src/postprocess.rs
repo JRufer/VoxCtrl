@@ -114,7 +114,7 @@ pub fn auto_format_lists(text: &str) -> String {
 
 // Shared with voxctrl-tts, which applies the same expansion to text before
 // speaking it. See voxctrl-text for the implementation.
-pub use voxctrl_text::expand_snippets;
+pub use voxctrl_text::{expand_inserted, expand_snippets};
 
 // ── Code mode ─────────────────────────────────────────────────────────────────
 
@@ -183,8 +183,9 @@ pub struct PostProcessConfig<'a> {
     pub remove_fillers: bool,
     pub spoken_punctuation: bool,
     pub auto_format_lists: bool,
-    pub apply_snippets: bool,
     pub snippets: &'a HashMap<String, String>,
+    /// Snippets also expand when "insert" is not said before them.
+    pub snippets_without_insert: bool,
     pub code_mode: bool,
     pub custom_vocabulary: &'a [String],
 }
@@ -203,8 +204,8 @@ pub fn run_pipeline(text: &str, cfg: &PostProcessConfig) -> String {
     if cfg.auto_format_lists {
         s = auto_format_lists(&s).into();
     }
-    if cfg.apply_snippets {
-        s = expand_snippets(&s, cfg.snippets).into();
+    if cfg.snippets_without_insert && !cfg.snippets.is_empty() {
+        s = expand_snippets(&expand_inserted(&s, cfg.snippets), cfg.snippets).into();
     }
     if !cfg.custom_vocabulary.is_empty() {
         s = correct_custom_vocabulary(&s, cfg.custom_vocabulary).into();
@@ -215,6 +216,10 @@ pub fn run_pipeline(text: &str, cfg: &PostProcessConfig) -> String {
     // through when there is no "control"-ish word to rewrite.
     if let std::borrow::Cow::Owned(normalized) = normalize_brand_name(&s) {
         s = std::borrow::Cow::Owned(normalized);
+    }
+    // After the corrections above, so the saved text goes in as it was saved.
+    if !cfg.snippets_without_insert && !cfg.snippets.is_empty() {
+        s = expand_inserted(&s, cfg.snippets).into();
     }
     if cfg.code_mode {
         s = apply_code_mode(&s).into();
@@ -280,14 +285,37 @@ mod tests {
             remove_fillers: false,
             spoken_punctuation: false,
             auto_format_lists: false,
-            apply_snippets: false,
             snippets: &snippets,
+            snippets_without_insert: false,
             code_mode: false,
             custom_vocabulary: &[],
         };
         assert_eq!(run_pipeline("vox control say hello", &cfg), "VoxCtrl say hello");
         // And it still leaves ordinary speech alone.
         assert_eq!(run_pipeline("the foxes control the hen house", &cfg), "the foxes control the hen house");
+    }
+
+    #[test]
+    fn snippets_expand_after_insert_or_as_they_used_to() {
+        let snippets = HashMap::from([("my address".to_string(), "12 Rufar Rd".to_string())]);
+        let vocabulary = ["Rufer".to_string()];
+        let said = |text: &str, snippets_without_insert: bool| {
+            let cfg = PostProcessConfig {
+                remove_fillers: false,
+                spoken_punctuation: false,
+                auto_format_lists: false,
+                snippets: &snippets,
+                snippets_without_insert,
+                code_mode: false,
+                custom_vocabulary: &vocabulary,
+            };
+            run_pipeline(text, &cfg)
+        };
+        assert_eq!(said("send rufar my address", false), "send Rufer my address");
+        // The saved text is not "corrected".
+        assert_eq!(said("send rufar insert my address", false), "send Rufer 12 Rufar Rd");
+        assert_eq!(said("send it to my address", true), "send it to 12 Rufer Rd");
+        assert_eq!(said("send it to insert my address", true), "send it to 12 Rufer Rd");
     }
 
     #[test]
