@@ -9,6 +9,8 @@
 //!
 //! Terminals have no such selection, so there the text is backspaced without
 //! looking, only shortly after it was dictated. See docs/paste.md.
+//!
+//! Selected text is read, and replaced by an edit of it, with the same copy.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -35,6 +37,8 @@ struct Dictation {
     /// The app it went into, where the desktop can say.
     app: Option<String>,
     at: Instant,
+    /// The selected text it was put in place of, to put back.
+    replaced: Option<String>,
 }
 
 /// The latest dictations, in memory only, newest last.
@@ -62,13 +66,17 @@ pub async fn inject_dictation(text: &str) -> Result<()> {
     }
     let _one_at_a_time = INJECT_LOCK.lock().await;
     inject_locked(text, paste_mode()).await?;
+    remember(text, None).await;
+    Ok(())
+}
+
+async fn remember(text: &str, replaced: Option<String>) {
     let app = focused_app().await;
     let mut typed = TYPED.lock().unwrap_or_else(|e| e.into_inner());
     if typed.len() == KEPT {
         typed.remove(0);
     }
-    typed.push(Dictation { text: text.to_string(), app, at: Instant::now() });
-    Ok(())
+    typed.push(Dictation { text: text.to_string(), app, at: Instant::now(), replaced });
 }
 
 /// Delete the last dictation from the focused window, if it is still what
@@ -78,9 +86,9 @@ pub async fn scratch_last() -> Result<Scratched> {
     wait_for_key_up().await;
     let last = {
         let typed = TYPED.lock().unwrap_or_else(|e| e.into_inner());
-        typed.last().map(|d| (d.text.clone(), d.app.clone(), d.at))
+        typed.last().map(|d| (d.text.clone(), d.app.clone(), d.at, d.replaced.clone()))
     };
-    let Some((text, app, at)) = last else {
+    let Some((text, app, at, replaced)) = last else {
         return Ok(Scratched::Kept("There is no dictation to take back."));
     };
     let length = text.graphemes(true).count();
@@ -110,22 +118,79 @@ pub async fn scratch_last() -> Result<Scratched> {
         return Ok(Scratched::Kept("The text before the cursor isn't your last dictation any more."));
     }
     TYPED.lock().unwrap_or_else(|e| e.into_inner()).pop();
+    if let Some(replaced) = replaced {
+        inject_locked(&replaced, paste_mode()).await?;
+    }
     Ok(Scratched::Removed)
+}
+
+/// What [`selected_text`] found.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Selected {
+    Text(String),
+    Nothing,
+    /// This window's selection can't be edited, for this reason, worded for the user.
+    Unavailable(&'static str),
+}
+
+/// The text selected in the focused window, read by copying it. The clipboard
+/// is backed up first and put back afterwards.
+pub async fn selected_text() -> Result<Selected> {
+    let _one_at_a_time = INJECT_LOCK.lock().await;
+    wait_for_key_up().await;
+    read_selection().await
+}
+
+/// Put `text` in place of the selection, if that is still `expected`. False,
+/// with nothing changed, when it is not. [`scratch_last`] puts it back.
+pub async fn replace_selection(expected: &str, text: &str) -> Result<bool> {
+    let _one_at_a_time = INJECT_LOCK.lock().await;
+    wait_for_key_up().await;
+    if !matches!(read_selection().await?, Selected::Text(now) if same_text(&now, expected)) {
+        return Ok(false);
+    }
+    inject_locked(text, paste_mode()).await?;
+    remember(text, Some(expected.to_string())).await;
+    Ok(true)
+}
+
+/// For a caller that holds [`INJECT_LOCK`].
+async fn read_selection() -> Result<Selected> {
+    if focused_app().await.as_deref().is_some_and(is_terminal) {
+        return Ok(Selected::Unavailable("VoxCtrl can't change selected text in a terminal."));
+    }
+    let _injecting = voxctrl_winput::begin_self_injection(&[Key::Ctrl.name(), Key::Insert.name()]);
+    let found = borrowing_clipboard(copy_selection(0)).await?;
+    Ok(match found {
+        Some(text) if !text.trim().is_empty() && !is_whole_line(&text) => Selected::Text(text),
+        _ => Selected::Nothing,
+    })
+}
+
+/// One line and its line end: what code editors copy when nothing is
+/// selected. Pasting would then add a line rather than replace one.
+fn is_whole_line(copied: &str) -> bool {
+    copied.strip_suffix('\n').is_some_and(|line| !line.contains('\n'))
 }
 
 /// Select `text` backwards from the cursor and delete it if that is what got
 /// selected. The clipboard is borrowed for the check and put back.
 async fn remove_checked(text: &str, length: usize) -> Result<bool> {
+    borrowing_clipboard(select_and_delete(text, length)).await
+}
+
+/// Run `work`, which uses the clipboard, and put back what was on it.
+async fn borrowing_clipboard<T>(work: impl std::future::Future<Output = Result<T>>) -> Result<T> {
     #[cfg(target_os = "linux")]
     crate::keys_linux::prepare().await;
     // Unlike a paste, not worth losing what was copied for.
     let saved = blocking_with_timeout("clipboard backup", SNAPSHOT_TIMEOUT, voxctrl_clipboard::snapshot).await??;
-    let removed = select_and_delete(text, length).await;
+    let done = work.await;
     blocking_with_timeout("clipboard restore", RESTORE_TIMEOUT, move || voxctrl_clipboard::restore(saved))
         .await
         .and_then(|restored| restored)
         .unwrap_or_else(|e| tracing::warn!("could not restore the clipboard: {e:#}"));
-    removed
+    done
 }
 
 async fn select_and_delete(text: &str, length: usize) -> Result<bool> {
@@ -216,4 +281,15 @@ async fn send_keys(_: Option<Key>, _: Key, _: usize) -> Result<()> {
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 fn is_terminal(_: &str) -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_copied_with_nothing_selected_is_not_a_selection() {
+        assert!(is_whole_line("let x = 1;\n") && is_whole_line("let x = 1;\r\n"));
+        assert!(!is_whole_line("let x = 1;") && !is_whole_line("one\ntwo\n") && !is_whole_line("one\ntwo"));
+    }
 }

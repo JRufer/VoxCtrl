@@ -59,7 +59,9 @@ it too.
 It works on dictation typed into the focused window. A dictation bound for
 anything else (a file, a chat, the clipboard) is delivered as the words that
 were said, and while the agent is waiting for an answer the words go to the
-agent. What the agent typed is not a dictation and is not taken back.
+agent. What the agent typed is not a dictation and is not taken back, except
+an [edit of selected text](agents.md#editing-the-text-you-selected) (1.0.73):
+"scratch that" puts your old text back in its place.
 
 If you have typed something since, moved the cursor or changed window, nothing
 is deleted and a notification says so. How that is checked, and what is

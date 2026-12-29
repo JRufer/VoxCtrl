@@ -1487,7 +1487,7 @@ struct TurnBody {
     deliver: Option<String>,
     #[serde(default)]
     field: Option<FieldBody>,
-    /// What the device can do with the user's text field: `type`, `rewrite`.
+    /// What the device can do with the user's text field: `type`, `rewrite`, `copy`, `selection`.
     /// The agent is told on spoken turns, and marks a reply meant for the
     /// field (`[[type]]`, `[[rewrite]]`). VoxCtrl 1.0.4.
     #[serde(default)]
@@ -1515,6 +1515,9 @@ struct FieldBody {
     /// On a spoken or `type` turn: where the cursor is, in characters (1.0.4).
     #[serde(default)]
     cursor: Option<usize>,
+    /// On those turns: the part of the text the person has selected (1.0.73).
+    #[serde(default)]
+    selection: Option<String>,
 }
 
 /// What `deliver` and `field` ask for, or the 400 that explains why not.
@@ -1578,12 +1581,17 @@ async fn agent_turn(
         (voxctrl_agent::Deliver::Rewrite { .. }, _) | (_, None) => None,
         (_, Some(field)) => {
             let max = voxctrl_agent::MAX_INPUT_CHARS;
-            if field.text.chars().count() > max {
+            let selected = field.selection.as_deref().unwrap_or_default().chars().count();
+            if field.text.chars().count() > max || selected > max {
                 return Err(ApiError::bad_request(format!(
                     "At most {max} characters of the field are sent at a time."
                 )));
             }
-            Some(voxctrl_agent::FieldContext { text: field.text.clone(), cursor: field.cursor.unwrap_or(usize::MAX) })
+            Some(voxctrl_agent::FieldContext {
+                text: field.text.clone(),
+                cursor: field.cursor.unwrap_or(usize::MAX),
+                selection: field.selection.clone(),
+            })
         }
     };
     let mut from_agent = agent.start_turn_at(
@@ -3461,13 +3469,14 @@ mod tests {
             .unwrap();
         let status = body_json(app.clone().oneshot(status).await.unwrap()).await;
         assert_eq!(status["deliver"], json!(["speak", "type", "rewrite"]));
-        assert_eq!(status["field_access"], json!(["type", "rewrite", "copy"]));
+        assert_eq!(status["field_access"], json!(["type", "rewrite", "copy", "selection"]));
 
         let finish =
-            r#"{"input": "finish this", "field_access": ["type"], "field": {"text": "Dear Sam,", "cursor": 9}}"#;
+            r#"{"input": "finish this", "field_access": ["type"], "field": {"text": "Dear Sam,", "cursor": 9, "selection": "Sam"}}"#;
         let res = app.clone().oneshot(agent_post("/v1/agent/turns", finish, Some(KEY))).await.unwrap();
         axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
-        assert!(seen.runs.lock().unwrap().last().unwrap()["input"].as_str().unwrap().contains("Dear Sam,[CURSOR]"));
+        let sent = seen.runs.lock().unwrap().last().unwrap()["input"].as_str().unwrap().to_string();
+        assert!(sent.contains("Dear Sam,[CURSOR]") && sent.contains("SELECTED") && sent.ends_with("<<<\nSam\n>>>"));
 
         let spoken = r#"{"input": "write Sam a reply", "field_access": ["type"]}"#;
         let res = app.oneshot(agent_post("/v1/agent/turns", spoken, Some(KEY))).await.unwrap();

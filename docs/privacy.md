@@ -104,6 +104,10 @@ focused window, and while doing so it handles your clipboard:
   copy is compared in memory and dropped, and your clipboard is put back. A
   clipboard manager may keep that copy, because the application makes it. The last
   20 dictations typed are remembered in memory for this, never on disk.
+- **Editing selected text** ("Hey Vox, make this shorter") reads the selection
+  the same way, only when you ask for a change, and sends it to your agent for
+  that turn. A clipboard manager may keep that copy too. The old text is
+  remembered in memory with the last 20, so "scratch that" can put it back.
 - **Wayland (GNOME, KDE)** has no way for a program to press keys on its own. VoxCtrl
   uses the desktop's `RemoteDesktop` portal, which shows **your desktop's own
   permission dialog** on first use. The grant lets VoxCtrl *send* key events; it

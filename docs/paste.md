@@ -45,6 +45,19 @@ The key counts as down from the moment it is pressed, before the hold threshold 
 
 Toggle bindings never cause a wait: nothing is held while they record. Neither do the X11, evdev and Windows backends, which see individual keys and ignore VoxCtrl's own.
 
+## Reading and replacing the selection
+
+[Editing selected text](agents.md#editing-the-text-you-selected) copies the
+selection the way "scratch that" does below: back up the clipboard, put a marker
+on it, press Ctrl+Insert, read what was copied, and restore the clipboard. When
+the agent's version arrives, the selection is copied once more. Only if it is
+still the same text is the new version put in, by the usual paste (or typing).
+
+Nothing is pressed in a window VoxCtrl knows to be a terminal. On KDE it can
+tell only with `kdotool` installed, and GNOME has no way to ask.
+
+An app that ignores Ctrl+Insert looks as if nothing was selected.
+
 ## Taking a dictation back ("scratch that")
 
 "Scratch that" ([Voice commands](voice-commands.md#scratch-that)) removes the
