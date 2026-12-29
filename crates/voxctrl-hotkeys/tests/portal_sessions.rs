@@ -33,6 +33,8 @@ struct Desktop {
     sessions: Vec<(String, Vec<String>)>,
     /// Ids the desktop currently grabs keys for.
     active: HashSet<String>,
+    /// How many of the next sessions to refuse, as a portal that is restarting does.
+    refuse: usize,
 }
 
 type Shared = Arc<Mutex<Desktop>>;
@@ -100,6 +102,13 @@ impl Portal {
         #[zbus(header)] hdr: Header<'_>,
         #[zbus(connection)] conn: &zbus5::Connection,
     ) -> zbus5::fdo::Result<ObjectPath<'static>> {
+        {
+            let mut d = self.0.lock().unwrap();
+            if d.refuse > 0 {
+                d.refuse -= 1;
+                return Err(zbus5::fdo::Error::Failed("not now".into()));
+            }
+        }
         let request = child("request", &hdr, &token_of(&options, "handle_token"));
         let session = child("session", &hdr, &token_of(&options, "session_handle_token"));
         self.0.lock().unwrap().sessions.push((session.clone(), Vec::new()));
@@ -267,7 +276,31 @@ async fn shortcuts_keep_working_as_sessions_come_and_go() {
     assert_eq!(press(&conn, &desktop, &mut rx, TOGGLE).await, [GestureKind::Stop]);
     assert_eq!(press(&conn, &desktop, &mut rx, "voxctrl_key_esc").await, whole);
 
-    reload(vec![toggle("Dictate"), hold]).await;
+    reload(vec![toggle("Dictate"), hold.clone()]).await;
     assert_eq!(desktop.lock().unwrap().sessions.len(), 1);
     assert_eq!(press(&conn, &desktop, &mut rx, HOLD).await, whole);
+
+    // The portal refuses for a while, in the middle of an edit. VoxCtrl says so
+    // and gets the shortcuts back by itself once the portal answers.
+    desktop.lock().unwrap().refuse = 3;
+    reload(vec![toggle("Talk"), hold.clone()]).await;
+    let until = async |wanted: Backend| {
+        for _ in 0..160 {
+            if health.backend() == wanted {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("never became {wanted:?}: {health:?}");
+    };
+    until(Backend::None).await;
+    until(Backend::Portal).await;
+    assert_eq!(desktop.lock().unwrap().refuse, 0);
+    assert_eq!(press(&conn, &desktop, &mut rx, HOLD).await, whole);
+
+    // "Approve shortcuts" replaces the listener: the old one ends, and does not
+    // report its own end as the state of the new one.
+    drop(listener);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(health.backend(), Backend::Portal, "{health:?}");
 }

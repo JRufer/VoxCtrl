@@ -114,7 +114,7 @@ pub fn auto_format_lists(text: &str) -> String {
 
 // Shared with voxctrl-tts, which applies the same expansion to text before
 // speaking it. See voxctrl-text for the implementation.
-pub use voxctrl_text::{expand_inserted, expand_snippets};
+pub use voxctrl_text::{expand_inserted, expand_inserted_and_named, expand_snippets};
 
 // ── Code mode ─────────────────────────────────────────────────────────────────
 
@@ -205,7 +205,7 @@ pub fn run_pipeline(text: &str, cfg: &PostProcessConfig) -> String {
         s = auto_format_lists(&s).into();
     }
     if cfg.snippets_without_insert && !cfg.snippets.is_empty() {
-        s = expand_snippets(&expand_inserted(&s, cfg.snippets), cfg.snippets).into();
+        s = expand_inserted_and_named(&s, cfg.snippets).into();
     }
     if !cfg.custom_vocabulary.is_empty() {
         s = correct_custom_vocabulary(&s, cfg.custom_vocabulary).into();

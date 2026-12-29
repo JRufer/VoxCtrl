@@ -199,7 +199,11 @@ async fn select_and_delete(text: &str, length: usize) -> Result<bool> {
         if upto == selected {
             continue;
         }
-        press(Some(Key::Shift), Key::Left, upto - selected).await?;
+        if let Err(e) = press(Some(Key::Shift), Key::Left, upto - selected).await {
+            // Some of it may be selected, and the next key typed would replace it.
+            let _ = press(None, Key::Right, 1).await;
+            return Err(e);
+        }
         let wanted: String = text.graphemes(true).skip(length - upto).collect();
         let found = copy_selection(upto - selected).await;
         selected = upto;

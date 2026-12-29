@@ -181,10 +181,12 @@ Say "insert" and a snippet's name, and its text is typed in full:
 "Send it to insert my address" types the address. "Send it to my address" types just that, so a name can be ordinary words and still be dictated. VoxCtrl Keys has the same rule for its voice shortcuts.
 
 - The saved text goes in exactly as it was saved: custom vocabulary does not touch it, and a snippet said on its own also skips S1-mini cleanup. In a longer dictation, cleanup sees the text and may tidy it.
-- A comma heard between the words does not matter, nor does an apostrophe in the name. The end of a sentence does: "What do I insert? My address." is left as it is.
+- A comma heard between the words does not matter, nor does an apostrophe in the name. The end of a sentence does: "What do I insert? My address." is left as it is. So does a line break.
+- Said on its own, the snippet is all that is typed: a full stop, question mark or exclamation mark after it is dropped, because speech recognition adds one to most short phrases. A "new line" said after it stays.
+- With both `greeting` and `insert greeting` saved, "insert greeting" types the second.
 - With `my address` and `my address at work`, the longer name wins.
 
-**Without "insert".** Before 1.0.72 a snippet expanded wherever its name (its trigger) was said. **Expand snippets without “insert”** (`features.snippets_without_insert`) keeps that, and it is turned on once for anyone who already had snippets when they update. "Insert my address" works with it on as well. The rest of this section is about this mode, and about the pronunciation snippets in Settings → TTS, which always work this way.
+**Without "insert".** Before 1.0.72 a snippet expanded wherever its name (its trigger) was said. **Expand snippets without “insert”** (`features.snippets_without_insert`) keeps that, and it is turned on once for anyone who already had snippets when they update. "Insert my address" works with it on as well, and the text it puts in is not searched for names again. The rest of this section is about this mode, and about the pronunciation snippets in Settings → TTS, which always work this way.
 
 A trigger must appear as whole words, so `addr` expands in `send addr now` but not inside `address`.
 
@@ -208,7 +210,7 @@ After transcription, each word is compared with the list, allowing for a slip or
 With `["Rufer"]` in the list, "Rufur" becomes "Rufer". The rules are the same as in VoxCtrl Keys (1.0.72):
 
 - **Ordinary English words are left alone.** "Reason" is never taken for "Jason", nor "notes" for "Nodes". The check is a built-in list of about 21,000 common words (`crates/voxctrl-text/data`, with its licence).
-- **Split words are joined**: "tail scale" becomes "Tailscale", but only when every letter matches.
+- **Split words are joined**: "tail scale" becomes "Tailscale", but only when every letter matches and the words are on one line.
 - **A name of several words** is matched word by word, and a rare word heard right vouches for the others.
 - An exact match in another case is spelled as on the list, and a possessive keeps its ending ("Rufer's").
 - A dictation that is mostly unknown words is probably in another language. It gets exact matches only.

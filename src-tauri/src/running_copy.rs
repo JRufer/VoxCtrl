@@ -20,8 +20,14 @@ const INTERFACE: &str = "org.SingleInstance.DBus";
 /// gives up waiting for it. It exits either way.
 const ANSWER_WITHIN: Duration = Duration::from_secs(5);
 
-/// Is another copy running? If so it has been told about this launch, and the
-/// caller must exit without starting anything.
+/// Is another copy running? If so the caller must exit without starting
+/// anything: a second copy would take the shortcuts away from the first. That
+/// copy has been told about this launch, or, when it can't be reached, the
+/// person has been told why nothing opened.
+///
+/// A session bus that takes too long to say counts as no. Taking it for yes
+/// would leave VoxCtrl unable to start at all there, and the plugin still
+/// checks later.
 pub fn hand_over() -> bool {
     let (tx, rx) = std::sync::mpsc::channel();
     // A thread of its own: the blocking D-Bus calls run a small runtime, which
@@ -37,7 +43,19 @@ pub fn hand_over() -> bool {
         return false;
     }
     if !rx.recv_timeout(ANSWER_WITHIN).unwrap_or(false) {
-        tracing::warn!("VoxCtrl is already running but did not answer this launch");
+        tracing::warn!("VoxCtrl is already running but could not be told about this launch");
+        // On a thread of its own for the same reason, and not waited for long:
+        // the bus may be what is stuck.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = std::thread::Builder::new().name("running-copy-notice".into()).spawn(move || {
+            voxctrl_inject::show_notification_and_wait(
+                "VoxCtrl is already running",
+                "It isn't answering, so its window could not be opened. If this keeps happening, end VoxCtrl in your \
+                 system monitor and open it again.",
+            );
+            let _ = tx.send(());
+        });
+        let _ = rx.recv_timeout(ANSWER_WITHIN);
     }
     true
 }

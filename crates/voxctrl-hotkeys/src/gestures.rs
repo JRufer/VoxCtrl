@@ -1265,8 +1265,6 @@ mod tests {
         assert_eq!(rx.try_recv().unwrap().kind, GestureKind::Stop);
     }
 
-    /// The TTS stop key is added and removed around playback. In a hands-free
-    /// agent conversation that happens mid-recording, which must go on.
     #[tokio::test]
     async fn a_toggle_starts_again_after_something_else_ended_its_recording() {
         // "We're done", the overlay or the recording limit can end what the key
@@ -1286,6 +1284,8 @@ mod tests {
         assert_eq!(rx.try_recv().unwrap().kind, GestureKind::Stop);
     }
 
+    /// The TTS stop key is added and removed around playback. In a hands-free
+    /// agent conversation that happens mid-recording, which must go on.
     #[tokio::test]
     async fn reload_keeping_leaves_an_unchanged_toggle_recording() {
         let (tx, mut rx) = crate::channel();

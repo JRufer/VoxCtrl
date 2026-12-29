@@ -68,7 +68,7 @@ pub fn start(
             Err(e) => {
                 tracing::info!("Desktop portal shortcuts unavailable ({e})");
                 health.set_portal_error(e.to_string());
-                health.set_portal_refused(matches!(e, crate::portal::PortalError::Rejected(_)));
+                health.set_portal_refused(!matches!(e, crate::portal::PortalError::Unavailable(_)));
 
                 // X11 before evdev: it needs no permissions at all, so it works
                 // on a stock desktop where the evdev path can only report that
@@ -119,7 +119,7 @@ pub async fn retry_portal(
             let msg = e.to_string();
             tracing::warn!("Retry portal shortcuts failed: {msg}");
             health.set_portal_error(msg.clone());
-            health.set_portal_refused(matches!(e, crate::portal::PortalError::Rejected(_)));
+            health.set_portal_refused(!matches!(e, crate::portal::PortalError::Unavailable(_)));
             Err(msg)
         }
     }
