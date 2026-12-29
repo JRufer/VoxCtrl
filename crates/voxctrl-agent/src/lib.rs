@@ -141,6 +141,9 @@ pub struct FieldAccess {
     pub rewrite: bool,
     /// Can put text on the device's clipboard for the user to paste (this app).
     pub copy: bool,
+    /// Cannot read the field, but can copy the text the user has selected and
+    /// replace it (this app).
+    pub selection: bool,
 }
 
 /// Starts a reply that is text for the user's field, not speech.
@@ -153,10 +156,11 @@ pub const REWRITE_LAST_MARKER: &str = "[[rewrite last]]";
 pub const COPY_MARKER: &str = "[[copy]]";
 
 impl FieldAccess {
-    /// From the `field_access` names a client sends: `type`, `rewrite`, `copy`.
+    /// From the `field_access` names a client sends: `type`, `rewrite`, `copy`,
+    /// `selection`.
     pub fn from_names<S: AsRef<str>>(names: &[S]) -> Self {
         let has = |n: &str| names.iter().any(|x| x.as_ref().trim().eq_ignore_ascii_case(n));
-        Self { type_text: has("type"), rewrite: has("rewrite"), copy: has("copy") }
+        Self { type_text: has("type"), rewrite: has("rewrite"), copy: has("copy"), selection: has("selection") }
     }
 
     /// The names to send for this access.
@@ -170,6 +174,9 @@ impl FieldAccess {
         }
         if self.copy {
             names.push("copy");
+        }
+        if self.selection {
+            names.push("selection");
         }
         names
     }
@@ -211,6 +218,12 @@ impl FieldAccess {
                  in the field, or {REWRITE_LAST_MARKER} for only the text you put there last, and nothing else. \
                  VoxCtrl then sends you that text with the same request."
             ));
+        } else if self.selection && self.type_text {
+            text.push_str(&format!(
+                " When they ask you to change, rewrite, shorten, translate, fix or reword text they have selected \
+                 or are pointing at on their screen, you have not been given it yet: reply with exactly \
+                 {REWRITE_MARKER} and nothing else. VoxCtrl then sends you the selected text with the same request."
+            ));
         }
         Some(text)
     }
@@ -223,11 +236,26 @@ impl FieldAccess {
 pub struct FieldContext {
     pub text: String,
     pub cursor: usize,
+    /// The part of the text the user has selected, when they have.
+    pub selection: Option<String>,
 }
 
 impl FieldContext {
     /// How the field is shown to the agent, below the request.
     fn describe(&self) -> Option<String> {
+        let parts: Vec<String> = [self.describe_text(), self.describe_selection()].into_iter().flatten().collect();
+        (!parts.is_empty()).then(|| parts.join("\n\n"))
+    }
+
+    fn describe_selection(&self) -> Option<String> {
+        let selected = self.selection.as_deref().filter(|s| !s.trim().is_empty())?;
+        Some(format!(
+            "TEXT THE USER HAS SELECTED (\"this\" in the request usually means it; to change it, reply with exactly \
+             {REWRITE_MARKER}, which here means only this text):\n<<<\n{selected}\n>>>"
+        ))
+    }
+
+    fn describe_text(&self) -> Option<String> {
         if self.text.trim().is_empty() {
             return None;
         }
@@ -780,7 +808,7 @@ impl Agent {
             "deliver": ["speak", "type", "rewrite"],
             // Turns may say what the device can do with the text field (1.0.4).
             // `copy` from 1.0.32.
-            "field_access": ["type", "rewrite", "copy"],
+            "field_access": ["type", "rewrite", "copy", "selection"],
             // Turns may carry local actions and the usage meter (1.0.9).
             "local_actions": self.kind == hosted::KIND,
             "usage": self.kind == hosted::KIND,
@@ -1680,6 +1708,9 @@ impl RemoteAgent {
         }
         if let (Some(context), false) = (&context, matches!(deliver, Deliver::Rewrite { .. })) {
             body["field"] = json!({ "text": context.text, "cursor": context.cursor });
+            if let Some(selection) = &context.selection {
+                body["field"]["selection"] = json!(selection);
+            }
         }
         if access != FieldAccess::default() {
             body["field_access"] = json!(access.names());
@@ -3335,7 +3366,7 @@ mod tests {
     async fn a_device_that_can_type_tells_the_agent_on_spoken_turns_only() {
         let (url, seen) = testing::fake_hermes(testing::SIMPLE_REPLY).await;
         let agent = Arc::new(Agent::prepare(&config(&url)).await.unwrap());
-        let both = FieldAccess { type_text: true, rewrite: true, copy: false };
+        let both = FieldAccess { type_text: true, rewrite: true, copy: false, selection: false };
         collect(agent.start_turn_with("write Sam a reply".into(), false, Deliver::Speak, both, None)).await;
         collect(agent.start_turn_with("type it".into(), false, Deliver::Type, both, None)).await;
         collect(agent.start_turn("plain".into(), false)).await;
@@ -3347,10 +3378,11 @@ mod tests {
             turn_instructions("Vox", DEFAULT_INSTRUCTIONS, Some(TYPE_INSTRUCTIONS))
         );
         assert_eq!(sans_clock(&runs[2]["instructions"]), turn_instructions("Vox", DEFAULT_INSTRUCTIONS, None));
-        let typing_only = FieldAccess { type_text: true, rewrite: false, copy: false }.instructions().unwrap();
+        let typing_only =
+            FieldAccess { type_text: true, rewrite: false, copy: false, selection: false }.instructions().unwrap();
         assert!(typing_only.contains(TYPE_MARKER) && !typing_only.contains(REWRITE_MARKER));
         assert!(typing_only.contains("paste") && !typing_only.contains(COPY_MARKER));
-        let desktop = FieldAccess { type_text: true, rewrite: false, copy: true };
+        let desktop = FieldAccess { type_text: true, rewrite: false, copy: true, selection: false };
         let told = desktop.instructions().unwrap();
         assert!(told.contains(TYPE_MARKER) && told.contains(COPY_MARKER) && !told.contains(REWRITE_MARKER));
         let copy_only = FieldAccess { copy: true, ..FieldAccess::default() }.instructions().unwrap();
@@ -3359,25 +3391,31 @@ mod tests {
         assert_eq!(FieldAccess::from_names(&["type", "REWRITE", "x"]), both);
         assert_eq!(FieldAccess::from_names(&["type", " Copy"]), desktop);
         assert_eq!(desktop.names(), vec!["type", "copy"]);
+        let selecting = FieldAccess { selection: true, ..desktop };
+        assert_eq!(FieldAccess::from_names(&selecting.names()), selecting);
+        let told = selecting.instructions().unwrap();
+        assert!(told.contains(REWRITE_MARKER) && !told.contains(REWRITE_LAST_MARKER));
     }
 
     #[tokio::test]
     async fn the_fields_text_goes_with_a_request_so_the_agent_can_finish_it() {
         let (url, seen) = testing::fake_hermes(testing::SIMPLE_REPLY).await;
         let agent = Arc::new(Agent::prepare(&config(&url)).await.unwrap());
-        let access = FieldAccess { type_text: true, rewrite: true, copy: false };
-        let at_end = FieldContext { text: "Dear Sam, the server is".into(), cursor: 99 };
+        let access = FieldAccess { type_text: true, rewrite: true, copy: false, selection: false };
+        let at_end = FieldContext { text: "Dear Sam, the server is".into(), cursor: 99, selection: None };
         collect(agent.start_turn_with("finish this for me".into(), false, Deliver::Speak, access, Some(at_end))).await;
-        let middle = FieldContext { text: "Hi café friends".into(), cursor: 7 };
+        let middle = FieldContext { text: "Hi café friends".into(), cursor: 7, selection: Some("café".into()) };
         collect(agent.start_turn_with("add a word".into(), false, Deliver::Type, access, Some(middle))).await;
-        let empty = FieldContext { text: "  ".into(), cursor: 0 };
+        let empty = FieldContext { text: "  ".into(), cursor: 0, selection: None };
         collect(agent.start_turn_with("write a haiku".into(), false, Deliver::Speak, access, Some(empty))).await;
 
         let runs = seen.runs.lock().unwrap();
         let first = runs[0]["input"].as_str().unwrap();
         assert!(first.starts_with("finish this for me\n\nTEXT ALREADY IN THE FIELD"), "{first}");
         assert!(first.ends_with("<<<\nDear Sam, the server is[CURSOR]\n>>>"), "{first}");
-        assert!(runs[1]["input"].as_str().unwrap().contains("<<<\nHi café[CURSOR] friends\n>>>"));
+        let second = runs[1]["input"].as_str().unwrap();
+        assert!(second.contains("<<<\nHi café[CURSOR] friends\n>>>\n\nTEXT THE USER HAS SELECTED"), "{second}");
+        assert!(second.ends_with("<<<\ncafé\n>>>") && !first.contains("SELECTED"), "{second}");
         // Nothing in the field: the request alone.
         assert_eq!(runs[2]["input"], "write a haiku");
     }

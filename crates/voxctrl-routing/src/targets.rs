@@ -139,7 +139,7 @@ impl DeliveryTarget for InjectTarget {
         // Pasting or typing, per the "paste instead of typing" setting, with
         // typing as the fallback when a paste cannot be sent. One
         // implementation for every platform lives in `voxctrl-inject`.
-        match voxctrl_inject::inject_text(&payload).await {
+        match voxctrl_inject::inject_dictation(&payload).await {
             Ok(()) => DeliveryResult::ok(payload),
             Err(e) => DeliveryResult::err(e.to_string()),
         }

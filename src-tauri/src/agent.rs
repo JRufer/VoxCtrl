@@ -18,9 +18,11 @@ use voxctrl_agent::{
     Agent, AgentLink, Deliver, FieldAccess, LocalTarget, Marked, MarkerState, RemoteAgent, SentenceBuffer, TurnEvent,
 };
 use voxctrl_routing::{
-    parse_agent_command, parse_conversation_turn, parse_field_command, parse_field_command_after_wake_word,
-    parse_yes_no, AgentCommand, FieldCommand, OutputTarget, WakeWords,
+    is_selection_edit, parse_agent_command, parse_conversation_turn, parse_field_command,
+    parse_field_command_after_wake_word, parse_yes_no, AgentCommand, FieldCommand, OutputTarget, WakeWords,
 };
+
+use voxctrl_inject::Selected;
 
 use crate::state::AppState;
 
@@ -62,6 +64,12 @@ pub enum Action {
     TypeLast,
     /// "Type a shorter version": ask the agent for text and type it at the cursor.
     Type {
+        request: String,
+        new_conversation: bool,
+    },
+    /// "Make this shorter": have the agent rewrite the selected text and put
+    /// the result in its place. With nothing selected, an ordinary message.
+    Edit {
         request: String,
         new_conversation: bool,
     },
@@ -364,15 +372,25 @@ fn agent_key_dir() -> std::path::PathBuf {
 }
 
 /// A message for the agent, unless it asks for text at the cursor ("type
-/// that", "type a shorter version", "write …"). This app cannot read the focused field,
-/// so rewrites of it are not recognised here: VoxCtrl Keys has them.
+/// that", "type a shorter version", "write …") or an edit of the selected text
+/// ("make this shorter"). This app cannot read the focused field, so rewrites
+/// of all of it are not recognised here: VoxCtrl Keys has them.
 fn for_agent(text: String, new_conversation: bool, name: &str) -> Action {
     match parse_field_command(&text, name, false, false) {
         Some(FieldCommand::TypeLast) => Action::TypeLast,
         Some(FieldCommand::Type { request }) => Action::Type { request, new_conversation },
         Some(FieldCommand::Write { text }) => Action::Write { text },
+        _ if is_selection_edit(&text, name) => Action::Edit { request: text, new_conversation },
         _ => Action::Send { text, new_conversation },
     }
+}
+
+/// `edited`, with the spaces and line ends `original` had around it: they were
+/// selected too, and an agent leaves them off.
+fn in_place_of(original: &str, edited: &str) -> String {
+    let body = original.trim();
+    let start = original.len() - original.trim_start().len();
+    format!("{}{}{}", &original[..start], typeable(edited), &original[start + body.len()..])
 }
 
 /// The agent's text as it goes into a field: no surrounding blank lines or
@@ -495,6 +513,17 @@ async fn perform(state: Arc<AppState>, action: Action) {
     match action {
         Action::Send { text, new_conversation } => run_turn(state, text, new_conversation, Deliver::Speak).await,
         Action::Type { request, new_conversation } => run_turn(state, request, new_conversation, Deliver::Type).await,
+        Action::Edit { request, new_conversation } => {
+            let deliver = match voxctrl_inject::selected_text().await {
+                Ok(Selected::Text(text)) => Deliver::Rewrite { target: text.clone(), field: text },
+                Ok(_) => Deliver::Speak,
+                Err(e) => {
+                    tracing::warn!("Agent: the selected text could not be read: {e:#}");
+                    Deliver::Speak
+                }
+            };
+            run_turn(state, request, new_conversation, deliver).await
+        }
         Action::TypeLast => type_last(&state).await,
         // A dictation's "write …" is typed by the pipeline and never comes
         // here; one sent to a Vox AI chat target does.
@@ -740,7 +769,44 @@ async fn type_for_agent(state: &AppState, cfg: &voxctrl_config::AgentConfig, nam
     }
     record(state, &format!("{name} · typed"), &text);
     state.agent.lock().last_reply = Some(text.clone());
-    let mut typed = card("typed", name, &text);
+    show_typed(state, cfg, card("typed", name, &text), turn).await;
+}
+
+/// Put `text` in place of `selected`, if that is still selected, and show it
+/// as [`type_for_agent`] does.
+async fn replace_for_agent(
+    state: &AppState,
+    cfg: &voxctrl_config::AgentConfig,
+    name: &str,
+    selected: &str,
+    text: &str,
+    turn: u64,
+) {
+    let edited = typeable(text);
+    if edited.is_empty() {
+        return fail(state, cfg.speak_replies, name, &format!("{name} sent nothing to type."), turn).await;
+    }
+    state.agent.lock().last_reply = Some(edited.clone());
+    match voxctrl_inject::replace_selection(selected, &in_place_of(selected, text)).await {
+        Ok(true) => {}
+        Ok(false) => {
+            let message = "The selection changed, so your text was left as it was. Say \"type that\" to the agent to \
+                           put the new version at the cursor.";
+            return fail(state, cfg.speak_replies, name, message, turn).await;
+        }
+        Err(e) => {
+            let message = format!("The selected text could not be replaced: {e:#}");
+            return fail(state, cfg.speak_replies, name, &message, turn).await;
+        }
+    }
+    record(state, &format!("{name} · edited"), &edited);
+    let mut typed = card("typed", name, &edited);
+    typed.detail = "In place of what you selected. Say \"scratch that\" to put it back.".into();
+    show_typed(state, cfg, typed, turn).await;
+}
+
+/// Show what went into the window for the reply-window time.
+async fn show_typed(state: &AppState, cfg: &voxctrl_config::AgentConfig, mut typed: AgentCard, turn: u64) {
     typed.reply_window_secs = cfg.reply_window_secs.max(3);
     state.agent.set_card(Some(typed));
     tokio::time::sleep(Duration::from_secs(u64::from(cfg.reply_window_secs.max(3)))).await;
@@ -762,13 +828,7 @@ async fn copy_for_agent(state: &AppState, cfg: &voxctrl_config::AgentConfig, nam
     }
     record(state, &format!("{name} · copied"), &text);
     state.agent.lock().last_reply = Some(text.clone());
-    let mut copied = card("copied", name, &text);
-    copied.reply_window_secs = cfg.reply_window_secs.max(3);
-    state.agent.set_card(Some(copied));
-    tokio::time::sleep(Duration::from_secs(u64::from(cfg.reply_window_secs.max(3)))).await;
-    if state.agent.turn() == turn {
-        state.agent.set_card(None);
-    }
+    show_typed(state, cfg, card("copied", name, &text), turn).await;
 }
 
 /// "Type that": the last reply, at the cursor, without asking the agent again.
@@ -800,27 +860,75 @@ async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool, de
         // After a long sleep the account's token may have run out: renew it first.
         crate::account::renew_if_due(app).await;
     }
-    let mut refused = false;
-    run_turn_once(state.clone(), text.clone(), new_conversation, deliver.clone(), !hosted, &mut refused).await;
-    if let (true, Some(app)) = (refused, &app) {
+    let mut next = Next::Nothing;
+    run_turn_once(
+        state.clone(),
+        text.clone(),
+        new_conversation,
+        deliver.clone(),
+        if hosted { Try::First } else { Try::Last },
+        &mut next,
+    )
+    .await;
+    if let (Next::Renew, Some(app)) = (&next, &app) {
         // The service refused the token (expired, or cut off): renew, then try once more.
         // A session that has ended signs out with its own message instead.
         crate::account::token_refused(app).await;
-        run_turn_once(state, text, new_conversation, deliver, true, &mut refused).await;
+        next = Next::Nothing;
+        run_turn_once(state.clone(), text.clone(), new_conversation, deliver, Try::Last, &mut next).await;
+    }
+    if let Next::Edit { name, turn } = next {
+        let problem = match voxctrl_inject::selected_text().await {
+            // A newer turn, or "done with Hermes", came first.
+            _ if state.agent.turn() != turn => return,
+            Ok(Selected::Text(selected)) => {
+                let deliver = Deliver::Rewrite { target: selected.clone(), field: selected };
+                return run_turn_once(state, text, false, deliver, Try::FollowUp, &mut Next::Nothing).await;
+            }
+            Ok(Selected::Nothing) => "Select the text you want changed first, then ask again.".to_string(),
+            Ok(Selected::Unavailable(reason)) => reason.to_string(),
+            Err(e) => format!("The selected text could not be read: {e:#}"),
+        };
+        let speak_replies = state.config.lock().await.data.agent.speak_replies;
+        fail(&state, speak_replies, &name, &problem, turn).await;
     }
 }
 
-/// One try at a turn. Sets `refused`, without telling the person, when the agent refused its
-/// key before the turn began and `last_try` is false: the caller renews and tries again.
+/// What is left to do after one try at a turn.
+enum Next {
+    Nothing,
+    /// The agent refused its key before the turn began; the person has not been told.
+    Renew,
+    /// The agent asked for the selected text, to change it (`[[rewrite]]`).
+    Edit {
+        name: String,
+        turn: u64,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Try {
+    /// A refused key is left for the caller to renew ([`Next::Renew`]).
+    First,
+    Last,
+    /// The same request again, now with the selected text: already in History.
+    FollowUp,
+}
+
+/// One try at a turn.
 async fn run_turn_once(
     state: Arc<AppState>,
     text: String,
     new_conversation: bool,
     deliver: Deliver,
-    last_try: bool,
-    refused: &mut bool,
+    attempt: Try,
+    next: &mut Next,
 ) {
-    let typing = deliver == Deliver::Type;
+    let selected = match &deliver {
+        Deliver::Rewrite { target, .. } => Some(target.clone()),
+        _ => None,
+    };
+    let typing = deliver != Deliver::Speak;
     let cfg = state.config.lock().await.data.clone();
     let agent_cfg = cfg.agent.clone();
     // A new turn takes the floor from whatever the last one was still saying.
@@ -845,13 +953,15 @@ async fn run_turn_once(
     let name = link.name().to_string();
     let started = Instant::now();
     let said_chars = text.chars().count();
-    record(&state, &format!("You → {name}"), &text);
+    if attempt != Try::FollowUp {
+        record(&state, &format!("You → {name}"), &text);
+    }
 
     // This app can type at the cursor and put text on the clipboard, but
     // cannot read another app's field, so the agent may answer "write Sam a
-    // reply" with text to type or "copy that" with text to copy, never ask
-    // for the field to rewrite it.
-    let access = FieldAccess { type_text: true, rewrite: false, copy: true };
+    // reply" with text to type or "copy that" with text to copy, and ask only
+    // for what is selected to change it.
+    let access = FieldAccess { type_text: true, rewrite: false, copy: true, selection: true };
     let targets = offered_targets(&state, &agent_cfg).await;
     let mut events = link.start_turn_offering(text, new_conversation, deliver, access, None, targets);
     // A spoken turn's reply may turn out to be text for the cursor: nothing is
@@ -979,11 +1089,14 @@ async fn run_turn_once(
                 }
                 if status != "completed" {
                     let message = error.unwrap_or_else(|| format!("{name} could not finish the turn."));
-                    if !last_try && !streamed && voxctrl_agent::key_refused(&message) {
-                        *refused = true;
+                    if attempt == Try::First && !streamed && voxctrl_agent::key_refused(&message) {
+                        *next = Next::Renew;
                         return;
                     }
                     return fail(&state, agent_cfg.speak_replies, &name, &message, turn).await;
+                }
+                if let Some(selected) = selected {
+                    return replace_for_agent(&state, &agent_cfg, &name, &selected, &text, turn).await;
                 }
                 if typing {
                     return type_for_agent(&state, &agent_cfg, &name, &text, turn).await;
@@ -992,11 +1105,8 @@ async fn run_turn_once(
                     Marked::Type(body) => return type_for_agent(&state, &agent_cfg, &name, &body, turn).await,
                     Marked::Copy(body) => return copy_for_agent(&state, &agent_cfg, &name, &body, turn).await,
                     Marked::Rewrite { .. } => {
-                        let message = format!(
-                            "{name} wants the text in your field to rewrite it, which this app cannot read. \
-                             VoxCtrl Keys can rewrite text in a field."
-                        );
-                        return fail(&state, agent_cfg.speak_replies, &name, &message, turn).await;
+                        *next = Next::Edit { name, turn };
+                        return;
                     }
                     Marked::Plain => {}
                 }
@@ -1476,11 +1586,24 @@ mod tests {
             service.intercept(&hermes, false, "type just the engine names", &t, false),
             Some(Action::Type { request: "type just the engine names".into(), new_conversation: false })
         );
-        // This app cannot read the field, so a rewrite is an ordinary message.
+        // An edit is for the selected text.
         assert_eq!(
             service.intercept(&hermes, false, "Rewrite my text to sound formal", &t, false),
-            send("Rewrite my text to sound formal")
+            Some(Action::Edit { request: "Rewrite my text to sound formal".into(), new_conversation: false })
         );
+        service.lock().reply_open = false;
+        assert_eq!(
+            service.intercept(&hermes, false, "Hey Hermes, make this shorter.", &t, false),
+            Some(Action::Edit { request: "make this shorter.".into(), new_conversation: false })
+        );
+        assert_eq!(service.intercept(&hermes, false, "Make this shorter.", &t, false), None);
+    }
+
+    #[test]
+    fn an_edit_keeps_the_space_that_was_selected_around_the_text() {
+        assert_eq!(in_place_of(" a long sentence. ", "\"Short.\"\n"), " Short. ");
+        assert_eq!(in_place_of("one\ntwo\n", "1\n2"), "1\n2\n");
+        assert_eq!(in_place_of("word", "other"), "other");
     }
 
     #[test]

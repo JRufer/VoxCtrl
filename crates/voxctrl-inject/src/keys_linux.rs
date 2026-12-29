@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, bail, Result};
 use tracing::{debug, warn};
-use voxctrl_winput::Shortcut;
+use voxctrl_winput::{Key, Shortcut};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, Window, KEY_PRESS_EVENT, KEY_RELEASE_EVENT};
 use x11rb::protocol::xtest::ConnectionExt as _;
@@ -259,6 +259,58 @@ pub async fn send_paste(shortcut: Shortcut) -> Result<()> {
     bail!("no tool could send the paste shortcut (tried wtype, ydotool, X11/XTEST, xdotool)")
 }
 
+/// Press `key` `times` times in the focused window, with `held` down, by the
+/// same routes as [`send_paste`]. On Wayland X11 is not tried: it would reach
+/// the last XWayland window, focused or not, and these keys delete text.
+pub async fn send_keys(held: Option<Key>, key: Key, times: usize) -> Result<()> {
+    if wayland_session() {
+        if wtype_usable() {
+            let modifier = held.map(|h| if h == Key::Shift { "shift" } else { "ctrl" });
+            let mut args: Vec<&str> = modifier.map(|m| ["-M", m]).into_iter().flatten().collect();
+            for _ in 0..times {
+                args.extend(["-k", key.keysym().1]);
+            }
+            args.extend(modifier.map(|m| ["-m", m]).into_iter().flatten());
+            if run("wtype", &args).await {
+                return Ok(());
+            }
+        }
+        if have("ydotool") {
+            let event = |key: Key, down: u8| format!("{}:{down}", key.code());
+            let mut args: Vec<String> = ["key", "--key-delay", "2"].map(String::from).to_vec();
+            args.extend(held.map(|h| event(h, 1)));
+            for _ in 0..times {
+                args.extend([event(key, 1), event(key, 0)]);
+            }
+            args.extend(held.map(|h| event(h, 0)));
+            if run("ydotool", &args.iter().map(String::as_str).collect::<Vec<_>>()).await {
+                return Ok(());
+            }
+        }
+        match crate::portal_keys::send_keys(held, key, times).await {
+            Ok(()) => return Ok(()),
+            Err(e) => debug!("RemoteDesktop portal could not send {key:?}: {e:#}"),
+        }
+    } else if std::env::var_os("DISPLAY").is_some() {
+        match tokio::task::spawn_blocking(move || x11_send_keys(held, key, times)).await {
+            Ok(Ok(())) => return Ok(()),
+            Ok(Err(e)) => debug!("native X11 key events failed: {e:#}"),
+            Err(e) => debug!("native X11 key task failed: {e}"),
+        }
+        if have("xdotool") {
+            let chord = match held {
+                Some(h) => format!("{}+{}", h.keysym().1, key.keysym().1),
+                None => key.keysym().1.to_string(),
+            };
+            let times = times.to_string();
+            if run("xdotool", &["key", "--clearmodifiers", "--delay", "2", "--repeat", &times, &chord]).await {
+                return Ok(());
+            }
+        }
+    }
+    bail!("no tool could press {key:?} (tried wtype, ydotool and the portal, or X11/XTEST and xdotool)")
+}
+
 // ── Native X11 ────────────────────────────────────────────────────────────────
 
 fn connect() -> Result<(RustConnection, Window)> {
@@ -313,6 +365,10 @@ fn wm_class(conn: &RustConnection, win: Window) -> Option<String> {
 }
 
 struct Keys {
+    /// The keymap, for keys other than the paste shortcuts' own.
+    map: Vec<u32>,
+    per: usize,
+    min: u8,
     ctrl: u8,
     shift: u8,
     v: u8,
@@ -352,12 +408,59 @@ fn read_keys(conn: &RustConnection) -> Keys {
         v: keycode_for(map, per, min, &[XK_V_LOWER, XK_V_UPPER], FALLBACK_V),
         insert: keycode_for(map, per, min, &[XK_INSERT], FALLBACK_INSERT),
         modifiers,
+        map: map.to_vec(),
+        per,
+        min,
+    }
+}
+
+impl Keys {
+    fn code(&self, key: Key) -> u8 {
+        keycode_for(&self.map, self.per, self.min, &[key.keysym().0], key.code() + 8)
     }
 }
 
 /// Press the shortcut with the XTEST extension: real key events, delivered to
 /// whichever X11 client has focus.
 pub fn x11_send(shortcut: Shortcut) -> Result<()> {
+    x11_send_events(|keys| match shortcut {
+        Shortcut::CtrlV => vec![
+            (KEY_PRESS_EVENT, keys.ctrl),
+            (KEY_PRESS_EVENT, keys.v),
+            (KEY_RELEASE_EVENT, keys.v),
+            (KEY_RELEASE_EVENT, keys.ctrl),
+        ],
+        Shortcut::CtrlShiftV => vec![
+            (KEY_PRESS_EVENT, keys.ctrl),
+            (KEY_PRESS_EVENT, keys.shift),
+            (KEY_PRESS_EVENT, keys.v),
+            (KEY_RELEASE_EVENT, keys.v),
+            (KEY_RELEASE_EVENT, keys.shift),
+            (KEY_RELEASE_EVENT, keys.ctrl),
+        ],
+        Shortcut::ShiftInsert => vec![
+            (KEY_PRESS_EVENT, keys.shift),
+            (KEY_PRESS_EVENT, keys.insert),
+            (KEY_RELEASE_EVENT, keys.insert),
+            (KEY_RELEASE_EVENT, keys.shift),
+        ],
+    })
+}
+
+/// Press `key` `times` times with `held` down, as [`x11_send`] does.
+fn x11_send_keys(held: Option<Key>, key: Key, times: usize) -> Result<()> {
+    x11_send_events(|keys| {
+        let (held, key) = (held.map(|h| keys.code(h)), keys.code(key));
+        let mut events: Vec<(u8, u8)> = held.map(|h| (KEY_PRESS_EVENT, h)).into_iter().collect();
+        for _ in 0..times {
+            events.extend([(KEY_PRESS_EVENT, key), (KEY_RELEASE_EVENT, key)]);
+        }
+        events.extend(held.map(|h| (KEY_RELEASE_EVENT, h)));
+        events
+    })
+}
+
+fn x11_send_events(events: impl FnOnce(&Keys) -> Vec<(u8, u8)>) -> Result<()> {
     let (conn, root) = connect()?;
     conn.xtest_get_version(2, 1)
         .map_err(|e| anyhow!("XTEST unavailable: {e}"))?
@@ -381,29 +484,7 @@ pub fn x11_send(shortcut: Shortcut) -> Result<()> {
         }
     }
 
-    let sequence: Vec<(u8, u8)> = match shortcut {
-        Shortcut::CtrlV => vec![
-            (KEY_PRESS_EVENT, keys.ctrl),
-            (KEY_PRESS_EVENT, keys.v),
-            (KEY_RELEASE_EVENT, keys.v),
-            (KEY_RELEASE_EVENT, keys.ctrl),
-        ],
-        Shortcut::CtrlShiftV => vec![
-            (KEY_PRESS_EVENT, keys.ctrl),
-            (KEY_PRESS_EVENT, keys.shift),
-            (KEY_PRESS_EVENT, keys.v),
-            (KEY_RELEASE_EVENT, keys.v),
-            (KEY_RELEASE_EVENT, keys.shift),
-            (KEY_RELEASE_EVENT, keys.ctrl),
-        ],
-        Shortcut::ShiftInsert => vec![
-            (KEY_PRESS_EVENT, keys.shift),
-            (KEY_PRESS_EVENT, keys.insert),
-            (KEY_RELEASE_EVENT, keys.insert),
-            (KEY_RELEASE_EVENT, keys.shift),
-        ],
-    };
-    for (kind, code) in sequence {
+    for (kind, code) in events(&keys) {
         fake(kind, code)?;
     }
     // A round trip, so the events are on their way before this returns.

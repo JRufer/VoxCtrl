@@ -156,7 +156,7 @@
       <span class="vx-eyebrow">// speech · post-processing</span>
       <h2 class="vx-page-title">Post-Processing</h2>
       <p class="vx-page-sub">
-        Refine raw transcripts with local neural cleanup, per-app tone rules, custom vocabulary, and expansion snippets.
+        Refine raw transcripts with local neural cleanup, per-app tone rules, custom vocabulary, and snippets.
       </p>
     </div>
   </div>
@@ -326,12 +326,29 @@
     bind:value={cfg.features.snippets}
     onchange={markDirty}
     title="Snippets"
-    hint="Type a trigger word → it expands to the replacement text."
+    hint={cfg.features.snippets_without_insert
+      ? "Say a snippet's name and its text is typed in full. Saying “insert” first works too."
+      : "Say “insert” and a snippet's name, such as “insert my address”, and its text is typed in full. The name alone stays as you said it."}
     addLabel="Add Snippet"
-    keyPlaceholder="Trigger word"
-    valuePlaceholder="Expansion text"
+    keyPlaceholder="Name, such as my address"
+    valuePlaceholder="Text to type"
     emptyText="No snippets defined."
-  />
+  >
+    <label class="vx-row">
+      <div class="vx-row-copy">
+        <span class="vx-row-label">Expand snippets without “insert”</span>
+        <span class="vx-row-hint">
+          Types a snippet's text wherever you say its name, so you can't dictate the name itself.
+        </span>
+      </div>
+      <input
+        type="checkbox"
+        data-testid="snippets-without-insert"
+        bind:checked={cfg.features.snippets_without_insert}
+        onchange={markDirty}
+      />
+    </label>
+  </KeyValueListEditor>
 </section>
 
 <style>

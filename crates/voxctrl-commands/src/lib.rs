@@ -16,14 +16,16 @@
 mod agent;
 mod field;
 mod prompt;
+mod scratch;
 mod segment_end;
 mod target;
 mod text;
 mod wake;
 
 pub use agent::{parse_agent_command, parse_conversation_turn, parse_yes_no, AgentCommand};
-pub use field::{parse_field_command, parse_field_command_after_wake_word, FieldCommand};
+pub use field::{is_selection_edit, parse_field_command, parse_field_command_after_wake_word, FieldCommand};
 pub use prompt::{identity_instructions, recognition_opening};
+pub use scratch::is_scratch_that;
 pub use segment_end::{end_part, finished_before_end, join_parts, EndPhrases, PartEnd, DEFAULT_END_PHRASE};
 pub use target::{match_target, parse_target_command, TargetCommand, TargetName};
 pub use text::{fold_case, levenshtein_distance};

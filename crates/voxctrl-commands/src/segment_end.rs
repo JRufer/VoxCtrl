@@ -253,7 +253,9 @@ pub fn end_part(carried: &str, transcript: &str, phrases: &EndPhrases) -> PartEn
         return carry();
     }
     let text_before = &full[..said[0].at];
-    if !finished(text_before, before) {
+    // "That" reads as a thought left open; after "scratch" it is the command.
+    let command = carried.trim().is_empty() && crate::is_scratch_that(text_before);
+    if !command && !finished(text_before, before) {
         return carry();
     }
     PartEnd::Send { text: tidy(text_before) }
@@ -512,6 +514,8 @@ mod tests {
     fn a_repeated_send_with_nothing_carried_is_dropped() {
         let p = EndPhrases::default();
         // Said again after a part already went: nothing to type, no "send" left over.
+        assert_eq!(end_part("", "Scratch that. Send.", &p), PartEnd::Send { text: "Scratch that.".into() });
+        assert_eq!(end_part("", "scratch that send", &p), PartEnd::Send { text: "scratch that".into() });
         assert_eq!(end_part("", "send.", &p), PartEnd::Carry { carry: String::new() });
         assert_eq!(end_part("", "Send", &p), PartEnd::Carry { carry: String::new() });
         // After carried text it stays carried, as before ("Tell him I'll || send").

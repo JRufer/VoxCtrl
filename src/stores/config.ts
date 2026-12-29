@@ -201,6 +201,8 @@ export interface FeaturesConfig {
   spoken_punctuation: boolean;
   auto_format_lists: boolean;
   snippets: Record<string, string>;
+  /** Snippets also expand without "insert" said before them, as they did before 1.0.72. */
+  snippets_without_insert?: boolean | null;
   early_command_detection: boolean;
   paste_instead_of_typing: boolean;
   paste_shortcut: string;
@@ -470,6 +472,7 @@ const defaultConfig: AppConfig = {
     spoken_punctuation: true,
     auto_format_lists: true,
     snippets: {},
+    snippets_without_insert: false,
     early_command_detection: true,
     paste_instead_of_typing: true,
     paste_shortcut: "auto",

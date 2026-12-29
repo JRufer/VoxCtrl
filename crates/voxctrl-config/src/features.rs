@@ -16,6 +16,12 @@ pub struct FeaturesConfig {
     pub show_notification: Option<bool>,
     /// Map of trigger → expansion, e.g. {"addr" → "123 Main St"}
     pub snippets: std::collections::HashMap<String, String>,
+    /// Snippets also expand when their trigger is said without "insert"
+    /// before it, as all of them did before 1.0.72. Not set in a config from
+    /// then: on for someone who had snippets, off for everyone else
+    /// (`migrate_snippets_without_insert`).
+    #[serde(default)]
+    pub snippets_without_insert: Option<bool>,
     /// Transcribe the opening seconds of a recording while it is still going,
     /// so a spoken voice command shows its overlay and starts loading the TTS
     /// model before the user releases the hotkey. Costs some extra
@@ -102,6 +108,7 @@ impl Default for FeaturesConfig {
             auto_format_lists: true,
             show_notification: None,
             snippets: std::collections::HashMap::new(),
+            snippets_without_insert: Some(false),
             early_command_detection: true,
             paste_instead_of_typing: true,
             paste_shortcut: "auto".into(),

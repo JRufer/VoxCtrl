@@ -93,8 +93,9 @@ The worker runs:
    a. Filler word removal (if enabled)
    b. Spoken punctuation conversion (if enabled)
    c. Auto-format list detection (if enabled)
-   d. Snippet expansion (if snippets configured)
-   e. Custom vocabulary fuzzy correction
+   d. Custom vocabulary correction (if there are words)
+   e. Snippet expansion (if snippets configured; before d. with "Expand
+      snippets without “insert”" on)
    f. Code mode conversion (if enabled)
 
 7. Silence hallucination filter
@@ -166,16 +167,24 @@ Output:
 ```
 
 ### Snippet Expansion
-Enabled whenever `features.snippets` is non-empty.
+Enabled whenever `features.snippets` is non-empty (Settings → Post-Processing → Snippets).
 
-Short codes in transcribed text are replaced with their expansions (case-insensitive, word boundaries):
+Say "insert" and a snippet's name, and its text is typed in full:
 
 ```json
 "snippets": {
-  "addr": "123 Main St, Springfield",
-  "sig": "Best regards,\nJane"
+  "my address": "123 Main St, Springfield",
+  "sign off": "Best regards,\nJane"
 }
 ```
+
+"Send it to insert my address" types the address. "Send it to my address" types just that, so a name can be ordinary words and still be dictated. VoxCtrl Keys has the same rule for its voice shortcuts.
+
+- The saved text goes in exactly as it was saved: custom vocabulary does not touch it, and a snippet said on its own also skips S1-mini cleanup. In a longer dictation, cleanup sees the text and may tidy it.
+- A comma heard between the words does not matter, nor does an apostrophe in the name. The end of a sentence does: "What do I insert? My address." is left as it is.
+- With `my address` and `my address at work`, the longer name wins.
+
+**Without "insert".** Before 1.0.72 a snippet expanded wherever its name (its trigger) was said. **Expand snippets without “insert”** (`features.snippets_without_insert`) keeps that, and it is turned on once for anyone who already had snippets when they update. "Insert my address" works with it on as well. The rest of this section is about this mode, and about the pronunciation snippets in Settings → TTS, which always work this way.
 
 A trigger must appear as whole words, so `addr` expands in `send addr now` but not inside `address`.
 
@@ -188,15 +197,21 @@ A trigger must appear as whole words, so `addr` expands in `send addr now` but n
 ### Custom Vocabulary Correction
 Enabled whenever `features.custom_vocabulary` is non-empty.
 
-After transcription, each word is compared against the vocabulary list using **Levenshtein distance fuzzy matching**:
+After transcription, each word is compared with the list, allowing for a slip or two by the length of the word on the list:
 
-| Word length | Max edit distance allowed |
+| Word length | Letters that may differ |
 |---|---|
-| 1–3 chars | 0 (exact match only) |
-| 4 chars | 1 |
-| 5+ chars | 2 |
+| 1–3 letters | 0 |
+| 4 letters | 1 |
+| 5+ letters | 2 |
 
-This corrects Whisper's phonetic approximations of proper nouns, names, and domain-specific terms. Example: vocabulary `["Rufer"]` would correct `"Rufur"` or `"Rupher"` to `"Rufer"`.
+With `["Rufer"]` in the list, "Rufur" becomes "Rufer". The rules are the same as in VoxCtrl Keys (1.0.72):
+
+- **Ordinary English words are left alone.** "Reason" is never taken for "Jason", nor "notes" for "Nodes". The check is a built-in list of about 21,000 common words (`crates/voxctrl-text/data`, with its licence).
+- **Split words are joined**: "tail scale" becomes "Tailscale", but only when every letter matches.
+- **A name of several words** is matched word by word, and a rare word heard right vouches for the others.
+- An exact match in another case is spelled as on the list, and a possessive keeps its ending ("Rufer's").
+- A dictation that is mostly unknown words is probably in another language. It gets exact matches only.
 
 ### Code Mode
 Enabled via target `processing.code_mode = true`.
