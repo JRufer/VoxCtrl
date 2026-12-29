@@ -875,7 +875,7 @@ async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool, de
         // A session that has ended signs out with its own message instead.
         crate::account::token_refused(app).await;
         next = Next::Nothing;
-        run_turn_once(state.clone(), text.clone(), new_conversation, deliver, Try::Last, &mut next).await;
+        run_turn_once(state.clone(), text.clone(), new_conversation, deliver, Try::Renewed, &mut next).await;
     }
     if let Next::Edit { name, turn } = next {
         let problem = match voxctrl_inject::selected_text().await {
@@ -910,9 +910,19 @@ enum Next {
 enum Try {
     /// A refused key is left for the caller to renew ([`Next::Renew`]).
     First,
+    /// The first and only try.
     Last,
+    /// The same request again with a renewed key: already in History.
+    Renewed,
     /// The same request again, now with the selected text: already in History.
     FollowUp,
+}
+
+impl Try {
+    /// Not a request that an earlier try has put in History.
+    fn is_a_new_request(self) -> bool {
+        matches!(self, Self::First | Self::Last)
+    }
 }
 
 /// One try at a turn.
@@ -953,7 +963,7 @@ async fn run_turn_once(
     let name = link.name().to_string();
     let started = Instant::now();
     let said_chars = text.chars().count();
-    if attempt != Try::FollowUp {
+    if attempt.is_a_new_request() {
         record(&state, &format!("You → {name}"), &text);
     }
 
@@ -1597,6 +1607,12 @@ mod tests {
             Some(Action::Edit { request: "make this shorter.".into(), new_conversation: false })
         );
         assert_eq!(service.intercept(&hermes, false, "Make this shorter.", &t, false), None);
+    }
+
+    #[test]
+    fn a_request_that_is_tried_again_is_in_history_once() {
+        assert!(Try::First.is_a_new_request() && Try::Last.is_a_new_request());
+        assert!(!Try::Renewed.is_a_new_request() && !Try::FollowUp.is_a_new_request());
     }
 
     #[test]

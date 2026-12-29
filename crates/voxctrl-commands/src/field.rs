@@ -322,14 +322,22 @@ pub fn is_selection_edit(text: &str, agent_name: &str) -> bool {
     let joined = w.join(" ");
     let about_text = has(&joined, WHOLE_FIELD) || has(&joined, TEXT_WORDS) || has(&joined, SELECTED_TEXT);
     let next = w.get(1).map(String::as_str).unwrap_or_default();
-    let this = matches!(next, "this" | "these" | "that" | "it");
+    let points = |t: &str| matches!(t, "this" | "these" | "that" | "it");
+    let this = points(next);
     match verb {
         v if is_in(v, TEXT_ONLY_VERBS) => true,
-        "make" => this || about_text,
+        // "Make a summary of this email" and "make me a list" ask for new text.
+        "make" => this || (about_text && !matches!(next, "a" | "an" | "me" | "some" | "sure")),
         "turn" | "convert" => (this || about_text) && w[1..].iter().any(|t| t == "into"),
         "translate" => this || about_text || matches!(next, "to" | "into"),
-        "clean" | "tidy" => w.len() == 1 || next == "up" || this || about_text,
+        // "Clean up", "clean up this": not "clean up my desk".
+        "clean" | "tidy" => {
+            let what = if next == "up" { &w[2..] } else { &w[1..] };
+            this || about_text || what.first().is_none_or(|t| points(t))
+        }
         "fix" | "correct" | "edit" | "trim" | "expand" => w.len() == 1 || this || about_text,
+        // "Change that to seven" and "change it to Friday" are mostly about what
+        // the agent just said. When they are not, it asks for the selection.
         "change" => about_text || matches!(next, "this" | "these"),
         "add" | "remove" => has(&joined, &["punctuation", "commas", "capitals", "capital letters", "typos"]),
         _ => false,
@@ -504,6 +512,9 @@ mod tests {
             "Fix the spelling and grammar",
             "Clean this up",
             "clean up",
+            "Clean up this paragraph",
+            "Tidy up the wording",
+            "Make my email more formal",
             "Translate this to Spanish",
             "Translate to French",
             "Turn this into bullet points",
@@ -529,6 +540,12 @@ mod tests {
             "Shorten your answer",
             "make a reminder for Tuesday",
             "Make lunch plans",
+            "Clean up my desk",
+            "Tidy up the living room",
+            "Clean the kitchen",
+            "Make a summary of this email",
+            "Make me a list from the text",
+            "Change that to seventy degrees",
             "Delete that",
             "",
         ] {
