@@ -368,7 +368,7 @@ mod tests {
     #[test]
     fn test_clone_mode_needs_a_selected_clip() {
         let cfg = KittenTts2Config { voice_mode: "clone".into(), ..Default::default() };
-        let err = resolve_clone_reference(&cfg, None).unwrap_err().to_string();
+        let err = resolve_clone_reference(&cfg).unwrap_err().to_string();
         assert!(err.contains("no voice clip"), "{err}");
     }
 
@@ -382,17 +382,17 @@ mod tests {
             voice_dir: dir.path().to_string_lossy().into_owned(),
             ..Default::default()
         };
-        let err = resolve_clone_reference(&cfg, None).unwrap_err().to_string();
+        let err = resolve_clone_reference(&cfg).unwrap_err().to_string();
         assert!(err.contains("transcript"), "{err}");
 
         std::fs::write(dir.path().join("me.txt"), "  Hello, this is me.\n").unwrap();
-        let (path, transcript) = resolve_clone_reference(&cfg, None).unwrap().unwrap();
+        let (path, transcript) = resolve_clone_reference(&cfg).unwrap().unwrap();
         assert!(path.ends_with("me.wav"));
         assert_eq!(transcript, "Hello, this is me.");
     }
 
     #[test]
     fn test_preset_mode_has_no_clone_reference() {
-        assert!(resolve_clone_reference(&KittenTts2Config::default(), None).unwrap().is_none());
+        assert!(resolve_clone_reference(&KittenTts2Config::default()).unwrap().is_none());
     }
 }

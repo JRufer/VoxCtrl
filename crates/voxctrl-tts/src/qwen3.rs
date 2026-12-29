@@ -297,11 +297,11 @@ mod tests {
             voice_dir: dir.path().to_string_lossy().into_owned(),
             ..Default::default()
         };
-        let (path, transcript) = resolve_reference(&cfg, None).unwrap();
+        let (path, transcript) = resolve_reference(&cfg).unwrap();
         assert!(path.ends_with("me.wav"));
         assert_eq!(transcript, None);
         std::fs::write(dir.path().join("me.txt"), "  Hello, this is me.\n").unwrap();
-        let (_, transcript) = resolve_reference(&cfg, None).unwrap();
+        let (_, transcript) = resolve_reference(&cfg).unwrap();
         assert_eq!(transcript.as_deref(), Some("Hello, this is me."));
     }
 
@@ -313,7 +313,7 @@ mod tests {
             voice_dir: dir.path().to_string_lossy().into_owned(),
             ..Default::default()
         };
-        let err = resolve_reference(&cfg, None).unwrap_err().to_string();
+        let err = resolve_reference(&cfg).unwrap_err().to_string();
         assert!(err.contains("not found"), "{err}");
     }
 }
