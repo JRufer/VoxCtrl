@@ -35,6 +35,7 @@ impl McpCallbacks for AppState {
                 return;
             }
             recording.store(false, Ordering::SeqCst);
+            voxctrl_hotkeys::set_recording(false);
             let _ = audio_tx.send(Vec::new());
         });
 

@@ -83,6 +83,49 @@ pub fn set_longest_recording(secs: u32) {
     LONGEST_RECORDING_SECS.store(secs as u64, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Whether the app is recording (bit 0), and how many recordings have ended
+/// (the rest). In one word so the two are always read together.
+#[cfg(not(test))]
+static RECORDING: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+// Per thread in tests, which run side by side in one process.
+#[cfg(test)]
+thread_local! {
+    static RECORDING: std::sync::atomic::AtomicU64 = const { std::sync::atomic::AtomicU64::new(0) };
+}
+
+#[cfg(not(test))]
+fn with_recording<R>(f: impl FnOnce(&std::sync::atomic::AtomicU64) -> R) -> R {
+    f(&RECORDING)
+}
+#[cfg(test)]
+fn with_recording<R>(f: impl FnOnce(&std::sync::atomic::AtomicU64) -> R) -> R {
+    RECORDING.with(f)
+}
+
+/// Tell the gesture engine the app has started or stopped recording, for any
+/// reason: a key, a spoken command, the overlay, the recording limit.
+///
+/// A `toggle` or `double_tap` shortcut alternates between starting and
+/// stopping. When something other than its own key ended the recording, its
+/// next press used to be spent on stopping a recording that was already over,
+/// so the shortcut looked dead for that press.
+pub fn set_recording(on: bool) {
+    use std::sync::atomic::Ordering::SeqCst;
+    with_recording(|r| {
+        if on {
+            r.fetch_or(1, SeqCst);
+        } else if r.fetch_and(!1, SeqCst) & 1 == 1 {
+            r.fetch_add(2, SeqCst);
+        }
+    });
+}
+
+/// (recording now, recordings ended so far)
+fn recording_state() -> (bool, u64) {
+    let v = with_recording(|r| r.load(std::sync::atomic::Ordering::SeqCst));
+    (v & 1 == 1, v >> 1)
+}
+
 /// Shortest gap between releasing the first tap and pressing the second that
 /// still counts as two deliberate taps.
 ///
@@ -268,6 +311,8 @@ pub struct BindingState {
     pub hold_release_cancel: Option<CancellationToken>,
     // Toggle / double-tap toggle
     pub toggle_on: bool,
+    /// How many recordings had ended when `toggle_on` was last set.
+    toggled_at: u64,
     // Double-tap
     pub double_tap: DoubleTapMachine,
     // Double-tap hold
@@ -288,6 +333,7 @@ impl BindingState {
             hold_cancel: None,
             hold_release_cancel: None,
             toggle_on: false,
+            toggled_at: 0,
             double_tap: DoubleTapMachine::new(Duration::from_millis(tap_ms as u64)),
             double_tap_hold_active: Arc::new(AtomicBool::new(false)),
             double_tap_hold_cancel: None,
@@ -302,6 +348,17 @@ impl BindingState {
             target_id: self.binding.target_ids_string(),
             kind,
         });
+    }
+
+    /// A press of a shortcut that starts and stops with the same key.
+    fn flip_toggle(&mut self, tx: &GestureSender) {
+        let (recording, ended) = recording_state();
+        // Both, not just "not recording": a second press can arrive before the
+        // app has acted on the first, and that one does mean stop.
+        let already_over = self.toggle_on && !recording && ended != self.toggled_at;
+        self.toggle_on = !self.toggle_on || already_over;
+        self.toggled_at = ended;
+        self.emit(if self.toggle_on { GestureKind::Start } else { GestureKind::Stop }, tx);
     }
 
     fn on_activate(&mut self, at: Instant, tx: &GestureSender) {
@@ -319,13 +376,11 @@ impl BindingState {
         match self.binding.gesture {
             GestureType::Hold => self.start_hold_timer(tx),
             GestureType::Toggle => {
-                self.toggle_on = !self.toggle_on;
-                self.emit(if self.toggle_on { GestureKind::Start } else { GestureKind::Stop }, tx);
+                self.flip_toggle(tx);
             }
             GestureType::DoubleTap => {
                 if self.double_tap.on_press(at) == TapOutcome::Completed && !self.contended {
-                    self.toggle_on = !self.toggle_on;
-                    self.emit(if self.toggle_on { GestureKind::Start } else { GestureKind::Stop }, tx);
+                    self.flip_toggle(tx);
                 }
             }
             GestureType::DoubleTapHold => {
@@ -413,8 +468,7 @@ impl BindingState {
                 // here instead of on the press — unless the hold got there
                 // first, in which case this release belongs to the hold.
                 if completed && self.contended && !sibling_hold_active {
-                    self.toggle_on = !self.toggle_on;
-                    self.emit(if self.toggle_on { GestureKind::Start } else { GestureKind::Stop }, tx);
+                    self.flip_toggle(tx);
                 }
             }
             GestureType::DoubleTapHold => {
@@ -1213,6 +1267,25 @@ mod tests {
 
     /// The TTS stop key is added and removed around playback. In a hands-free
     /// agent conversation that happens mid-recording, which must go on.
+    #[tokio::test]
+    async fn a_toggle_starts_again_after_something_else_ended_its_recording() {
+        // "We're done", the overlay or the recording limit can end what the key
+        // started. The next press used to be spent stopping nothing.
+        let (tx, mut rx) = crate::channel();
+        let mut engine = GestureEngine::new(vec![binding("t", GestureType::Toggle, &["KEY_LEFTCTRL"])]);
+
+        engine.apply("t", Transition::Activated, &tx);
+        assert_eq!(rx.try_recv().unwrap().kind, GestureKind::Start);
+        set_recording(true);
+        set_recording(false);
+
+        engine.apply("t", Transition::Activated, &tx);
+        assert_eq!(rx.try_recv().unwrap().kind, GestureKind::Start);
+        // Before the app has begun recording, a second press still means stop.
+        engine.apply("t", Transition::Activated, &tx);
+        assert_eq!(rx.try_recv().unwrap().kind, GestureKind::Stop);
+    }
+
     #[tokio::test]
     async fn reload_keeping_leaves_an_unchanged_toggle_recording() {
         let (tx, mut rx) = crate::channel();

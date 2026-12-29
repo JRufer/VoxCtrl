@@ -344,6 +344,7 @@ impl AppState {
     /// Open or close the microphone, for a dictation or for notes.
     pub fn capture(&self, v: bool) {
         self.recording.store(v, Ordering::SeqCst);
+        voxctrl_hotkeys::set_recording(v);
         // Straight after the flag, and before anything else: in dynamic-stream
         // mode this nudge is what opens the microphone, and the time until it
         // does is missing from the front of what the user is already saying.
@@ -361,6 +362,7 @@ impl AppState {
     /// on room only it can make. It needs no waking; it is already here.
     pub fn end_recording_from_audio_thread(&self) {
         self.recording.store(false, Ordering::SeqCst);
+        voxctrl_hotkeys::set_recording(false);
         self.wake_audio();
         *self.released_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
     }

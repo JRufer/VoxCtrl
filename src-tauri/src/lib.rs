@@ -31,6 +31,8 @@ mod reminders;
 mod remote_commands;
 mod remote_monitor;
 pub mod render_env;
+#[cfg(target_os = "linux")]
+mod running_copy;
 mod schedules;
 mod services;
 mod startup_log;
@@ -292,6 +294,14 @@ pub fn run() {
     // repeatedly turned out to be against one that predated the change in
     // question.
     tracing::info!("{}", version_string());
+
+    // Before anything is started: a second copy that registers the shortcuts
+    // and then exits takes them away from the first.
+    #[cfg(target_os = "linux")]
+    if running_copy::hand_over() {
+        tracing::info!("VoxCtrl is already running; handed this launch over to it");
+        std::process::exit(0);
+    }
 
     // Make sure the documented Custom/ overlay example exists — see
     // refresh_bundled_example's doc comment: it never touches Custom/ once
