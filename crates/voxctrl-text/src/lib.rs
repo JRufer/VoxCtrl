@@ -12,7 +12,7 @@ mod shortcuts;
 mod spoken;
 
 pub use names::correct_custom_vocabulary;
-pub use shortcuts::expand_inserted;
+pub use shortcuts::{expand_inserted, expand_inserted_and_named};
 pub use spoken::{number_to_words, spell_out_numbers_en};
 
 use std::borrow::Cow;
@@ -195,7 +195,7 @@ fn with_trigger_regex<R>(trigger: &str, f: impl FnOnce(Option<&Regex>) -> R) -> 
 
 fn brand_re() -> &'static Regex {
     static BRAND_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    BRAND_RE.get_or_init(|| Regex::new(r"(?i)\b[a-z0-9'-]{2,}\s+(control|ctrl|ctl|kontrol)\b").unwrap())
+    BRAND_RE.get_or_init(|| Regex::new(r"(?i)\b[a-z0-9'-]{2,}[^\S\r\n]+(control|ctrl|ctl|kontrol)\b").unwrap())
 }
 
 /// Rewrite a mis-heard "<word> control" to the brand name.
@@ -408,6 +408,14 @@ mod tests {
         snips.insert("addr".into(), "123 Main Street".into());
         let result = expand_snippets("Send to addr please", &snips);
         assert_eq!(result, "Send to 123 Main Street please");
+    }
+
+    #[test]
+    fn the_brand_name_is_not_joined_across_a_line_break() {
+        assert_eq!(normalize_brand_name("open vox control"), "open VoxCtrl");
+        for apart in ["say vox\ncontrol the lights", "vox \r\n control"] {
+            assert_eq!(normalize_brand_name(apart), apart);
+        }
     }
 
     #[test]

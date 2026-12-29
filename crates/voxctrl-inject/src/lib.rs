@@ -538,6 +538,12 @@ pub fn show_notification(summary: &str, body: &str) {
     });
 }
 
+/// [`show_notification`], sent before this returns: for a process about to exit.
+#[cfg(target_os = "linux")]
+pub fn show_notification_and_wait(summary: &str, body: &str) {
+    let _ = notify_rust::Notification::new().summary(summary).body(body).show();
+}
+
 /// A notification that stays until it is dismissed, with the alarm sound where
 /// the desktop has one: a reminder or a timer that has gone off.
 pub fn show_lasting_notification(summary: &str, body: &str) {

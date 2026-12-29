@@ -1,5 +1,6 @@
 //! Reference copies of the pre-optimization implementations, kept only for the
-//! differential test below. Verbatim from 6195ee0.
+//! differential test below. Verbatim from 6195ee0, but for the brand pattern,
+//! which no longer spans a line break.
 // Verbatim, so they are exempt from lints as well as from use.
 #![allow(dead_code, clippy::all)]
 use regex::Regex;
@@ -66,7 +67,7 @@ pub fn ref_normalize_brand_name(text: &str) -> String {
 
     // Dynamic VoxCtrl brand homophone fallback
     // Matches any remaining "<word> control/ctrl" phrase within edit distance <= 3 of "vox control"
-    if let Ok(re_ctrl) = Regex::new(r"(?i)\b[a-z0-9'-]{2,}\s+(control|ctrl|ctl|kontrol)\b") {
+    if let Ok(re_ctrl) = Regex::new(r"(?i)\b[a-z0-9'-]{2,}[^\S\r\n]+(control|ctrl|ctl|kontrol)\b") {
         result = re_ctrl
             .replace_all(&result, |caps: &regex::Captures| {
                 let matched = caps.get(0).unwrap().as_str();

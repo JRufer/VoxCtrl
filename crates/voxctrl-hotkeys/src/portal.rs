@@ -32,13 +32,20 @@ pub enum PortalError {
     Unavailable(String),
     /// The portal is there, but the session or the binding request failed.
     Rejected(String),
+    /// The person said no in the desktop's own dialog. Not asked again unless
+    /// they do something that needs it.
+    Declined(String),
 }
+
+/// First and longest wait between tries at getting the shortcuts back.
+const RETRY_FIRST: Duration = Duration::from_secs(2);
+const RETRY_LONGEST: Duration = Duration::from_secs(60);
 
 impl std::fmt::Display for PortalError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unavailable(e) => write!(f, "{e}"),
-            Self::Rejected(e) => write!(f, "{e}"),
+            Self::Rejected(e) | Self::Declined(e) => write!(f, "{e}"),
         }
     }
 }
@@ -265,7 +272,10 @@ async fn bind_groups(
         .await
         .map_err(|e| PortalError::Rejected(format!("{e}")))?;
 
-    let response = request.response().map_err(|e| PortalError::Rejected(format!("{e}")))?;
+    let response = request.response().map_err(|e| match e {
+        ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled) => PortalError::Declined(format!("{e}")),
+        e => PortalError::Rejected(format!("{e}")),
+    })?;
 
     Ok(describe(groups, response.shortcuts()))
 }
@@ -492,6 +502,28 @@ async fn rebind(
     }
 }
 
+/// [`rebind`] for the standing shortcuts, telling `health` what was bound.
+async fn rebind_standing(
+    portal: &GlobalShortcuts,
+    groups: &[ShortcutGroup],
+    known: &[ShortcutGroup],
+    health: &ListenerHealth,
+) -> Result<Session<GlobalShortcuts>, PortalError> {
+    let (session, bound) = rebind(portal, groups, Some(known)).await?;
+    for s in &bound {
+        tracing::info!(
+            "portal hotkeys: `{}` bound={} as `{}`",
+            s.binding_ids.join(", "),
+            s.bound,
+            s.trigger_description
+        );
+    }
+    health.set_bound_shortcuts(bound);
+    health.clear_portal_error();
+    health.set_backend(crate::Backend::Portal);
+    Ok(session)
+}
+
 /// What the compositor actually bound, so the UI can show the real shortcut
 /// rather than the one VoxCtrl asked for.
 fn describe(groups: &[ShortcutGroup], shortcuts: &[Shortcut]) -> Vec<BoundShortcut> {
@@ -584,6 +616,12 @@ async fn run(
     // never. Dropping it outright would leave a recording running until
     // `gestures::stuck_hold_max` whenever the guess went the wrong way.
     let mut deferred: Vec<(String, tokio::time::Instant)> = Vec::new();
+
+    // False after the standing shortcuts could not be bound again: nothing is
+    // registered, and `health` says so. `retry` is when to try next, and how
+    // long to wait after that.
+    let mut registered = true;
+    let mut retry: Option<(tokio::time::Instant, Duration)> = None;
 
     loop {
         // Read before the select so the branch below borrows nothing: its
@@ -706,8 +744,32 @@ async fn run(
                 let known = [groups.clone(), transient_groups.clone()].concat();
                 health.set_bound_shortcuts(describe(&known, event.shortcuts()));
             }
+            _ = tokio::time::sleep_until(retry.map_or_else(tokio::time::Instant::now, |(at, _)| at)), if retry.is_some() => {
+                let waited = retry.map_or(RETRY_FIRST, |(_, waited)| waited);
+                let known = [groups.clone(), transient_groups.clone()].concat();
+                match rebind_standing(&portal, &groups, &known, &health).await {
+                    Ok(new_session) => {
+                        tracing::info!("portal hotkeys: the shortcuts are registered again");
+                        session = new_session;
+                        registered = true;
+                        retry = None;
+                    }
+                    Err(e) => {
+                        tracing::warn!("Re-binding portal shortcuts failed again: {e}");
+                        health.set_portal_error(format!("your shortcuts could not be registered again: {e}"));
+                        let wait = (waited * 2).min(RETRY_LONGEST);
+                        retry = matches!(e, PortalError::Rejected(_))
+                            .then(|| (tokio::time::Instant::now() + wait, wait));
+                    }
+                }
+            }
             new_bindings = next_reload(&rx_reload) => {
-                let Some(new_bindings) = new_bindings else { break };
+                let Some(new_bindings) = new_bindings else {
+                    // The app is closing, or "Approve shortcuts" has started a
+                    // new listener. `health` is that one's to report now.
+                    engine.reset(&tx);
+                    return;
+                };
                 tracing::info!("portal hotkeys: reloading {} bindings", new_bindings.len());
                 if new_bindings.is_empty() {
                     // Nothing upstream should ever send this: it would ask the
@@ -755,33 +817,34 @@ async fn run(
                     // tracks a shortcut by its id, not by session, so closing
                     // the old session afterwards switched off every shortcut
                     // the new one had kept.
-                    if let Err(e) = session.close().await {
-                        tracing::warn!("Closing the previous shortcut session failed: {e}");
+                    if registered {
+                        if let Err(e) = session.close().await {
+                            tracing::warn!("Closing the previous shortcut session failed: {e}");
+                        }
                     }
-                    let mut rebound = rebind(&portal, &groups, Some(&known)).await;
-                    if let Err(e) = &rebound {
+                    let mut rebound = rebind_standing(&portal, &groups, &known, &health).await;
+                    if let Err(PortalError::Rejected(e)) = &rebound {
                         tracing::warn!("Re-binding portal shortcuts failed: {e}; trying once more");
                         tokio::time::sleep(Duration::from_secs(1)).await;
-                        rebound = rebind(&portal, &groups, Some(&known)).await;
+                        rebound = rebind_standing(&portal, &groups, &known, &health).await;
                     }
                     match rebound {
-                        Ok((new_session, bound)) => {
+                        Ok(new_session) => {
                             session = new_session;
-                            for s in &bound {
-                                tracing::info!(
-                                    "portal hotkeys: `{}` bound={} as `{}`",
-                                    s.binding_ids.join(", "),
-                                    s.bound,
-                                    s.trigger_description
-                                );
-                            }
-                            health.set_bound_shortcuts(bound);
+                            registered = true;
+                            retry = None;
                         }
                         Err(e) => {
-                            // Nothing is registered any more. Leaving the loop
-                            // says so, and the user is told.
+                            // Nothing is registered any more. Say so, and keep
+                            // trying: the desktop's portal may be restarting.
                             tracing::error!("Re-binding portal shortcuts failed: {e}");
-                            break;
+                            registered = false;
+                            retry = matches!(e, PortalError::Rejected(_))
+                                .then(|| (tokio::time::Instant::now() + RETRY_FIRST, RETRY_FIRST));
+                            // No release can arrive for a key held right now.
+                            deferred.clear();
+                            engine.reset(&tx);
+                            health.set_backend_failed(format!("your shortcuts could not be registered again: {e}"));
                         }
                     }
                 }

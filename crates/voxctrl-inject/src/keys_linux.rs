@@ -79,21 +79,21 @@ fn have(bin: &str) -> bool {
     voxctrl_config::find_in_path(bin).is_some()
 }
 
-async fn run(bin: &str, args: &[&str]) -> bool {
-    tokio::time::timeout(
-        Duration::from_secs(3),
-        tokio::process::Command::new(bin)
-            .args(args)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .status(),
-    )
-    .await
-    .ok()
-    .and_then(|r| r.ok())
-    .map(|s| s.success())
-    .unwrap_or(false)
+/// Run a tool that presses keys. False when it failed, and another may be tried:
+/// the tools fail before their first key, on a compositor or a service they
+/// cannot talk to. An error when it had to be stopped, because it may have
+/// pressed some of the keys by then, and a second tool would press those again.
+async fn run(bin: &str, args: &[&str]) -> Result<bool> {
+    run_within(Duration::from_secs(3), bin, args).await
+}
+
+async fn run_within(limit: Duration, bin: &str, args: &[&str]) -> Result<bool> {
+    let mut command = tokio::process::Command::new(bin);
+    command.args(args).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).kill_on_drop(true);
+    match tokio::time::timeout(limit, command.status()).await {
+        Ok(status) => Ok(status.is_ok_and(|s| s.success())),
+        Err(_) => bail!("{bin} did not finish, and may have pressed some of the keys"),
+    }
 }
 
 async fn run_capture(bin: &str, args: &[&str]) -> Option<String> {
@@ -210,7 +210,7 @@ pub async fn send_paste(shortcut: Shortcut) -> Result<()> {
                 Shortcut::CtrlShiftV => &["-M", "ctrl", "-M", "shift", "v", "-m", "shift", "-m", "ctrl"],
                 Shortcut::ShiftInsert => &["-M", "shift", "-k", "Insert", "-m", "shift"],
             };
-            if run("wtype", args).await {
+            if run("wtype", args).await? {
                 return Ok(());
             }
             debug!("wtype could not send the paste shortcut");
@@ -222,7 +222,7 @@ pub async fn send_paste(shortcut: Shortcut) -> Result<()> {
                 Shortcut::CtrlShiftV => &["key", "29:1", "42:1", "47:1", "47:0", "42:0", "29:0"],
                 Shortcut::ShiftInsert => &["key", "42:1", "110:1", "110:0", "42:0"],
             };
-            if run("ydotool", args).await {
+            if run("ydotool", args).await? {
                 return Ok(());
             }
             debug!("ydotool could not send the paste shortcut");
@@ -251,7 +251,7 @@ pub async fn send_paste(shortcut: Shortcut) -> Result<()> {
                 Shortcut::CtrlShiftV => "ctrl+shift+v",
                 Shortcut::ShiftInsert => "shift+Insert",
             };
-            if run("xdotool", &["key", "--clearmodifiers", chord]).await {
+            if run("xdotool", &["key", "--clearmodifiers", chord]).await? {
                 return Ok(());
             }
         }
@@ -271,7 +271,7 @@ pub async fn send_keys(held: Option<Key>, key: Key, times: usize) -> Result<()> 
                 args.extend(["-k", key.keysym().1]);
             }
             args.extend(modifier.map(|m| ["-m", m]).into_iter().flatten());
-            if run("wtype", &args).await {
+            if run("wtype", &args).await? {
                 return Ok(());
             }
         }
@@ -283,7 +283,7 @@ pub async fn send_keys(held: Option<Key>, key: Key, times: usize) -> Result<()> 
                 args.extend([event(key, 1), event(key, 0)]);
             }
             args.extend(held.map(|h| event(h, 0)));
-            if run("ydotool", &args.iter().map(String::as_str).collect::<Vec<_>>()).await {
+            if run("ydotool", &args.iter().map(String::as_str).collect::<Vec<_>>()).await? {
                 return Ok(());
             }
         }
@@ -303,7 +303,7 @@ pub async fn send_keys(held: Option<Key>, key: Key, times: usize) -> Result<()> 
                 None => key.keysym().1.to_string(),
             };
             let times = times.to_string();
-            if run("xdotool", &["key", "--clearmodifiers", "--delay", "2", "--repeat", &times, &chord]).await {
+            if run("xdotool", &["key", "--clearmodifiers", "--delay", "2", "--repeat", &times, &chord]).await? {
                 return Ok(());
             }
         }
@@ -496,6 +496,15 @@ fn x11_send_events(events: impl FnOnce(&Keys) -> Vec<(u8, u8)>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn only_a_tool_that_pressed_nothing_is_followed_by_another() {
+        let limit = Duration::from_millis(500);
+        assert!(run_within(limit, "true", &[]).await.unwrap());
+        assert!(!run_within(limit, "false", &[]).await.unwrap());
+        assert!(!run_within(limit, "voxctrl-no-such-tool", &[]).await.unwrap());
+        assert!(run_within(limit, "sleep", &["30"]).await.is_err());
+    }
 
     #[test]
     fn terminals_are_recognised_by_class() {

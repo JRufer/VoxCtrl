@@ -114,12 +114,14 @@ pub fn correct_custom_vocabulary(text: &str, custom_vocab: &[String]) -> String 
     out
 }
 
-/// Only spaces or a hyphen between the first `count` of `words`.
+/// Only spaces or a hyphen, on one line, between the first `count` of `words`.
 fn together(text: &str, words: &[Token], count: usize) -> bool {
     count <= words.len()
-        && words[..count]
-            .windows(2)
-            .all(|pair| text[pair[0].end..pair[1].start].chars().all(|c| c.is_whitespace() || c == '-'))
+        && words[..count].windows(2).all(|pair| {
+            text[pair[0].end..pair[1].start]
+                .chars()
+                .all(|c| (c.is_whitespace() && !matches!(c, '\n' | '\r')) || c == '-')
+        })
 }
 
 /// The same letters as `name`, however they are split into words.
@@ -201,6 +203,7 @@ mod tests {
         assert_eq!(fix("open tail scale and log in", &["Tailscale"]), "open Tailscale and log in");
         assert_eq!(fix("the tail-scale network", &["Tailscale"]), "the Tailscale network");
         assert_eq!(fix("on the tail, scale it up", &["Tailscale"]), "on the tail, scale it up");
+        assert_eq!(fix("on the tail\nscale it up", &["Tailscale"]), "on the tail\nscale it up");
     }
 
     #[test]
