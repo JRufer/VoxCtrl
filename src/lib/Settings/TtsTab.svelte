@@ -1,4 +1,6 @@
 <script lang="ts">
+  import DataDir from "./DataDir.svelte";
+  import { system } from "../system.svelte";
   import type { AppConfig } from "../../stores/config";
   import { config, configDirty, saveConfig } from "../../stores/config";
   import { invoke } from "@tauri-apps/api/core";
@@ -1717,7 +1719,7 @@
     {#if voiceDirError}
       <p class="field-error-msg">{voiceDirError}</p>
     {/if}
-    <p class="hint">Default voice directory: <code>~/.local/share/voxctrl/piper-voices/</code></p>
+    <p class="hint">Default voice directory: <DataDir sub="piper-voices" /></p>
   </div>
   {/if}
 
@@ -1760,7 +1762,7 @@
         onchange={() => { markDirty(); validatePocketTtsVoiceDir(cfg.tts.vox_cpm_2.voice_dir); }}
       />
     </div>
-    <p class="hint">Default directory: <code>~/.local/share/voxctrl/cloned-tts-voices/</code></p>
+    <p class="hint">Default directory: <DataDir sub="cloned-tts-voices" /></p>
     <AddOwnVoice voiceDir={cfg.tts.vox_cpm_2.voice_dir ?? ""} server={voiceServer} onadded={ownVoiceAdded} />
 
     <label class="field">
@@ -1812,7 +1814,7 @@
         onchange={markDirty}
       />
     </div>
-    <p class="hint">Default directory: <code>~/.local/share/voxctrl/models/voxcpm2/</code></p>
+    <p class="hint">Default directory: <DataDir sub="models/voxcpm2" /></p>
 
     <label class="field">
       <span>Pre-warm on startup</span>
@@ -1863,7 +1865,7 @@
         onchange={() => { markDirty(); validatePocketTtsVoiceDir(cfg.tts.qwen3_tts.voice_dir); }}
       />
     </div>
-    <p class="hint">Default directory: <code>~/.local/share/voxctrl/cloned-tts-voices/</code></p>
+    <p class="hint">Default directory: <DataDir sub="cloned-tts-voices" /></p>
     <AddOwnVoice voiceDir={cfg.tts.qwen3_tts.voice_dir ?? ""} server={voiceServer} onadded={ownVoiceAdded} />
 
     <label class="field col">
@@ -1906,7 +1908,7 @@
       <span>Model directory (leave blank for default)</span>
       <input type="text" bind:value={cfg.tts.qwen3_tts.model_dir} onchange={markDirty} />
     </div>
-    <p class="hint">Default directory: <code>~/.local/share/voxctrl/models/qwen3-tts/</code></p>
+    <p class="hint">Default directory: <DataDir sub="models/qwen3-tts" /></p>
 
     <label class="field">
       <span>Pre-warm on startup</span>
@@ -1975,7 +1977,7 @@
           onchange={() => { markDirty(); validatePocketTtsVoiceDir(cfg.tts.reverb.voice_dir); }}
         />
       </div>
-      <p class="hint">Default directory: <code>~/.local/share/voxctrl/cloned-tts-voices/</code></p>
+      <p class="hint">Default directory: <DataDir sub="cloned-tts-voices" /></p>
       <AddOwnVoice voiceDir={cfg.tts.reverb.voice_dir ?? ""} server={voiceServer} transcriptRequired={true} onadded={ownVoiceAdded} />
 
       <div class="vx-banner warn">
@@ -2052,7 +2054,7 @@
       <input
         type="text"
         bind:value={cfg.tts.audiocpp_server}
-        placeholder="~/src/audio.cpp/build/bin/audiocpp_server"
+        placeholder={system.windows ? "C:\\audio.cpp\\audiocpp_server.exe" : "~/src/audio.cpp/build/bin/audiocpp_server"}
         onchange={() => { markDirty(); checkReverbReady(); }}
       />
     </div>
@@ -2069,7 +2071,7 @@
         onchange={() => { markDirty(); checkReverbReady(); }}
       />
     </div>
-    <p class="hint">Default directory: <code>~/.local/share/voxctrl/models/reverb-tts/</code></p>
+    <p class="hint">Default directory: <DataDir sub="models/reverb-tts" /></p>
 
     <label class="field">
       <span>Pre-warm on startup</span>
@@ -2129,7 +2131,7 @@
           onchange={() => { markDirty(); validatePocketTtsVoiceDir(cfg.tts.kitten_tts_2.voice_dir); }}
         />
       </div>
-      <p class="hint">Default directory: <code>~/.local/share/voxctrl/cloned-tts-voices/</code></p>
+      <p class="hint">Default directory: <DataDir sub="cloned-tts-voices" /></p>
       <AddOwnVoice voiceDir={cfg.tts.kitten_tts_2.voice_dir ?? ""} server={voiceServer} transcriptRequired={true} onadded={ownVoiceAdded} />
 
       <div class="vx-banner warn">
@@ -2216,7 +2218,7 @@
         onchange={() => { markDirty(); checkKittenReady(); }}
       />
     </div>
-    <p class="hint">Default directory: <code>~/.local/share/voxctrl/models/kitten-tts-2/</code></p>
+    <p class="hint">Default directory: <DataDir sub="models/kitten-tts-2" /></p>
 
     <label class="field">
       <span>Pre-warm on startup</span>
@@ -2265,7 +2267,7 @@
         onchange={() => { markDirty(); validatePocketTtsVoiceDir(cfg.tts.breeze_tts_2.voice_dir); }}
       />
     </div>
-    <p class="hint">Default directory: <code>~/.local/share/voxctrl/cloned-tts-voices/</code></p>
+    <p class="hint">Default directory: <DataDir sub="cloned-tts-voices" /></p>
     <AddOwnVoice voiceDir={cfg.tts.breeze_tts_2.voice_dir ?? ""} server={voiceServer} transcriptRequired={true} onadded={ownVoiceAdded} />
 
     <div class="vx-banner warn">
@@ -2319,7 +2321,7 @@
         onchange={markDirty}
       />
     </div>
-    <p class="hint">Default directory: <code>~/.local/share/voxctrl/models/breeze-tts-2/</code></p>
+    <p class="hint">Default directory: <DataDir sub="models/breeze-tts-2" /></p>
 
     <label class="field">
       <span>Pre-warm on startup</span>
@@ -2391,7 +2393,7 @@
       Drop a <code>.wav</code> reference clip into this folder to add it to the voice list —
       the filename (without extension) becomes the voice's id, e.g. <code>narrator.wav</code> adds
       "Narrator (Custom)". Naming a clip after a built-in voice (e.g. <code>alba.wav</code>) replaces
-      that voice's reference clip. Default: <code>~/.local/share/voxctrl/cloned-tts-voices/</code>
+      that voice's reference clip. Default: <DataDir sub="cloned-tts-voices" />
     </p>
     <AddOwnVoice voiceDir={cfg.tts.pocket_tts.voice_dir ?? ""} server={voiceServer} onadded={ownVoiceAdded} />
 
@@ -2557,7 +2559,7 @@
         onchange={() => { markDirty(); checkPhononReady(); }}
       />
     </div>
-    <p class="hint">Default: <code>~/.local/share/voxctrl/models/phonon-31m-en/</code></p>
+    <p class="hint">Default: <DataDir sub="models/phonon-31m-en" /></p>
     {/if}
   </div>
   {/if}
@@ -2676,7 +2678,7 @@
     </div>
     <p class="hint">
       Point this at an existing copy of the model to skip downloading. Default:
-      <code>~/.local/share/voxctrl/models/inflect-micro/</code>
+      <DataDir sub="models/inflect-micro" />
     </p>
 
     <div class="field">

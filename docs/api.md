@@ -341,6 +341,9 @@ await invoke('download_pocket_tts', {
 
 ---
 
+#### `system_paths() → { windows, config_dir, data_dir }`
+Whether the app runs on Windows, and its settings and data folders as text to show (`~/.config/voxctrl`, or `C:\Users\…\AppData\Roaming\voxctrl` on Windows).
+
 #### `espeak_status() → { installed, can_install, manual_command, download_url }`
 Whether the `espeak-ng` program is on `PATH`, whether VoxCtrl can install it here (a known package manager and `pkexec`), and the terminal command that does the same (empty when none is known). `download_url` is the Windows installer, empty on Linux; on Windows `can_install` is false and `manual_command` empty.
 

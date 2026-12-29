@@ -879,6 +879,7 @@ pub fn run() {
             list_piper_voices,
             inflect_micro_available,
             espeak_status,
+            system_paths,
             install_espeak,
             check_inflect_micro_downloaded,
             download_inflect_micro,

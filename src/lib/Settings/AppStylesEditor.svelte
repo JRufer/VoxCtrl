@@ -9,6 +9,7 @@
   so nobody has to guess window classes.
 -->
 <script lang="ts">
+  import { system } from "../system.svelte";
   import { invoke } from "@tauri-apps/api/core";
   import CustomSelect from "./CustomSelect.svelte";
   import VxIcon from "../ui/VxIcon.svelte";
@@ -52,6 +53,7 @@
       countdown = Math.max(0, countdown - 1);
     }, 1000);
     try {
+      await system.load();
       const app = await invoke<string | null>("detect_focused_app", { delayMs: DETECT_SECONDS * 1000 });
       if (app && app.trim()) {
         const name = app.trim();
@@ -62,7 +64,9 @@
       } else {
         detectFailed = true;
         detectMessage =
-          "VoxCtrl couldn't tell which app was focused. On KDE, install kdotool; GNOME doesn't allow it. You can still type the app's name.";
+          "VoxCtrl couldn't tell which app was focused. " +
+          (system.windows ? "" : "On KDE, install kdotool; GNOME doesn't allow it. ") +
+          "You can still type the app's name.";
       }
     } catch (e) {
       detectFailed = true;

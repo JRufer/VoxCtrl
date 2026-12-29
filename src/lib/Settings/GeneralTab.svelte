@@ -3,6 +3,7 @@
   import { config, configDirty } from "../../stores/config";
   import { invoke } from "@tauri-apps/api/core";
   import { onMount } from "svelte";
+  import { system } from "../system.svelte";
   import VxIcon from "../ui/VxIcon.svelte";
 
   let { cfg = $bindable() } = $props<{ cfg: AppConfig }>();
@@ -59,6 +60,7 @@
   }
 
   onMount(() => {
+    void system.load();
     invoke<boolean>("automatic_update_checks_supported")
       .then((v) => (autoSupported = v === true))
       .catch(() => (autoSupported = false));
@@ -203,9 +205,11 @@
           <span class="vx-row-label">Share what the agent says</span>
           <span class="vx-row-hint">
             Lets MCP clients follow the agent's spoken replies with the read-only <code>wait_for_speech</code> tool,
-            for a display that shows or animates them. Any program you run can then read those replies. Also
-            offered on the observe-only socket <code>$XDG_RUNTIME_DIR/voxctrl-mcp-observe.sock</code>, which
-            can't record, speak or change anything.
+            for a display that shows or animates them. Any program you run can then read those replies.
+            {#if !system.windows}
+              Also offered on the observe-only socket <code>$XDG_RUNTIME_DIR/voxctrl-mcp-observe.sock</code>, which
+              can't record, speak or change anything.
+            {/if}
           </span>
         </div>
         <input type="checkbox" bind:checked={cfg.mcp.speech_feed} onchange={markDirty} />
@@ -231,8 +235,12 @@
 
       <div class="vx-row col">
         <p class="hint">
-          Socket: <code>$XDG_RUNTIME_DIR/voxctrl-mcp.sock</code>, also reachable as
-          <code>/tmp/voxctrl-mcp.sock</code> (Linux) / <code>\\.\pipe\voxctrl-mcp</code> (Windows)
+          {#if system.windows}
+            Named pipe: <code>\\.\pipe\voxctrl-mcp</code>
+          {:else}
+            Socket: <code>$XDG_RUNTIME_DIR/voxctrl-mcp.sock</code>, also reachable as
+            <code>/tmp/voxctrl-mcp.sock</code>
+          {/if}
         </p>
       </div>
     </div>
