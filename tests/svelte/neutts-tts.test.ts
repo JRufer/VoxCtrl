@@ -59,7 +59,7 @@ beforeEach(() => {
       return args.name;
     }
     if (cmd.startsWith("list_")) return [];
-    if (cmd === "hf_token_env" || cmd === "download_neutts") return null;
+    if (cmd === "download_neutts") return null;
     return false;
   });
 });
@@ -98,7 +98,7 @@ describe("NeuTTS in the TTS tab", () => {
     expect(screen.getByText("Amelia · English, female")).toBeTruthy();
     await fireEvent.click(await screen.findByText(/Download \(128 MB\)/));
     await screen.findByText("Model downloaded and ready");
-    expect(called("download_neutts")).toEqual({ modelDir: "", hfToken: null });
+    expect(called("download_neutts")).toEqual({ modelDir: "" });
   });
 
   test("a new clip gets its words from dictation, is cut to size and made into a voice", async () => {

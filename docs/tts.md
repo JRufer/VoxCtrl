@@ -595,12 +595,10 @@ const ready = await invoke<boolean>('check_pocket_tts_ready', {
 });
 
 // Download the audio.cpp runtime (if missing), the model, and the voice embedding.
-// hfToken is accepted for parity with the other engines but not required.
 // No-op for custom voices resolved from voiceDir — they're already on disk.
 await invoke('download_pocket_tts', {
   voice: 'alba',
   voiceDir: '',
-  hfToken: null,
 });
 
 // List the merged catalogue (built-ins + any .wav files found in voiceDir)
@@ -755,7 +753,6 @@ Under `tts` in `config.json`:
 | `response_overlay` | bool | `true` | Show overlay indicator while TTS is speaking |
 | `volume` | float | `1.0` | Playback volume, 0.0 – 1.5 (0–150%); see [Audio Playback](#audio-playback) |
 | `gpu` | bool | `false` | Enable GPU acceleration (CUDA) for Piper. Pocket-TTS, Breeze-TTS-2, VoxCPM2, and Kitten TTS 2 have their own Vulkan GPU settings |
-| `hf_token` | string or null | `null` | An optional HuggingFace access token. Not required by any of the audio.cpp-backed engines today (their GGUF mirror is ungated) — kept for parity in case a future model needs it. An exported `HF_TOKEN` takes precedence and is never saved here |
 | `pocket_tts.voice` | string | `"alba"` | Default Pocket-TTS voice ID: `"alba"`, `"anna"`, `"vera"`, `"charles"`, `"michael"` |
 | `pocket_tts.prewarm` | bool | `false` | Pre-warm the model on startup for faster first synthesis |
 | `pocket_tts.voice_dir` | string | `""` | Directory scanned for custom `.wav` voice clips; empty = `~/.local/share/voxctrl/cloned-tts-voices/` |

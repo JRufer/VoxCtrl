@@ -104,21 +104,18 @@ pub const CONFIG_HANDLING: &[(&str, Handling)] = &[
     ("tts.voice_dir", Path),
     ("tts.stop_key", Safe),
     ("notes.shortcut", Safe),
-    ("tts.hf_token", Secret),
     ("tts.snippets", FreeText),
     // "always_loaded" or "on_demand" — which one is in force decides whether a
     // "TTS took seconds to start" report is a reload or a real problem.
     ("tts.memory_mode", Safe),
     ("tts.pocket_tts.voice", Voice),
     ("tts.pocket_tts.voice_dir", Path),
-    ("tts.pocket_tts.hf_token", Secret),
     ("tts.inflect_micro.model_dir", Path),
     ("tts.breeze_tts_2.voice_mode", Safe),
     ("tts.breeze_tts_2.cloned_voice", Voice),
     ("tts.breeze_tts_2.voice_dir", Path),
     ("tts.breeze_tts_2.speaker_prompt", FreeText),
     ("tts.breeze_tts_2.model_dir", Path),
-    ("tts.breeze_tts_2.hf_token", Secret),
     ("tts.vox_cpm_2.voice_mode", Safe),
     ("tts.vox_cpm_2.cloned_voice", Voice),
     ("tts.vox_cpm_2.voice_dir", Path),
@@ -451,11 +448,11 @@ mod tests {
     fn secrets_are_reported_as_present_but_never_carried() {
         let cfg = json!({
             "openai": {"api_key": "sk-live-abcdef", "endpoint": "https://api.example.com/v1"},
-            "tts": {"hf_token": null},
+            "agent": {"api_key": null},
         });
         let out = redact_config(&cfg, &scrubber());
         assert_eq!(out["openai"]["api_key"], json!("<set, not included>"));
-        assert_eq!(out["tts"]["hf_token"], json!("<not set>"));
+        assert_eq!(out["agent"]["api_key"], json!("<not set>"));
         assert!(!serde_json::to_string(&out).unwrap().contains("sk-live"));
     }
 

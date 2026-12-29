@@ -782,7 +782,6 @@
       await invoke("download_phonon", {
         modelDir: cfg.tts.phonon.model_dir,
         voice: cfg.tts.phonon.voice,
-        hfToken: cfg.tts.hf_token ?? null,
       });
       phononReady = true;
     } catch (e) {
@@ -977,7 +976,6 @@
       await invoke("download_pocket_tts", {
         voice: cfg.tts.pocket_tts.voice,
         voiceDir: cfg.tts.pocket_tts.voice_dir,
-        hfToken: cfg.tts.hf_token,
       });
       pocketTtsReady = true;
     } catch (e) {
@@ -1017,10 +1015,8 @@
     if (voxCpmDownloading) return;
     voxCpmDownloading = true;
     try {
-      const token = cfg.tts.hf_token;
       await invoke("download_vox_cpm_2", {
         modelDir: cfg.tts.vox_cpm_2.model_dir,
-        hfToken: token,
       });
       voxCpmReady = true;
     } catch (e) {
@@ -1060,7 +1056,7 @@
     if (qwenDownloading) return;
     qwenDownloading = true;
     try {
-      await invoke("download_qwen3_tts", { modelDir: cfg.tts.qwen3_tts.model_dir, hfToken: cfg.tts.hf_token });
+      await invoke("download_qwen3_tts", { modelDir: cfg.tts.qwen3_tts.model_dir });
       qwenReady = true;
     } catch (e) {
       alert(`Failed to download Qwen3-TTS assets: ${e}`);
@@ -1093,10 +1089,8 @@
     if (breezeDownloading) return;
     breezeDownloading = true;
     try {
-      const token = cfg.tts.hf_token;
       await invoke("download_breeze_tts_2", {
         modelDir: cfg.tts.breeze_tts_2.model_dir,
-        hfToken: token,
       });
       breezeReady = true;
     } catch (e) {
@@ -1167,7 +1161,6 @@
     try {
       await invoke("download_kitten_tts_2", {
         modelDir: cfg.tts.kitten_tts_2.model_dir,
-        hfToken: cfg.tts.hf_token,
       });
       kittenReady = true;
     } catch (e) {
@@ -1257,7 +1250,6 @@
     try {
       await invoke("download_reverb", {
         modelDir: cfg.tts.reverb.model_dir,
-        hfToken: cfg.tts.hf_token,
       });
       await checkReverbReady();
     } catch (e) {
@@ -1272,25 +1264,6 @@
     if (cfg.tts.reverb.voice_mode === "clone") {
       await loadPocketTtsVoices();
     }
-  }
-
-  /**
-   * The single HuggingFace access token used by every gated TTS model VoxCtrl can
-   * download (Pocket-TTS, Breeze-TTS-2, VoxCPM2). Entering it here — or during
-   * the setup wizard — writes the same `tts.hf_token` field, so the two stay
-   * in sync automatically. A token exported as `HF_TOKEN` wins at download
-   * time, so when the session has one it is shown here read-only and never
-   * written to the config.
-   */
-  let envHfToken = $state<string | null>(null);
-  const hfFromEnv = $derived(!!envHfToken);
-  const hfTokenShown = $derived(envHfToken ?? cfg.tts.hf_token ?? "");
-
-  function onHfTokenChanged(e: Event) {
-    if (hfFromEnv) return;
-    const val = (e.target as HTMLInputElement).value;
-    cfg.tts.hf_token = val.trim() ? val.trim() : null;
-    markDirty();
   }
 
   async function onEngineChanged() {
@@ -1367,10 +1340,6 @@
   onMount(async () => {
     if (cfg.tts.engine === "server") checkServerTts();
     loadNeutts();
-
-    invoke<string | null>("hf_token_env")
-      .then((t) => (envHfToken = t && t.trim() ? t.trim() : null))
-      .catch(() => (envHfToken = null));
 
     // Voices the user added to the folder are discovered first, so the
     // picker lists them and the download check covers them too (#190).
@@ -1805,7 +1774,7 @@
       {#if voxCpmChecking}
         <span class="model-state muted"><span class="vx-spinner" aria-hidden="true"></span> Checking local model files…</span>
       {:else if voxCpmDownloading}
-        <span class="model-state accent"><span class="vx-spinner" aria-hidden="true"></span> Downloading VoxCPM2 model weights from HuggingFace (4.5 GB)…</span>
+        <span class="model-state accent"><span class="vx-spinner" aria-hidden="true"></span> Downloading VoxCPM2 model weights from HuggingFace (3.0 GB)…</span>
       {:else}
         <span class="model-state" class:good={voxCpmReady} class:bad={!voxCpmReady}>
           <VxIcon name={voxCpmReady ? "check" : "alert"} size={15} />
@@ -1827,10 +1796,7 @@
     </div>
 
     <p class="hint">
-      VoxCPM2 model files are hosted on HuggingFace at <code>huggingface.co/openbmb/VoxCPM2</code>.
-      An optional token can avoid anonymous download rate limits — configure it under
-      <strong>Hugging Face Downloads</strong> below.
-      {#if hfFromEnv}Currently using the <code>HF_TOKEN</code> environment variable.{/if}
+      VoxCPM2 model files are hosted on HuggingFace at <code>huggingface.co/audio-cpp/audio.cpp-gguf</code>.
     </p>
 
     <div class="field">
@@ -2072,7 +2038,7 @@
     </div>
 
     <p class="hint">
-      Reverb-TTS is a 297M-parameter model run through audio.cpp — no HuggingFace token required.
+      Reverb-TTS is a 297M-parameter model run through audio.cpp.
       It uses about 2 GB of RAM (or VRAM with the GPU on) and is fast on CPU, CUDA and Vulkan.
     </p>
 
@@ -2232,7 +2198,7 @@
     </div>
 
     <p class="hint">
-      Kitten TTS 2 runs through the audio.cpp engine — no HuggingFace token required. It is a
+      Kitten TTS 2 runs through the audio.cpp engine. It is a
       1.7B-parameter model: expect several GB of RAM (or VRAM with the GPU on). audio.cpp has
       validated it on CPU and NVIDIA CUDA; the Vulkan GPU path is still experimental.
     </p>
@@ -2337,7 +2303,7 @@
 
     <p class="hint">
       Breeze-TTS-2 runs through the audio.cpp engine, which downloads the model on its first use
-      here — no HuggingFace token required.
+      here.
     </p>
 
     <div class="field">
@@ -2399,7 +2365,7 @@
 
     <p class="hint">
       Pocket-TTS runs through the audio.cpp engine, which downloads the model and voice clip on
-      their first use here — no HuggingFace token required.
+      their first use here.
     </p>
 
     <div class="field">
@@ -2749,35 +2715,6 @@
         the cost of holding its memory even while TTS sits unused.
       </p>
     {/if}
-  </div>
-
-  <!-- ── Relocated Hugging Face Access Token ────────────────────────────── -->
-  <div class="field-group">
-    <div class="field-label-row">
-      <h3>Hugging Face Downloads</h3>
-      {#if hfFromEnv}
-        <span class="vx-pill good"><VxIcon name="check" size={12} /> HF_TOKEN set</span>
-      {/if}
-    </div>
-    <label class="field">
-      <span>Hugging Face Access Token (optional)</span>
-      <input
-        type="password"
-        value={hfTokenShown}
-        placeholder={hfFromEnv ? "Using HF_TOKEN environment variable" : "hf_…"}
-        readonly={hfFromEnv}
-        oninput={onHfTokenChanged}
-      />
-    </label>
-    <p class="hint">
-      Optional read token used when downloading large TTS models from Hugging Face (e.g. VoxCPM2)
-      to avoid anonymous rate limits.
-      {#if hfFromEnv}
-        Currently overridden by the <code>HF_TOKEN</code> environment variable in your shell.
-      {:else}
-        Synced with the Setup Wizard and stored locally in your config file.
-      {/if}
-    </p>
   </div>
   {/if}
 

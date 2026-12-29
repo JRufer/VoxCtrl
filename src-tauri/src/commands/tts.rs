@@ -27,24 +27,14 @@ pub async fn download_voice(voice_name: String, voice_dir: String) -> Result<(),
     voxctrl_tts::download_voice(&voice_name, &voice_dir).await.map_err(|e| e.to_string())
 }
 
-/// The HuggingFace token exported into the environment, if any.
-///
-/// The UI shows it in place of the configured one and stops editing, because
-/// `HF_TOKEN` wins at download time — a value typed over it would be saved and
-/// then ignored, which is worse than not offering the field.
-#[tauri::command]
-pub async fn hf_token_env() -> Option<String> {
-    voxctrl_tts::hf_token_from_env()
-}
-
 #[tauri::command]
 pub async fn check_breeze_tts_2_ready(model_dir: String) -> Result<bool, String> {
     Ok(voxctrl_tts::is_breeze_tts_2_ready(&model_dir))
 }
 
 #[tauri::command]
-pub async fn download_breeze_tts_2(model_dir: String, hf_token: Option<String>) -> Result<(), String> {
-    voxctrl_tts::download_breeze_tts_2_assets(&model_dir, hf_token).await.map_err(|e| e.to_string())
+pub async fn download_breeze_tts_2(model_dir: String) -> Result<(), String> {
+    voxctrl_tts::download_breeze_tts_2_assets(&model_dir).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -58,8 +48,8 @@ pub async fn check_vox_cpm_2_downloaded(model_dir: String) -> Result<bool, Strin
 }
 
 #[tauri::command]
-pub async fn download_vox_cpm_2(model_dir: String, hf_token: Option<String>) -> Result<(), String> {
-    voxctrl_tts::download_vox_cpm_2_assets(&model_dir, hf_token).await.map_err(|e| e.to_string())
+pub async fn download_vox_cpm_2(model_dir: String) -> Result<(), String> {
+    voxctrl_tts::download_vox_cpm_2_assets(&model_dir).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -68,8 +58,8 @@ pub async fn check_kitten_tts_2_ready(model_dir: String) -> Result<bool, String>
 }
 
 #[tauri::command]
-pub async fn download_kitten_tts_2(model_dir: String, hf_token: Option<String>) -> Result<(), String> {
-    voxctrl_tts::download_kitten_tts_2_assets(&model_dir, hf_token).await.map_err(|e| e.to_string())
+pub async fn download_kitten_tts_2(model_dir: String) -> Result<(), String> {
+    voxctrl_tts::download_kitten_tts_2_assets(&model_dir).await.map_err(|e| e.to_string())
 }
 
 /// Kitten TTS 2's built-in preset voice names, for the Settings voice picker.
@@ -85,8 +75,8 @@ pub async fn check_phonon_ready(model_dir: String) -> Result<bool, String> {
 
 /// Downloads the Phonon checkpoint, and `voice` when it is a catalog voice.
 #[tauri::command]
-pub async fn download_phonon(model_dir: String, voice: String, hf_token: Option<String>) -> Result<(), String> {
-    voxctrl_tts::download_phonon_assets(&model_dir, &voice, hf_token).await.map_err(|e| e.to_string())
+pub async fn download_phonon(model_dir: String, voice: String) -> Result<(), String> {
+    voxctrl_tts::download_phonon_assets(&model_dir, &voice).await.map_err(|e| e.to_string())
 }
 
 /// Phonon's catalog voices, for the Settings voice picker, and whether this
@@ -119,8 +109,8 @@ pub fn reverb_runtime_supported(audiocpp_server: Option<String>) -> bool {
 }
 
 #[tauri::command]
-pub async fn download_reverb(model_dir: String, hf_token: Option<String>) -> Result<(), String> {
-    voxctrl_tts::download_reverb_assets(&model_dir, hf_token).await.map_err(|e| e.to_string())
+pub async fn download_reverb(model_dir: String) -> Result<(), String> {
+    voxctrl_tts::download_reverb_assets(&model_dir).await.map_err(|e| e.to_string())
 }
 
 /// Reverb-TTS's built-in preset voice ids, for the Settings voice picker.
@@ -141,8 +131,8 @@ pub async fn check_qwen3_tts_ready(model_dir: String) -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub async fn download_qwen3_tts(model_dir: String, hf_token: Option<String>) -> Result<(), String> {
-    voxctrl_tts::download_qwen3_tts_assets(&model_dir, hf_token).await.map_err(|e| e.to_string())
+pub async fn download_qwen3_tts(model_dir: String) -> Result<(), String> {
+    voxctrl_tts::download_qwen3_tts_assets(&model_dir).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -151,8 +141,8 @@ pub async fn check_pocket_tts_ready(voice: String, voice_dir: String) -> Result<
 }
 
 #[tauri::command]
-pub async fn download_pocket_tts(voice: String, voice_dir: String, hf_token: Option<String>) -> Result<(), String> {
-    voxctrl_tts::download_pocket_tts_assets(&voice, &voice_dir, hf_token).await.map_err(|e| e.to_string())
+pub async fn download_pocket_tts(voice: String, voice_dir: String) -> Result<(), String> {
+    voxctrl_tts::download_pocket_tts_assets(&voice, &voice_dir).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -460,8 +450,8 @@ pub async fn check_neutts_ready(model_dir: String) -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub async fn download_neutts(model_dir: String, hf_token: Option<String>) -> Result<(), String> {
-    voxctrl_tts::download_neutts_assets(&model_dir, hf_token).await.map_err(|e| format!("{e:#}"))
+pub async fn download_neutts(model_dir: String) -> Result<(), String> {
+    voxctrl_tts::download_neutts_assets(&model_dir).await.map_err(|e| format!("{e:#}"))
 }
 
 /// Make the voice for the own clip that `neutts` (the settings as shown, which

@@ -110,7 +110,7 @@
     downloading = true;
     downloadError = null;
     try {
-      await invoke("download_neutts", { modelDir: cfg.tts.neutts.model_dir, hfToken: cfg.tts.hf_token ?? null });
+      await invoke("download_neutts", { modelDir: cfg.tts.neutts.model_dir });
       ready = true;
     } catch (e) {
       downloadError = String(e);

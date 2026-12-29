@@ -18,7 +18,6 @@ function config(engine: string, audiocppServer = "") {
       response_overlay: true,
       speed: 1.0,
       gpu: false,
-      hf_token: null,
       snippets: {},
       memory_mode: "always_loaded",
       idle_unload_secs: 900,
@@ -48,7 +47,6 @@ beforeEach(() => {
     if (cmd === "check_reverb_ready") return modelReady;
     if (cmd === "list_reverb_voices") return ["en_female_narrator", "de_male_standard"];
     if (cmd.startsWith("list_") || cmd.includes("voices") || cmd.includes("catalogue")) return [];
-    if (cmd === "hf_token_env") return null;
     if (cmd === "accelerator_support") return {};
     return false;
   });

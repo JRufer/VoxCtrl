@@ -161,14 +161,11 @@ impl EngineSpeaker {
 /// its voices, so fetch the rest. One that cannot be fetched is logged and
 /// left out of what clients are offered; the engine still works.
 async fn fetch_pocket_voices(config: &TtsConfig) {
-    let token = voxctrl_tts::effective_hf_token(config.hf_token.as_deref());
     for voice in voxctrl_tts::POCKET_TTS_VOICES {
         if voxctrl_tts::is_pocket_tts_ready(voice.id, &config.pocket_tts.voice_dir) {
             continue;
         }
-        if let Err(e) =
-            voxctrl_tts::download_pocket_tts_assets(voice.id, &config.pocket_tts.voice_dir, token.clone()).await
-        {
+        if let Err(e) = voxctrl_tts::download_pocket_tts_assets(voice.id, &config.pocket_tts.voice_dir).await {
             tracing::warn!("Could not download the Pocket-TTS voice '{}'; it will not be offered: {e:#}", voice.id);
         }
     }

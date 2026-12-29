@@ -127,7 +127,6 @@ Full schema with defaults:
     "speed": 1.0,
     "volume": 1.0,
     "gpu": false,
-    "hf_token": null,
     "pocket_tts": {
       "voice": "alba",
       "prewarm": false,

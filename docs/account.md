@@ -75,7 +75,7 @@ Settings then shows only what you decide on this computer:
 |---|---|
 | Audio input, hotkeys, output commands, visual feedback, **Engine** (with Vox Services as a choice, if the account includes dictation) | |
 | Post-processing: S1-mini cleanup (runs here), text cleanup, dictionary, snippets | **OpenAI API** |
-| Text-to-speech: on or off, **engine**, speed, volume, the reply voice, **Make a voice from a recording**, playback, pronunciation; with an engine of your own, its GPU switch and model memory | Phonon's model folder, Hugging Face token |
+| Text-to-speech: on or off, **engine**, speed, volume, the reply voice, **Make a voice from a recording**, playback, pronunciation; with an engine of your own, its GPU switch and model memory | Phonon's model folder |
 | AI agent: on or off, **name you say**, replies, what to say, targets it may use, usage | Agent type, address, key, "Use the VoxCtrl server", test attestation |
 | General: start-up, updates, MCP server (it runs on this computer either way) | Setup wizard |
 

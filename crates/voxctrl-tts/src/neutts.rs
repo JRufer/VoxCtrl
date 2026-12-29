@@ -147,9 +147,8 @@ pub fn neutts_available() -> bool {
 pub(crate) const NEUTTS_MISSING: &str = "This install of VoxCtrl has no NeuTTS (the voxctrl-neutts-sidecar program). \
      It comes with the Linux packages. Choose another engine.";
 
-/// Downloads the model (128 MB) into `model_dir`. The repository is public, so
-/// `hf_token` is optional.
-pub async fn download_neutts_assets(model_dir: &str, hf_token: Option<String>) -> Result<()> {
+/// Downloads the model (128 MB) into `model_dir`.
+pub async fn download_neutts_assets(model_dir: &str) -> Result<()> {
     let dir = resolve_neutts_dir(model_dir);
     tokio::fs::create_dir_all(&dir).await.with_context(|| format!("create NeuTTS model dir {}", dir.display()))?;
     for file in MODEL_FILES {
@@ -160,7 +159,7 @@ pub async fn download_neutts_assets(model_dir: &str, hf_token: Option<String>) -
         info!("Downloading NeuTTS {}...", file.name);
         // Under another name until its checksum is right.
         let unchecked = dir.join(format!("{}.unchecked", file.name));
-        audiocpp::download_hf_file(&format!("hf://{MODEL_REPO}/{}", file.name), &unchecked, hf_token.as_deref())
+        audiocpp::download_hf_file(&format!("hf://{MODEL_REPO}/{}", file.name), &unchecked)
             .await
             .with_context(|| format!("download NeuTTS {}", file.name))?;
         let got = {

@@ -139,49 +139,24 @@ fn tts_json(body: &str) -> TtsConfig {
     serde_json::from_str(body).expect("tts config should parse")
 }
 
-/// A config written when each engine carried its own copy of the token
-/// must come back with one token on `tts`, and the file it writes next
-/// must hold that token exactly once.
+/// A Hugging Face token an older version saved, in either place it lived, is
+/// noticed (so the file is rewritten) and is not written back.
 #[test]
-fn migrates_per_engine_hf_tokens_onto_one_key() {
-    let mut data = AppConfig {
-        tts: tts_json(
-            r#"{"enabled": true, "engine": "pocket_tts", "voice": "v",
-                "stop_key": ["KEY_ESC"], "response_overlay": true,
-                "pocket_tts": {"voice": "alba", "hf_token": "hf_from_pocket"},
-                "breeze_tts_2": {"hf_token": "hf_from_pocket"}}"#,
-        ),
-        ..Default::default()
-    };
-    assert_eq!(
-        data.tts.pocket_tts.legacy_hf_token.as_deref(),
-        Some("hf_from_pocket"),
-        "the old location must still parse"
-    );
+fn a_saved_hf_token_is_dropped() {
+    for tts in [
+        r#"{"enabled": true, "engine": "vox_cpm_2", "voice": "v", "stop_key": [],
+            "response_overlay": true, "hf_token": "hf_secret"}"#,
+        r#"{"enabled": true, "engine": "pocket_tts", "voice": "v", "stop_key": [],
+            "response_overlay": true, "pocket_tts": {"voice": "alba", "hf_token": "hf_secret"}}"#,
+    ] {
+        assert!(has_leftover_hf_token(&format!(r#"{{"tts": {tts}}}"#)));
 
-    assert!(migrate_hf_token(&mut data));
-
-    assert_eq!(data.tts.hf_token.as_deref(), Some("hf_from_pocket"));
-    assert!(data.tts.pocket_tts.legacy_hf_token.is_none());
-    assert!(data.tts.breeze_tts_2.legacy_hf_token.is_none());
-
-    let written = serde_json::to_string(&data.tts).unwrap();
-    assert_eq!(written.matches("hf_token").count(), 1, "the token must be stored once, not per engine: {written}");
-}
-
-/// A token set only on Breeze is lifted too — either copy will do.
-#[test]
-fn migrates_a_breeze_only_token() {
-    let mut data = AppConfig {
-        tts: tts_json(
-            r#"{"enabled": false, "engine": "espeak", "voice": "v", "stop_key": [],
-                "response_overlay": true, "breeze_tts_2": {"hf_token": "hf_from_breeze"}}"#,
-        ),
-        ..Default::default()
-    };
-
-    assert!(migrate_hf_token(&mut data));
-    assert_eq!(data.tts.hf_token.as_deref(), Some("hf_from_breeze"));
+        let data = AppConfig { tts: tts_json(tts), ..Default::default() };
+        let written = serde_json::to_string(&data).unwrap();
+        assert!(!written.contains("hf_"), "{written}");
+        assert!(!has_leftover_hf_token(&written), "the rewrite happens once");
+    }
+    assert!(!has_leftover_hf_token("not json"));
 }
 
 /// The old default agent name is cleared once; a name chosen afterwards stays,
@@ -202,40 +177,6 @@ fn the_old_default_agent_name_is_cleared_once() {
     named.agent.name = "Carl".into();
     assert!(migrate_legacy_agent_name(&mut named));
     assert_eq!(named.agent.name, "Carl");
-}
-
-/// A config that already has the single key keeps it, and needs no rewrite.
-#[test]
-fn a_config_with_one_token_is_left_alone() {
-    let mut data = AppConfig {
-        tts: tts_json(
-            r#"{"enabled": false, "engine": "espeak", "voice": "v", "stop_key": [],
-                "response_overlay": true, "hf_token": "hf_single"}"#,
-        ),
-        ..Default::default()
-    };
-
-    assert!(!migrate_hf_token(&mut data), "nothing to migrate");
-    assert_eq!(data.tts.hf_token.as_deref(), Some("hf_single"));
-    assert_eq!(serde_json::to_string(&data.tts).unwrap().matches("hf_token").count(), 1);
-}
-
-/// The single key wins over a stale per-engine copy rather than being
-/// overwritten by it.
-#[test]
-fn the_single_token_wins_over_a_legacy_copy() {
-    let mut data = AppConfig {
-        tts: tts_json(
-            r#"{"enabled": false, "engine": "espeak", "voice": "v", "stop_key": [],
-                "response_overlay": true, "hf_token": "hf_current",
-                "pocket_tts": {"hf_token": "hf_stale"}}"#,
-        ),
-        ..Default::default()
-    };
-
-    assert!(migrate_hf_token(&mut data));
-    assert_eq!(data.tts.hf_token.as_deref(), Some("hf_current"));
-    assert!(data.tts.pocket_tts.legacy_hf_token.is_none());
 }
 
 /// The shared voice-clip folder is renamed from its old Pocket-TTS-only

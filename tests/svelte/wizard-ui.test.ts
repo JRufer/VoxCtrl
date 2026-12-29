@@ -31,7 +31,7 @@ import OverlayStep from "../../src/lib/Wizard/steps/OverlayStep.svelte";
 import VoiceStep from "../../src/lib/Wizard/steps/VoiceStep.svelte";
 import DoneStep from "../../src/lib/Wizard/steps/DoneStep.svelte";
 import TestStep from "../../src/lib/Wizard/steps/TestStep.svelte";
-import { OVERLAY_STYLES } from "../../src/lib/Wizard/wizard-data";
+import { OVERLAY_STYLES, TTS_ENGINES } from "../../src/lib/Wizard/wizard-data";
 
 /** Minimal but complete-enough config for the wizard's reads. */
 function baseConfig(): any {
@@ -64,7 +64,6 @@ function baseConfig(): any {
       engine: "piper",
       voice: "en-us-lessac-medium",
       voice_dir: "",
-      hf_token: null,
       pocket_tts: { voice: "alba", voice_dir: "" },
       inflect_micro: { model_dir: "" },
       breeze_tts_2: { model_dir: "" },
@@ -913,19 +912,17 @@ describe("VoiceStep", () => {
     expect(current.tts.engine).toBe("piper");
   });
 
-  test("Breeze-TTS-2 and Pocket-TTS need no token to pick or download", async () => {
-    // Both download from audio.cpp's ungated GGUF mirror now, unlike the
-    // gated HuggingFace repos the old Candle-based engines pulled from.
+  test("no voice asks for a Hugging Face token", async () => {
     invoke.mockImplementation(async (cmd: string) => {
       if (cmd === "inflect_micro_available") return true;
       return false;
     });
-    render(VoiceStep, { setBlocker: noopBlocker });
+    const { container } = render(VoiceStep, { setBlocker: noopBlocker });
+    expect(container.querySelector("input[type=password]")).toBeNull();
+    expect(container.textContent).not.toMatch(/token/i);
 
-    for (const name of ["Breeze-TTS-2", "Pocket TTS"]) {
+    for (const name of TTS_ENGINES.filter((e) => e.mb > 0).map((e) => e.name)) {
       const card = (await screen.findByText(name)).closest(".card") as HTMLElement;
-      expect(card.classList.contains("locked")).toBe(false);
-      expect(card.textContent).not.toContain("Needs a HuggingFace access token");
       const dl = within(card).getByText(/Download/).closest("button") as HTMLButtonElement;
       expect(dl.disabled).toBe(false);
     }
@@ -935,111 +932,6 @@ describe("VoiceStep", () => {
     let current: any;
     config.subscribe((c) => (current = c))();
     expect(current.tts.engine).toBe("breeze_tts_2");
-  });
-
-  test("entering a token unlocks the gated voices and saves it once", async () => {
-    invoke.mockImplementation(async (cmd: string) => {
-      if (cmd === "inflect_micro_available") return true;
-      return false;
-    });
-    const { container } = render(VoiceStep, { setBlocker: noopBlocker });
-    await fireEvent.click(await screen.findByText("Enable speech output"));
-
-    const field = container.querySelector(".hf-input") as HTMLInputElement;
-    expect(field, "the wizard should ask for a HuggingFace token").toBeTruthy();
-    await fireEvent.input(field, { target: { value: "  hf_abc123  " } });
-
-    let current: any;
-    config.subscribe((c) => (current = c))();
-    // Trimmed, stored once, and in the same place Settings writes it.
-    expect(current.tts.hf_token).toBe("hf_abc123");
-    expect(current.tts.pocket_tts.hf_token).toBeUndefined();
-    expect(current.tts.breeze_tts_2.hf_token).toBeUndefined();
-
-    await waitFor(async () => {
-      const card = (await screen.findByText("Breeze-TTS-2")).closest(".card") as HTMLElement;
-      expect(card.classList.contains("locked")).toBe(false);
-    });
-
-    const card = (await screen.findByText("Pocket TTS")).closest(".card") as HTMLElement;
-    await fireEvent.click(card);
-    config.subscribe((c) => (current = c))();
-    expect(current.tts.engine).toBe("pocket_tts");
-  });
-
-  test("an exported HF_TOKEN fills the field, unlocks the voices, and stays out of the config", async () => {
-    invoke.mockImplementation(async (cmd: string) => {
-      if (cmd === "inflect_micro_available") return true;
-      if (cmd === "hf_token_env") return "hf_from_env";
-      return false;
-    });
-    const { container } = render(VoiceStep, { setBlocker: noopBlocker });
-    await fireEvent.click(await screen.findByText("Enable speech output"));
-
-    const field = await waitFor(() => {
-      const el = container.querySelector(".hf-input") as HTMLInputElement;
-      expect(el.value).toBe("hf_from_env");
-      return el;
-    });
-    // Read-only: HF_TOKEN wins at download time, so typing over it would only
-    // save a value the app then ignores.
-    expect(field.readOnly).toBe(true);
-    expect(container.textContent).toContain("HF_TOKEN environment variable");
-
-    const breeze = (await screen.findByText("Breeze-TTS-2")).closest(".card") as HTMLElement;
-    expect(breeze.classList.contains("locked")).toBe(false);
-
-    let current: any;
-    config.subscribe((c) => (current = c))();
-    expect(current.tts.hf_token, "the environment token must not be saved").toBeNull();
-  });
-
-  test("typing is ignored while the environment supplies the token", async () => {
-    invoke.mockImplementation(async (cmd: string) => {
-      if (cmd === "inflect_micro_available") return true;
-      if (cmd === "hf_token_env") return "hf_from_env";
-      return false;
-    });
-    const { container } = render(VoiceStep, { setBlocker: noopBlocker });
-    await fireEvent.click(await screen.findByText("Enable speech output"));
-
-    const field = await waitFor(() => {
-      const el = container.querySelector(".hf-input") as HTMLInputElement;
-      expect(el.value).toBe("hf_from_env");
-      return el;
-    });
-    await fireEvent.input(field, { target: { value: "hf_typed_over" } });
-
-    let current: any;
-    config.subscribe((c) => (current = c))();
-    expect(current.tts.hf_token).toBeNull();
-  });
-
-  test("a gated download sends the one saved token", async () => {
-    invoke.mockImplementation(async (cmd: string) => {
-      if (cmd === "inflect_micro_available") return true;
-      if (cmd === "download_breeze_tts_2") return undefined;
-      return false;
-    });
-    const { container } = render(VoiceStep, { setBlocker: noopBlocker });
-    await fireEvent.click(await screen.findByText("Enable speech output"));
-
-    const field = container.querySelector(".hf-input") as HTMLInputElement;
-    await fireEvent.input(field, { target: { value: "hf_abc123" } });
-
-    const breeze = (await screen.findByText("Breeze-TTS-2")).closest(".card") as HTMLElement;
-    const dl = await waitFor(() => {
-      const b = within(breeze).getByText(/Download/).closest("button") as HTMLButtonElement;
-      expect(b.disabled).toBe(false);
-      return b;
-    });
-    await fireEvent.click(dl);
-
-    await waitFor(() => {
-      const call = invoke.mock.calls.find(([c]) => c === "download_breeze_tts_2");
-      expect(call).toBeTruthy();
-      expect((call as any)[1].hfToken).toBe("hf_abc123");
-    });
   });
 
   test("a voice already on disk can be picked and does not block Continue", async () => {
@@ -1054,11 +946,9 @@ describe("VoiceStep", () => {
 
     const breeze = await waitFor(async () => {
       const card = (await screen.findByText("Breeze-TTS-2")).closest(".card") as HTMLElement;
-      expect(card.classList.contains("locked")).toBe(false);
+      expect(card.textContent).toContain("Downloaded");
       return card;
     });
-    expect(breeze.textContent).not.toContain("Needs a HuggingFace access token");
-    expect(breeze.textContent).toContain("Downloaded");
 
     await fireEvent.click(breeze);
     let current: any;
@@ -1068,62 +958,14 @@ describe("VoiceStep", () => {
     await waitFor(() => expect(blocked.at(-1)).toBeNull());
   });
 
-  test("a token HuggingFace refuses is reported as refused, not as a raw error", async () => {
-    invoke.mockImplementation(async (cmd: string) => {
-      if (cmd === "inflect_micro_available") return true;
-      if (cmd === "download_breeze_tts_2") {
-        // What the backend actually hands back for a 401 on a gated repo.
-        throw "hf-token-rejected: HuggingFace did not accept the access token for " +
-          "BreezeBlue/Breeze-TTS-2. Check the token is valid and that its account has " +
-          "accepted the model's licence.";
-      }
-      return false;
-    });
-    const { container } = render(VoiceStep, { setBlocker: noopBlocker });
-    await fireEvent.click(await screen.findByText("Enable speech output"));
-
-    const field = container.querySelector(".hf-input") as HTMLInputElement;
-    await fireEvent.input(field, { target: { value: "hf_wrong" } });
-
-    const breeze = (await screen.findByText("Breeze-TTS-2")).closest(".card") as HTMLElement;
-    const dl = await waitFor(() => {
-      const b = within(breeze).getByText(/Download/).closest("button") as HTMLButtonElement;
-      expect(b.disabled).toBe(false);
-      return b;
-    });
-    await fireEvent.click(dl);
-
-    // The card says what went wrong and where to fix it, and the field's own
-    // state line stops claiming the token is good.
-    await waitFor(() => {
-      expect(breeze.textContent).toContain("did not accept that access token");
-      expect(breeze.textContent).toContain("huggingface.co/BreezeBlue/Breeze-TTS-2");
-    });
-    expect(container.querySelector(".hf-state")?.textContent).toContain("did not accept this token");
-    // Not the tag the backend uses to mark it — that is machinery, not a message.
-    expect(breeze.textContent).not.toContain("hf-token-rejected");
-
-    // Editing the token retracts the verdict rather than leaving it standing
-    // over a value that has not been tried.
-    await fireEvent.input(field, { target: { value: "hf_another" } });
-    await waitFor(() =>
-      expect(container.querySelector(".hf-state")?.textContent).not.toContain(
-        "did not accept this token",
-      ),
-    );
-  });
-
-  test("a download that fails for other reasons still shows the real error", async () => {
+  test("a download that fails shows the real error", async () => {
     invoke.mockImplementation(async (cmd: string) => {
       if (cmd === "inflect_micro_available") return true;
       if (cmd === "download_breeze_tts_2") throw "error sending request: connection refused";
       return false;
     });
-    const { container } = render(VoiceStep, { setBlocker: noopBlocker });
+    render(VoiceStep, { setBlocker: noopBlocker });
     await fireEvent.click(await screen.findByText("Enable speech output"));
-
-    const field = container.querySelector(".hf-input") as HTMLInputElement;
-    await fireEvent.input(field, { target: { value: "hf_good" } });
 
     const breeze = (await screen.findByText("Breeze-TTS-2")).closest(".card") as HTMLElement;
     const dl = await waitFor(() => {
@@ -1134,34 +976,6 @@ describe("VoiceStep", () => {
     await fireEvent.click(dl);
 
     await waitFor(() => expect(breeze.textContent).toContain("connection refused"));
-    // A dead network is not the token's fault, and must not be blamed on it.
-    expect(container.querySelector(".hf-state")?.textContent).not.toContain(
-      "did not accept this token",
-    );
-  });
-
-  test("a saved token fills the field, masked, and unlocks the gated voices", async () => {
-    invoke.mockImplementation(async (cmd: string) => {
-      if (cmd === "inflect_micro_available") return true;
-      return false;
-    });
-    const cfg = baseConfig();
-    cfg.tts.hf_token = "hf_saved_earlier";
-    config.set(cfg);
-
-    const { container } = render(VoiceStep, { setBlocker: noopBlocker });
-    await fireEvent.click(await screen.findByText("Enable speech output"));
-
-    const field = container.querySelector(".hf-input") as HTMLInputElement;
-    expect(field.value).toBe("hf_saved_earlier");
-    // Masked: the wizard is the sort of screen someone screen-shares.
-    expect(field.type).toBe("password");
-    expect(field.readOnly).toBe(false);
-
-    await waitFor(async () => {
-      const card = (await screen.findByText("Pocket TTS")).closest(".card") as HTMLElement;
-      expect(card.classList.contains("locked")).toBe(false);
-    });
   });
 
   test("the play button returns to idle when the end event arrives", async () => {
@@ -1364,8 +1178,6 @@ describe("VoiceStep", () => {
 
     const card = (await screen.findByText("Kitten TTS 2")).closest(".card") as HTMLElement;
     expect(card.textContent).toContain("neural · multilingual · 1.7B");
-    // Not gated: nothing about a token on the card.
-    expect(card.textContent).not.toContain("Needs a HuggingFace access token");
 
     await fireEvent.click(card);
     await waitFor(() => expect(screen.getByText(/Stellon Labs Community License/)).toBeTruthy());
@@ -1374,7 +1186,7 @@ describe("VoiceStep", () => {
     await waitFor(() => {
       const call = invoke.mock.calls.find(([c]) => c === "download_kitten_tts_2");
       expect(call).toBeTruthy();
-      expect(call?.[1]).toEqual({ modelDir: "", hfToken: null });
+      expect(call?.[1]).toEqual({ modelDir: "" });
     });
   });
 

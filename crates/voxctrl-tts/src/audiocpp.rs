@@ -385,14 +385,14 @@ fn hf_reference_parts(reference: &str) -> Result<(String, String, String, PathBu
 /// cache, or passes a plain local path straight through. Returns the local
 /// path either way. Async and `reqwest`-based, replacing the removed
 /// `pocket_tts::weights::download_if_necessary` (which relied on `hf-hub`).
-pub async fn resolve_hf_reference(reference: &str, hf_token: Option<&str>) -> Result<PathBuf> {
+pub async fn resolve_hf_reference(reference: &str) -> Result<PathBuf> {
     let Ok((_repo, _url, _filename, dest)) = hf_reference_parts(reference) else {
         return Ok(PathBuf::from(reference));
     };
     if dest.exists() {
         return Ok(dest);
     }
-    download_hf_file(reference, &dest, hf_token).await?;
+    download_hf_file(reference, &dest).await?;
     Ok(dest)
 }
 
@@ -400,7 +400,7 @@ pub async fn resolve_hf_reference(reference: &str, hf_token: Option<&str>) -> Re
 /// `dest` — for model GGUFs, which go into their engine's own model
 /// directory rather than through the clip cache (a copy from the cache would
 /// leave the same multi-gigabyte file on disk twice).
-pub(crate) async fn download_hf_file(reference: &str, dest: &Path, hf_token: Option<&str>) -> Result<()> {
+pub(crate) async fn download_hf_file(reference: &str, dest: &Path) -> Result<()> {
     let (repo, url, _filename, _cache_dest) = hf_reference_parts(reference)?;
     if let Some(parent) = dest.parent() {
         tokio::fs::create_dir_all(parent).await?;
@@ -416,14 +416,14 @@ pub(crate) async fn download_hf_file(reference: &str, dest: &Path, hf_token: Opt
         .build()
         .context("build reqwest client")?;
     let mut request = client.get(&url);
-    if let Some(token) = crate::hf::effective_hf_token(hf_token) {
+    if let Some(token) = crate::hf::hf_token_from_env() {
         request = request.bearer_auth(token);
     }
 
     let resp = request.send().await.with_context(|| format!("fetch {url}"))?;
     let status = resp.status();
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return Err(crate::hf::token_rejected(&repo));
+        return Err(crate::hf::refused(&repo));
     }
     if !status.is_success() {
         anyhow::bail!("fetch {url}: HTTP {status}");
@@ -487,7 +487,7 @@ async fn stream_to_file(mut resp: reqwest::Response, dest: &Path) -> Result<()> 
 /// worker thread (`engine.rs` is not async) — mirrors the old `pocket-tts`
 /// crate's own blocking download-on-first-use behavior for a reference voice
 /// clip picked at speak time (e.g. from a Voice Design prompt).
-pub(crate) fn resolve_hf_reference_blocking(reference: &str, hf_token: Option<&str>) -> Result<PathBuf> {
+pub(crate) fn resolve_hf_reference_blocking(reference: &str) -> Result<PathBuf> {
     let Ok((repo, url, _filename, dest)) = hf_reference_parts(reference) else {
         return Ok(PathBuf::from(reference));
     };
@@ -503,14 +503,14 @@ pub(crate) fn resolve_hf_reference_blocking(reference: &str, hf_token: Option<&s
         .build()
         .context("build reqwest client")?;
     let mut request = client.get(&url);
-    if let Some(token) = crate::hf::effective_hf_token(hf_token) {
+    if let Some(token) = crate::hf::hf_token_from_env() {
         request = request.bearer_auth(token);
     }
 
     let resp = request.send().with_context(|| format!("fetch {url}"))?;
     let status = resp.status();
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return Err(crate::hf::token_rejected(&repo));
+        return Err(crate::hf::refused(&repo));
     }
     if !status.is_success() {
         anyhow::bail!("fetch {url}: HTTP {status}");

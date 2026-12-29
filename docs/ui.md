@@ -141,7 +141,6 @@ mode on or off. Full detail in [Your account and hosted mode](./account.md).
 
 ![Settings, Text-to-Speech tab](screenshots/settings-tts.png)
 
-- **HuggingFace access token** (in the **Hugging Face Downloads** card) — the single field for the token used by every gated model VoxCtrl can download (Pocket-TTS, Breeze-TTS-2, VoxCPM2); read-only, showing the value, when `HF_TOKEN` is exported. Writes `tts.hf_token`, the same field the setup wizard's voice step edits, so a token entered in either place shows up in the other.
 - Enable/disable toggle
 - Engine selector (eSpeak-NG / Piper / Pocket-TTS / Inflect-Micro-v2 / Breeze-TTS-2 / VoxCPM2 / Kitten TTS 2 / Reverb-TTS / Qwen3-TTS / NeuTTS, the last only where the install can run it)
 - NeuTTS (`NeuTtsVoice.svelte`): an Experimental label, the license in short with **View license**, the model download, and a voice source: one of 17 built-in voices with a language picker, or a clip of your own with a **What is said in the clip** box, **Fill in by dictation** and **Save words**. A clip over 20 seconds offers **Make a short copy**
@@ -154,8 +153,6 @@ mode on or off. Full detail in [Your account and hosted mode](./account.md).
 - Pronunciation snippet dictionary editor
 - Stop key configuration
 - Response overlay toggle
-
-Gated engines (Pocket-TTS, Breeze-TTS-2, VoxCPM2) share the single HuggingFace access token field in this tab's **Hugging Face Downloads** card rather than each carrying its own copy.
 
 ### OpenAI API Tab
 Configures post-processing through any OpenAI-compatible API server (a local
@@ -277,7 +274,7 @@ config as it is made:
 | Hotkey | `bindings.toml` | Only gestures the running shortcut backend can deliver are offered, and the combination is validated by the same Rust rules the portal registration uses. Blocked until the desktop has accepted the shortcut, because the next step is a live test. Where the desktop owns the key grab, a combination VoxCtrl already holds reaches the recorder as a `hotkey-recorded` event instead of key presses |
 | Overlay | `ui.show_overlay`, `ui.overlay_style`, `ui.overlay_position` | Each style previews a recording of the real overlay, bundled at `src/assets/overlays/<style id>.webm`, falling back to a CSS animation |
 | Test | — | A real dictation: the transcript is injected into the focused window, and the readout follows the pipeline's own recording and processing state |
-| Voice | `tts.enabled`, `tts.engine`, `tts.hf_token` | Each engine downloads from its own card (Kitten TTS 2, Breeze-TTS-2, Qwen3-TTS, Pocket-TTS, Inflect-Micro-v2, VoxCPM2, Piper, eSpeak-NG), which also selects it; the play button unlocks once its assets are on disk. A HuggingFace access token is optional: no engine offered here needs one. It is saved to `tts.hf_token`. An exported `HF_TOKEN` is shown instead, read-only |
+| Voice | `tts.enabled`, `tts.engine` | Each engine downloads from its own card (Kitten TTS 2, Breeze-TTS-2, Qwen3-TTS, Pocket-TTS, Inflect-Micro-v2, VoxCPM2, Piper, eSpeak-NG), which also selects it; the play button unlocks once its assets are on disk. No engine needs an account or an access token |
 | Done | `ui.setup_completed` | Lists anything that failed, with the raw backend error and a copyable diagnostics report |
 
 The first hotkey is bound to a `command` delivery target named "Command",

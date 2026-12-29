@@ -99,7 +99,6 @@ impl Synthesizer {
 /// Download whatever the configured engine and voice need and do not have:
 /// the engine's program, its model, the voice. Safe to call on every start.
 pub async fn ensure_assets(config: &TtsConfig) -> Result<()> {
-    let token = crate::hf::effective_hf_token(config.hf_token.as_deref());
     audiocpp::set_audiocpp_server_override(&config.audiocpp_server);
     match config.engine {
         TtsEngine::Piper => {
@@ -123,7 +122,7 @@ pub async fn ensure_assets(config: &TtsConfig) -> Result<()> {
             audiocpp::ensure_audiocpp_runtime().await.context("downloading the audio.cpp runtime")?;
             let cfg = &config.pocket_tts;
             if !crate::pocket::is_pocket_tts_ready(&cfg.voice, &cfg.voice_dir) {
-                crate::pocket::download_pocket_tts_assets(&cfg.voice, &cfg.voice_dir, token)
+                crate::pocket::download_pocket_tts_assets(&cfg.voice, &cfg.voice_dir)
                     .await
                     .context("downloading Pocket-TTS")?;
             }
@@ -132,7 +131,7 @@ pub async fn ensure_assets(config: &TtsConfig) -> Result<()> {
         TtsEngine::BreezeTts2 => {
             audiocpp::ensure_audiocpp_runtime().await.context("downloading the audio.cpp runtime")?;
             if !crate::breeze::is_breeze_tts_2_ready(&config.breeze_tts_2.model_dir) {
-                crate::breeze::download_breeze_tts_2_assets(&config.breeze_tts_2.model_dir, token)
+                crate::breeze::download_breeze_tts_2_assets(&config.breeze_tts_2.model_dir)
                     .await
                     .context("downloading Breeze-TTS-2")?;
             }
@@ -141,7 +140,7 @@ pub async fn ensure_assets(config: &TtsConfig) -> Result<()> {
         TtsEngine::VoxCpm2 => {
             audiocpp::ensure_audiocpp_runtime().await.context("downloading the audio.cpp runtime")?;
             if !crate::voxcpm::is_vox_cpm_2_ready(&config.vox_cpm_2.model_dir) {
-                crate::voxcpm::download_vox_cpm_2_assets(&config.vox_cpm_2.model_dir, token)
+                crate::voxcpm::download_vox_cpm_2_assets(&config.vox_cpm_2.model_dir)
                     .await
                     .context("downloading VoxCPM2")?;
             }
@@ -150,7 +149,7 @@ pub async fn ensure_assets(config: &TtsConfig) -> Result<()> {
         TtsEngine::KittenTts2 => {
             audiocpp::ensure_audiocpp_runtime().await.context("downloading the audio.cpp runtime")?;
             if !crate::kitten::is_kitten_tts_2_ready(&config.kitten_tts_2.model_dir) {
-                crate::kitten::download_kitten_tts_2_assets(&config.kitten_tts_2.model_dir, token)
+                crate::kitten::download_kitten_tts_2_assets(&config.kitten_tts_2.model_dir)
                     .await
                     .context("downloading Kitten TTS 2")?;
             }
@@ -164,7 +163,7 @@ pub async fn ensure_assets(config: &TtsConfig) -> Result<()> {
                 anyhow::bail!(crate::reverb::REVERB_RUNTIME_MISSING);
             }
             if !crate::reverb::is_reverb_downloaded(&config.reverb.model_dir) {
-                crate::reverb::download_reverb_assets(&config.reverb.model_dir, token)
+                crate::reverb::download_reverb_assets(&config.reverb.model_dir)
                     .await
                     .context("downloading Reverb-TTS")?;
             }
@@ -173,7 +172,7 @@ pub async fn ensure_assets(config: &TtsConfig) -> Result<()> {
         TtsEngine::Qwen3Tts => {
             audiocpp::ensure_audiocpp_runtime().await.context("downloading the audio.cpp runtime")?;
             if !crate::qwen3::is_qwen3_tts_ready(&config.qwen3_tts.model_dir) {
-                crate::qwen3::download_qwen3_tts_assets(&config.qwen3_tts.model_dir, token)
+                crate::qwen3::download_qwen3_tts_assets(&config.qwen3_tts.model_dir)
                     .await
                     .context("downloading Qwen3-TTS")?;
             }
@@ -181,7 +180,7 @@ pub async fn ensure_assets(config: &TtsConfig) -> Result<()> {
         }
         TtsEngine::Phonon => {
             if !crate::phonon::is_phonon_ready(&config.phonon.model_dir) {
-                crate::phonon::download_phonon_assets(&config.phonon.model_dir, &config.phonon.voice, token)
+                crate::phonon::download_phonon_assets(&config.phonon.model_dir, &config.phonon.voice)
                     .await
                     .context("downloading Phonon")?;
             }
@@ -193,9 +192,7 @@ pub async fn ensure_assets(config: &TtsConfig) -> Result<()> {
                 anyhow::bail!(crate::neutts::NEUTTS_MISSING);
             }
             if !crate::neutts::is_neutts_ready(&config.neutts.model_dir) {
-                crate::neutts::download_neutts_assets(&config.neutts.model_dir, token)
-                    .await
-                    .context("downloading NeuTTS")?;
+                crate::neutts::download_neutts_assets(&config.neutts.model_dir).await.context("downloading NeuTTS")?;
             }
             Ok(())
         }

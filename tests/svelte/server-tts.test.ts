@@ -21,7 +21,6 @@ function config(engine: string) {
       response_overlay: true,
       speed: 1.0,
       gpu: false,
-      hf_token: null,
       snippets: {},
       memory_mode: "always_loaded",
       idle_unload_minutes: 15,
@@ -67,7 +66,6 @@ beforeEach(() => {
       return syncResult;
     }
     if (cmd.startsWith("list_") || cmd.includes("voices") || cmd.includes("catalogue")) return [];
-    if (cmd === "hf_token_env") return null;
     if (cmd === "accelerator_support") return {};
     return false;
   });

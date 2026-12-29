@@ -93,11 +93,6 @@ pub struct PocketTtsConfig {
     /// Pre-warm model on startup so the first synthesis is instant
     #[serde(default)]
     pub prewarm: bool,
-    /// Where this engine's token used to live, kept only so a config written
-    /// before `tts.hf_token` existed can be migrated. Cleared once lifted, and
-    /// never written back.
-    #[serde(default, rename = "hf_token", skip_serializing_if = "Option::is_none")]
-    pub legacy_hf_token: Option<String>,
     /// Directory scanned for custom voice clips (`<id>.wav`). Empty = platform default
     /// (`~/.local/share/voxctrl/cloned-tts-voices/`).
     #[serde(default)]
@@ -110,18 +105,12 @@ pub struct PocketTtsConfig {
 
 impl Default for PocketTtsConfig {
     fn default() -> Self {
-        Self {
-            voice: default_pocket_tts_voice(),
-            prewarm: false,
-            gpu: false,
-            legacy_hf_token: None,
-            voice_dir: String::new(),
-        }
+        Self { voice: default_pocket_tts_voice(), prewarm: false, gpu: false, voice_dir: String::new() }
     }
 }
 
 /// Breeze-TTS-2 (BreezeBlue) — bilingual neural text-to-speech with natural-language
-/// voice design speaker prompts. Model weights are gated on HuggingFace under a
+/// voice design speaker prompts. The weights are under a
 /// non-commercial research license.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct BreezeTts2Config {
@@ -141,10 +130,6 @@ pub struct BreezeTts2Config {
     /// (`~/.local/share/voxctrl/models/breeze-tts-2/`).
     #[serde(default)]
     pub model_dir: String,
-    /// Where this engine's token used to live; see
-    /// [`PocketTtsConfig::legacy_hf_token`].
-    #[serde(default, rename = "hf_token", skip_serializing_if = "Option::is_none")]
-    pub legacy_hf_token: Option<String>,
     /// Pre-warm model on startup so the first synthesis is instant
     #[serde(default)]
     pub prewarm: bool,
@@ -170,7 +155,6 @@ impl Default for BreezeTts2Config {
             voice_dir: String::new(),
             speaker_prompt: default_breeze_tts_2_speaker_prompt(),
             model_dir: String::new(),
-            legacy_hf_token: None,
             prewarm: false,
             gpu: false,
         }
@@ -573,11 +557,6 @@ pub struct TtsConfig {
     /// Enable GPU acceleration for Piper
     #[serde(default)]
     pub gpu: bool,
-    /// The single HuggingFace access token for every gated model VoxCtrl
-    /// downloads (Pocket-TTS and Breeze-TTS-2 today). One token, one place —
-    /// entering it in Settings or in the setup wizard writes here.
-    #[serde(default)]
-    pub hf_token: Option<String>,
     #[serde(default)]
     pub pocket_tts: PocketTtsConfig,
     /// Whether a model-backed engine stays resident or is unloaded when idle.
@@ -638,7 +617,6 @@ impl Default for TtsConfig {
             speed: 1.0,
             volume: 1.0,
             gpu: false,
-            hf_token: None,
             pocket_tts: PocketTtsConfig::default(),
             memory_mode: TtsMemoryMode::default(),
             idle_unload_secs: DEFAULT_TTS_IDLE_UNLOAD_SECS,
