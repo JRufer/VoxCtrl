@@ -326,8 +326,12 @@ pub fn is_selection_edit(text: &str, agent_name: &str) -> bool {
     let this = points(next);
     match verb {
         v if is_in(v, TEXT_ONLY_VERBS) => true,
-        // "Make a summary of this email" and "make me a list" ask for new text.
-        "make" => this || (about_text && !matches!(next, "a" | "an" | "me" | "some" | "sure")),
+        // "Make a summary of this email" and "make me a list" ask for new text,
+        // "make a shorter version of this email" for this text changed.
+        "make" => {
+            let new_text = matches!(next, "a" | "an" | "me" | "some" | "sure") && !w.iter().any(|t| t == "version");
+            this || (about_text && !new_text)
+        }
         "turn" | "convert" => (this || about_text) && w[1..].iter().any(|t| t == "into"),
         "translate" => this || about_text || matches!(next, "to" | "into"),
         // "Clean up", "clean up this": not "clean up my desk".
@@ -515,6 +519,7 @@ mod tests {
             "Clean up this paragraph",
             "Tidy up the wording",
             "Make my email more formal",
+            "Make a shorter version of this email",
             "Translate this to Spanish",
             "Translate to French",
             "Turn this into bullet points",

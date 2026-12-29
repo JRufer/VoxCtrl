@@ -756,6 +756,7 @@ async fn run(
                     }
                     Err(e) => {
                         tracing::warn!("Re-binding portal shortcuts failed again: {e}");
+                        health.set_portal_error(format!("your shortcuts could not be registered again: {e}"));
                         let wait = (waited * 2).min(RETRY_LONGEST);
                         retry = matches!(e, PortalError::Rejected(_))
                             .then(|| (tokio::time::Instant::now() + wait, wait));
