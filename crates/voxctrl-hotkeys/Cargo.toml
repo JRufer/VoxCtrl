@@ -31,7 +31,12 @@ x11rb = { version = "0.13", features = ["xinput"] }
 # receives its own shortcuts and never reads a keyboard device.
 ashpd = { workspace = true }
 futures-util = { workspace = true }
+serde_json = { workspace = true }
 zbus = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# A stand-in portal for the session tests. The same zbus ashpd uses.
+zbus5 = { package = "zbus", version = "5" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # The Win32 low-level keyboard hook, called directly.

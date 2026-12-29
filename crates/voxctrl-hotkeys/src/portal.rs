@@ -427,12 +427,56 @@ fn shortcut_map(standing: &[ShortcutGroup], transient: &[ShortcutGroup]) -> Hash
     standing.iter().chain(transient.iter()).map(|g| (g.id.clone(), g.binding_ids.clone())).collect()
 }
 
+/// The object path the portal knows a session by. ashpd keeps it private but
+/// serialises a session as exactly that.
+fn session_path(session: &Session<GlobalShortcuts>) -> Option<String> {
+    serde_json::to_value(session).ok()?.as_str().map(str::to_owned)
+}
+
+/// Did this signal come from the wrong one of VoxCtrl's two sessions?
+///
+/// KDE reports every shortcut of an application on every session that
+/// application has open. While the stop key was held, one press of a dictation
+/// key therefore arrived twice, and a `toggle` started and stopped in the same
+/// instant. Only a signal from the session known *not* to hold the shortcut is
+/// refused, so a desktop that names sessions some other way loses nothing.
+fn from_the_other_session(
+    shortcut_id: &str,
+    from: &str,
+    transient: &[ShortcutGroup],
+    standing_path: Option<&str>,
+    transient_path: Option<&str>,
+) -> bool {
+    let other = if transient.iter().any(|g| g.id == shortcut_id) { standing_path } else { transient_path };
+    // Without a session of its own there is no better copy of the signal.
+    transient_path.is_some() && other == Some(from)
+}
+
+fn wrong_session(
+    shortcut_id: &str,
+    from: &str,
+    standing: &Session<GlobalShortcuts>,
+    transient: Option<&Session<GlobalShortcuts>>,
+    transient_groups: &[ShortcutGroup],
+) -> bool {
+    // The stop key is not held: there is only one session to hear from.
+    let Some(transient) = transient else { return false };
+    from_the_other_session(
+        shortcut_id,
+        from,
+        transient_groups,
+        session_path(standing).as_deref(),
+        session_path(transient).as_deref(),
+    )
+}
+
 /// A fresh session carrying `groups`, or the reason there is not one.
 ///
-/// The caller closes whatever the new session replaces — and, for a set of ids
-/// that is moving between sessions, closes it *first*: two sessions registering
-/// the same id under the same app id, one of them then closing, is how a
-/// desktop ends up holding neither.
+/// The caller closes whatever the new session replaces *first*. Two sessions
+/// registering the same id under the same app id, one of them then closing, is
+/// how a desktop ends up holding neither: xdg-desktop-portal-kde marks each of a
+/// closing session's shortcuts inactive by application and id, whichever other
+/// session still wants them.
 async fn rebind(
     portal: &GlobalShortcuts,
     groups: &[ShortcutGroup],
@@ -553,9 +597,12 @@ async fn run(
             // spinning on the reload poll while reporting itself healthy.
             event = activated.next() => {
                 let Some(event) = event else { break };
+                if wrong_session(event.shortcut_id(), event.session_handle().as_str(), &session, transient_session.as_ref(), &transient_groups) {
+                    continue;
+                }
                 match by_shortcut.get(event.shortcut_id()) {
                     Some(ids) => {
-                        tracing::debug!(
+                        tracing::info!(
                             "portal hotkeys: `{}` fired ({})",
                             event.shortcut_id(),
                             ids.join(", ")
@@ -583,9 +630,12 @@ async fn run(
             }
             event = deactivated.next() => {
                 let Some(event) = event else { break };
+                if wrong_session(event.shortcut_id(), event.session_handle().as_str(), &session, transient_session.as_ref(), &transient_groups) {
+                    continue;
+                }
                 match by_shortcut.get(event.shortcut_id()) {
                     Some(ids) => {
-                        tracing::debug!(
+                        tracing::info!(
                             "portal hotkeys: `{}` released ({})",
                             event.shortcut_id(),
                             ids.join(", ")
@@ -701,9 +751,21 @@ async fn run(
                         groups.len()
                     );
                     let known = [groups.clone(), transient_groups.clone()].concat();
-                    match rebind(&portal, &groups, Some(&known)).await {
+                    // Closed first, for the reason given on `rebind`: KDE
+                    // tracks a shortcut by its id, not by session, so closing
+                    // the old session afterwards switched off every shortcut
+                    // the new one had kept.
+                    if let Err(e) = session.close().await {
+                        tracing::warn!("Closing the previous shortcut session failed: {e}");
+                    }
+                    let mut rebound = rebind(&portal, &groups, Some(&known)).await;
+                    if let Err(e) = &rebound {
+                        tracing::warn!("Re-binding portal shortcuts failed: {e}; trying once more");
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        rebound = rebind(&portal, &groups, Some(&known)).await;
+                    }
+                    match rebound {
                         Ok((new_session, bound)) => {
-                            let _ = session.close().await;
                             session = new_session;
                             for s in &bound {
                                 tracing::info!(
@@ -715,7 +777,12 @@ async fn run(
                             }
                             health.set_bound_shortcuts(bound);
                         }
-                        Err(e) => tracing::warn!("Re-binding portal shortcuts failed: {e}"),
+                        Err(e) => {
+                            // Nothing is registered any more. Leaving the loop
+                            // says so, and the user is told.
+                            tracing::error!("Re-binding portal shortcuts failed: {e}");
+                            break;
+                        }
                     }
                 }
 
@@ -904,6 +971,25 @@ mod tests {
         let map = shortcut_map(&standing, &transient);
         assert_eq!(map.len(), 2);
         assert!(map.values().any(|ids| ids == &vec!["__tts_stop__".to_string()]));
+    }
+
+    #[test]
+    fn a_press_reported_on_both_sessions_counts_once() {
+        let (_, transient) = split_groups(group_bindings(&[
+            binding("dictate", &["KEY_LEFTCTRL", "KEY_SPACE"], GestureType::Toggle),
+            binding(TTS_STOP_BINDING_ID, &["KEY_ESC"], GestureType::Hold),
+        ]));
+        let dictate = shortcut_id("KEY_LEFTCTRL+KEY_SPACE");
+        let stop = transient[0].id.clone();
+        let other = |id: &str, from: &str| from_the_other_session(id, from, &transient, Some("/s/1"), Some("/s/2"));
+
+        assert!(!other(&dictate, "/s/1"));
+        assert!(other(&dictate, "/s/2"));
+        assert!(!other(&stop, "/s/2"));
+        assert!(other(&stop, "/s/1"));
+        // A handle VoxCtrl does not recognise is never a reason to drop a press.
+        assert!(!other(&dictate, "/s/9"));
+        assert!(!from_the_other_session(&stop, "/s/1", &transient, Some("/s/1"), None));
     }
 
     #[test]

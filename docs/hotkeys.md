@@ -163,6 +163,12 @@ On the portal, adding or dropping the stop key keeps the gestures of every bindi
 
 **The transient shortcut lives in its own portal session.** A portal session accepts `BindShortcuts` exactly once, so changing what is registered means a new session — and the first version of this arming did that to the *one* session that also held the dictation shortcuts. Re-registering those ids under a second session and then closing the first left the compositor firing none of them: after the first cancelled playback, the user's own keybinds were dead. So the standing shortcuts and the transient one are now bound on separate sessions. Arming and releasing the stop key creates and closes only its own session, whose id no other session ever registers, and the session holding the dictation shortcuts is rebuilt only when the user actually edits a binding.
 
+**An old session is always closed before its replacement binds.** KDE keeps one entry per application and shortcut id, not per session, and a closing session switches off every id it had bound. Up to 1.0.73 an edited binding was bound on a new session first and the old one closed after, so every shortcut the two had in common stopped firing until VoxCtrl was restarted, while its log still said `bound=true`: changing one shortcut's keys killed the others, and renaming one killed them all. If the replacement cannot be bound even on a second try, the listener gives up and VoxCtrl says that shortcuts are unavailable. `crates/voxctrl-hotkeys/tests/portal_sessions.rs` runs these sequences against a stand-in portal that behaves like KDE's.
+
+**KDE reports a press on every session the application has open**, so while the stop key is held each press of a dictation key arrives twice. The copy from the session that does not hold that shortcut is ignored; counting both made a `toggle` start and stop at once.
+
+**A second launch registers nothing.** `src-tauri/src/running_copy.rs` looks for a running VoxCtrl before anything is started, hands the launch over to it (which opens Settings) and exits. `tauri-plugin-single-instance` makes the same check, but only after the listener has started, and the second copy's exit then switched off the first one's shortcuts.
+
 Only VoxCtrl's own `__tts_stop__` binding is eligible for that treatment. A user who binds *dictation* to bare Escape shares the group with it, and that group stays standing — a shortcut that worked only while VoxCtrl happened to be speaking would be worse than the grab the recorder warned them about.
 
 Two consequences worth knowing:
