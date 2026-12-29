@@ -3471,8 +3471,7 @@ mod tests {
         assert_eq!(status["deliver"], json!(["speak", "type", "rewrite"]));
         assert_eq!(status["field_access"], json!(["type", "rewrite", "copy", "selection"]));
 
-        let finish =
-            r#"{"input": "finish this", "field_access": ["type"], "field": {"text": "Dear Sam,", "cursor": 9, "selection": "Sam"}}"#;
+        let finish = r#"{"input": "finish this", "field_access": ["type"], "field": {"text": "Dear Sam,", "cursor": 9, "selection": "Sam"}}"#;
         let res = app.clone().oneshot(agent_post("/v1/agent/turns", finish, Some(KEY))).await.unwrap();
         axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
         let sent = seen.runs.lock().unwrap().last().unwrap()["input"].as_str().unwrap().to_string();

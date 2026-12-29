@@ -18,8 +18,8 @@ use voxctrl_agent::{
     Agent, AgentLink, Deliver, FieldAccess, LocalTarget, Marked, MarkerState, RemoteAgent, SentenceBuffer, TurnEvent,
 };
 use voxctrl_routing::{
-    is_selection_edit, parse_agent_command, parse_conversation_turn, parse_field_command, parse_field_command_after_wake_word,
-    parse_yes_no, AgentCommand, FieldCommand, OutputTarget, WakeWords,
+    is_selection_edit, parse_agent_command, parse_conversation_turn, parse_field_command,
+    parse_field_command_after_wake_word, parse_yes_no, AgentCommand, FieldCommand, OutputTarget, WakeWords,
 };
 
 use voxctrl_inject::Selected;
@@ -861,7 +861,15 @@ async fn run_turn(state: Arc<AppState>, text: String, new_conversation: bool, de
         crate::account::renew_if_due(app).await;
     }
     let mut next = Next::Nothing;
-    run_turn_once(state.clone(), text.clone(), new_conversation, deliver.clone(), if hosted { Try::First } else { Try::Last }, &mut next).await;
+    run_turn_once(
+        state.clone(),
+        text.clone(),
+        new_conversation,
+        deliver.clone(),
+        if hosted { Try::First } else { Try::Last },
+        &mut next,
+    )
+    .await;
     if let (Next::Renew, Some(app)) = (&next, &app) {
         // The service refused the token (expired, or cut off): renew, then try once more.
         // A session that has ended signs out with its own message instead.
@@ -892,7 +900,10 @@ enum Next {
     /// The agent refused its key before the turn began; the person has not been told.
     Renew,
     /// The agent asked for the selected text, to change it (`[[rewrite]]`).
-    Edit { name: String, turn: u64 },
+    Edit {
+        name: String,
+        turn: u64,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq)]

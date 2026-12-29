@@ -3378,7 +3378,8 @@ mod tests {
             turn_instructions("Vox", DEFAULT_INSTRUCTIONS, Some(TYPE_INSTRUCTIONS))
         );
         assert_eq!(sans_clock(&runs[2]["instructions"]), turn_instructions("Vox", DEFAULT_INSTRUCTIONS, None));
-        let typing_only = FieldAccess { type_text: true, rewrite: false, copy: false, selection: false }.instructions().unwrap();
+        let typing_only =
+            FieldAccess { type_text: true, rewrite: false, copy: false, selection: false }.instructions().unwrap();
         assert!(typing_only.contains(TYPE_MARKER) && !typing_only.contains(REWRITE_MARKER));
         assert!(typing_only.contains("paste") && !typing_only.contains(COPY_MARKER));
         let desktop = FieldAccess { type_text: true, rewrite: false, copy: true, selection: false };
