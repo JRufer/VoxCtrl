@@ -16,6 +16,9 @@ class Espeak {
   /** null until the first check has answered. */
   status = $state<EspeakStatus | null>(null);
   installing = $state(false);
+  #running: Promise<boolean> | null = null;
+  /** Counts the checks, so a slow early answer can't replace a later one. */
+  #checks = 0;
   error = $state<string | null>(null);
 
   get installed() {
@@ -34,17 +37,27 @@ class Espeak {
 
   async refresh() {
     if (!this.installing) this.error = null;
+    const check = ++this.#checks;
+    let status: EspeakStatus;
     try {
-      this.status = await invoke<EspeakStatus>("espeak_status");
+      status = await invoke<EspeakStatus>("espeak_status");
     } catch (e) {
       console.error("espeak_status:", e);
-      this.status = { installed: false, can_install: false, manual_command: "", download_url: "" };
+      status = { installed: false, can_install: false, manual_command: "", download_url: "" };
     }
+    if (check === this.#checks) this.status = status;
   }
 
-  /** Install it; the desktop asks for the password. True when it is there afterwards. */
-  async install(): Promise<boolean> {
-    if (this.installing) return false;
+  /**
+   * Install it; the desktop asks for the password. True when it is there
+   * afterwards. A second call joins the install that is already running.
+   */
+  install(): Promise<boolean> {
+    this.#running ??= this.#install().finally(() => (this.#running = null));
+    return this.#running;
+  }
+
+  async #install(): Promise<boolean> {
     this.installing = true;
     this.error = null;
     try {

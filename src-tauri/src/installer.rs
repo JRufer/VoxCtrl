@@ -410,9 +410,13 @@ pub async fn install_espeak() -> Result<(), String> {
         .map_err(|e| format!("Spawn error: {e}"))??;
     match status.code() {
         Some(0) if command_exists(ESPEAK) => Ok(()),
-        // pkexec's own codes: the prompt was dismissed, or access was refused.
+        // pkexec's codes for a dismissed prompt and for refused access. A shell
+        // uses 127 for a missing command too, so that message claims neither.
         Some(126) => Err("The install was canceled.".to_string()),
-        Some(127) => Err(format!("Administrator access was not granted. You can run this in a terminal: {by_hand}")),
+        Some(127) => Err(format!(
+            "eSpeak-NG could not be installed. Administrator access may have been refused. \
+             Run this in a terminal to see why: {by_hand}"
+        )),
         _ => Err(format!("eSpeak-NG could not be installed. Run this in a terminal to see why: {by_hand}")),
     }
 }

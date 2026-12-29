@@ -1153,7 +1153,7 @@ describe("VoiceStep", () => {
       await fireEvent.click(await within(el).findByRole("button", { name: /Install eSpeak-NG/ }));
       await waitFor(() => expect(el.textContent).toContain("The install was canceled."));
       expect(within(el).getByRole("button", { name: /Install eSpeak-NG/ })).toBeTruthy();
-      expect(wizard.issues.map((i) => i.id)).toContain("tts-espeak-install");
+      await waitFor(() => expect(wizard.issues.map((i) => i.id)).toContain("tts-espeak-install"));
     });
 
     test("on Windows it gives the Windows steps and nothing about Linux", async () => {

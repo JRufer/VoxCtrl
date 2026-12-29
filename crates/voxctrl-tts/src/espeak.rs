@@ -36,5 +36,23 @@ pub(crate) fn failed(status: ExitStatus, stderr: &[u8]) -> anyhow::Error {
              missing. Install it from https://aka.ms/vs/17/release/vc_redist.x64.exe and try again."
         );
     }
-    anyhow!("espeak-ng exited with status {:?}: {}", status.code(), String::from_utf8_lossy(stderr).trim())
+    let said = String::from_utf8_lossy(stderr);
+    match said.trim() {
+        "" => anyhow!("espeak-ng exited with status {:?}", status.code()),
+        said => anyhow!("espeak-ng exited with status {:?}: {said}", status.code()),
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::failed;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::ExitStatus;
+
+    #[test]
+    fn a_failure_with_nothing_to_say_has_no_loose_colon() {
+        let status = ExitStatus::from_raw(256);
+        assert_eq!(failed(status, b" \n").to_string(), "espeak-ng exited with status Some(1)");
+        assert_eq!(failed(status, b"no voice\n").to_string(), "espeak-ng exited with status Some(1): no voice");
+    }
 }
