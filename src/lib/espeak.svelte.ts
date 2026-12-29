@@ -4,6 +4,8 @@ interface EspeakStatus {
   installed: boolean;
   can_install: boolean;
   manual_command: string;
+  /** The Windows installer; empty on Linux. */
+  download_url: string;
 }
 
 /**
@@ -20,13 +22,23 @@ class Espeak {
     return !!this.status?.installed;
   }
 
+  /** Get the Windows installer: the browser downloads it, the user runs it. */
+  async download() {
+    this.error = null;
+    try {
+      await invoke("open_external_url", { url: this.status?.download_url });
+    } catch (e) {
+      this.error = `${e}`;
+    }
+  }
+
   async refresh() {
     if (!this.installing) this.error = null;
     try {
       this.status = await invoke<EspeakStatus>("espeak_status");
     } catch (e) {
       console.error("espeak_status:", e);
-      this.status = { installed: false, can_install: false, manual_command: "" };
+      this.status = { installed: false, can_install: false, manual_command: "", download_url: "" };
     }
   }
 

@@ -33,12 +33,17 @@ function config(engine: string, audiocppServer = "") {
 }
 
 let installed = false;
+let windows = false;
 
 beforeEach(() => {
   installed = false;
+  windows = false;
   vi.mocked(invoke).mockReset();
   vi.mocked(invoke).mockImplementation(async (cmd: string) => {
-    if (cmd === "espeak_status") return { installed, can_install: true, manual_command: "sudo pacman -S --needed espeak-ng" };
+    if (cmd === "espeak_status") 
+      return windows
+        ? { installed, can_install: false, manual_command: "", download_url: "https://example.test/espeak-ng.msi" }
+        : { installed, can_install: true, manual_command: "sudo pacman -S --needed espeak-ng", download_url: "" };
     if (cmd === "install_espeak") {
       installed = true;
       return null;
@@ -64,6 +69,20 @@ describe("TTS tab: installing eSpeak-NG", () => {
       await waitFor(() => expect(testTts.disabled).toBe(false));
     });
   }
+
+  test("on Windows it gives the download and the steps, and nothing about Linux", async () => {
+    windows = true;
+    const { container } = render(TtsTab, { cfg: config("espeak") });
+    await fireEvent.click(await screen.findByRole("button", { name: /Download eSpeak-NG/ }));
+    expect(invoke).toHaveBeenCalledWith("open_external_url", { url: "https://example.test/espeak-ng.msi" });
+    expect(container.querySelectorAll("ol.steps li")).toHaveLength(3);
+    expect(container.textContent).not.toMatch(/terminal|sudo|pacman/i);
+
+    installed = true;
+    await fireEvent.click(screen.getByRole("button", { name: /Check again/ }));
+    expect(await screen.findByText("eSpeak-NG is installed")).toBeTruthy();
+    expect(container.querySelector("ol.steps")).toBeNull();
+  });
 
   test("engines that don't need it don't mention it", async () => {
     render(TtsTab, { cfg: config("kitten_tts_2") });

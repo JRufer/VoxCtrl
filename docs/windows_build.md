@@ -141,8 +141,9 @@ only the engine binary that has to be placed by hand.
 
 **Or pick an engine that needs nothing.** Settings → Text-to-Speech offers
 Pocket-TTS and Breeze-TTS-2, which are pure Rust plus ONNX and work out of the box.
-eSpeak-NG and Inflect-Micro both shell out to `espeak-ng`, which is not on a stock
-Windows machine, so they need it installed and on `PATH` first.
+eSpeak-NG and Inflect-Micro both run `espeak-ng`, which is not on a stock Windows
+machine: choose either one and click **Download eSpeak-NG**, run the installer, then
+click **Check again**.
 
 ---
 

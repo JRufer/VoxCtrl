@@ -341,8 +341,8 @@ await invoke('download_pocket_tts', {
 
 ---
 
-#### `espeak_status() → { installed, can_install, manual_command }`
-Whether the `espeak-ng` program is on `PATH`, whether VoxCtrl can install it here (a known package manager and `pkexec`), and the terminal command that does the same (empty when none is known).
+#### `espeak_status() → { installed, can_install, manual_command, download_url }`
+Whether the `espeak-ng` program is on `PATH`, whether VoxCtrl can install it here (a known package manager and `pkexec`), and the terminal command that does the same (empty when none is known). `download_url` is the Windows installer, empty on Linux; on Windows `can_install` is false and `manual_command` empty.
 
 #### `install_espeak() → void`
 Installs the `espeak-ng` package through `pkexec`. Rejects with a readable reason when the prompt is canceled, access is refused, or the program is still missing afterwards.

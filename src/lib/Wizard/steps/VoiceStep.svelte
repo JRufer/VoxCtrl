@@ -549,6 +549,19 @@
                 ↓ Install eSpeak-NG
               </button>
             {:else}
+              {#if espeak.status.download_url}
+                <button
+                  class="vx-btn dl"
+                  disabled={unavailable}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    pick(engine.id);
+                    void espeak.download();
+                  }}
+                >
+                  ↓ Download eSpeak-NG
+                </button>
+              {/if}
               <button
                 class="vx-btn dl"
                 onclick={(e) => {
@@ -589,6 +602,9 @@
           {:else if usesEspeak(engine.id) && espeak.status && !espeak.installed}
             {#if espeak.status.can_install}
               Needs eSpeak-NG from your system's packages. Your desktop will ask for your password.
+            {:else if espeak.status.download_url}
+              Needs eSpeak-NG. Download it, open <code>espeak-ng.msi</code> and follow the installer,
+              then click Check again.
             {:else if espeak.status.manual_command}
               Needs eSpeak-NG. In a terminal, run <code>{espeak.status.manual_command}</code>
             {:else}

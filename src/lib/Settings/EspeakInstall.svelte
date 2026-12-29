@@ -24,12 +24,23 @@
           <VxIcon name="download" size={14} /> Install eSpeak-NG
         </button>
       {:else}
+        {#if espeak.status.download_url}
+          <button type="button" class="vx-btn vx-primary vx-sm" onclick={() => espeak.download()}>
+            <VxIcon name="download" size={14} /> Download eSpeak-NG
+          </button>
+        {/if}
         <button type="button" class="vx-btn vx-sm" onclick={() => espeak.refresh()}>Check again</button>
       {/if}
     {/if}
   {/if}
 </div>
-{#if espeak.status && !espeak.installed && !espeak.status.can_install}
+{#if espeak.status?.download_url && !espeak.installed}
+  <ol class="hint steps">
+    <li>Click <strong>Download eSpeak-NG</strong>. Your browser downloads <code>espeak-ng.msi</code>.</li>
+    <li>Open that file and follow the installer. Windows asks for permission to make changes: choose <strong>Yes</strong>.</li>
+    <li>Come back here and click <strong>Check again</strong>.</li>
+  </ol>
+{:else if espeak.status && !espeak.installed && !espeak.status.can_install}
   <p class="hint">
     {#if espeak.status.manual_command}
       Install it from a terminal: <code>{espeak.status.manual_command}</code>
@@ -44,3 +55,11 @@
     <span>{espeak.error}</span>
   </div>
 {/if}
+
+<style>
+  .steps {
+    margin: 0;
+    padding-left: 1.4em;
+    list-style: decimal;
+  }
+</style>

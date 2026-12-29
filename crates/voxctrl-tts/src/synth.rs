@@ -113,9 +113,7 @@ pub async fn ensure_assets(config: &TtsConfig) -> Result<()> {
             Ok(())
         }
         TtsEngine::Espeak => {
-            if voxctrl_config::find_in_path("espeak-ng").is_none() {
-                anyhow::bail!("espeak-ng is not installed. Install it with the system's package manager.");
-            }
+            crate::espeak::command()?;
             Ok(())
         }
         TtsEngine::PocketTts => {
@@ -248,12 +246,10 @@ pub(crate) fn synth_piper(config: &TtsConfig, u: &Utterance) -> Result<(Vec<u8>,
 
 /// Run eSpeak NG and capture the WAV it would otherwise play.
 fn synth_espeak(config: &TtsConfig, u: &Utterance) -> Result<Vec<u8>> {
-    if voxctrl_config::find_in_path("espeak-ng").is_none() {
-        anyhow::bail!("espeak-ng is not installed on this system. Install it with your package manager.");
-    }
+    let mut espeak = crate::espeak::command()?;
     let speed = if config.speed <= 0.0 { 1.0 } else { config.speed };
     let wpm = (175.0 * speed) as i32;
-    let output = std::process::Command::new("espeak-ng")
+    let output = espeak
         .arg("-s")
         .arg(wpm.to_string())
         .arg("--stdout")
@@ -265,11 +261,7 @@ fn synth_espeak(config: &TtsConfig, u: &Utterance) -> Result<Vec<u8>> {
         .output()
         .context("spawn espeak-ng")?;
     if !output.status.success() {
-        anyhow::bail!(
-            "espeak-ng exited with status {:?}: {}",
-            output.status.code(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
+        return Err(crate::espeak::failed(output.status, &output.stderr));
     }
     if output.stdout.is_empty() {
         anyhow::bail!("espeak-ng produced no audio");

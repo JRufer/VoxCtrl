@@ -1099,16 +1099,23 @@ describe("VoiceStep", () => {
   describe("eSpeak-NG missing", () => {
     let installed = false;
     let canInstall = true;
+    let windows = false;
     let installError: string | null = null;
 
     beforeEach(() => {
       installed = false;
       canInstall = true;
+      windows = false;
       installError = null;
       invoke.mockImplementation(async (cmd: string) => {
         if (cmd === "inflect_micro_available" || cmd === "check_inflect_micro_downloaded") return true;
         if (cmd === "espeak_status")
-          return { installed, can_install: canInstall, manual_command: "sudo apt-get install -y espeak-ng" };
+          return {
+            installed,
+            can_install: canInstall,
+            manual_command: windows ? "" : "sudo apt-get install -y espeak-ng",
+            download_url: windows ? "https://example.test/espeak-ng.msi" : "",
+          };
         if (cmd === "install_espeak") {
           if (installError) throw installError;
           installed = true;
@@ -1147,6 +1154,19 @@ describe("VoiceStep", () => {
       await waitFor(() => expect(el.textContent).toContain("The install was canceled."));
       expect(within(el).getByRole("button", { name: /Install eSpeak-NG/ })).toBeTruthy();
       expect(wizard.issues.map((i) => i.id)).toContain("tts-espeak-install");
+    });
+
+    test("on Windows it gives the Windows steps and nothing about Linux", async () => {
+      canInstall = false;
+      windows = true;
+      render(VoiceStep, { setBlocker: noopBlocker });
+      for (const name of ["eSpeak-NG", "Inflect Micro"]) {
+        const el = await card(name);
+        await fireEvent.click(await within(el).findByRole("button", { name: /Download eSpeak-NG/ }));
+        expect(invoke).toHaveBeenCalledWith("open_external_url", { url: "https://example.test/espeak-ng.msi" });
+        expect(el.textContent).toContain("espeak-ng.msi");
+        expect(el.textContent).not.toMatch(/terminal|sudo|package/i);
+      }
     });
 
     test("where VoxCtrl can't install it, the card gives the command", async () => {

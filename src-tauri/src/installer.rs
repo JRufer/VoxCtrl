@@ -322,14 +322,43 @@ pub struct EspeakStatus {
     pub can_install: bool,
     /// The terminal command that does the same, empty where VoxCtrl knows none.
     pub manual_command: String,
+    /// Windows only, empty elsewhere: the installer to download. The UI then
+    /// gives the Windows steps and nothing about packages or terminals.
+    pub download_url: String,
+}
+
+/// eSpeak-NG's own Windows installer. A fixed version, so the link goes straight
+/// to the file instead of to a list the user has to pick from.
+const ESPEAK_WINDOWS_INSTALLER: &str = "https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-ng.msi";
+
+fn espeak_installed() -> bool {
+    command_exists(ESPEAK) || (cfg!(target_os = "windows") && voxctrl_config::find_espeak_ng().is_some())
 }
 
 pub fn espeak_status() -> EspeakStatus {
-    let installed = command_exists(ESPEAK);
+    espeak_status_on(cfg!(target_os = "windows"))
+}
+
+fn espeak_status_on(windows: bool) -> EspeakStatus {
+    let installed = espeak_installed();
+    if windows {
+        // Not even a look for a package manager: MSYS2 puts a `pacman` on PATH.
+        return EspeakStatus {
+            installed,
+            can_install: false,
+            manual_command: String::new(),
+            download_url: ESPEAK_WINDOWS_INSTALLER.to_string(),
+        };
+    }
     // Nothing to offer once it is there, so don't go probing package managers.
     let manual_command =
         if installed { None } else { single_package_command(detect_pkg_manager(), ESPEAK) }.unwrap_or_default();
-    EspeakStatus { installed, can_install: !manual_command.is_empty() && command_exists("pkexec"), manual_command }
+    EspeakStatus {
+        installed,
+        can_install: !manual_command.is_empty() && command_exists("pkexec"),
+        manual_command,
+        download_url: String::new(),
+    }
 }
 
 /// The script that installs eSpeak-NG and nothing else.
@@ -357,8 +386,11 @@ fn espeak_install_script(pkg_mgr: &str) -> Option<String> {
 /// window's helper install: there the package already chose the helpers, while
 /// here the user has pressed a button for one named package.
 pub async fn install_espeak() -> Result<(), String> {
-    if command_exists(ESPEAK) {
+    if espeak_installed() {
         return Ok(());
+    }
+    if cfg!(target_os = "windows") {
+        return Err(format!("Download and run the eSpeak-NG installer: {ESPEAK_WINDOWS_INSTALLER}"));
     }
     let pkg_mgr = detect_pkg_manager();
     let Some(script) = espeak_install_script(pkg_mgr) else {
@@ -645,6 +677,22 @@ mod tests {
         assert!(espeak_install_script("unknown").is_none());
     }
 
+    #[test]
+    fn windows_is_offered_the_installer_and_no_linux_command() {
+        let _lock = crate::test_utils::get_env_lock().lock().unwrap();
+        // What a Windows machine with MSYS2 on its PATH looks like.
+        std::env::set_var("VOXCTRL_PKG_MANAGER_MOCK", "pacman");
+        std::env::set_var("VOXCTRL_FAKE_COMMANDS", "pacman,pkexec");
+        let status = espeak_status_on(true);
+        std::env::remove_var("VOXCTRL_PKG_MANAGER_MOCK");
+        std::env::remove_var("VOXCTRL_FAKE_COMMANDS");
+
+        assert!(!status.can_install);
+        assert_eq!(status.manual_command, "");
+        assert!(status.download_url.ends_with(".msi"));
+    }
+
+    #[cfg(not(target_os = "windows"))]
     #[tokio::test]
     #[allow(clippy::await_holding_lock)] // see get_env_lock
     async fn installing_espeak_reports_what_happened() {
@@ -659,6 +707,7 @@ mod tests {
         let status = espeak_status();
         assert!(!status.installed && status.can_install);
         assert_eq!(status.manual_command, "sudo apt-get install -y espeak-ng");
+        assert_eq!(status.download_url, "", "the Windows steps stay on Windows");
 
         // A package manager that says it worked while the program is still
         // missing is a failure, with the command to look into it.

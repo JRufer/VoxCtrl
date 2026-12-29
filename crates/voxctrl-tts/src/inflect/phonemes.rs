@@ -17,7 +17,6 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 
@@ -39,7 +38,7 @@ pub struct Clause {
 /// than linking `libespeak-ng`, matching how the eSpeak engine in `engine.rs`
 /// already invokes it and keeping the crate free of a C dependency.
 pub fn espeak_available() -> bool {
-    voxctrl_config::find_in_path("espeak-ng").is_some()
+    voxctrl_config::find_espeak_ng().is_some()
 }
 
 /// Split `text` into clauses on terminator punctuation, keeping the terminator.
@@ -82,7 +81,7 @@ pub fn split_clauses(text: &str) -> Vec<Clause> {
 /// eSpeak may still split a clause across lines (it breaks on some conjunctions);
 /// those are rejoined with a space, which phonemizes to the same short pause.
 fn phonemize_clause(text: &str) -> Result<String> {
-    let output = Command::new("espeak-ng")
+    let output = crate::espeak::command()?
         .arg("-v")
         .arg(ESPEAK_VOICE)
         .arg("--ipa")
@@ -93,11 +92,7 @@ fn phonemize_clause(text: &str) -> Result<String> {
         .context("spawn espeak-ng for phonemization")?;
 
     if !output.status.success() {
-        bail!(
-            "espeak-ng phonemization failed with status {:?}: {}",
-            output.status.code(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
+        return Err(crate::espeak::failed(output.status, &output.stderr));
     }
 
     let ipa = String::from_utf8_lossy(&output.stdout);
@@ -111,11 +106,7 @@ fn phonemize_clause(text: &str) -> Result<String> {
 /// clause-to-line mapping ambiguous whenever eSpeak introduces its own breaks.
 pub fn phonemize(text: &str) -> Result<String> {
     if !espeak_available() {
-        bail!(
-            "eSpeak-NG is not installed, and Inflect Micro needs it to work out how words \
-             are pronounced. Install it in Settings → Text-to-Speech, or with your package \
-             manager (the package is `espeak-ng`)."
-        );
+        crate::espeak::command().context("Inflect Micro needs eSpeak-NG to work out how words are pronounced")?;
     }
 
     let mut out = String::new();

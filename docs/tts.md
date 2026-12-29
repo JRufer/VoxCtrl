@@ -459,7 +459,7 @@ here. Linux only for now: the Windows build has no NeuTTS and does not offer it.
 ### Espeak-ng (Lightweight)
 If Piper is unavailable or no voice is downloaded, VoxCtrl can use `espeak-ng`. It is invoked as a subprocess with the text as an argument. Quality is lower, but it is small and answers at once.
 
-It is a system package, not part of VoxCtrl. The `.deb` and the AUR packages depend on it. Elsewhere on Linux, choosing eSpeak-NG or Inflect Micro without it shows an **Install eSpeak-NG** button (Settings → TTS and the setup wizard), which runs the system's package manager (apt, dnf, pacman or zypper) through `pkexec`, so the desktop asks for the administrator password. Without `pkexec`, or on another package manager, the command or a note is shown instead. On Windows it has to be installed by hand and be on `PATH`.
+It is a system package, not part of VoxCtrl. The `.deb` and the AUR packages depend on it. Elsewhere on Linux, choosing eSpeak-NG or Inflect Micro without it shows an **Install eSpeak-NG** button (Settings → TTS and the setup wizard), which runs the system's package manager (apt, dnf, pacman or zypper) through `pkexec`, so the desktop asks for the administrator password. Without `pkexec`, or on another package manager, the command or a note is shown instead. On Windows the same place has a **Download eSpeak-NG** button and the steps for its installer (`espeak-ng.msi`). VoxCtrl finds it on `PATH` or in `Program Files\eSpeak NG`, so no restart is needed. If Windows cannot start it, the [Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe) is missing.
 
 ---
 

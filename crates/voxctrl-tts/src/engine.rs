@@ -633,13 +633,7 @@ impl TtsEngineWorker {
         u: &Utterance,
         on_playback_start: &Option<PlaybackStartCallback>,
     ) -> Result<()> {
-        if voxctrl_config::find_in_path("espeak-ng").is_none() {
-            anyhow::bail!(
-                "eSpeak-NG is not installed. Install it in Settings → Text-to-Speech, \
-                 or with your package manager (the package is `espeak-ng`), or switch \
-                 to another voice engine."
-            );
-        }
+        let mut espeak = crate::espeak::command()?;
 
         // eSpeak plays to its own output as it goes: no length ahead of time.
         if u.source_label.as_deref() != Some("prewarm") {
@@ -652,7 +646,7 @@ impl TtsEngineWorker {
         // speed and volume go to it as arguments. Read from the live config:
         // `self.config` is only the one the worker started with.
         let wpm = (175.0 * config.speed) as i32;
-        let status = std::process::Command::new("espeak-ng")
+        let status = espeak
             .arg("-s")
             .arg(wpm.to_string())
             .arg("-a")
@@ -661,7 +655,7 @@ impl TtsEngineWorker {
             .status()
             .context("spawn espeak-ng")?;
         if !status.success() {
-            anyhow::bail!("espeak-ng exited with status {:?}", status.code());
+            return Err(crate::espeak::failed(status, b""));
         }
         Ok(())
     }

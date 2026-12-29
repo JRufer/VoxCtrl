@@ -36,6 +36,7 @@ pub mod breeze;
 pub mod clip;
 #[cfg(feature = "playback")]
 mod engine;
+mod espeak;
 #[cfg(feature = "playback")]
 mod fifo;
 pub mod hf;

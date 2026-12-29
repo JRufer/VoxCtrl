@@ -354,7 +354,7 @@ Pick an engine and click **Download** in Settings → TTS or in the setup wizard
 Every model comes from a public repository: no HuggingFace account or access
 token is needed. eSpeak-NG is a system package instead: the `.deb` and AUR packages
 bring it, and elsewhere on Linux an **Install eSpeak-NG** button adds it (Inflect
-Micro needs it too).
+Micro needs it too). On Windows the app gives the download and the steps.
 
 ### MCP Server (Claude Desktop / Cursor)
 1. Enable in Settings → Engine → MCP Server
@@ -493,8 +493,9 @@ end to end. Its steps say which. The two it cannot fix for you:
 ### TTS engines refuse to play
 - **Piper**: download a voice in Settings → TTS first — this also installs the
   standalone Piper engine into `~/.local/share/voxctrl/piper/`.
-- **eSpeak-NG** and **Inflect Micro**: need the system's `espeak-ng` package. Click
-  **Install eSpeak-NG** in Settings → TTS, or run `sudo pacman -S espeak-ng` /
+- **eSpeak-NG** and **Inflect Micro**: need eSpeak-NG. On Windows, click **Download
+  eSpeak-NG** in Settings → TTS and follow the steps there. On Linux, click
+  **Install eSpeak-NG** in the same place, or run `sudo pacman -S espeak-ng` /
   `sudo apt install espeak-ng`.
 - **Pocket-TTS**: requires a one-time model download.
 - Failures now surface directly in Settings → TTS next to the Test button.
