@@ -256,11 +256,40 @@ an older one leaves it out.
 Afterwards the overlay shows **TYPED FROM HERMES** for the reply-window time,
 and dictation types as usual. The rules live in
 `crates/voxctrl-routing/src/field_command.rs`, with the same cases as
-VoxCtrl Keys. On the phone you can also have the agent **rewrite the text in
-the field** ("make it more formal"), read out for a yes first; this app cannot
-read another app's text field, so here such a request goes to the agent as an
-ordinary message. Typing a variant needs the server, when you use one, to be
+VoxCtrl Keys. On the phone you can also have the agent **rewrite everything in
+the field** ("rewrite my text to sound formal"), read out for a yes first; this
+app cannot read another app's text field, so here it changes only [what you
+selected](#editing-the-text-you-selected). Typing a variant needs the server, when you use one, to be
 1.0.3 or newer.
+
+### Editing the text you selected
+
+Since 1.0.73. Select text in any app and tell the agent what to do with it:
+
+| Say | What happens |
+|---|---|
+| "Hey Carl, make this shorter", "fix the grammar", "translate this to Spanish", "turn this into bullet points" | The selected text goes to the agent, and its new version replaces it. It is shown as it arrives, not spoken |
+| "Scratch that" | Your old text comes back, while nothing has changed since. The app's own undo works too |
+
+- **Plain requests like these** are recognised by VoxCtrl
+  (`is_selection_edit` in `crates/voxctrl-commands/src/field.rs`). In other
+  words, the agent decides: it answers `[[rewrite]]`, and VoxCtrl then sends the
+  selected text with the same request. That second step is one more turn. Through
+  a VoxCtrl server, the server needs to be 1.0.73 or newer for it.
+- **With nothing selected** the request goes to the agent as an ordinary
+  message, so "make it shorter" still works on its last answer.
+- **If the selection changed** while the agent worked, nothing is replaced. Say
+  "Hey Carl, type that" to put the new version at the cursor.
+- **Only the text is replaced:** bold, links and other formatting inside the
+  selection are lost.
+- **Not in terminals.** And one whole line copied with its line end counts as
+  nothing selected, because code editors copy the current line when nothing is.
+- Questions about the selection ("what does this mean?") don't get it on the
+  desktop: it is read only to change it. VoxCtrl Keys sends it with every
+  request to the agent.
+
+VoxCtrl reads the selection by copying it and then puts your clipboard back;
+see [paste.md](paste.md#reading-and-replacing-the-selection).
 
 ## In the app
 
@@ -662,7 +691,9 @@ decisions and suggested to-dos, when the agent offers it. See
   you say to the agent (so it can finish or rewrite it), never from a password
   field. It is part of that turn only and is not kept in the turn history:
   History shows what was said, not the field. This app cannot read another
-  app's field and sends none.
+  app's field. It reads the text you have selected only when you ask the agent
+  to change it, and sends it for that turn. With History on, the new version is
+  kept there like other text the agent types.
 - Hermes keeps its own transcript of the conversation, as it does for any chat.
   Ending the conversation in VoxCtrl does not delete Hermes's copy.
 
@@ -677,7 +708,7 @@ type `not_enabled`.
 
 ```json
 {"available": true, "kind": "hermes", "name": "Hermes", "deliver": ["speak", "type", "rewrite"],
- "field_access": ["type", "rewrite", "copy"],
+ "field_access": ["type", "rewrite", "copy", "selection"],
  "conversation": {"active": true, "idle_seconds": 42, "ends_after_idle_seconds": 1800}}
 ```
 
@@ -732,7 +763,8 @@ instructions gain one asking for only the text to type (`TYPE_INSTRUCTIONS` in
 `voxctrl-agent`). For `rewrite` the agent is sent the request, the text to
 change marked `TEXT TO CHANGE`, and the rest of the field for context, with
 instructions asking for only the replacement (`REWRITE_INSTRUCTIONS`); the
-client reads it out and puts it in only after a yes. The events are the same.
+client reads it out and puts it in only after a yes, or, when `target` is text
+the user selected, puts it in at once. The events are the same.
 The turn stays in the shared conversation, so "that" still means the last
 answer. History records only `input`, never the field.
 
@@ -750,7 +782,10 @@ A spoken or `type` turn may also carry `"field": {"text", "cursor"}`, the text
 already in the field and where the cursor is (in characters; left out means
 the end). It is shown to the agent below the request, with `[CURSOR]` where
 new text goes, so "finish this for me" continues the user's words. An empty
-field adds nothing.
+field adds nothing. From 1.0.73 `field` may also have `"selection"`, the part
+of the text the user has selected; the agent is shown it, and a `[[rewrite]]`
+then means only that part. A client that can't read the field but can copy and
+replace a selection says `selection` in `field_access` instead of `rewrite`.
 
 The answer is a stream of server-sent events, one JSON object each, with a
 keep-alive comment every 10 seconds:

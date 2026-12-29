@@ -83,7 +83,9 @@
   {/if}
 
   {#if card.phase === "typed"}
-    <div class="foot">Typed at the cursor. Say <strong>"Hey {card.agent}, …"</strong> to ask again.</div>
+    <div class="foot">
+      {#if card.detail}{card.detail}{:else}Typed at the cursor. Say <strong>"Hey {card.agent}, …"</strong> to ask again.{/if}
+    </div>
   {:else if card.phase === "copied"}
     <div class="foot">On the clipboard, ready to paste.</div>
   {:else if card.phase === "remote" && card.detail}

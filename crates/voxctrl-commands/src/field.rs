@@ -262,6 +262,80 @@ pub fn parse_field_command(text: &str, agent_name: &str, has_typed: bool, can_re
     rewrite.then_some(FieldCommand::Rewrite { request, whole: whole || !has_typed })
 }
 
+/// Phrases that point at the text the person has selected, or at how text is written.
+const SELECTED_TEXT: &[&str] = &[
+    "the selection",
+    "my selection",
+    "selected text",
+    "highlighted text",
+    "this text",
+    "this sentence",
+    "these sentences",
+    "this paragraph",
+    "these paragraphs",
+    "this message",
+    "this email",
+    "this part",
+    "commas",
+    "capitals",
+    "capital letters",
+    "typo",
+    "typos",
+];
+/// Things an agent does with a selection other than changing it.
+const NOT_AN_EDIT: &[&str] = &[
+    "reminder",
+    "reminders",
+    "calendar",
+    "event",
+    "appointment",
+    "alarm",
+    "timer",
+    "task",
+    "tasks",
+    "todo",
+    "to-do",
+    "todos",
+    "to-dos",
+    "note",
+    "notes",
+    "journal",
+    "memory",
+    "skill",
+    "clipboard",
+    "aloud",
+    "your",
+];
+
+/// Whether `text`, already for the agent, asks to change the text the person
+/// has selected: "make this shorter", "fix the grammar", "translate this to
+/// Spanish". Only plain cases: anything else goes to the agent, which can ask
+/// for the selection itself.
+pub fn is_selection_edit(text: &str, agent_name: &str) -> bool {
+    let all = words(text);
+    let name = words(agent_name);
+    let w = core(&all, &name);
+    let Some(verb) = w.first().map(String::as_str) else { return false };
+    if w.iter().any(|t| is_in(t, NOT_AN_EDIT)) {
+        return false;
+    }
+    let joined = w.join(" ");
+    let about_text = has(&joined, WHOLE_FIELD) || has(&joined, TEXT_WORDS) || has(&joined, SELECTED_TEXT);
+    let next = w.get(1).map(String::as_str).unwrap_or_default();
+    let this = matches!(next, "this" | "these" | "that" | "it");
+    match verb {
+        v if is_in(v, TEXT_ONLY_VERBS) => true,
+        "make" => this || about_text,
+        "turn" | "convert" => (this || about_text) && w[1..].iter().any(|t| t == "into"),
+        "translate" => this || about_text || matches!(next, "to" | "into"),
+        "clean" | "tidy" => w.len() == 1 || next == "up" || this || about_text,
+        "fix" | "correct" | "edit" | "trim" | "expand" => w.len() == 1 || this || about_text,
+        "change" => about_text || matches!(next, "this" | "these"),
+        "add" | "remove" => has(&joined, &["punctuation", "commas", "capitals", "capital letters", "typos"]),
+        _ => false,
+    }
+}
+
 /// "Write hello world": the words after "write", as they were said, with a
 /// capital to start them as a dictation would have. Only fillers, "can you"
 /// and the agent's name may come before "write". `None` when the text does
@@ -417,6 +491,49 @@ mod tests {
             parse("Hermes, clean up everything I wrote", true, true),
             rewrite("Hermes, clean up everything I wrote", true)
         );
+    }
+
+    #[test]
+    fn an_edit_of_the_selection_is_told_from_other_requests() {
+        for said in [
+            "Make this shorter.",
+            "Hermes, make it more polite, please",
+            "Can you shorten this?",
+            "Shorten.",
+            "Rewrite this as a formal email",
+            "Fix the spelling and grammar",
+            "Clean this up",
+            "clean up",
+            "Translate this to Spanish",
+            "Translate to French",
+            "Turn this into bullet points",
+            "Change this to the past tense",
+            "Add punctuation",
+            "Fix this",
+            "Capitalize the selection",
+        ] {
+            assert!(is_selection_edit(said, "Hermes"), "{said}");
+        }
+        for said in [
+            "What does this mean?",
+            "Summarize this",
+            "Read this aloud",
+            "Add this to my shopping list",
+            "Remove that from my calendar",
+            "Turn this into a reminder for Tuesday",
+            "Make this a to-do",
+            "Turn it off",
+            "Change the thermostat to seventy",
+            "Change it to three o'clock",
+            "Translate good morning to French",
+            "Shorten your answer",
+            "make a reminder for Tuesday",
+            "Make lunch plans",
+            "Delete that",
+            "",
+        ] {
+            assert!(!is_selection_edit(said, "Hermes"), "{said}");
+        }
     }
 
     #[test]

@@ -11,6 +11,7 @@
 //!   ([`set_paste_mode`], [`set_paste_shortcut`]).
 //! * [`inject_dictation`] does the same and remembers the text, and
 //!   [`scratch_last`] takes it back out ("scratch that").
+//! * [`selected_text`] and [`replace_selection`] edit what is selected.
 //! * [`paste_unsupported_reason`] says where pasting is disabled.
 //! * [`show_notification`] raises a desktop notification.
 
@@ -27,7 +28,7 @@ mod keys_linux;
 mod portal_keys;
 mod scratch;
 
-pub use scratch::{inject_dictation, scratch_last, Scratched};
+pub use scratch::{inject_dictation, replace_selection, scratch_last, selected_text, Scratched, Selected};
 
 /// Send the paste shortcut through the RemoteDesktop portal. Exposed so the
 /// portal flow can be exercised against a stand-in portal in tests.

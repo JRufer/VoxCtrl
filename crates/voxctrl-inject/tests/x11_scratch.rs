@@ -7,7 +7,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use voxctrl_inject::{inject_dictation, scratch_last, Scratched};
+use voxctrl_inject::{inject_dictation, replace_selection, scratch_last, selected_text, Scratched, Selected};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
@@ -120,6 +120,9 @@ fn spawn_field(class: &str) -> Shared {
                 }
                 Event::SelectionNotify(e) if e.property != 0 => {
                     let got = conn.get_property(true, win, prop, AtomEnum::ANY, 0, 1 << 16).unwrap().reply().unwrap();
+                    let kept = field.text.len() - field.selected;
+                    field.text.truncate(kept);
+                    field.selected = 0;
                     field.text.extend(String::from_utf8_lossy(&got.value).chars());
                 }
                 Event::SelectionRequest(r) => {
@@ -220,11 +223,28 @@ async fn a_dictation_is_taken_back_only_while_it_is_still_there() {
     assert_eq!(text_becoming(&field, &typed), typed);
     assert_eq!(field.lock().unwrap().copies, copies + 1);
 
+    // Selected text: read, replaced while it is still selected, and put back.
+    assert_eq!(selected_text().await.unwrap(), Selected::Nothing);
+    field.lock().unwrap().selected = "Thanks".len();
+    assert_eq!(selected_text().await.unwrap(), Selected::Text("Thanks".into()));
+    assert!(!replace_selection("Something else", "Cheers").await.unwrap());
+    assert_eq!(text_becoming(&field, &typed), typed);
+    assert!(replace_selection("Thanks", "Many thanks").await.unwrap());
+    let edited = format!("{two}Bring the keys. Many thanks");
+    assert_eq!(text_becoming(&field, &edited), edited);
+    assert_eq!(scratch_last().await.unwrap(), Scratched::Removed);
+    assert_eq!(text_becoming(&field, &typed), typed);
+    assert_eq!(voxctrl_clipboard::current_text().as_deref(), Some("the user's own copy"));
+
     // Another window: not a key is pressed.
     let terminal = spawn_field("xterm");
     terminal.lock().unwrap().text = "$ ".chars().collect();
     assert!(matches!(scratch_last().await.unwrap(), Scratched::Kept(_)));
     assert_eq!(text_becoming(&terminal, "$ "), "$ ");
+
+    terminal.lock().unwrap().selected = 2;
+    assert!(matches!(selected_text().await.unwrap(), Selected::Unavailable(_)));
+    terminal.lock().unwrap().selected = 0;
 
     // A terminal is backspaced without a look.
     inject_dictation("list the files ").await.unwrap();
