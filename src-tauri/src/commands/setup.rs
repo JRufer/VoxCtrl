@@ -124,6 +124,19 @@ pub async fn download_configured_model(
     voxctrl_inference::whisper_cpp::download_model(&model_size, &model_dir).await.map_err(|e| format!("{e:#}"))
 }
 
+/// Whether eSpeak-NG is installed, which the eSpeak voice and Inflect Micro
+/// both need, and whether VoxCtrl can install it here.
+#[tauri::command]
+pub async fn espeak_status() -> crate::installer::EspeakStatus {
+    crate::installer::espeak_status()
+}
+
+/// Install eSpeak-NG. The desktop asks for the administrator password.
+#[tauri::command]
+pub async fn install_espeak() -> Result<(), String> {
+    crate::installer::install_espeak().await
+}
+
 /// Re-open the first-run wizard on demand.
 ///
 /// Setup is not a one-time event in practice: a user changes microphone, moves

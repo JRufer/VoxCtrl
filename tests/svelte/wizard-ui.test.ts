@@ -1070,6 +1070,7 @@ describe("VoiceStep", () => {
     invoke.mockImplementation(async (cmd: string) => {
       if (cmd === "inflect_micro_available") return true;
       if (cmd === "check_voice_downloaded") return true;
+      if (cmd === "espeak_status") return { installed: true, can_install: false, manual_command: "" };
       return false;
     });
     render(VoiceStep, { setBlocker: noopBlocker });
@@ -1092,6 +1093,72 @@ describe("VoiceStep", () => {
       const lastSpeak = invoke.mock.calls.filter(([c]) => c === "speak_text").at(-1);
       expect(lastSpeak).toBeTruthy();
       expect((lastSpeak as any)[1].text).toContain("eSpeak-NG");
+    });
+  });
+
+  describe("eSpeak-NG missing", () => {
+    let installed = false;
+    let canInstall = true;
+    let installError: string | null = null;
+
+    beforeEach(() => {
+      installed = false;
+      canInstall = true;
+      installError = null;
+      invoke.mockImplementation(async (cmd: string) => {
+        if (cmd === "inflect_micro_available" || cmd === "check_inflect_micro_downloaded") return true;
+        if (cmd === "espeak_status")
+          return { installed, can_install: canInstall, manual_command: "sudo apt-get install -y espeak-ng" };
+        if (cmd === "install_espeak") {
+          if (installError) throw installError;
+          installed = true;
+          return null;
+        }
+        return false;
+      });
+    });
+
+    async function card(name: string) {
+      return (await screen.findByText(name)).closest(".card") as HTMLElement;
+    }
+
+    for (const name of ["eSpeak-NG", "Inflect Micro"]) {
+      test(`${name} offers to install it, and works once it is there`, async () => {
+        const blocked: (string | null)[] = [];
+        render(VoiceStep, { setBlocker: (_s: number, reason: string | null) => blocked.push(reason) });
+        const el = await card(name);
+        await fireEvent.click(el);
+        await waitFor(() => expect(blocked.at(-1)).toContain("Install eSpeak-NG"));
+        expect(screen.queryByTitle("Play a sample")).toBeNull();
+
+        await fireEvent.click(within(el).getByRole("button", { name: /Install eSpeak-NG/ }));
+
+        await waitFor(() => expect(screen.getByTitle("Play a sample")).toBeTruthy());
+        expect(within(el).queryByRole("button", { name: /Install eSpeak-NG/ })).toBeNull();
+        expect(blocked.at(-1)).toBeNull();
+      });
+    }
+
+    test("a canceled install says so and leaves the button", async () => {
+      installError = "The install was canceled.";
+      render(VoiceStep, { setBlocker: noopBlocker });
+      const el = await card("eSpeak-NG");
+      await fireEvent.click(await within(el).findByRole("button", { name: /Install eSpeak-NG/ }));
+      await waitFor(() => expect(el.textContent).toContain("The install was canceled."));
+      expect(within(el).getByRole("button", { name: /Install eSpeak-NG/ })).toBeTruthy();
+      expect(wizard.issues.map((i) => i.id)).toContain("tts-espeak-install");
+    });
+
+    test("where VoxCtrl can't install it, the card gives the command", async () => {
+      canInstall = false;
+      render(VoiceStep, { setBlocker: noopBlocker });
+      const el = await card("eSpeak-NG");
+      await waitFor(() => expect(el.textContent).toContain("sudo apt-get install -y espeak-ng"));
+      expect(within(el).queryByRole("button", { name: /Install eSpeak-NG/ })).toBeNull();
+
+      installed = true;
+      await fireEvent.click(within(el).getByRole("button", { name: /Check again/ }));
+      await waitFor(() => expect(el.textContent).toContain("Installed"));
     });
   });
 

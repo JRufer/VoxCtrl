@@ -878,6 +878,8 @@ pub fn run() {
             list_pocket_tts_voices,
             list_piper_voices,
             inflect_micro_available,
+            espeak_status,
+            install_espeak,
             check_inflect_micro_downloaded,
             download_inflect_micro,
             inflect_micro_inspect,

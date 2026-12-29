@@ -144,6 +144,7 @@ mode on or off. Full detail in [Your account and hosted mode](./account.md).
 - Enable/disable toggle
 - Engine selector (eSpeak-NG / Piper / Pocket-TTS / Inflect-Micro-v2 / Breeze-TTS-2 / VoxCPM2 / Kitten TTS 2 / Reverb-TTS / Qwen3-TTS / NeuTTS, the last only where the install can run it)
 - NeuTTS (`NeuTtsVoice.svelte`): an Experimental label, the license in short with **View license**, the model download, and a voice source: one of 17 built-in voices with a language picker, or a clip of your own with a **What is said in the clip** box, **Fill in by dictation** and **Save words**. A clip over 20 seconds offers **Make a short copy**
+- eSpeak-NG and Inflect Micro (`EspeakInstall.svelte`): whether the system's eSpeak-NG is installed, with an **Install eSpeak-NG** button; Test TTS stays off until it is
 - Reverb-TTS: voice source (one of 16 built-in voices, labelled by language, or a cloned clip with its transcript), a language picker (automatic or one of seven), the CC BY-NC 4.0 notice, and the **audio.cpp server** path field. While the runtime has no `reverb` family the section says so and the Test button explains why it is off
 - Qwen3-TTS: a voice from the shared picker (a built-in clip or one of your own, with a note that a matching `.txt` transcript gives a closer copy), a language picker (automatic or one of ten), the Apache 2.0 note, and the model download
 - Kitten TTS 2: voice source (built-in voice or a cloned clip), a built-in voice picker that also accepts a typed name, the Stable/Expressive delivery preset, and the Stellon Labs license notice with its "Powered by Stellon Labs" attribution
@@ -274,7 +275,7 @@ config as it is made:
 | Hotkey | `bindings.toml` | Only gestures the running shortcut backend can deliver are offered, and the combination is validated by the same Rust rules the portal registration uses. Blocked until the desktop has accepted the shortcut, because the next step is a live test. Where the desktop owns the key grab, a combination VoxCtrl already holds reaches the recorder as a `hotkey-recorded` event instead of key presses |
 | Overlay | `ui.show_overlay`, `ui.overlay_style`, `ui.overlay_position` | Each style previews a recording of the real overlay, bundled at `src/assets/overlays/<style id>.webm`, falling back to a CSS animation |
 | Test | — | A real dictation: the transcript is injected into the focused window, and the readout follows the pipeline's own recording and processing state |
-| Voice | `tts.enabled`, `tts.engine` | Each engine downloads from its own card (Kitten TTS 2, Breeze-TTS-2, Qwen3-TTS, Pocket-TTS, Inflect-Micro-v2, VoxCPM2, Piper, eSpeak-NG), which also selects it; the play button unlocks once its assets are on disk. No engine needs an account or an access token |
+| Voice | `tts.enabled`, `tts.engine` | Each engine downloads from its own card (Kitten TTS 2, Breeze-TTS-2, Qwen3-TTS, Pocket-TTS, Inflect-Micro-v2, VoxCPM2, Piper, eSpeak-NG), which also selects it; the play button unlocks once its assets are on disk. eSpeak-NG and Inflect Micro also show **Install eSpeak-NG** when the system lacks it. No engine needs an account or an access token |
 | Done | `ui.setup_completed` | Lists anything that failed, with the raw backend error and a copyable diagnostics report |
 
 The first hotkey is bound to a `command` delivery target named "Command",

@@ -81,7 +81,8 @@
           "libssl3",
           "libayatana-appindicator3-1",
           "wtype | xdotool",
-          "wl-clipboard | xclip"
+          "wl-clipboard | xclip",
+          "espeak-ng"
         ]
       }
     },

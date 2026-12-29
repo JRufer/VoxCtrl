@@ -341,6 +341,12 @@ await invoke('download_pocket_tts', {
 
 ---
 
+#### `espeak_status() → { installed, can_install, manual_command }`
+Whether the `espeak-ng` program is on `PATH`, whether VoxCtrl can install it here (a known package manager and `pkexec`), and the terminal command that does the same (empty when none is known).
+
+#### `install_espeak() → void`
+Installs the `espeak-ng` package through `pkexec`. Rejects with a readable reason when the prompt is canceled, access is refused, or the program is still missing afterwards.
+
 #### `inflect_micro_available() → boolean`
 Whether this build was compiled with the `inflect-micro` cargo feature. When `false` the engine can be selected and its model downloaded, but synthesis is unavailable — the Settings panel uses this to explain why Test TTS is disabled.
 

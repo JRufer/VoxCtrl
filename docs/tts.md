@@ -210,7 +210,7 @@ That list is published in the PyTorch repository rather than with the graphs, so
   gated — so Settings shows the engine as ready while Test TTS stays disabled and
   explains why.
 
-- `espeak-ng` installed on the system, used for grapheme-to-phoneme conversion.
+- `espeak-ng` installed on the system, used for grapheme-to-phoneme conversion. Settings and the setup wizard install it with one button; see [Espeak-ng](#espeak-ng-lightweight).
 
 Graph signatures are verified at load, and a missing input is a hard error reporting what the graph actually declares. Settings → TTS → Inspect graphs (or the `inflect_micro_inspect` command) reports that signature for a downloaded model.
 
@@ -457,7 +457,9 @@ here. Linux only for now: the Windows build has no NeuTTS and does not offer it.
   sentence. No GPU.
 
 ### Espeak-ng (Lightweight)
-If Piper is unavailable or no voice is downloaded, VoxCtrl can use `espeak-ng`. It is invoked as a subprocess with the text as an argument. Quality is lower but espeak-ng is always available as a system package.
+If Piper is unavailable or no voice is downloaded, VoxCtrl can use `espeak-ng`. It is invoked as a subprocess with the text as an argument. Quality is lower, but it is small and answers at once.
+
+It is a system package, not part of VoxCtrl. The `.deb` and the AUR packages depend on it. Elsewhere on Linux, choosing eSpeak-NG or Inflect Micro without it shows an **Install eSpeak-NG** button (Settings → TTS and the setup wizard), which runs the system's package manager (apt, dnf, pacman or zypper) through `pkexec`, so the desktop asks for the administrator password. Without `pkexec`, or on another package manager, the command or a note is shown instead. On Windows it has to be installed by hand and be on `PATH`.
 
 ---
 

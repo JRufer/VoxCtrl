@@ -112,9 +112,9 @@ fn phonemize_clause(text: &str) -> Result<String> {
 pub fn phonemize(text: &str) -> Result<String> {
     if !espeak_available() {
         bail!(
-            "espeak-ng is not installed on this system, and Inflect-Micro-v2 needs it \
-             for grapheme-to-phoneme conversion. Install it with your package manager \
-             (e.g. `sudo apt install espeak-ng` or `sudo pacman -S espeak-ng`)."
+            "eSpeak-NG is not installed, and Inflect Micro needs it to work out how words \
+             are pronounced. Install it in Settings → Text-to-Speech, or with your package \
+             manager (the package is `espeak-ng`)."
         );
     }
 

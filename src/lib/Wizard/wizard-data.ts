@@ -306,7 +306,7 @@ export const TTS_ENGINES: TtsEngineInfo[] = [
     quality: 0.3,
     speed: 0.99,
     mb: 0,
-    note: "Instant, robotic, runs anywhere. Zero download.",
+    note: "Instant, robotic, tiny. Uses the eSpeak-NG program from your system.",
   },
 ];
 

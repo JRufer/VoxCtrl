@@ -5,6 +5,7 @@
   import { get } from "svelte/store";
   import { config } from "../../../stores/config";
   import { status } from "../../../stores/status";
+  import { espeak } from "../../espeak.svelte";
   import { patchConfig, wizard } from "../wizard-state.svelte";
   import {
     TTS_ENGINES,
@@ -29,7 +30,11 @@
   const selectedEngine = $derived(TTS_ENGINES.find((e) => e.id === selected) ?? TTS_ENGINES[0]);
 
   /** engine id → its model/voice files are on disk. */
-  let ready = $state<Record<string, boolean>>({ espeak: true });
+  let ready = $state<Record<string, boolean>>({});
+  /** The engines that run the system's eSpeak-NG program. */
+  const usesEspeak = (id: TtsEngineId) => id === "espeak" || id === "inflect_micro";
+  /** Files on disk, and eSpeak-NG there if the engine needs it. */
+  const usable = (id: TtsEngineId) => !!ready[id] && (!usesEspeak(id) || espeak.installed);
   let checking = $state<Record<string, boolean>>({});
   let downloading = $state<string | null>(null);
   let errors = $state<Record<string, string>>({});
@@ -136,14 +141,15 @@
   }
 
   async function refreshAll() {
-    await Promise.all(
-      TTS_ENGINES.map(async (engine) => {
+    await Promise.all([
+      espeak.refresh(),
+      ...TTS_ENGINES.map(async (engine) => {
         checking = { ...checking, [engine.id]: true };
         const ok = await checkEngine(engine.id);
         ready = { ...ready, [engine.id]: ok };
         checking = { ...checking, [engine.id]: false };
       }),
-    );
+    ]);
   }
 
   async function download(id: TtsEngineId) {
@@ -207,6 +213,19 @@
     } finally {
       downloading = null;
     }
+  }
+
+  async function installEspeak(id: TtsEngineId) {
+    if (await espeak.install()) {
+      wizard.clearIssue("tts-espeak-install");
+      return;
+    }
+    wizard.recordIssue({
+      id: "tts-espeak-install",
+      step: STEP,
+      title: "eSpeak-NG could not be installed — the voices that need it will stay silent.",
+      detail: `engine=${id}\n${espeak.error ?? ""}`,
+    });
   }
 
   const GPU_CAPABLE: TtsEngineId[] = ["pocket_tts", "breeze_tts_2", "vox_cpm_2", "kitten_tts_2", "qwen3_tts"];
@@ -303,6 +322,15 @@
       setBlocker(STEP, "This build has no Inflect Micro engine — pick another voice or skip.");
       return;
     }
+    if (ready[selected] && !usable(selected)) {
+      setBlocker(
+        STEP,
+        espeak.installing
+          ? "Installing eSpeak-NG…"
+          : "Install eSpeak-NG for this voice, pick another, or turn speech output off to continue.",
+      );
+      return;
+    }
     setBlocker(
       STEP,
       ready[selected]
@@ -338,7 +366,7 @@
     };
   });
 
-  const isSelectedReady = $derived(!!ready[selected]);
+  const isSelectedReady = $derived(usable(selected));
   const isSelectedUnavailable = $derived(selected === "inflect_micro" && !inflectAvailable);
   const canPlaySelected = $derived(
     isSelectedReady && !isSelectedUnavailable && !downloading,
@@ -385,7 +413,9 @@
           ? "Stop"
           : isSelectedReady
             ? "Play a sample"
-            : "Download this voice first"}
+            : ready[selected]
+              ? "Install eSpeak-NG first"
+              : "Download this voice first"}
         onclick={() => {
           if (playing) {
             stopPlaying();
@@ -421,7 +451,7 @@
           {:else if isSelectedReady}
             <span class="ready">Ready for playback</span>
           {:else}
-            <span class="dim">Download voice first</span>
+            <span class="dim">{ready[selected] ? "Install eSpeak-NG first" : "Download voice first"}</span>
           {/if}
         </span>
       </div>
@@ -480,8 +510,10 @@
         </div>
 
         <div class="actions">
-          {#if engine.mb === 0}
-            <div class="bundled">bundled · zero download</div>
+          {#if engine.id === "espeak"}
+            {#if espeak.installed}
+              <div class="bundled ok">✓ Installed</div>
+            {/if}
           {:else if busy}
             <button class="vx-btn dl" disabled><span class="vx-spinner"></span> Downloading…</button>
           {:else if isReady}
@@ -500,6 +532,33 @@
             >
               ↓ Download {formatSize(engine.mb)}
             </button>
+          {/if}
+          {#if usesEspeak(engine.id) && espeak.status && !espeak.installed}
+            {#if espeak.installing}
+              <button class="vx-btn dl" disabled><span class="vx-spinner"></span> Installing eSpeak-NG…</button>
+            {:else if espeak.status.can_install}
+              <button
+                class="vx-btn dl"
+                disabled={unavailable}
+                onclick={(e) => {
+                  e.stopPropagation();
+                  pick(engine.id);
+                  void installEspeak(engine.id);
+                }}
+              >
+                ↓ Install eSpeak-NG
+              </button>
+            {:else}
+              <button
+                class="vx-btn dl"
+                onclick={(e) => {
+                  e.stopPropagation();
+                  void espeak.refresh();
+                }}
+              >
+                Check again for eSpeak-NG
+              </button>
+            {/if}
           {/if}
         </div>
 
@@ -525,6 +584,16 @@
               This build was compiled without the `inflect-micro` feature, so this engine cannot
               synthesize.
             </span>
+          {:else if usesEspeak(engine.id) && espeak.error}
+            <span class="bad">{espeak.error}</span>
+          {:else if usesEspeak(engine.id) && espeak.status && !espeak.installed}
+            {#if espeak.status.can_install}
+              Needs eSpeak-NG from your system's packages. Your desktop will ask for your password.
+            {:else if espeak.status.manual_command}
+              Needs eSpeak-NG. In a terminal, run <code>{espeak.status.manual_command}</code>
+            {:else}
+              Needs eSpeak-NG, which VoxCtrl can't install on this system.
+            {/if}
           {:else}
             {engine.note}
           {/if}
@@ -816,6 +885,7 @@
 
   .actions {
     display: grid;
+    gap: 6px;
   }
 
   .dl {

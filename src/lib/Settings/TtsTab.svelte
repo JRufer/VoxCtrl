@@ -12,6 +12,8 @@
   import VxIcon from "../ui/VxIcon.svelte";
   import AddOwnVoice from "./AddOwnVoice.svelte";
   import NeuTtsVoice from "./NeuTtsVoice.svelte";
+  import EspeakInstall from "./EspeakInstall.svelte";
+  import { espeak } from "../espeak.svelte";
   import type { NeuTtsInfo } from "./neutts";
 
   let { cfg = $bindable() } = $props<{ cfg: AppConfig }>();
@@ -276,7 +278,9 @@
       if (inflectChecking) return "Checking local model files...";
       if (inflectDownloading) return "Downloading the model...";
       if (!inflectReady) return "Download the model first.";
+      if (!espeak.installed) return "Install eSpeak-NG first.";
     }
+    if (cfg.tts.engine === "espeak" && !espeak.installed) return "Install eSpeak-NG first.";
     if (cfg.tts.engine === "phonon") {
       if (!phononCompiled) return "This build of VoxCtrl was made without the Phonon engine.";
       if (phononChecking) return "Checking local model files...";
@@ -342,8 +346,9 @@
       return qwenChecking || qwenDownloading || !qwenReady;
     }
     if (cfg.tts.engine === "inflect_micro") {
-      return inflectChecking || inflectDownloading || !inflectReady || !inflectAvailable;
+      return inflectChecking || inflectDownloading || !inflectReady || !inflectAvailable || !espeak.installed;
     }
+    if (cfg.tts.engine === "espeak") return !espeak.installed;
     if (cfg.tts.engine === "phonon") {
       return !phononCompiled || phononChecking || phononDownloading || !phononReady;
     }
@@ -2557,12 +2562,20 @@
   </div>
   {/if}
 
+  {#if cfg.tts.engine === "espeak"}
+  <div class="field-group">
+    <h3>eSpeak-NG</h3>
+    <p class="hint">A small, instant, robotic voice. It comes from your system's packages, not from VoxCtrl.</p>
+    <EspeakInstall />
+  </div>
+  {/if}
+
   {#if cfg.tts.engine === "inflect_micro"}
   <div class="field-group">
     <h3>Inflect Micro</h3>
     <p class="hint">
       A 9.4M-parameter VITS model (38 MB) with a single fixed English voice at 24 kHz, so
-      there is no voice to choose. Needs <code>espeak-ng</code> installed for phonemization.
+      there is no voice to choose. It also needs eSpeak-NG, which works out how words are pronounced.
     </p>
 
     {#if !inflectAvailable}
@@ -2604,6 +2617,8 @@
         </button>
       {/if}
     </div>
+
+    <EspeakInstall />
 
     {#if inflectError}
       <div class="vx-banner bad" role="alert">

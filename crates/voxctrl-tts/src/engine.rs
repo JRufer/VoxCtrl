@@ -635,9 +635,9 @@ impl TtsEngineWorker {
     ) -> Result<()> {
         if voxctrl_config::find_in_path("espeak-ng").is_none() {
             anyhow::bail!(
-                "espeak-ng is not installed on this system. Install it with your \
-                 package manager (e.g. `sudo pacman -S espeak-ng` or `sudo apt \
-                 install espeak-ng`) or switch to another TTS engine."
+                "eSpeak-NG is not installed. Install it in Settings → Text-to-Speech, \
+                 or with your package manager (the package is `espeak-ng`), or switch \
+                 to another voice engine."
             );
         }
 
