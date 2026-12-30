@@ -154,13 +154,8 @@ pub async fn ensure_assets(config: &TtsConfig) -> Result<()> {
             Ok(())
         }
         TtsEngine::Reverb => {
-            // No released runtime has the family, so downloading one, or the
-            // 875 MB model, would not make the engine runnable. Say so now
-            // rather than at the first request, and before any download.
-            if !crate::reverb::reverb_runtime_supported() {
-                anyhow::bail!(crate::reverb::REVERB_RUNTIME_MISSING);
-            }
-            if !crate::reverb::is_reverb_downloaded(&config.reverb.model_dir) {
+            audiocpp::ensure_audiocpp_runtime().await.context("downloading the audio.cpp runtime")?;
+            if !crate::reverb::is_reverb_ready(&config.reverb.model_dir) {
                 crate::reverb::download_reverb_assets(&config.reverb.model_dir)
                     .await
                     .context("downloading Reverb-TTS")?;
@@ -216,6 +211,7 @@ pub(crate) fn synth_piper(config: &TtsConfig, u: &Utterance) -> Result<(Vec<u8>,
     let length_scale = 1.0 / config.speed;
     let mut cmd = std::process::Command::new(&binary);
     cmd.arg("--model").arg(&voice_path).arg("--length-scale").arg(length_scale.to_string()).arg("--output-raw");
+    crate::helper::hide_console(&mut cmd);
 
     if config.gpu {
         cmd.arg("--cuda");
@@ -230,6 +226,9 @@ pub(crate) fn synth_piper(config: &TtsConfig, u: &Utterance) -> Result<(Vec<u8>,
     let output = piper.wait_with_output().context("wait piper")?;
 
     if !output.status.success() {
+        if let Some(why) = crate::helper::missing_library("Piper", output.status) {
+            anyhow::bail!(why);
+        }
         let err_msg = String::from_utf8_lossy(&output.stderr);
         anyhow::bail!("piper process failed with exit code {:?}: {}", output.status.code(), err_msg.trim());
     }

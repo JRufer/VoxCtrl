@@ -319,7 +319,7 @@
                 <div class="vx-banner warn">
                   <VxIcon name="alert" size={15} />
                   <span>
-                    Global shortcuts require approval from your system. If you closed or cancelled
+                    Your desktop did not register VoxCtrl's shortcuts. If you closed or cancelled
                     the desktop keybind prompt without approving, click below to show the prompt again.
                   </span>
                 </div>

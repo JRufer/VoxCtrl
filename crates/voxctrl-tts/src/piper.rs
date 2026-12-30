@@ -5,8 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
-use tracing::{info, warn};
+use anyhow::{Context, Result};
+use tracing::info;
 
 // ── Piper voice catalogue ─────────────────────────────────────────────────────
 
@@ -135,17 +135,24 @@ pub fn piper_voice_catalogue(voice_dir: &str) -> Vec<PiperVoiceOption> {
     options
 }
 
+const PIPER_EXE: &str = if cfg!(windows) { "piper.exe" } else { "piper" };
+
+/// Where VoxCtrl keeps the Piper program it installs.
+fn piper_dir() -> PathBuf {
+    dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join("voxctrl").join("piper")
+}
+
+/// Whether `dir` holds a working Piper: the program and the data it needs.
+fn is_piper_install(dir: &Path) -> bool {
+    dir.join(PIPER_EXE).is_file() && dir.join("espeak-ng-data").is_dir()
+}
+
 pub fn piper_binary() -> Option<PathBuf> {
-    let exe = if cfg!(target_os = "windows") { "piper.exe" } else { "piper" };
-    let local_dir = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join("voxctrl").join("piper");
-    let local = local_dir.join(exe);
-    // On unix the local install is voxctrl-managed: only use it when healthy
-    // (binary + espeak-ng-data directory), so a broken install falls through to
-    // a system-wide piper and gets repaired on the next voice download.
-    let local_healthy =
-        if cfg!(unix) { local.exists() && local_dir.join("espeak-ng-data").is_dir() } else { local.exists() };
-    if local_healthy {
-        return Some(local);
+    // Only a healthy install, so a broken one falls through to a system-wide
+    // piper and gets repaired on the next voice download.
+    let local_dir = piper_dir();
+    if is_piper_install(&local_dir) {
+        return Some(local_dir.join(PIPER_EXE));
     }
     voxctrl_config::find_in_path("piper")
 }
@@ -269,68 +276,52 @@ fn extract_piper_archive(bytes: &[u8], dest_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Fetch the standalone Piper binary VoxCtrl manages for itself.
-///
-/// Unix only. On Windows this reports what it cannot do rather than returning
-/// success: the body used to be `#[cfg(unix)]` with a bare `Ok(())` fallthrough,
-/// so on Windows it claimed to have installed Piper and had done nothing, and
-/// the first sign of trouble was silent TTS. Piper is the default engine, so
-/// that is the common path, not an edge case.
-///
-/// Wiring up the download needs the Windows release asset — a zip, not the
-/// tarball the Unix path unpacks — which means a zip reader and a verified
-/// URL. Until then, saying so is better than pretending.
-#[cfg(not(unix))]
-pub async fn download_piper_binary() -> Result<()> {
-    {
-        let dir = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join("voxctrl").join("piper");
-        anyhow::bail!(
-            "VoxCtrl cannot install Piper automatically on this platform yet. \
-             Download the Piper release for Windows from \
-             https://github.com/rhasspy/piper/releases and put piper.exe in \
-             {}, or choose a different engine in Settings → Text-to-Speech \
-             (Pocket-TTS needs no external binary).",
-            dir.display()
-        );
-    }
+#[cfg(windows)]
+fn extract_piper_archive(bytes: &[u8], dest_dir: &Path) -> Result<()> {
+    crate::helper::unpack_zip(std::io::Cursor::new(bytes), dest_dir, |path| {
+        let rel: PathBuf = path.components().skip(1).collect();
+        (!rel.as_os_str().is_empty()).then_some(rel)
+    })
 }
 
-#[cfg(unix)]
+/// The standalone Piper release for this system. The Windows one is a later
+/// release: v1.2.0, which Linux uses, was never built for Windows.
+const PIPER_PROGRAM: &str = if cfg!(windows) {
+    "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip"
+} else {
+    "https://github.com/rhasspy/piper/releases/download/v1.2.0/piper_amd64.tar.gz"
+};
+
+/// Fetch the standalone Piper binary VoxCtrl manages for itself.
 pub async fn download_piper_binary() -> Result<()> {
-    {
-        let local_dir = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join("voxctrl").join("piper");
-
-        let dest_exe = local_dir.join("piper");
-        // A correct install has the binary AND the espeak-ng-data directory.
-        // Installs made by the old flattening extractor have the binary but a
-        // bogus `espeak-ng-data` *file* — wipe and re-extract those too.
-        if dest_exe.exists() && local_dir.join("espeak-ng-data").is_dir() {
-            return Ok(());
-        }
-        if local_dir.exists() {
-            info!("Repairing broken standalone Piper install at {}", local_dir.display());
-            tokio::fs::remove_dir_all(&local_dir).await?;
-        }
-        tokio::fs::create_dir_all(&local_dir).await?;
-
-        info!("Downloading standalone Piper binary...");
-        let url = "https://github.com/rhasspy/piper/releases/download/v1.2.0/piper_amd64.tar.gz";
-
-        let response = reqwest::get(url).await?.error_for_status()?;
-        let bytes = response.bytes().await?;
-
-        info!("Extracting Piper binary...");
-        extract_piper_archive(&bytes, &local_dir)?;
-        info!("Standalone Piper binary installed to {}", dest_exe.display());
+    let local_dir = piper_dir();
+    // A correct install has the binary AND the espeak-ng-data directory.
+    // Installs made by the old flattening extractor have the binary but a
+    // bogus `espeak-ng-data` *file* — wipe and re-extract those too.
+    if is_piper_install(&local_dir) {
+        return Ok(());
     }
+    if local_dir.exists() {
+        info!("Repairing broken standalone Piper install at {}", local_dir.display());
+        tokio::fs::remove_dir_all(&local_dir).await?;
+    }
+    tokio::fs::create_dir_all(&local_dir).await?;
+
+    info!("Downloading standalone Piper binary: {PIPER_PROGRAM}");
+    let response = reqwest::get(PIPER_PROGRAM).await?.error_for_status()?;
+    let bytes = response.bytes().await?;
+
+    info!("Extracting Piper binary...");
+    extract_piper_archive(&bytes, &local_dir)?;
+    info!("Standalone Piper binary installed to {}", local_dir.display());
     Ok(())
 }
 
 pub async fn download_voice(voice_name: &str, voice_dir: &str) -> Result<()> {
     if piper_binary().is_none() {
-        if let Err(e) = download_piper_binary().await {
-            warn!("Failed to download standalone piper binary: {e}");
-        }
+        // Without the program the voice is of no use: say so rather than
+        // report a finished download that stays silent.
+        download_piper_binary().await.context("download the Piper program")?;
     }
 
     let voices_dir = resolve_voices_dir(voice_dir);

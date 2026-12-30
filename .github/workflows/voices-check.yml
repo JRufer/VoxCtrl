@@ -1,0 +1,51 @@
+name: Voices check
+
+# The downloadable voices end to end, on Linux and Windows: installs Piper and
+# VoxCtrl's pinned audio.cpp runtime the way the app does, downloads each model
+# from Hugging Face, speaks, and checks the audio
+# (crates/voxctrl-tts/tests/voices_live.rs). Run it by hand after changing an
+# engine; it also runs on pull requests that touch the download code or bump
+# audio.cpp.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - crates/voxctrl-tts/src/audiocpp.rs
+      - crates/voxctrl-tts/src/helper.rs
+      - crates/voxctrl-tts/src/piper.rs
+      - crates/voxctrl-tts/src/qwen3.rs
+      - crates/voxctrl-tts/src/reverb.rs
+      - crates/voxctrl-tts/tests/voices_live.rs
+      - .github/workflows/voices-check.yml
+
+concurrency:
+  group: voices-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  speak:
+    name: ${{ matrix.name }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        name: [Small voices, Qwen3-TTS, VoxCPM2, Kitten TTS 2, Breeze-TTS-2]
+        include:
+          - { name: Small voices, tests: piper pocket_tts reverb }
+          - { name: Qwen3-TTS, tests: qwen3_tts }
+          - { name: VoxCPM2, tests: vox_cpm_2 }
+          - { name: Kitten TTS 2, tests: kitten_tts_2 }
+          - { name: Breeze-TTS-2, tests: breeze_tts_2 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # Keep the version the same as ci.yml (see the note there).
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - name: Download, speak, check
+        run: >
+          cargo test -p voxctrl-tts --no-default-features --release --test voices_live --
+          --ignored --nocapture --test-threads 1 --exact ${{ matrix.tests }}

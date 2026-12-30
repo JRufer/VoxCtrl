@@ -386,6 +386,11 @@ fn espeak_install_script(pkg_mgr: &str) -> Option<String> {
 /// window's helper install: there the package already chose the helpers, while
 /// here the user has pressed a button for one named package.
 pub async fn install_espeak() -> Result<(), String> {
+    // One at a time: the wizard and Settings are separate windows, and a second
+    // package manager would fail on the first one's lock. Whoever waited finds
+    // it installed.
+    static INSTALLING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _installing = INSTALLING.lock().await;
     if espeak_installed() {
         return Ok(());
     }

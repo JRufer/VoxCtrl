@@ -310,7 +310,6 @@
       if (reverbChecking) return "Checking local model files...";
       if (reverbDownloading) return "Downloading the model...";
       if (!reverbReady) return "Download the model first.";
-      if (!reverbRuntimeOk) return "Set an audio.cpp server that has Reverb-TTS first.";
       if (reverbCloneNeedsClip()) return "Pick a voice clip to clone first.";
     }
     if (cfg.tts.engine === "qwen3_tts") {
@@ -342,7 +341,7 @@
       return kittenChecking || kittenDownloading || !kittenReady || kittenCloneNeedsClip();
     }
     if (cfg.tts.engine === "reverb") {
-      return !reverbRuntimeOk || reverbChecking || reverbDownloading || !reverbReady || reverbCloneNeedsClip();
+      return reverbChecking || reverbDownloading || !reverbReady || reverbCloneNeedsClip();
     }
     if (cfg.tts.engine === "qwen3_tts") {
       return qwenChecking || qwenDownloading || !qwenReady;
@@ -1187,14 +1186,11 @@
   // ── Reverb-TTS ─────────────────────────────────────────────────────────────
   //
   // Presets built into the GGUF, or a clip from the shared voice folder with
-  // its exact transcript next to it. No audio.cpp release has the `reverb`
-  // family yet, so the engine also needs "audio.cpp server" pointed at a build
-  // that does; `reverbRuntimeOk` says whether the current runtime has it.
+  // its exact transcript next to it.
 
   let reverbReady = $state(false);
   let reverbChecking = $state(false);
   let reverbDownloading = $state(false);
-  let reverbRuntimeOk = $state(true);
   let reverbVoices = $state<string[]>(["en_female_narrator"]);
 
   const reverbVoiceModeOptions = [
@@ -1238,7 +1234,6 @@
     reverbChecking = true;
     try {
       const audiocppServer = cfg.tts.audiocpp_server ?? "";
-      reverbRuntimeOk = await invoke<boolean>("reverb_runtime_supported", { audiocppServer });
       reverbReady = await invoke<boolean>("check_reverb_ready", {
         modelDir: cfg.tts.reverb.model_dir,
         audiocppServer,
@@ -1901,7 +1896,7 @@
     <p class="hint">
       Slow on the CPU: on a four-core machine a 5 second reply takes about 13 seconds to make, and the whole
       reply is made before it starts playing. Turn on the GPU (Vulkan) if you have one. Uses about 3.5 GB of
-      memory. Needs glibc 2.43 or newer, like every audio.cpp engine.
+      memory.{system.windows ? "" : " Needs glibc 2.38 or newer, like every audio.cpp engine."}
     </p>
 
     <div class="field">
@@ -1934,20 +1929,6 @@
         </p>
       </div>
     </div>
-
-    {#if !reverbRuntimeOk}
-      <div class="vx-banner warn">
-        <VxIcon name="alert" size={16} />
-        <div class="banner-copy">
-          <strong>Needs an audio.cpp server with Reverb-TTS</strong>
-          <p>
-            No audio.cpp release includes Reverb-TTS yet. Build <code>audiocpp_server</code> from the
-            <code>reverb-tts</code> branch and enter its path under <strong>audio.cpp server</strong> below.
-            See docs/tts.md for the build steps.
-          </p>
-        </div>
-      </div>
-    {/if}
 
     <label class="field col">
       <span class="field-title">Voice source</span>
@@ -2023,11 +2004,7 @@
       {:else}
         <span class="model-state" class:good={reverbReady} class:bad={!reverbReady}>
           <VxIcon name={reverbReady ? "check" : "alert"} size={15} />
-          {reverbReady && reverbRuntimeOk
-            ? "Model downloaded and ready"
-            : reverbReady
-            ? "Model downloaded (set the audio.cpp server below to use it)"
-            : "Model file missing"}
+          {reverbReady ? "Model downloaded and ready" : "Model file missing"}
         </span>
         <button
           type="button"

@@ -119,6 +119,7 @@ base64 = "0.22"
 # Archive / download helpers
 flate2 = "1"
 tar = "0.4"
+zip = { version = "7.2", default-features = false, features = ["deflate-flate2"] }
 tempfile = "3"
 
 # Time / dates

@@ -12,16 +12,14 @@
 # relying on it.
 #
 # AUDIOCPP_REF builds audio.cpp's audiocpp_server from source into the image,
-# for TTS engines no audio.cpp release has yet: `--build-arg
-# AUDIOCPP_REF=reverb-tts` gives Reverb-TTS. Empty (the default) builds nothing
+# from that branch of AUDIOCPP_REPO. Empty (the default) builds nothing
 # and the server downloads the released runtime as before.
 
 ARG DEBIAN_RELEASE=trixie
-# The image the server runs in. It has to provide glibc 2.43 or newer: the
-# audio.cpp runtime that the neural text-to-speech engines download (v0.9.4)
-# is built against it, and on anything older every one of those engines fails
-# to start with "GLIBC_2.43 not found". Debian 13 (trixie) has 2.41; Ubuntu
-# 26.04 has 2.43. The server binary is built on trixie and runs on either.
+# The image the server runs in. It has to provide glibc 2.38 or newer: the
+# audio.cpp runtime that the neural text-to-speech engines download is built
+# against it, and on anything older every one of those engines fails to start
+# with "GLIBC_2.38 not found". Releases before v0.9.9 needed 2.43. The server binary is built on trixie and runs on either.
 ARG RUNTIME_IMAGE=ubuntu:26.04
 
 # ── Build ─────────────────────────────────────────────────────────────────────

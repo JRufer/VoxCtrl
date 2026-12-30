@@ -387,7 +387,7 @@ const signature = await invoke<unknown>('inflect_micro_inspect', { modelDir: '' 
 ---
 
 #### `check_kitten_tts_2_ready(modelDir: string) → boolean`
-Returns whether the Kitten TTS 2 GGUF exists locally and an audio.cpp runtime that can run it is installed (VoxCtrl's own at v0.9.4+, or one on `PATH`).
+Returns whether the Kitten TTS 2 GGUF exists locally and an audio.cpp runtime that can run it is installed (VoxCtrl's own at the pinned release, or one on `PATH`).
 
 #### `download_kitten_tts_2(modelDir: string) → void`
 Downloads the Kitten TTS 2 GGUF (3.3 GB) from the ungated `audio-cpp/audio.cpp-gguf` mirror, installing or upgrading the audio.cpp runtime first.
@@ -396,10 +396,7 @@ Downloads the Kitten TTS 2 GGUF (3.3 GB) from the ungated `audio-cpp/audio.cpp-g
 The built-in preset voice names Settings offers for Kitten TTS 2.
 
 #### `check_reverb_ready(modelDir: string, audiocppServer: string | null) → boolean`
-Returns whether the Reverb-TTS GGUF exists locally and the audio.cpp runtime has the `reverb` family. `audiocppServer` is the **audio.cpp server** path as typed (it need not be saved yet); it replaces the managed runtime for this check and later synthesis.
-
-#### `reverb_runtime_supported(audiocppServer: string | null) → boolean`
-Whether the runtime can run Reverb-TTS at all: true for a user-supplied `audiocpp_server` (the setting, or one on `PATH` with no managed install), false for the managed v0.9.4 runtime.
+Returns whether the Reverb-TTS GGUF exists locally and an audio.cpp runtime that can run it is installed. `audiocppServer` is the **audio.cpp server** path as typed (it need not be saved yet); it replaces the managed runtime for this check and later synthesis.
 
 #### `download_reverb(modelDir: string) → void`
 Downloads `reverb-tts-q8_0.gguf` (875 MB) from the ungated `JRufer/Reverb-TTS-GGUF` repository.

@@ -294,7 +294,7 @@ A release candidate is a SemVer pre-release: `./scripts/bump_version.sh 1.0.0-rc
 ### Pocket-TTS / Breeze-TTS-2 / VoxCPM2 / Kitten TTS 2 / Reverb-TTS / Qwen3-TTS on the GPU
 
 These six engines run through [audio.cpp](https://github.com/0xShug0/audio.cpp)'s
-prebuilt `audiocpp_server` binary (Linux Vulkan release, pinned by
+prebuilt `audiocpp_server` binary (Linux and Windows Vulkan releases, pinned by
 `AUDIOCPP_RELEASE_VERSION` in `crates/voxctrl-tts/src/audiocpp.rs`), which already
 ships a Vulkan backend — no VoxCtrl build feature is needed. Toggling `gpu` in
 Settings for any of them just switches the `backend` the resident server is
@@ -303,26 +303,18 @@ the server reports the failure as a normal TTS error rather than silently
 downgrading. audio.cpp has validated Kitten TTS 2 on CPU and CUDA only, so its
 Vulkan path is the least tested of them.
 
-Reverb-TTS is the exception to "prebuilt": its `reverb` family is not in an
-audio.cpp release yet, so testing it needs `audiocpp_server` built from the
-`reverb-tts` branch of JRufer/audio.cpp and set as `tts.audiocpp_server` (see
-[tts.md](tts.md#reverb-tts-neural-7-languages-voice-cloning)). When a release
-ships the family, bump `AUDIOCPP_RELEASE_VERSION` and set
-`AUDIOCPP_RELEASE_HAS_REVERB` to `true` in `audiocpp.rs`; the managed runtime
-then runs it and the setting becomes optional.
+The **Voices check** workflow (`.github/workflows/voices-check.yml`) runs every
+one of these engines, and Piper, end to end on the CPU of GitHub's Linux and
+Windows runners: it installs the program the way the app does, downloads the
+model, speaks and checks the audio (`crates/voxctrl-tts/tests/voices_live.rs`),
+printing the real-time factor. It runs on pull requests that touch the download
+code, and by hand. It does not cover the GPU: the runners have none.
 
-The **Qwen3-TTS check** workflow (`.github/workflows/qwen3-tts-check.yml`)
-runs Qwen3-TTS end to end on the CPU of a GitHub runner, inside an Ubuntu
-26.04 container because the runtime needs glibc 2.43: it installs the managed
-runtime, downloads the model and speaks with a built-in voice, a set language
-and a clip cloned with its transcript (`crates/voxctrl-tts/tests/qwen3_live.rs`),
-printing the real-time factor and the server's peak memory. It runs on pull
-requests that touch the engine or `audiocpp.rs`, and by hand.
-
-When bumping `AUDIOCPP_RELEASE_VERSION`, run the Qwen3-TTS check and check the release still ships
-`audio-<tag>-bin-ubuntu-x64-vulkan.tar.gz` and that each family VoxCtrl drives
-accepts the same `/v1/audio/speech` fields. Existing installs upgrade on their
-next audio.cpp model download (see the version marker in [tts.md](tts.md#overview)).
+When bumping `AUDIOCPP_RELEASE_VERSION`, check the release still ships
+`audio-<tag>-bin-ubuntu-x64-vulkan-portable.tar.gz` and
+`audio-<tag>-bin-windows-x64-vulkan-portable.zip`, and that the Voices check
+passes. Existing installs upgrade by themselves (see the version marker in
+[tts.md](tts.md#overview)).
 
 ### Noise suppression
 

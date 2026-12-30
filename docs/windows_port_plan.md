@@ -46,8 +46,11 @@ readable, with corrections noted here.
   were 50-byte text files with `.dll` names, and the NSIS hook copied them next
   to `voxctrl.exe`. Removed rather than shipped.
 
+**Since 1.0.76** Piper and the audio.cpp voices install themselves on Windows; the rows
+about them below are history.
+
 **Still outstanding** — notifications via an AUMID, autostart, the named-pipe delivery type
-and its ACL, Piper's Windows auto-install, code signing, and the `voxctrl-platform` extraction.
+and its ACL, code signing, and the `voxctrl-platform` extraction.
 
 ---
 

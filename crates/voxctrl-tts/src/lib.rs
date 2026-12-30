@@ -39,6 +39,7 @@ mod engine;
 mod espeak;
 #[cfg(feature = "playback")]
 mod fifo;
+mod helper;
 pub mod hf;
 pub mod inflect;
 pub mod kitten;
@@ -89,8 +90,7 @@ pub use qwen3::{
     QWEN3_TTS_LICENSE_NOTE, QWEN3_TTS_VOICES,
 };
 pub use reverb::{
-    download_reverb_assets, is_reverb_downloaded, is_reverb_ready, reverb_model_dir, reverb_runtime_supported,
-    REVERB_LANGUAGES, REVERB_LICENSE_NOTE, REVERB_VOICES,
+    download_reverb_assets, is_reverb_ready, reverb_model_dir, REVERB_LANGUAGES, REVERB_LICENSE_NOTE, REVERB_VOICES,
 };
 pub use utterance::{
     playing_time, ErrorCallback, PlaybackCallback, PlaybackStartCallback, Utterance, UtteranceCallback,

@@ -81,8 +81,9 @@ fn have(bin: &str) -> bool {
 
 /// Run a tool that presses keys. False when it failed, and another may be tried:
 /// the tools fail before their first key, on a compositor or a service they
-/// cannot talk to. An error when it had to be stopped, because it may have
-/// pressed some of the keys by then, and a second tool would press those again.
+/// cannot talk to. An error when it was stopped or crashed on the way, because it
+/// may have pressed some of the keys by then, and a second tool would press those
+/// again.
 async fn run(bin: &str, args: &[&str]) -> Result<bool> {
     run_within(Duration::from_secs(3), bin, args).await
 }
@@ -91,6 +92,8 @@ async fn run_within(limit: Duration, bin: &str, args: &[&str]) -> Result<bool> {
     let mut command = tokio::process::Command::new(bin);
     command.args(args).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).kill_on_drop(true);
     match tokio::time::timeout(limit, command.status()).await {
+        // No exit code: a signal ended it.
+        Ok(Ok(status)) if status.code().is_none() => bail!("{bin} crashed, and may have pressed some of the keys"),
         Ok(status) => Ok(status.is_ok_and(|s| s.success())),
         Err(_) => bail!("{bin} did not finish, and may have pressed some of the keys"),
     }
@@ -504,6 +507,7 @@ mod tests {
         assert!(!run_within(limit, "false", &[]).await.unwrap());
         assert!(!run_within(limit, "voxctrl-no-such-tool", &[]).await.unwrap());
         assert!(run_within(limit, "sleep", &["30"]).await.is_err());
+        assert!(run_within(limit, "sh", &["-c", "kill -SEGV $$"]).await.is_err());
     }
 
     #[test]

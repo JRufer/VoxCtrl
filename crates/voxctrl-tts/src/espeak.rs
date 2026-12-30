@@ -6,6 +6,8 @@
 use anyhow::{anyhow, Result};
 use std::process::{Command, ExitStatus};
 
+use crate::helper;
+
 #[cfg(not(target_os = "windows"))]
 const MISSING: &str = "eSpeak-NG is not installed. Install it in Settings → Text-to-Speech, or install \
                        the `espeak-ng` package yourself.";
@@ -15,26 +17,15 @@ const MISSING: &str = "eSpeak-NG is not installed. Settings → Text-to-Speech h
 /// `espeak-ng`, ready for arguments, or an error that says how to get it.
 pub(crate) fn command() -> Result<Command> {
     let exe = voxctrl_config::find_espeak_ng().ok_or_else(|| anyhow!(MISSING))?;
-    #[allow(unused_mut)]
     let mut cmd = Command::new(exe);
-    // Without this a console window flashes up for every sentence.
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    helper::hide_console(&mut cmd);
     Ok(cmd)
 }
 
 /// The error for a run that failed.
 pub(crate) fn failed(status: ExitStatus, stderr: &[u8]) -> anyhow::Error {
-    // STATUS_DLL_NOT_FOUND: Windows could not start it at all.
-    if cfg!(target_os = "windows") && status.code() == Some(0xC000_0135_u32 as i32) {
-        return anyhow!(
-            "eSpeak-NG is installed but Windows cannot start it: the Microsoft Visual C++ Redistributable is \
-             missing. Install it from https://aka.ms/vs/17/release/vc_redist.x64.exe and try again."
-        );
+    if let Some(why) = helper::missing_library("eSpeak-NG", status) {
+        return anyhow!(why);
     }
     let said = String::from_utf8_lossy(stderr);
     match said.trim() {

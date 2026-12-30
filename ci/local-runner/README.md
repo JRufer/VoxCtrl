@@ -18,7 +18,7 @@ Jobs ask for the label `host-main` too, which only the desktop `main` has, so
 no other computer's runners take them.
 
 Everything else stays on GitHub: pull requests from forks, Windows, the jobs
-that need Docker (the server image, the AUR packages, the Qwen3-TTS check),
+that need Docker (the server image, the AUR packages, the Voices check),
 Keys' signed release (the job holds the signing key), and Keys' emulator
 checks. VoxCtrl's Linux release builds run here, but the job that signs and
 publishes them, with the update-signing key, runs on GitHub.

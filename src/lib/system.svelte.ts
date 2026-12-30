@@ -6,14 +6,18 @@ interface SystemPaths {
   data_dir: string;
 }
 
+const guessWindows = navigator.userAgent.includes("Windows");
+
 /**
  * Which system the app runs on and where it keeps its files, so that hints name
  * the real folder: `~/.local/share/voxctrl` means nothing on Windows.
  */
 class System {
-  windows = $state(false);
-  configDir = $state("~/.config/voxctrl");
-  dataDir = $state("~/.local/share/voxctrl");
+  // A first guess from the browser engine, right from the first frame; the app
+  // then answers with the folders as they are.
+  windows = $state(guessWindows);
+  configDir = $state(guessWindows ? "%APPDATA%\\voxctrl" : "~/.config/voxctrl");
+  dataDir = $state(guessWindows ? "%LOCALAPPDATA%\\voxctrl" : "~/.local/share/voxctrl");
   #loading: Promise<void> | null = null;
 
   /** Ask the app once; every caller after the first shares the answer. */

@@ -107,6 +107,9 @@ pub struct ListenerHealth {
     /// problem from "this desktop has no portal", and it needs different advice.
     portal_refused: AtomicBool,
     bound_shortcuts: Mutex<Vec<BoundShortcut>>,
+    /// The stop key, registered on its own only while VoxCtrl speaks. Apart
+    /// from the rest so that registering either again leaves the other listed.
+    transient_shortcuts: Mutex<Vec<BoundShortcut>>,
     /// Windows only: the foreground window belongs to a process elevated above
     /// VoxCtrl's own. UIPI then blocks the `WH_KEYBOARD_LL` hook from seeing
     /// any key while that window has focus — the hook stays installed and the
@@ -181,8 +184,10 @@ impl ListenerHealth {
         self.backend().gestures()
     }
 
+    /// Everything registered right now, the stop key included while it is held.
     pub fn bound_shortcuts(&self) -> Vec<BoundShortcut> {
-        self.bound_shortcuts.lock().map(|s| s.clone()).unwrap_or_default()
+        let read = |list: &Mutex<Vec<BoundShortcut>>| list.lock().map(|s| s.clone()).unwrap_or_default();
+        [read(&self.bound_shortcuts), read(&self.transient_shortcuts)].concat()
     }
 
     /// Hotkeys can fire right now.
@@ -296,6 +301,13 @@ impl ListenerHealth {
         }
     }
 
+    /// What was bound for the shortcuts held only while VoxCtrl needs them.
+    pub fn set_transient_shortcuts(&self, shortcuts: Vec<BoundShortcut>) {
+        if let Ok(mut s) = self.transient_shortcuts.lock() {
+            *s = shortcuts;
+        }
+    }
+
     /// A backend that was running has stopped and cannot recover on its own.
     pub fn set_backend_failed(&self, reason: String) {
         self.set_backend(Backend::None);
@@ -404,6 +416,27 @@ mod tests {
         missing.set_portal_error("no such interface".to_string());
         missing.set_backend(Backend::None);
         assert!(!missing.portal_refused());
+    }
+
+    #[test]
+    fn registering_the_dictation_shortcuts_again_keeps_the_stop_key_listed() {
+        let h = ListenerHealth::default();
+        let bound = |id: &str| BoundShortcut {
+            binding_ids: vec![id.into()],
+            requested: None,
+            trigger_description: String::new(),
+            bound: true,
+        };
+        let listed = |h: &ListenerHealth| -> Vec<String> {
+            h.bound_shortcuts().into_iter().flat_map(|s| s.binding_ids).collect()
+        };
+        h.set_bound_shortcuts(vec![bound("dictate")]);
+        h.set_transient_shortcuts(vec![bound("stop")]);
+        h.set_bound_shortcuts(vec![bound("dictate"), bound("agent")]);
+        assert_eq!(listed(&h), ["dictate", "agent", "stop"]);
+
+        h.set_transient_shortcuts(Vec::new());
+        assert_eq!(listed(&h), ["dictate", "agent"]);
     }
 
     #[test]

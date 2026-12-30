@@ -24,6 +24,15 @@ describe("hints on Windows", () => {
     expect(system.folder(system.dataDir, "models/voxcpm2")).toBe("~/.local/share/voxctrl/models/voxcpm2/");
   });
 
+  test("are Windows ones from the first frame in Windows' browser engine", async () => {
+    const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    vi.resetModules();
+    const fresh = (await import("../../src/lib/system.svelte")).system;
+    expect(fresh.windows).toBe(true);
+    expect(fresh.folder(fresh.dataDir, "models")).toBe("%LOCALAPPDATA%\\voxctrl\\models\\");
+    agent.mockRestore();
+  });
+
   test("name Windows folders and pipes, and nothing from Linux", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "system_paths")
