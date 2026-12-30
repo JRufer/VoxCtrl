@@ -38,9 +38,8 @@ pub fn is_vox_cpm_2_ready(model_dir: &str) -> bool {
     resolve_vox_cpm_2_dir(model_dir).join(VOX_CPM_2_MODEL_FILENAME).exists()
 }
 
-/// Downloads the VoxCPM2 GGUF model into `model_dir`. Ungated, so `hf_token`
-/// is accepted for parity with the other engines but not required.
-pub async fn download_vox_cpm_2_assets(model_dir: &str, hf_token: Option<String>) -> Result<()> {
+/// Downloads the VoxCPM2 GGUF model into `model_dir`.
+pub async fn download_vox_cpm_2_assets(model_dir: &str) -> Result<()> {
     audiocpp::ensure_audiocpp_runtime().await?;
 
     let dir = resolve_vox_cpm_2_dir(model_dir);
@@ -49,13 +48,9 @@ pub async fn download_vox_cpm_2_assets(model_dir: &str, hf_token: Option<String>
     let dest = dir.join(VOX_CPM_2_MODEL_FILENAME);
     if !dest.exists() {
         info!("Downloading VoxCPM2 model ({VOX_CPM_2_GGUF_FILE})...");
-        audiocpp::download_hf_file(
-            &format!("hf://{VOX_CPM_2_GGUF_REPO}/{VOX_CPM_2_GGUF_FILE}"),
-            &dest,
-            hf_token.as_deref(),
-        )
-        .await
-        .context("download voxcpm2 model")?;
+        audiocpp::download_hf_file(&format!("hf://{VOX_CPM_2_GGUF_REPO}/{VOX_CPM_2_GGUF_FILE}"), &dest)
+            .await
+            .context("download voxcpm2 model")?;
     }
 
     info!("VoxCPM2 assets ready in {}", dir.display());
@@ -80,7 +75,6 @@ pub fn read_voice_transcript_file(wav_path_str: &str) -> Option<String> {
 /// that change could still have it set).
 fn resolve_clone_reference(
     cfg: &voxctrl_config::VoxCpm2Config,
-    hf_token: Option<&str>,
 ) -> Result<Option<(std::path::PathBuf, Option<String>)>> {
     let is_clone_mode =
         cfg.voice_mode == "clone" || (!cfg.cloned_voice.trim().is_empty() && cfg.voice_mode != "prompt");
@@ -91,7 +85,7 @@ fn resolve_clone_reference(
     let voice_id = if cfg.cloned_voice.trim().is_empty() { "alba" } else { cfg.cloned_voice.trim() };
     let reference = resolve_wav_reference_clip(voice_id, &cfg.voice_dir)
         .unwrap_or_else(|| "hf://kyutai/tts-voices/alba-mackenna/casual.wav".to_string());
-    let path = resolve_hf_reference_blocking(&reference, hf_token).context("resolve VoxCPM2 reference voice clip")?;
+    let path = resolve_hf_reference_blocking(&reference).context("resolve VoxCPM2 reference voice clip")?;
     let transcript = read_voice_transcript_file(&path.to_string_lossy());
     if cfg.ultimate_cloning {
         match &transcript {
@@ -135,7 +129,7 @@ pub(crate) fn ensure_vox_cpm_2_loaded(config: &TtsConfig, session: &mut Option<A
     }
     AudioCppSession::ensure(session, audiocpp::FAMILY_VOXCPM2, &model_dir, cfg.gpu)?;
 
-    let clone_ref = resolve_clone_reference(cfg, config.hf_token.as_deref())?;
+    let clone_ref = resolve_clone_reference(cfg)?;
     let reference_text = if cfg.ultimate_cloning { clone_ref.as_ref().and_then(|(_, t)| t.as_deref()) } else { None };
     session.as_ref().unwrap().speak(&SpeakRequest {
         text: " ",
@@ -162,7 +156,7 @@ pub(crate) fn synth_vox_cpm_2(
     }
     AudioCppSession::ensure(session, audiocpp::FAMILY_VOXCPM2, &model_dir, cfg.gpu)?;
 
-    let clone_ref = resolve_clone_reference(cfg, config.hf_token.as_deref())?;
+    let clone_ref = resolve_clone_reference(cfg)?;
     let reference_text = if cfg.ultimate_cloning { clone_ref.as_ref().and_then(|(_, t)| t.as_deref()) } else { None };
 
     info!(

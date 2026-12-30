@@ -4,6 +4,7 @@
   // clip, which dictation can write down.
   import { invoke } from "@tauri-apps/api/core";
   import { onMount } from "svelte";
+  import DataDir from "./DataDir.svelte";
   import type { AppConfig } from "../../stores/config";
   import AddOwnVoice from "./AddOwnVoice.svelte";
   import CustomSelect from "./CustomSelect.svelte";
@@ -110,7 +111,7 @@
     downloading = true;
     downloadError = null;
     try {
-      await invoke("download_neutts", { modelDir: cfg.tts.neutts.model_dir, hfToken: cfg.tts.hf_token ?? null });
+      await invoke("download_neutts", { modelDir: cfg.tts.neutts.model_dir });
       ready = true;
     } catch (e) {
       downloadError = String(e);
@@ -378,7 +379,7 @@
       <span>Shared voice folder (leave blank for default)</span>
       <input type="text" bind:value={cfg.tts.neutts.voice_dir} onchange={changedFolder} />
     </div>
-    <p class="hint">Default directory: <code>~/.local/share/voxctrl/cloned-tts-voices/</code></p>
+    <p class="hint">Default directory: <DataDir sub="cloned-tts-voices" /></p>
     {#if folderError}<p class="hint bad-text">{folderError}</p>{/if}
 
     <AddOwnVoice
@@ -413,7 +414,7 @@
       }}
     />
   </div>
-  <p class="hint">Default directory: <code>~/.local/share/voxctrl/models/neutts-mini-1/</code></p>
+  <p class="hint">Default directory: <DataDir sub="models/neutts-mini-1" /></p>
 
   <label class="field">
     <span>Pre-warm on startup</span>

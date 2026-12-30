@@ -124,6 +124,46 @@ pub async fn download_configured_model(
     voxctrl_inference::whisper_cpp::download_model(&model_size, &model_dir).await.map_err(|e| format!("{e:#}"))
 }
 
+/// Where VoxCtrl keeps its files, for the hints in Settings.
+#[derive(Debug, serde::Serialize)]
+pub struct SystemPaths {
+    pub windows: bool,
+    pub config_dir: String,
+    pub data_dir: String,
+}
+
+#[tauri::command]
+pub fn system_paths() -> SystemPaths {
+    let windows = cfg!(target_os = "windows");
+    // `~` is how the folder is written everywhere but on Windows.
+    let home = if windows { None } else { dirs::home_dir() };
+    let show = |dir: Option<std::path::PathBuf>| {
+        let dir = dir.unwrap_or_else(|| std::path::PathBuf::from(".")).join("voxctrl");
+        tilde(&dir, home.as_deref())
+    };
+    SystemPaths { windows, config_dir: show(dirs::config_dir()), data_dir: show(dirs::data_local_dir()) }
+}
+
+fn tilde(path: &std::path::Path, home: Option<&std::path::Path>) -> String {
+    match home.and_then(|home| path.strip_prefix(home).ok()) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
+/// Whether eSpeak-NG is installed, which the eSpeak voice and Inflect Micro
+/// both need, and whether VoxCtrl can install it here.
+#[tauri::command]
+pub async fn espeak_status() -> crate::installer::EspeakStatus {
+    crate::installer::espeak_status()
+}
+
+/// Install eSpeak-NG. The desktop asks for the administrator password.
+#[tauri::command]
+pub async fn install_espeak() -> Result<(), String> {
+    crate::installer::install_espeak().await
+}
+
 /// Re-open the first-run wizard on demand.
 ///
 /// Setup is not a one-time event in practice: a user changes microphone, moves
@@ -192,4 +232,18 @@ pub async fn open_settings_tab(app: tauri::AppHandle, tab: String) -> Result<(),
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tilde;
+    use std::path::Path;
+
+    #[test]
+    fn folders_in_the_home_folder_are_shortened() {
+        let home = Some(Path::new("/home/me"));
+        assert_eq!(tilde(Path::new("/home/me/.config/voxctrl"), home), "~/.config/voxctrl");
+        assert_eq!(tilde(Path::new("/data/voxctrl"), home), "/data/voxctrl");
+        assert_eq!(tilde(Path::new("/home/me/.config/voxctrl"), None), "/home/me/.config/voxctrl");
+    }
 }

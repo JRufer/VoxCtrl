@@ -117,8 +117,8 @@ pub fn is_reverb_downloaded(model_dir: &str) -> bool {
 
 /// Downloads the Reverb-TTS GGUF into `model_dir`, installing or upgrading the
 /// managed audio.cpp runtime first (left alone when `tts.audiocpp_server` is
-/// set). The repository is not gated; `hf_token` is accepted for parity.
-pub async fn download_reverb_assets(model_dir: &str, hf_token: Option<String>) -> Result<()> {
+/// set).
+pub async fn download_reverb_assets(model_dir: &str) -> Result<()> {
     audiocpp::ensure_audiocpp_runtime().await?;
 
     let dir = resolve_reverb_dir(model_dir);
@@ -127,13 +127,9 @@ pub async fn download_reverb_assets(model_dir: &str, hf_token: Option<String>) -
     let dest = dir.join(REVERB_MODEL_FILENAME);
     if !dest.exists() {
         info!("Downloading Reverb-TTS model ({REVERB_GGUF_REPO}/{REVERB_MODEL_FILENAME}, ~875 MB)...");
-        audiocpp::download_hf_file(
-            &format!("hf://{REVERB_GGUF_REPO}/{REVERB_MODEL_FILENAME}"),
-            &dest,
-            hf_token.as_deref(),
-        )
-        .await
-        .context("download reverb-tts model")?;
+        audiocpp::download_hf_file(&format!("hf://{REVERB_GGUF_REPO}/{REVERB_MODEL_FILENAME}"), &dest)
+            .await
+            .context("download reverb-tts model")?;
     }
 
     info!("Reverb-TTS assets ready in {}", dir.display());
@@ -177,7 +173,7 @@ fn language(cfg: &ReverbConfig) -> &str {
 }
 
 /// The reference clip and its (mandatory) transcript, or `None` in preset mode.
-fn resolve_clone_reference(cfg: &ReverbConfig, hf_token: Option<&str>) -> Result<Option<(PathBuf, String)>> {
+fn resolve_clone_reference(cfg: &ReverbConfig) -> Result<Option<(PathBuf, String)>> {
     if !is_clone_mode(cfg) {
         return Ok(None);
     }
@@ -187,8 +183,7 @@ fn resolve_clone_reference(cfg: &ReverbConfig, hf_token: Option<&str>) -> Result
     }
     let reference = resolve_wav_reference_clip(voice_id, &cfg.voice_dir)
         .ok_or_else(|| anyhow::anyhow!("Reverb-TTS voice clip '{voice_id}' was not found in the voice folder."))?;
-    let path =
-        resolve_hf_reference_blocking(&reference, hf_token).context("resolve Reverb-TTS reference voice clip")?;
+    let path = resolve_hf_reference_blocking(&reference).context("resolve Reverb-TTS reference voice clip")?;
     // audio.cpp refuses a reverb clone without `reference_text`.
     let transcript = read_voice_transcript_file(&path).ok_or_else(|| {
         anyhow::anyhow!(
@@ -229,7 +224,7 @@ fn ensure_session<'a>(config: &TtsConfig, session: &'a mut Option<AudioCppSessio
 fn synthesize(config: &TtsConfig, session: &AudioCppSession, text: &str) -> Result<Vec<u8>> {
     let cfg = &config.reverb;
     let language = language(cfg);
-    let clone_ref = resolve_clone_reference(cfg, config.hf_token.as_deref())?;
+    let clone_ref = resolve_clone_reference(cfg)?;
     let speaker = match &clone_ref {
         Some((path, _)) => SpeakerRef::Clone(path),
         None => SpeakerRef::VoiceId(preset_voice(cfg)),
@@ -362,7 +357,7 @@ mod tests {
     #[test]
     fn test_clone_mode_needs_a_selected_clip_and_transcript() {
         let cfg = ReverbConfig { voice_mode: "clone".into(), ..Default::default() };
-        let err = resolve_clone_reference(&cfg, None).unwrap_err().to_string();
+        let err = resolve_clone_reference(&cfg).unwrap_err().to_string();
         assert!(err.contains("no voice clip"), "{err}");
 
         let dir = tempdir().unwrap();
@@ -373,16 +368,16 @@ mod tests {
             voice_dir: dir.path().to_string_lossy().into_owned(),
             ..Default::default()
         };
-        let err = resolve_clone_reference(&cfg, None).unwrap_err().to_string();
+        let err = resolve_clone_reference(&cfg).unwrap_err().to_string();
         assert!(err.contains("transcript"), "{err}");
         std::fs::write(dir.path().join("me.txt"), "  Hello, this is me.\n").unwrap();
-        let (path, transcript) = resolve_clone_reference(&cfg, None).unwrap().unwrap();
+        let (path, transcript) = resolve_clone_reference(&cfg).unwrap().unwrap();
         assert!(path.ends_with("me.wav"));
         assert_eq!(transcript, "Hello, this is me.");
     }
 
     #[test]
     fn test_preset_mode_has_no_clone_reference() {
-        assert!(resolve_clone_reference(&ReverbConfig::default(), None).unwrap().is_none());
+        assert!(resolve_clone_reference(&ReverbConfig::default()).unwrap().is_none());
     }
 }

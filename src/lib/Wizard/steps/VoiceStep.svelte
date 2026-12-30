@@ -5,6 +5,7 @@
   import { get } from "svelte/store";
   import { config } from "../../../stores/config";
   import { status } from "../../../stores/status";
+  import { espeak } from "../../espeak.svelte";
   import { patchConfig, wizard } from "../wizard-state.svelte";
   import {
     TTS_ENGINES,
@@ -29,47 +30,17 @@
   const selectedEngine = $derived(TTS_ENGINES.find((e) => e.id === selected) ?? TTS_ENGINES[0]);
 
   /** engine id → its model/voice files are on disk. */
-  let ready = $state<Record<string, boolean>>({ espeak: true });
+  let ready = $state<Record<string, boolean>>({});
+  /** The engines that run the system's eSpeak-NG program. */
+  const usesEspeak = (id: TtsEngineId) => id === "espeak" || id === "inflect_micro";
+  /** Files on disk, and eSpeak-NG there if the engine needs it. */
+  const usable = (id: TtsEngineId) => !!ready[id] && (!usesEspeak(id) || espeak.installed);
   let checking = $state<Record<string, boolean>>({});
   let downloading = $state<string | null>(null);
   let errors = $state<Record<string, string>>({});
 
   /** Whether this build compiled the Inflect Micro engine at all. */
   let inflectAvailable = $state(true);
-
-  /**
-   * The single HuggingFace access token, shared by every gated model. Without
-   * it those engines cannot be downloaded at all.
-   */
-  let envToken = $state<string | null>(null);
-  const fromEnv = $derived(!!envToken);
-  const hfToken = $derived(envToken ?? ($config.tts.hf_token ?? "").trim());
-  const hasHfToken = $derived(hfToken.length > 0);
-  const gatedEngines = TTS_ENGINES.filter((e) => e.needsHfToken);
-
-  function setHfToken(value: string) {
-    if (fromEnv) return;
-    tokenRejected = false;
-    patchConfig((cfg) => {
-      cfg.tts.hf_token = value.trim() ? value.trim() : null;
-    });
-  }
-
-  /**
-   * Whether a gated engine is still out of reach.
-   */
-  function locked(id: TtsEngineId) {
-    const engine = TTS_ENGINES.find((e) => e.id === id);
-    return !!engine?.needsHfToken && !hasHfToken && !ready[id];
-  }
-
-  let tokenRejected = $state(false);
-
-  const HF_TOKEN_REJECTED_TAG = "hf-token-rejected";
-
-  function isTokenRejection(error: unknown): boolean {
-    return `${error}`.toLowerCase().includes(HF_TOKEN_REJECTED_TAG);
-  }
 
   let playing = $state<string | null>(null);
   let playError = $state<string | null>(null);
@@ -170,14 +141,15 @@
   }
 
   async function refreshAll() {
-    await Promise.all(
-      TTS_ENGINES.map(async (engine) => {
+    await Promise.all([
+      espeak.refresh(),
+      ...TTS_ENGINES.map(async (engine) => {
         checking = { ...checking, [engine.id]: true };
         const ok = await checkEngine(engine.id);
         ready = { ...ready, [engine.id]: ok };
         checking = { ...checking, [engine.id]: false };
       }),
-    );
+    ]);
   }
 
   async function download(id: TtsEngineId) {
@@ -197,7 +169,6 @@
           await invoke("download_pocket_tts", {
             voice: cfg.tts.pocket_tts?.voice,
             voiceDir: cfg.tts.pocket_tts?.voice_dir,
-            hfToken: cfg.tts.hf_token,
           });
           break;
         case "inflect_micro":
@@ -208,57 +179,53 @@
         case "breeze_tts_2":
           await invoke("download_breeze_tts_2", {
             modelDir: cfg.tts.breeze_tts_2?.model_dir ?? "",
-            hfToken: cfg.tts.hf_token,
           });
           break;
         case "vox_cpm_2":
           await invoke("download_vox_cpm_2", {
             modelDir: cfg.tts.vox_cpm_2?.model_dir ?? "",
-            hfToken: cfg.tts.hf_token,
           });
           break;
         case "kitten_tts_2":
           await invoke("download_kitten_tts_2", {
             modelDir: cfg.tts.kitten_tts_2?.model_dir ?? "",
-            hfToken: cfg.tts.hf_token,
           });
           break;
         case "qwen3_tts":
           await invoke("download_qwen3_tts", {
             modelDir: cfg.tts.qwen3_tts?.model_dir ?? "",
-            hfToken: cfg.tts.hf_token,
           });
           break;
         case "espeak":
           break;
       }
-      tokenRejected = false;
       ready = { ...ready, [id]: true };
       wizard.clearIssue(`tts-download-${id}`);
     } catch (e) {
       const engine = TTS_ENGINES.find((t) => t.id === id);
-      const rejected = isTokenRejection(e);
-      if (rejected) tokenRejected = true;
-
-      setErr(
-        id,
-        rejected
-          ? `HuggingFace did not accept that access token, so ${engine?.name ?? id} could not be ` +
-            `downloaded. Check the token is a valid read token, and that the same account has ` +
-            `accepted the licence at ${engine?.licenceUrl ?? "huggingface.co"}.`
-          : `${e}`,
-      );
+      setErr(id, `${e}`);
       wizard.recordIssue({
         id: `tts-download-${id}`,
         step: STEP,
-        title: rejected
-          ? `${engine?.name ?? id} could not be downloaded — HuggingFace did not accept the access token.`
-          : `${engine?.name ?? id} could not be downloaded — speech output will stay silent.`,
+        title: `${engine?.name ?? id} could not be downloaded — speech output will stay silent.`,
         detail: `engine=${id}\n${e}`,
       });
     } finally {
       downloading = null;
     }
+  }
+
+  async function installEspeak(id: TtsEngineId) {
+    if (await espeak.install()) {
+      wizard.clearIssue("tts-espeak-install");
+      return;
+    }
+    wizard.recordIssue({
+      id: "tts-espeak-install",
+      step: STEP,
+      title: "eSpeak-NG could not be installed — the voices that need it will stay silent.",
+      detail: `engine=${id}\n${espeak.error ?? ""}`,
+    });
   }
 
   const GPU_CAPABLE: TtsEngineId[] = ["pocket_tts", "breeze_tts_2", "vox_cpm_2", "kitten_tts_2", "qwen3_tts"];
@@ -288,7 +255,6 @@
   }
 
   function pick(id: TtsEngineId) {
-    if (locked(id)) return;
     patchConfig((cfg) => {
       cfg.tts.enabled = true;
       cfg.tts.engine = id;
@@ -352,12 +318,17 @@
       setBlocker(STEP, `Downloading ${TTS_ENGINES.find((e) => e.id === downloading)?.name}…`);
       return;
     }
-    if (locked(selected)) {
-      setBlocker(STEP, "Enter a HuggingFace access token, or pick a voice that does not need one.");
-      return;
-    }
     if (selected === "inflect_micro" && !inflectAvailable) {
       setBlocker(STEP, "This build has no Inflect Micro engine — pick another voice or skip.");
+      return;
+    }
+    if (ready[selected] && !usable(selected)) {
+      setBlocker(
+        STEP,
+        espeak.installing
+          ? "Installing eSpeak-NG…"
+          : "Install eSpeak-NG for this voice, pick another, or turn speech output off to continue.",
+      );
       return;
     }
     setBlocker(
@@ -370,9 +341,6 @@
 
   onMount(() => {
     void refreshAll();
-    invoke<string | null>("hf_token_env")
-      .then((t) => (envToken = t && t.trim() ? t.trim() : null))
-      .catch(() => (envToken = null));
     invoke<boolean>("inflect_micro_available")
       .then((v) => (inflectAvailable = v))
       .catch(() => (inflectAvailable = false));
@@ -398,11 +366,10 @@
     };
   });
 
-  const isSelectedReady = $derived(!!ready[selected]);
-  const isSelectedLocked = $derived(locked(selected));
+  const isSelectedReady = $derived(usable(selected));
   const isSelectedUnavailable = $derived(selected === "inflect_micro" && !inflectAvailable);
   const canPlaySelected = $derived(
-    isSelectedReady && !isSelectedUnavailable && !isSelectedLocked && !downloading,
+    isSelectedReady && !isSelectedUnavailable && !downloading,
   );
 </script>
 
@@ -435,7 +402,7 @@
     </div>
   </div>
 
-  <!-- Unified Audition & Simplified HuggingFace Token Toolbar -->
+  <!-- Audition toolbar -->
   <div class="toolbar">
     <div class="audition-panel">
       <button
@@ -446,8 +413,8 @@
           ? "Stop"
           : isSelectedReady
             ? "Play a sample"
-            : isSelectedLocked
-              ? "Needs a HuggingFace access token"
+            : ready[selected]
+              ? "Install eSpeak-NG first"
               : "Download this voice first"}
         onclick={() => {
           if (playing) {
@@ -481,49 +448,10 @@
             <span class="good">Speaking sample aloud…</span>
           {:else if downloading}
             <span class="warn">Downloading voice…</span>
-          {:else if isSelectedLocked}
-            <span class="bad">Locked (token required)</span>
           {:else if isSelectedReady}
             <span class="ready">Ready for playback</span>
           {:else}
-            <span class="dim">Download voice first</span>
-          {/if}
-        </span>
-      </div>
-    </div>
-
-    <!-- Simplified HuggingFace Token UI -->
-    <div
-      class="hf-bar"
-      class:needed={enabled && (tokenRejected || gatedEngines.some((e) => locked(e.id)))}
-    >
-      <div class="hf-header">
-        <span class="hf-title">HuggingFace access token</span>
-        <span class="hf-sub">optional — speeds up downloads if you have one</span>
-      </div>
-      <div class="hf-control">
-        <input
-          class="hf-input"
-          type="password"
-          autocomplete="off"
-          spellcheck="false"
-          placeholder="hf_…"
-          readonly={fromEnv}
-          title={fromEnv
-            ? "Set by the HF_TOKEN environment variable"
-            : "Enter a HuggingFace read token for gated models"}
-          value={hfToken}
-          oninput={(e) => setHfToken((e.currentTarget as HTMLInputElement).value)}
-        />
-        <span class="hf-state" class:ok={hasHfToken && !tokenRejected} class:bad={tokenRejected}>
-          {#if tokenRejected}
-            did not accept this token
-          {:else if fromEnv}
-            HF_TOKEN environment variable
-          {:else if hasHfToken}
-            ✓ token saved
-          {:else}
-            {gatedEngines.length > 0 ? "token required for gated voices" : "no voice here needs one"}
+            <span class="dim">{ready[selected] ? "Install eSpeak-NG first" : "Download voice first"}</span>
           {/if}
         </span>
       </div>
@@ -559,12 +487,9 @@
       {@const isReady = !!ready[engine.id]}
       {@const busy = downloading === engine.id}
       {@const unavailable = engine.id === "inflect_micro" && !inflectAvailable}
-      {@const needsToken = locked(engine.id)}
       <div
         class="vx-card card"
         class:vx-on={on}
-        class:locked={needsToken}
-        aria-disabled={needsToken}
         role="radio"
         aria-checked={on}
         tabindex="0"
@@ -585,8 +510,10 @@
         </div>
 
         <div class="actions">
-          {#if engine.mb === 0}
-            <div class="bundled">bundled · zero download</div>
+          {#if engine.id === "espeak"}
+            {#if espeak.installed}
+              <div class="bundled ok">✓ Installed</div>
+            {/if}
           {:else if busy}
             <button class="vx-btn dl" disabled><span class="vx-spinner"></span> Downloading…</button>
           {:else if isReady}
@@ -594,7 +521,7 @@
           {:else}
             <button
               class="vx-btn dl"
-              disabled={!!downloading || unavailable || needsToken}
+              disabled={!!downloading || unavailable}
               onclick={(e) => {
                 e.stopPropagation();
                 // Downloading a voice is choosing it: otherwise Continue would
@@ -605,6 +532,46 @@
             >
               ↓ Download {formatSize(engine.mb)}
             </button>
+          {/if}
+          {#if usesEspeak(engine.id) && espeak.status && !espeak.installed}
+            {#if espeak.installing}
+              <button class="vx-btn dl" disabled><span class="vx-spinner"></span> Installing eSpeak-NG…</button>
+            {:else if espeak.status.can_install}
+              <button
+                class="vx-btn dl"
+                disabled={unavailable}
+                onclick={(e) => {
+                  e.stopPropagation();
+                  pick(engine.id);
+                  void installEspeak(engine.id);
+                }}
+              >
+                ↓ Install eSpeak-NG
+              </button>
+            {:else}
+              {#if espeak.status.download_url}
+                <button
+                  class="vx-btn dl"
+                  disabled={unavailable}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    pick(engine.id);
+                    void espeak.download();
+                  }}
+                >
+                  ↓ Download eSpeak-NG
+                </button>
+              {/if}
+              <button
+                class="vx-btn dl"
+                onclick={(e) => {
+                  e.stopPropagation();
+                  void espeak.refresh();
+                }}
+              >
+                Check again for eSpeak-NG
+              </button>
+            {/if}
           {/if}
         </div>
 
@@ -623,22 +590,26 @@
         </div>
 
         <div class="note">
-          {#if needsToken}
-            <span class="bad">
-              Needs a HuggingFace access token — enter one above to unlock this voice.
-            </span>
-          {:else if errors[engine.id]}
+          {#if errors[engine.id]}
             <span class="bad">{errors[engine.id]}</span>
-          {:else if engine.needsHfToken && !hasHfToken && isReady}
-            <span class="ok">
-              Already downloaded — the token is only needed to fetch the weights, so this voice
-              works without one.
-            </span>
           {:else if unavailable}
             <span class="bad">
               This build was compiled without the `inflect-micro` feature, so this engine cannot
               synthesize.
             </span>
+          {:else if usesEspeak(engine.id) && espeak.error}
+            <span class="bad">{espeak.error}</span>
+          {:else if usesEspeak(engine.id) && espeak.status && !espeak.installed}
+            {#if espeak.status.can_install}
+              Needs eSpeak-NG from your system's packages. Your desktop will ask for your password.
+            {:else if espeak.status.download_url}
+              Needs eSpeak-NG. Download it, open <code>espeak-ng.msi</code> and follow the installer,
+              then click Check again.
+            {:else if espeak.status.manual_command}
+              Needs eSpeak-NG. In a terminal, run <code>{espeak.status.manual_command}</code>
+            {:else}
+              Needs eSpeak-NG, which VoxCtrl can't install on this system.
+            {/if}
           {:else}
             {engine.note}
           {/if}
@@ -847,89 +818,10 @@
     color: var(--vx-gold-1);
   }
 
-  .audition-hint .bad {
-    color: var(--vx-bad);
-  }
-
   .audition-hint .dim {
     color: var(--vx-txt-3);
   }
 
-  /* Compact HuggingFace Token Bar */
-  .hf-bar {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 4px 10px;
-    border-radius: 8px;
-    border: 1px solid transparent;
-    background: rgba(0, 0, 0, 0.2);
-  }
-
-  .hf-bar.needed {
-    border-color: color-mix(in srgb, var(--vx-gold-1) 45%, transparent);
-    background: color-mix(in srgb, var(--vx-gold-1) 6%, transparent);
-  }
-
-  .hf-header {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    text-align: right;
-  }
-
-  .hf-title {
-    font-size: 11.5px;
-    font-weight: 600;
-  }
-
-  .hf-sub {
-    font-size: 10px;
-    color: var(--vx-txt-3);
-  }
-
-  .hf-control {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  .hf-input {
-    width: 170px;
-    padding: 5px 8px;
-    font-size: 11.5px;
-    font-family: inherit;
-    color: inherit;
-    background: rgba(0, 0, 0, 0.45);
-    border: 1px solid var(--vx-line);
-    border-radius: 6px;
-    outline: none;
-    transition: border-color 0.2s;
-  }
-
-  .hf-input:focus {
-    border-color: var(--vx-cyan-0);
-  }
-
-  .hf-input[readonly] {
-    color: var(--vx-txt-2);
-    cursor: not-allowed;
-  }
-
-  .hf-state {
-    font-size: 9.5px;
-    font-family: var(--vx-mono);
-    color: var(--vx-txt-3);
-    white-space: nowrap;
-  }
-
-  .hf-state.ok {
-    color: var(--vx-good);
-  }
-
-  .hf-state.bad {
-    color: var(--vx-bad);
-  }
 
   .non-commercial-notice {
     flex: none;
@@ -979,14 +871,6 @@
     transition: all 0.2s;
   }
 
-  .card.locked {
-    opacity: 0.55;
-  }
-
-  .card.locked .name {
-    color: var(--vx-txt-2);
-  }
-
   .card-head {
     display: flex;
     justify-content: space-between;
@@ -1017,6 +901,7 @@
 
   .actions {
     display: grid;
+    gap: 6px;
   }
 
   .dl {
@@ -1080,10 +965,6 @@
     word-break: break-word;
   }
 
-  .note .ok {
-    color: var(--vx-good);
-  }
-
   .play-error {
     flex: none;
     font-size: 12px;
@@ -1113,24 +994,6 @@
     .toolbar {
       flex-direction: column;
       align-items: stretch;
-    }
-
-    .hf-bar {
-      flex-wrap: wrap;
-      padding: 8px 10px;
-    }
-
-    .hf-header {
-      flex: 1 1 200px;
-      text-align: left;
-    }
-
-    .hf-control {
-      flex: 1 1 200px;
-    }
-
-    .hf-input {
-      width: 100%;
     }
   }
 

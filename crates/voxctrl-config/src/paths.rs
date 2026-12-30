@@ -49,6 +49,28 @@ pub fn find_in_path(name: &str) -> Option<PathBuf> {
     dirs.into_iter().map(|dir| dir.join(search_name.as_ref())).find(|p| p.is_file())
 }
 
+/// The eSpeak-NG program: on the search path, or on Windows also where its
+/// installer puts it.
+///
+/// The installer does add itself to `PATH`, but a program that was already
+/// running keeps the `PATH` it started with. Looking in the folder as well lets
+/// VoxCtrl use eSpeak-NG right after it is installed, without a restart.
+pub fn find_espeak_ng() -> Option<PathBuf> {
+    find_in_path("espeak-ng").or_else(|| {
+        if !cfg!(target_os = "windows") {
+            return None;
+        }
+        espeak_ng_in(["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"].into_iter().filter_map(std::env::var_os))
+    })
+}
+
+fn espeak_ng_in(program_files: impl IntoIterator<Item = std::ffi::OsString>) -> Option<PathBuf> {
+    program_files
+        .into_iter()
+        .map(|dir| PathBuf::from(dir).join("eSpeak NG").join("espeak-ng.exe"))
+        .find(|exe| exe.is_file())
+}
+
 // ── Helper binaries ───────────────────────────────────────────────────────────
 
 /// Find one of VoxCtrl's helper executables (`voxctrl-llm-sidecar`,
@@ -89,4 +111,21 @@ pub fn find_helper_binary(name: &str) -> Option<PathBuf> {
     }
 
     None
+}
+
+#[cfg(test)]
+mod espeak_tests {
+    use super::*;
+
+    #[test]
+    fn espeak_is_found_where_its_windows_installer_puts_it() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = || [root.path().join("empty").into_os_string(), root.path().join("Program Files").into_os_string()];
+        assert_eq!(espeak_ng_in(dirs()), None);
+
+        let exe = root.path().join("Program Files").join("eSpeak NG").join("espeak-ng.exe");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"").unwrap();
+        assert_eq!(espeak_ng_in(dirs()), Some(exe));
+    }
 }

@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import type { OutputTarget } from "./routing-types";
+  import { system } from "../system.svelte";
   import CustomSelect from "./CustomSelect.svelte";
   import VxModal from "../ui/VxModal.svelte";
   import VxIcon from "../ui/VxIcon.svelte";
@@ -191,6 +192,7 @@
 
   // Load flat states from editingTarget
   onMount(() => {
+    void system.load();
     if (editingTarget) {
       if (!editingTarget.processing) {
         editingTarget.processing = {};
@@ -343,9 +345,10 @@
               { value: "clipboard", label: "Save to Clipboard" },
               { value: "exec", label: "Execute Command" },
               { value: "file", label: "Write to File" },
-              { value: "pipe", label: "FIFO Named Pipe" },
-              { value: "socket", label: "TCP / Unix Socket" },
-              { value: "dbus", label: "DBus Signal" },
+              { value: "pipe", label: system.windows ? "Named Pipe" : "FIFO Named Pipe" },
+              { value: "socket", label: system.windows ? "TCP Socket" : "TCP / Unix Socket" },
+              // Linux only; a target brought over from Linux still shows what it is.
+              ...(system.windows && editingTarget.delivery !== "dbus" ? [] : [{ value: "dbus", label: "DBus Signal" }]),
               { value: "http", label: "HTTP Custom Client" },
               { value: "webhook", label: "Send Webhook Event" },
               { value: "mcp", label: "Call MCP Server Tool" },
@@ -375,7 +378,7 @@
               <input
                 type="text"
                 bind:value={editingTarget.command}
-                placeholder="e.g. xdg-open {'{text}'}"
+                placeholder={system.windows ? "e.g. explorer {text}" : "e.g. xdg-open {text}"}
                 class="full-width-input {commandError ? 'border-red-500! ring-2! ring-red-500/20! focus:border-red-500! focus:ring-red-500/20!' : ''}"
               />
               <p class="hint">Use <code>{"{text}"}</code> inside the command string as a placeholder to substitute transcribed speech.</p>
@@ -396,7 +399,7 @@
               <input
                 type="text"
                 bind:value={editingTarget.file_path}
-                placeholder="e.g. /home/user/notes.md"
+                placeholder={system.windows ? "e.g. C:\\Users\\me\\notes.md" : "e.g. /home/user/notes.md"}
               />
             </label>
             <label class="field">
@@ -461,23 +464,25 @@
               <span>Socket Port (TCP)</span>
               <input type="number" bind:value={editingTarget.socket_port} placeholder="9000" />
             </label>
-            <label class="field">
-              <span>Unix Socket Path (Optional fallback)</span>
-              <input type="text" bind:value={editingTarget.socket_unix} placeholder="/tmp/app.sock" />
-            </label>
+            {#if !system.windows}
+              <label class="field">
+                <span>Unix Socket Path (Optional fallback)</span>
+                <input type="text" bind:value={editingTarget.socket_unix} placeholder="/tmp/app.sock" />
+              </label>
+            {/if}
           </div>
         {/if}
 
         {#if editingTarget.delivery === "pipe"}
           <div class="morph-section">
-            <h5>FIFO Named Pipe settings</h5>
+            <h5>{system.windows ? "Named Pipe settings" : "FIFO Named Pipe settings"}</h5>
             <label class="field">
-              <span>FIFO Pipe Path (Input)</span>
-              <input type="text" bind:value={editingTarget.pipe_path} placeholder="e.g. /tmp/agent.in" />
+              <span>{system.windows ? "Pipe Path (Input)" : "FIFO Pipe Path (Input)"}</span>
+              <input type="text" bind:value={editingTarget.pipe_path} placeholder={system.windows ? "e.g. \\\\.\\pipe\\agent-in" : "e.g. /tmp/agent.in"} />
             </label>
             <label class="field">
               <span>Response Pipe Path (Optional TTS Loopback)</span>
-              <input type="text" bind:value={editingTarget.response_pipe} placeholder="e.g. /tmp/agent.out" />
+              <input type="text" bind:value={editingTarget.response_pipe} placeholder={system.windows ? "e.g. \\\\.\\pipe\\agent-out" : "e.g. /tmp/agent.out"} />
             </label>
           </div>
         {/if}
@@ -593,10 +598,10 @@
               <input
                 type="text"
                 bind:value={editingTarget.mcp_path}
-                placeholder="e.g. /run/user/1000/voxctrl-mcp.sock"
+                placeholder={system.windows ? "e.g. \\\\.\\pipe\\my-server" : "e.g. /run/user/1000/voxctrl-mcp.sock"}
                 class="full-width-input"
               />
-              <p class="hint">Leave empty for VoxCtrl's own server (<code>$XDG_RUNTIME_DIR/voxctrl-mcp.sock</code> on Linux, <code>\\.\pipe\voxctrl-mcp</code> on Windows).</p>
+              <p class="hint">Leave empty for VoxCtrl's own server (<code>{system.windows ? "\\\\.\\pipe\\voxctrl-mcp" : "$XDG_RUNTIME_DIR/voxctrl-mcp.sock"}</code>).</p>
             </div>
 
             <div class="field col">

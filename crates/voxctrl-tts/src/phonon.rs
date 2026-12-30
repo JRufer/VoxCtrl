@@ -139,8 +139,8 @@ pub fn is_phonon_ready(model_dir: &str) -> bool {
 }
 
 /// Downloads the checkpoint into `model_dir`, and `voice` when it is a
-/// catalog voice. The repositories are public, so `hf_token` is optional.
-pub async fn download_phonon_assets(model_dir: &str, voice: &str, hf_token: Option<String>) -> Result<()> {
+/// catalog voice.
+pub async fn download_phonon_assets(model_dir: &str, voice: &str) -> Result<()> {
     let dir = resolve_phonon_dir(model_dir);
     tokio::fs::create_dir_all(&dir).await.with_context(|| format!("create Phonon model dir {}", dir.display()))?;
     for file in MODEL_FILES {
@@ -149,12 +149,12 @@ pub async fn download_phonon_assets(model_dir: &str, voice: &str, hf_token: Opti
             continue;
         }
         info!("Downloading Phonon {file}...");
-        audiocpp::download_hf_file(&format!("hf://{MODEL_REPO}/{file}@{MODEL_REVISION}"), &dest, hf_token.as_deref())
+        audiocpp::download_hf_file(&format!("hf://{MODEL_REPO}/{file}@{MODEL_REVISION}"), &dest)
             .await
             .with_context(|| format!("download Phonon {file}"))?;
     }
     if let Some(v) = phonon_voice(voice) {
-        audiocpp::resolve_hf_reference(&voice_reference(v), hf_token.as_deref())
+        audiocpp::resolve_hf_reference(&voice_reference(v))
             .await
             .with_context(|| format!("download the Phonon voice {}", v.name))?;
     }
@@ -223,9 +223,8 @@ mod model {
                 }
             } else if voice != PHONON_DEFAULT_VOICE && !self.voices.contains(voice) {
                 let v = phonon_voice(voice).expect("chosen_voice returns catalog names");
-                let path =
-                    crate::audiocpp::resolve_hf_reference_blocking(&voice_reference(v), config.hf_token.as_deref())
-                        .with_context(|| format!("download the Phonon voice {voice}"))?;
+                let path = crate::audiocpp::resolve_hf_reference_blocking(&voice_reference(v))
+                    .with_context(|| format!("download the Phonon voice {voice}"))?;
                 self.synth.add_voice_file(voice, &path).with_context(|| format!("load the Phonon voice {voice}"))?;
                 self.voices.insert(voice.to_string());
             }

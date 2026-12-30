@@ -18,7 +18,6 @@ function config(engine: string, voice = "alba") {
       response_overlay: true,
       speed: 1.0,
       gpu: false,
-      hf_token: null,
       snippets: {},
       memory_mode: "always_loaded",
       idle_unload_secs: 900,
@@ -53,7 +52,6 @@ beforeEach(() => {
     if (cmd === "download_qwen3_tts") return null;
     if (cmd === "list_pocket_tts_voices") return SHARED_VOICES;
     if (cmd.startsWith("list_") || cmd.includes("voices") || cmd.includes("catalogue")) return [];
-    if (cmd === "hf_token_env") return null;
     if (cmd === "accelerator_support") return {};
     return false;
   });
@@ -71,7 +69,7 @@ describe("TTS tab: Qwen3-TTS", () => {
     expect(await screen.findByText(/Model files missing/)).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: /Download/ }));
     await waitFor(() => expect(calls.some(c => c.cmd === "download_qwen3_tts")).toBe(true));
-    expect(calls.find(c => c.cmd === "download_qwen3_tts")?.args).toEqual({ modelDir: "", hfToken: null });
+    expect(calls.find(c => c.cmd === "download_qwen3_tts")?.args).toEqual({ modelDir: "" });
     expect(await screen.findByText(/Model weights downloaded and ready/)).toBeTruthy();
   });
 
