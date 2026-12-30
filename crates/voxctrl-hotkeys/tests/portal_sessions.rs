@@ -270,13 +270,20 @@ async fn shortcuts_keep_working_as_sessions_come_and_go() {
 
     // While VoxCtrl speaks it holds a second session for the stop key.
     let stop = binding(TTS_STOP_BINDING_ID, "Stop", &["KEY_ESC"], GestureType::Hold);
-    reload(vec![toggle("Dictate"), hold.clone(), stop]).await;
+    reload(vec![toggle("Dictate"), hold.clone(), stop.clone()]).await;
     assert_eq!(desktop.lock().unwrap().sessions.len(), 2);
+    let listed = || health.bound_shortcuts().iter().map(|s| s.binding_ids[0].clone()).collect::<Vec<_>>();
+    assert_eq!(listed(), ["toggle", "hold", TTS_STOP_BINDING_ID]);
     assert_eq!(press(&conn, &desktop, &mut rx, TOGGLE).await, [GestureKind::Start], "one press counted twice");
     assert_eq!(press(&conn, &desktop, &mut rx, TOGGLE).await, [GestureKind::Stop]);
     assert_eq!(press(&conn, &desktop, &mut rx, "voxctrl_key_esc").await, whole);
 
+    // The dictation shortcuts are registered again meanwhile.
+    reload(vec![toggle("Dictate now"), hold.clone(), stop]).await;
+    assert_eq!(listed(), ["toggle", "hold", TTS_STOP_BINDING_ID], "the stop key is held but no longer listed");
+
     reload(vec![toggle("Dictate"), hold.clone()]).await;
+    assert_eq!(listed(), ["toggle", "hold"]);
     assert_eq!(desktop.lock().unwrap().sessions.len(), 1);
     assert_eq!(press(&conn, &desktop, &mut rx, HOLD).await, whole);
 

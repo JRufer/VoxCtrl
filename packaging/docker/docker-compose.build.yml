@@ -7,9 +7,8 @@
 # With a GPU, name docker-compose.gpu.yml before this file and set
 # VOXCTRL_BUILD_FEATURES=vulkan in .env.
 #
-# For Reverb-TTS, set VOXCTRL_BUILD_AUDIOCPP_REF=reverb-tts in .env: the image
-# then builds audio.cpp's server from that branch and uses it, with no
-# VOXCTRL_SERVER_AUDIOCPP_SERVER needed. It adds a long compile (tens of
+# To use a branch of JRufer/audio.cpp instead of the release the server downloads,
+# set VOXCTRL_BUILD_AUDIOCPP_REF to it in .env. It adds a long compile (tens of
 # minutes); VOXCTRL_BUILD_AUDIOCPP_JOBS (default 2) trades memory for speed.
 
 services:

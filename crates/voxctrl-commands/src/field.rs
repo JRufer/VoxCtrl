@@ -307,6 +307,56 @@ const NOT_AN_EDIT: &[&str] = &[
     "your",
 ];
 
+/// Whether what follows "make sure" says how the text should be: "this email is
+/// polite", "that the text has no typos". Not what should happen with it: "you
+/// reply to this email", "this email is sent today".
+fn sure_how_it_reads(w: &[String]) -> bool {
+    const HOW: &[&str] =
+        &["is", "are", "isn't", "aren't", "sounds", "sound", "reads", "read", "has", "have", "doesn't", "don't"];
+    const DONE_WITH_IT: &[&str] = &[
+        "sent",
+        "delivered",
+        "saved",
+        "deleted",
+        "archived",
+        "read",
+        "answered",
+        "forwarded",
+        "copied",
+        "cc'd",
+        "shared",
+        "emailed",
+        "mailed",
+        "submitted",
+        "uploaded",
+        "published",
+        "moved",
+        "filed",
+        "backed",
+        "attached",
+        "pinned",
+        "flagged",
+        "inbox",
+        "outbox",
+        "drafts",
+        "folder",
+        "spam",
+        "trash",
+        "send",
+        "arrive",
+        "scheduled",
+        "marked",
+        "printed",
+        "posted",
+        "get",
+        "go",
+    ];
+    let w = if w.first().is_some_and(|t| t == "that") { &w[1..] } else { w };
+    let Some(verb) = w.iter().position(|t| is_in(t, HOW)) else { return false };
+    let starts_with_text = matches!(w[0].as_str(), "this" | "these" | "the" | "my" | "it" | "there");
+    starts_with_text && (1..=3).contains(&verb) && !w[verb + 1..].iter().any(|t| is_in(t, DONE_WITH_IT))
+}
+
 /// Whether `text`, already for the agent, asks to change the text the person
 /// has selected: "make this shorter", "fix the grammar", "translate this to
 /// Spanish". Only plain cases: anything else goes to the agent, which can ask
@@ -329,7 +379,10 @@ pub fn is_selection_edit(text: &str, agent_name: &str) -> bool {
         // "Make a summary of this email" and "make me a list" ask for new text,
         // "make a shorter version of this email" for this text changed.
         "make" => {
-            let new_text = matches!(next, "a" | "an" | "me" | "some" | "sure") && !w.iter().any(|t| t == "version");
+            let new_text = matches!(next, "a" | "an" | "me" | "some") && !w.iter().any(|t| t == "version");
+            if next == "sure" {
+                return about_text && sure_how_it_reads(&w[2..]);
+            }
             this || (about_text && !new_text)
         }
         "turn" | "convert" => (this || about_text) && w[1..].iter().any(|t| t == "into"),
@@ -520,6 +573,10 @@ mod tests {
             "Tidy up the wording",
             "Make my email more formal",
             "Make a shorter version of this email",
+            "Make sure this email is polite",
+            "Make sure this email is in French",
+            "Make sure that the text has no typos",
+            "Make sure there are no typos",
             "Translate this to Spanish",
             "Translate to French",
             "Turn this into bullet points",
@@ -550,6 +607,12 @@ mod tests {
             "Clean the kitchen",
             "Make a summary of this email",
             "Make me a list from the text",
+            "Make sure you reply to this email",
+            "Make sure this email is sent today",
+            "Make sure this email is copied to Bob",
+            "Make sure this file is backed up",
+            "Make sure this email is in my inbox",
+            "Make sure Bob is copied on this email",
             "Change that to seventy degrees",
             "Delete that",
             "",

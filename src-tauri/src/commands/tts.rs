@@ -19,7 +19,8 @@ pub async fn speak_text(state: State<'_, Arc<AppState>>, text: String, voice: Op
 
 #[tauri::command]
 pub async fn check_voice_downloaded(voice_name: String, voice_dir: String) -> Result<bool, String> {
-    Ok(voxctrl_tts::is_voice_downloaded(&voice_name, &voice_dir))
+    // The voice alone says nothing: Download also fetches the Piper program.
+    Ok(voxctrl_tts::piper_binary().is_some() && voxctrl_tts::is_voice_downloaded(&voice_name, &voice_dir))
 }
 
 #[tauri::command]
@@ -86,26 +87,13 @@ pub fn list_phonon_voices() -> serde_json::Value {
     serde_json::json!({ "compiled": voxctrl_tts::PHONON_COMPILED, "voices": voxctrl_tts::PHONON_VOICES })
 }
 
-/// Whether the Reverb-TTS model is downloaded. Whether the runtime can run it
-/// is `reverb_runtime_supported`, which Settings shows separately. Takes the
-/// audio.cpp server path as typed, which may not be saved yet.
+/// Takes the audio.cpp server path as typed, which may not be saved yet.
 #[tauri::command]
 pub async fn check_reverb_ready(model_dir: String, audiocpp_server: Option<String>) -> Result<bool, String> {
     if let Some(path) = audiocpp_server.as_deref() {
         voxctrl_tts::set_audiocpp_server_override(path);
     }
-    Ok(voxctrl_tts::is_reverb_downloaded(&model_dir))
-}
-
-/// Whether the configured audio.cpp runtime can run Reverb at all. No released
-/// audio.cpp build ships the `reverb` family yet, so this is false until the
-/// user points "audio.cpp server" at a build that has it.
-#[tauri::command]
-pub fn reverb_runtime_supported(audiocpp_server: Option<String>) -> bool {
-    if let Some(path) = audiocpp_server.as_deref() {
-        voxctrl_tts::set_audiocpp_server_override(path);
-    }
-    voxctrl_tts::reverb_runtime_supported()
+    Ok(voxctrl_tts::is_reverb_ready(&model_dir))
 }
 
 #[tauri::command]

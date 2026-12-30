@@ -9,7 +9,7 @@ VoxCtrl includes a neural TTS engine for voice output. This is useful for readin
 Six of the neural engines — Pocket-TTS, Breeze-TTS-2, VoxCPM2, Kitten TTS 2,
 Reverb-TTS and Qwen3-TTS — run through [audio.cpp](https://github.com/0xShug0/audio.cpp), a ggml-based,
 Apache-2.0-licensed C++ inference engine with a Vulkan GPU backend. VoxCtrl
-downloads audio.cpp's prebuilt binaries (release `v0.9.4`, pinned as
+downloads audio.cpp's prebuilt binaries (release `v0.9.9`, Linux and Windows, pinned as
 `AUDIOCPP_RELEASE_VERSION` in `audiocpp.rs`) — no C++ toolchain, no Python, and no proprietary
 dependencies (this replaced an earlier pure-Rust/Candle implementation that
 pulled in `intel-mkl-src`, a proprietary-licensed Intel MKL redistribution
@@ -19,8 +19,7 @@ incompatible with VoxCtrl's MIT license).
 binary of your own, for every audio.cpp engine, while it is set. A package can
 also ship one in `usr/lib/voxctrl/audiocpp_server` (beside `usr/bin/`); VoxCtrl
 then uses it instead of downloading the runtime, unless the setting is set. The
-order is: the setting, the bundled server, VoxCtrl's own install, then `PATH`. Reverb-TTS
-needs this today, because no audio.cpp release has its family yet. VoxCtrl
+order is: the setting, the bundled server, VoxCtrl's own install, then `PATH`. VoxCtrl
 neither installs nor upgrades a binary you point it at, and restarts the
 resident session when the path changes.
 
@@ -36,20 +35,22 @@ manages: dropping it (idle-unload, an engine switch, or a GPU-setting change)
 kills the child process outright.
 
 **Runtime version and upgrades.** VoxCtrl installs audio.cpp into
-`~/.local/share/voxctrl/audiocpp/` and records what it installed (release and
-build, e.g. `v0.9.4-portable`) in a `VOXCTRL_AUDIOCPP_VERSION` file there. An
+`~/.local/share/voxctrl/audiocpp/` (`%LOCALAPPDATA%\voxctrl\audiocpp\` on
+Windows) and records what it installed (release and
+build, e.g. `v0.9.9-portable`) in a `VOXCTRL_AUDIOCPP_VERSION` file there. An
 install whose marker is missing or names anything else counts as outdated and
 is replaced in place, at whichever of these comes first: app start (when the
 selected TTS engine runs on audio.cpp), the first speech request, or the
 **Download** of any audio.cpp-backed model. Files a still-running
-`audiocpp_server` is using are unlinked first, so the swap doesn't fail on a
-busy executable. If the download fails (offline, say) the installed runtime is
+`audiocpp_server` is using are unlinked first (on Windows, renamed to `.old`),
+so the swap doesn't fail on a busy executable.
+The release is unpacked beside the old one first, so a failed update leaves that one working. If the download fails (offline, say) the installed runtime is
 used as it is and the update is tried again next time. An `audiocpp_server` you
 installed yourself on `PATH` (with no managed install) is never touched.
 
-**Which build.** Of the two Linux Vulkan builds upstream publishes, VoxCtrl
-installs the `-portable` one (`AUDIOCPP_LINUX_BUILD`). The plain build is
-compiled for the machine that built it: v0.9.4's uses AVX-512 throughout, and
+**Which build.** Of the two Vulkan builds upstream publishes per system, VoxCtrl
+installs the `-portable` one (`release_asset` in `audiocpp.rs`). The plain build is
+compiled for the machine that built it: it uses AVX-512 throughout, and
 on a CPU without it `audiocpp_server` starts normally and then dies with
 `SIGILL` ("Illegal instruction") on the first speech request, on the CPU and
 Vulkan backends alike. The portable build carries a ggml CPU backend per
@@ -57,10 +58,11 @@ processor generation as shared libraries next to the binary and picks one at
 run time. VoxCtrl 0.9.4 to 0.9.9 installed the plain build; 0.9.10 replaces it
 automatically.
 
-**System requirement.** The v0.9.4 runtime, either build, needs glibc 2.43 or
-newer (Ubuntu 26.04, or a rolling distribution such as Arch). On an older system
-`audiocpp_server` does not start and the error names `GLIBC_2.43`; Piper,
-eSpeak and Inflect-Micro are unaffected.
+**System requirement.** On Linux the runtime needs glibc 2.38 or newer (Ubuntu
+24.04, Debian 13, or a rolling distribution such as Arch). On an older system
+`audiocpp_server` does not start and the error names `GLIBC_2.38`; Piper,
+eSpeak and Inflect-Micro are unaffected. The Windows build brings the Microsoft
+runtime libraries it needs.
 
 **Model downloads** stream straight into the engine's model directory through a
 `<file>.part` file that is renamed into place only once complete, so a
@@ -145,7 +147,7 @@ glibc requirement beyond the app's own.
 ### Breeze-TTS-2 (Neural, Voice Cloning)
 [Breeze-TTS-2](https://huggingface.co/BreezeBlue/Breeze-TTS-2) is an open-weight, bilingual (English/Chinese) speech generation model by BreezeBlue, designed specifically for ultra-low latency real-time interaction. VoxCtrl runs it through audio.cpp's `breeze_tts` model family.
 
-> **Known limitation (observed on audio.cpp v0.8.0; not yet re-checked on v0.9.4):** the model family also advertises **Voice Design**
+> **Known limitation (observed on audio.cpp v0.8.0; not yet re-checked on v0.9.9):** the model family also advertises **Voice Design**
 > (natural-language prompts, no reference clip needed — passed as `request_options.instruction`,
 > the family's own request-option name; the generic `--instruct`/`instruct` field does not work
 > for `breeze_tts`). In practice it does not reliably apply the described voice and the output
@@ -165,7 +167,7 @@ Voice Cloning for Breeze-TTS-2 additionally requires a matching transcript: audi
 ### Piper (Primary)
 [Piper](https://github.com/rhasspy/piper) is a fast, local neural TTS system using ONNX models. It produces high-quality natural-sounding speech entirely offline.
 
-VoxCtrl invokes the `piper` binary directly (looks first in `~/.local/share/voxctrl/piper/piper`, then on PATH). It pipes text to Piper's stdin, receives raw 16-bit PCM on stdout, and plays via rodio (cross-platform).
+VoxCtrl invokes the `piper` binary directly (looks first in `~/.local/share/voxctrl/piper/`, or `%LOCALAPPDATA%\voxctrl\piper\` on Windows, then on PATH). Downloading a voice installs that program too, on Linux and Windows. It pipes text to Piper's stdin, receives raw 16-bit PCM on stdout, and plays via rodio (cross-platform).
 
 ### Pocket-TTS (Neural, Voice Cloning)
 [Pocket-TTS](https://huggingface.co/kyutai/pocket-tts) is Kyutai's lightweight FlowLM + Mimi-codec TTS model. VoxCtrl runs it through audio.cpp's `pocket_tts` model family, via a resident `audiocpp_server` session (see [Overview](#overview)).
@@ -233,7 +235,7 @@ Test button cannot distinguish.
 
 **Key Features:**
 - **Voice Design**: Generate speech using a natural-language description of the speaker voice (`speaker_prompt`), e.g. *"A calm young female voice speaking clearly with a gentle tone."* — passed through as `--instruct <prompt>`.
-  > **Known limitation (observed on audio.cpp v0.8.0; not yet re-checked on v0.9.4):** `--instruct` is accepted for `voxcpm2`'s `tts` task but currently has no effect — synthesis always uses the model's default voice regardless of the prompt (confirmed: identical output for contradictory prompts, with or without `--instruct` at all). This is an upstream audio.cpp gap, not a VoxCtrl setting; use Voice Cloning for a specific voice until it's fixed. Breeze-TTS-2's Voice Design has a similar problem (see above) — Voice Cloning is the only mode either engine exposes in the UI.
+  > **Known limitation (observed on audio.cpp v0.8.0; not yet re-checked on v0.9.9):** `--instruct` is accepted for `voxcpm2`'s `tts` task but currently has no effect — synthesis always uses the model's default voice regardless of the prompt (confirmed: identical output for contradictory prompts, with or without `--instruct` at all). This is an upstream audio.cpp gap, not a VoxCtrl setting; use Voice Cloning for a specific voice until it's fixed. Breeze-TTS-2's Voice Design has a similar problem (see above) — Voice Cloning is the only mode either engine exposes in the UI.
 - **Voice Cloning**: Clone a voice using reference `.wav` audio clips stored in the shared voices directory (`~/.local/share/voxctrl/cloned-tts-voices/`).
 - **Ultimate Cloning**: When a paired reference audio and matching transcript file exist in the same directory, the transcript is forwarded as a `reference_text` load option for higher-fidelity cloned synthesis.
 - **Model download**: The GGUF package is hosted on the (ungated) `audio-cpp/audio.cpp-gguf` mirror — no HuggingFace token required. Assets are stored in `~/.local/share/voxctrl/models/voxcpm2/` (configurable via `tts.vox_cpm_2.model_dir`).
@@ -320,26 +322,9 @@ VoxCtrl runs it through audio.cpp's `reverb` family
 > Audio 2 Community License. Neither is VoxCtrl's MIT license. Settings shows
 > the notice before the download.
 
-> **Needs an audio.cpp build with `reverb`.** The family is in review upstream
-> and in no audio.cpp release yet, so VoxCtrl's managed runtime (v0.9.4) cannot
-> run it. Build `audiocpp_server` from the `reverb-tts` branch and set its path
-> as **audio.cpp server** in TTS settings (`tts.audiocpp_server`):
->
-> ```bash
-> git clone -b reverb-tts https://github.com/JRufer/audio.cpp
-> cd audio.cpp
-> cmake -B build -DCMAKE_BUILD_TYPE=Release -DENGINE_ENABLE_VULKAN=ON   # or -DENGINE_ENABLE_CUDA=ON, or neither for CPU
-> cmake --build build -j 4 --target audiocpp_server   # a bare -j has no limit and can run out of RAM
-> ```
->
-> A local AppImage can carry that build instead:
-> `./build_appimage.sh --audiocpp-server=/path/to/audiocpp_server` puts it in
-> `usr/lib/voxctrl/`, where VoxCtrl prefers it to the runtime it would
-> download, so Reverb-TTS works with no setting. Such an AppImage runs only on
-> systems at least as new as the machine that built the server.
->
-> Until one of those is in place the engine reports itself not ready and Settings says why.
-> The setup wizard does not offer Reverb-TTS yet for the same reason.
+The family is in audio.cpp since the release VoxCtrl 1.0.76 moved to (v0.9.9),
+so **Download** in Settings gets everything. The setup wizard does not offer
+Reverb-TTS.
 
 - **Voices** (`tts.reverb.voice_mode`):
   - `"preset"` (default) — one of the 16 voices built into the package
@@ -790,7 +775,7 @@ Under `tts` in `config.json`:
 | `reverb.model_dir` | string | `""` | GGUF model directory; empty = `~/.local/share/voxctrl/models/reverb-tts/` |
 | `reverb.prewarm` | bool | `false` | Pre-warm the model on startup for faster first synthesis |
 | `reverb.gpu` | bool | `false` | Enable Vulkan GPU acceleration |
-| `audiocpp_server` | string | `""` | An `audiocpp_server` binary to use for every audio.cpp engine instead of the managed one; Reverb-TTS needs one with the `reverb` family |
+| `audiocpp_server` | string | `""` | An `audiocpp_server` binary to use for every audio.cpp engine instead of the managed one |
 | `memory_mode` | string | `"always_loaded"` | `"always_loaded"` or `"on_demand"` — see [Model Memory](#model-memory-on-demand-loading) |
 | `idle_unload_secs` | int | `900` | Idle seconds before the model is unloaded in `"on_demand"` mode (minimum 30) |
 | `snippets` | object | *(VoxCtrl pronunciations)* | Word → spoken expansion map, applied to speech only |

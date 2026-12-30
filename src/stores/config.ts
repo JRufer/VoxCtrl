@@ -377,7 +377,7 @@ export interface TtsConfig {
   neutts: NeuTtsConfig;
   /**
    * An audiocpp_server binary to use instead of the one VoxCtrl manages.
-   * Reverb-TTS needs one built with the `reverb` family. "" = managed.
+   * "" = managed.
    */
   audiocpp_server: string;
   memory_mode: TtsMemoryMode;

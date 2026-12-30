@@ -1,13 +1,11 @@
-//! Qwen3-TTS end to end on a real CPU: install the pinned audio.cpp runtime,
-//! download the 0.6B Base model, speak with a built-in voice (speaker
-//! embedding only, no transcript), in a set language, and with a clip cloned
-//! in full from its transcript, then check the audio and report the speed.
-//! Needs network access to GitHub and Hugging Face and glibc 2.43 (audio.cpp's
-//! runtime), so it is ignored by default; the "Qwen3-TTS check" workflow runs
-//! it in an Ubuntu 26.04 container:
+//! The downloadable voices end to end on a real CPU: install the program the
+//! engine runs on (Piper, or the pinned audio.cpp release) the way the app does,
+//! download the model, speak, and check the audio. Needs network access to GitHub
+//! and Hugging Face and up to 5 GB per engine, so everything here is ignored by
+//! default; the "Voices check" workflow runs it on Linux and Windows:
 //!
 //! ```text
-//! cargo test -p voxctrl-tts --no-default-features --release --test qwen3_live -- --ignored --nocapture
+//! cargo test -p voxctrl-tts --no-default-features --release --test voices_live -- --ignored --nocapture --test-threads 1
 //! ```
 
 use std::time::Instant;
@@ -89,15 +87,106 @@ fn speak(synth: &mut Synthesizer, config: &TtsConfig, label: &str, text: &str) -
         info.sample_rate,
         info.peak
     );
-    assert_eq!(info.sample_rate, 24_000, "{label}: sample rate");
-    assert!(info.seconds > 2.0 && info.seconds < 20.0, "{label}: {}s is not a plausible length", info.seconds);
+    assert!(info.sample_rate >= 16_000, "{label}: sample rate");
+    assert!(info.seconds > 1.0 && info.seconds < 20.0, "{label}: {}s is not a plausible length", info.seconds);
     assert!(info.peak > 0.03, "{label}: the audio is silent (peak {})", info.peak);
     wav
 }
 
+/// Download what `config` needs, twice (the second time must find it all), and
+/// say one sentence.
+fn downloads_and_speaks(config: &TtsConfig, label: &str) -> Vec<u8> {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let started = Instant::now();
+    rt.block_on(ensure_assets(config)).unwrap_or_else(|e| panic!("{label}: {e:#}"));
+    println!("{label}: downloaded in {:.1}s", started.elapsed().as_secs_f64());
+    rt.block_on(ensure_assets(config)).unwrap();
+    speak(&mut Synthesizer::new(), config, label, "The first meeting starts at half past nine.")
+}
+
+#[test]
+#[ignore = "downloads Piper and a voice"]
+fn piper() {
+    let voices = tempfile::tempdir().unwrap();
+    let config = TtsConfig {
+        engine: TtsEngine::Piper,
+        voice_dir: voices.path().to_string_lossy().into_owned(),
+        ..Default::default()
+    };
+    downloads_and_speaks(&config, "Piper");
+}
+
+#[test]
+#[ignore = "downloads audio.cpp and a 130 MB model"]
+fn pocket_tts() {
+    downloads_and_speaks(&TtsConfig { engine: TtsEngine::PocketTts, ..Default::default() }, "Pocket-TTS");
+}
+
+#[test]
+#[ignore = "downloads audio.cpp and a 875 MB model"]
+fn reverb() {
+    let models = tempfile::tempdir().unwrap();
+    let voices = tempfile::tempdir().unwrap();
+    let mut config = TtsConfig { engine: TtsEngine::Reverb, ..Default::default() };
+    config.reverb.model_dir = models.path().to_string_lossy().into_owned();
+    config.reverb.voice_dir = voices.path().to_string_lossy().into_owned();
+    let said = downloads_and_speaks(&config, "Reverb-TTS");
+
+    // The first reply and its text make a clip to clone.
+    std::fs::write(voices.path().join("echo.wav"), said).unwrap();
+    std::fs::write(voices.path().join("echo.txt"), "The first meeting starts at half past nine.").unwrap();
+    config.reverb.voice_mode = "clone".into();
+    config.reverb.cloned_voice = "echo".into();
+    speak(&mut Synthesizer::new(), &config, "Reverb-TTS, cloned", "Your reminder is set for five o'clock.");
+}
+
+#[test]
+#[ignore = "downloads audio.cpp and a 3 GB model"]
+fn vox_cpm_2() {
+    let models = tempfile::tempdir().unwrap();
+    let mut config = TtsConfig { engine: TtsEngine::VoxCpm2, ..Default::default() };
+    config.vox_cpm_2.model_dir = models.path().to_string_lossy().into_owned();
+    config.vox_cpm_2.voice_mode = "clone".into();
+    downloads_and_speaks(&config, "VoxCPM2");
+}
+
+#[test]
+#[ignore = "downloads audio.cpp and a 3.3 GB model"]
+fn kitten_tts_2() {
+    let models = tempfile::tempdir().unwrap();
+    let mut config = TtsConfig { engine: TtsEngine::KittenTts2, ..Default::default() };
+    config.kitten_tts_2.model_dir = models.path().to_string_lossy().into_owned();
+    downloads_and_speaks(&config, "Kitten TTS 2");
+}
+
+#[test]
+#[ignore = "downloads Piper, audio.cpp and a 5 GB model"]
+fn breeze_tts_2() {
+    // It clones only, from a clip with its transcript: Piper reads one out.
+    let voices = tempfile::tempdir().unwrap();
+    let piper = TtsConfig {
+        engine: TtsEngine::Piper,
+        voice_dir: voices.path().to_string_lossy().into_owned(),
+        ..Default::default()
+    };
+    let clip = downloads_and_speaks(&piper, "Piper, for a clip to clone");
+    std::fs::write(voices.path().join("clip.wav"), clip).unwrap();
+    std::fs::write(voices.path().join("clip.txt"), "The first meeting starts at half past nine.").unwrap();
+
+    let models = tempfile::tempdir().unwrap();
+    let mut config = TtsConfig { engine: TtsEngine::BreezeTts2, ..Default::default() };
+    config.breeze_tts_2.model_dir = models.path().to_string_lossy().into_owned();
+    config.breeze_tts_2.voice_dir = voices.path().to_string_lossy().into_owned();
+    config.breeze_tts_2.voice_mode = "clone".into();
+    config.breeze_tts_2.cloned_voice = "clip".into();
+    downloads_and_speaks(&config, "Breeze-TTS-2");
+}
+
+/// Qwen3-TTS with a built-in voice (speaker embedding only, no transcript), in
+/// a set language, and with a clip cloned in full from its transcript.
 #[test]
 #[ignore = "downloads audio.cpp from GitHub and a 2 GB model from Hugging Face"]
-fn qwen3_tts_downloads_and_speaks() {
+fn qwen3_tts() {
     let models = tempfile::tempdir().unwrap();
     let voices = tempfile::tempdir().unwrap();
     let mut config = TtsConfig { engine: TtsEngine::Qwen3Tts, ..Default::default() };

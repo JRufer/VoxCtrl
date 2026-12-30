@@ -859,7 +859,6 @@ pub fn run() {
             download_phonon,
             list_phonon_voices,
             check_reverb_ready,
-            reverb_runtime_supported,
             download_reverb,
             list_reverb_voices,
             list_reverb_languages,

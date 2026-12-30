@@ -295,6 +295,10 @@ jobs:
           -p voxctrl-text
           -p voxctrl-bugreport
 
+      # Installing and replacing the speech programs differs by platform.
+      - name: cargo test (speech programs)
+        run: cargo test -p voxctrl-tts --no-default-features
+
   # ── Frontend type check ───────────────────────────────────────────────────────
   frontend-check:
     name: Frontend type check

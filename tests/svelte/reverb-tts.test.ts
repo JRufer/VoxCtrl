@@ -33,17 +33,14 @@ function config(engine: string, audiocppServer = "") {
 }
 
 let calls: { cmd: string; args: any }[] = [];
-let runtimeOk = false;
 let modelReady = false;
 
 beforeEach(() => {
   calls = [];
-  runtimeOk = false;
   modelReady = false;
   vi.mocked(invoke).mockReset();
   vi.mocked(invoke).mockImplementation(async (cmd: string, args?: any) => {
     calls.push({ cmd, args });
-    if (cmd === "reverb_runtime_supported") return runtimeOk;
     if (cmd === "check_reverb_ready") return modelReady;
     if (cmd === "list_reverb_voices") return ["en_female_narrator", "de_male_standard"];
     if (cmd.startsWith("list_") || cmd.includes("voices") || cmd.includes("catalogue")) return [];
@@ -59,31 +56,24 @@ describe("TTS tab: Reverb-TTS", () => {
     expect(await screen.findByText("Reverb-TTS (neural, 7 languages, voice cloning, fast)")).toBeTruthy();
   });
 
-  test("says it needs an audio.cpp server with Reverb when the runtime lacks it", async () => {
+  test("downloads like any other voice", async () => {
     render(TtsTab, { cfg: config("reverb") });
-    expect(await screen.findByText(/Needs an audio\.cpp server with Reverb-TTS/)).toBeTruthy();
     expect(await screen.findByText(/Model file missing/)).toBeTruthy();
-  });
-
-  test("a finished download reads as downloaded even before the server is set", async () => {
     modelReady = true;
-    render(TtsTab, { cfg: config("reverb") });
-    expect(await screen.findByText(/Model downloaded \(set the audio\.cpp server below to use it\)/)).toBeTruthy();
-    expect(await screen.findByText(/Needs an audio\.cpp server with Reverb-TTS/)).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: /Download/ }));
+    expect(await screen.findByText(/Model downloaded and ready/)).toBeTruthy();
+    expect(calls.some(c => c.cmd === "download_reverb")).toBe(true);
   });
 
   test("checks readiness against the audio.cpp server path as typed", async () => {
-    runtimeOk = true;
     modelReady = true;
     render(TtsTab, { cfg: config("reverb", "/opt/acpp/audiocpp_server") });
     expect(await screen.findByText(/Model downloaded and ready/)).toBeTruthy();
     const check = calls.find(c => c.cmd === "check_reverb_ready");
     expect(check?.args).toEqual({ modelDir: "", audiocppServer: "/opt/acpp/audiocpp_server" });
-    expect(screen.queryByText(/Needs an audio\.cpp server with Reverb-TTS/)).toBeNull();
   });
 
   test("labels preset voices by language", async () => {
-    runtimeOk = true;
     render(TtsTab, { cfg: config("reverb") });
     await waitFor(() => expect(calls.some(c => c.cmd === "list_reverb_voices")).toBe(true));
     expect(await screen.findByText("English · female narrator")).toBeTruthy();
