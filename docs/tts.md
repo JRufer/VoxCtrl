@@ -43,7 +43,8 @@ is replaced in place, at whichever of these comes first: app start (when the
 selected TTS engine runs on audio.cpp), the first speech request, or the
 **Download** of any audio.cpp-backed model. Files a still-running
 `audiocpp_server` is using are unlinked first (on Windows, renamed to `.old`),
-so the swap doesn't fail on a busy executable. If the download fails (offline, say) the installed runtime is
+so the swap doesn't fail on a busy executable.
+The release is unpacked beside the old one first, so a failed update leaves that one working. If the download fails (offline, say) the installed runtime is
 used as it is and the update is tried again next time. An `audiocpp_server` you
 installed yourself on `PATH` (with no managed install) is never touched.
 

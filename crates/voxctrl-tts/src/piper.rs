@@ -294,6 +294,11 @@ const PIPER_PROGRAM: &str = if cfg!(windows) {
 
 /// Fetch the standalone Piper binary VoxCtrl manages for itself.
 pub async fn download_piper_binary() -> Result<()> {
+    // One at a time: two voices can be downloaded together, and the second
+    // would take the first one's half-unpacked folder for a broken install.
+    static INSTALLING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _installing = INSTALLING.lock().await;
+
     let local_dir = piper_dir();
     // A correct install has the binary AND the espeak-ng-data directory.
     // Installs made by the old flattening extractor have the binary but a

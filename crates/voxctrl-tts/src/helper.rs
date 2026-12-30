@@ -95,6 +95,23 @@ pub(crate) fn clear_the_way(path: &Path) {
     }
 }
 
+/// Moves everything under `from` to the same place under `to`, over what is
+/// there, running programs included. Both must be on the same disk.
+pub(crate) fn move_files_into(from: &Path, to: &Path) -> Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let dest = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            move_files_into(&entry.path(), &dest)?;
+        } else {
+            clear_the_way(&dest);
+            std::fs::rename(entry.path(), &dest).with_context(|| format!("replace {}", dest.display()))?;
+        }
+    }
+    Ok(())
+}
+
 /// Unpacks a zip into `dest`. `place` gives each file's path under `dest`, or
 /// `None` to leave it out; it is only given paths that stay inside.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -147,6 +164,20 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.path().join("data/b")).unwrap(), "b");
         assert!(!dir.path().join("skip.py").exists());
         assert!(!dir.path().parent().unwrap().join("out").exists());
+    }
+
+    #[test]
+    fn files_are_moved_over_the_old_ones_and_the_rest_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+        std::fs::create_dir_all(from.join("specs")).unwrap();
+        std::fs::create_dir_all(to.join("specs")).unwrap();
+        std::fs::write(from.join("specs/a.json"), "new").unwrap();
+        std::fs::write(to.join("specs/a.json"), "old").unwrap();
+        std::fs::write(to.join("mine"), "kept").unwrap();
+        move_files_into(&from, &to).unwrap();
+        assert_eq!(std::fs::read_to_string(to.join("specs/a.json")).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(to.join("mine")).unwrap(), "kept");
     }
 
     #[cfg(target_os = "windows")]

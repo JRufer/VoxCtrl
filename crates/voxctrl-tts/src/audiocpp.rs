@@ -282,7 +282,7 @@ pub async fn download_audiocpp_binary() -> Result<()> {
     let bytes = response.bytes().await?;
 
     let extract_dir = dest_dir.clone();
-    tokio::task::spawn_blocking(move || extract_audiocpp_archive(&bytes, &extract_dir))
+    tokio::task::spawn_blocking(move || install_audiocpp_archive(&bytes, &extract_dir))
         .await
         .context("extract_audiocpp_archive task join")??;
     // Last, so an interrupted install never claims to be current.
@@ -292,6 +292,18 @@ pub async fn download_audiocpp_binary() -> Result<()> {
 
     info!("audio.cpp {AUDIOCPP_RELEASE_VERSION} runtime installed to {}", dest_dir.display());
     Ok(())
+}
+
+/// Unpacks the release beside the installed one first, so that a download cut
+/// short or a full disk leaves the old runtime whole: speech falls back to it.
+fn install_audiocpp_archive(bytes: &[u8], dest_dir: &Path) -> Result<()> {
+    let unpacked = dest_dir.join(".new");
+    let _ = std::fs::remove_dir_all(&unpacked);
+    std::fs::create_dir_all(&unpacked)?;
+    let installed =
+        extract_audiocpp_archive(bytes, &unpacked).and_then(|()| helper::move_files_into(&unpacked, dest_dir));
+    let _ = std::fs::remove_dir_all(&unpacked);
+    installed
 }
 
 /// Where a file of the release archive goes under the install directory, or
@@ -321,13 +333,6 @@ fn extract_audiocpp_archive(bytes: &[u8], dest_dir: &Path) -> Result<()> {
         let dest = dest_dir.join(&rel);
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)?;
-        }
-        // On an upgrade, an older `audiocpp_server` may still be running from
-        // this file (another engine's resident session), and overwriting a
-        // running executable in place fails with ETXTBSY. The running process
-        // keeps its unlinked copy until it exits.
-        if entry.header().entry_type().is_file() {
-            helper::clear_the_way(&dest);
         }
         entry.unpack(&dest)?;
     }
@@ -1148,6 +1153,31 @@ mod tests {
         assert_eq!(kept("./tools/model_manager/x.json"), None);
         assert_eq!(kept("convert.py"), None);
         assert_eq!(kept("./"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_broken_archive_leaves_the_installed_runtime_alone() {
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::none()));
+        for name in [SERVER_EXE, "libggml.so"] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(4096);
+            header.set_mode(0o644);
+            tar.append_data(&mut header, name, [b'n'; 4096].as_slice()).unwrap();
+        }
+        let archive = tar.into_inner().unwrap().finish().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let server = dir.path().join(SERVER_EXE);
+        std::fs::write(&server, "old").unwrap();
+
+        // Cut off in the second file, after the server itself was unpacked.
+        assert!(install_audiocpp_archive(&archive[..7000], dir.path()).is_err());
+        assert_eq!(std::fs::read_to_string(&server).unwrap(), "old");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+
+        install_audiocpp_archive(&archive, dir.path()).unwrap();
+        assert_eq!(std::fs::read(&server).unwrap(), [b'n'; 4096]);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[test]
