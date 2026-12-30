@@ -135,9 +135,8 @@ fn runtime_can_run_kitten(runtime: AudioCppRuntime) -> bool {
 }
 
 /// Downloads the Kitten TTS 2 GGUF into `model_dir`, installing or upgrading
-/// the audio.cpp runtime first. The GGUF mirror is not gated, so `hf_token`
-/// is accepted for parity with the other engines but not required.
-pub async fn download_kitten_tts_2_assets(model_dir: &str, hf_token: Option<String>) -> Result<()> {
+/// the audio.cpp runtime first.
+pub async fn download_kitten_tts_2_assets(model_dir: &str) -> Result<()> {
     audiocpp::ensure_audiocpp_runtime().await?;
 
     let dir = resolve_kitten_tts_2_dir(model_dir);
@@ -148,13 +147,9 @@ pub async fn download_kitten_tts_2_assets(model_dir: &str, hf_token: Option<Stri
     let dest = dir.join(KITTEN_TTS_2_MODEL_FILENAME);
     if !dest.exists() {
         info!("Downloading Kitten TTS 2 model ({KITTEN_TTS_2_GGUF_FILE}, ~3.3 GB)...");
-        audiocpp::download_hf_file(
-            &format!("hf://{KITTEN_TTS_2_GGUF_REPO}/{KITTEN_TTS_2_GGUF_FILE}"),
-            &dest,
-            hf_token.as_deref(),
-        )
-        .await
-        .context("download kitten-tts-2 model")?;
+        audiocpp::download_hf_file(&format!("hf://{KITTEN_TTS_2_GGUF_REPO}/{KITTEN_TTS_2_GGUF_FILE}"), &dest)
+            .await
+            .context("download kitten-tts-2 model")?;
     }
 
     info!("Kitten TTS 2 assets ready in {}", dir.display());
@@ -181,7 +176,7 @@ fn preset_voice(cfg: &KittenTts2Config) -> &str {
 }
 
 /// The reference clip and its (mandatory) transcript, or `None` in preset mode.
-fn resolve_clone_reference(cfg: &KittenTts2Config, hf_token: Option<&str>) -> Result<Option<(PathBuf, String)>> {
+fn resolve_clone_reference(cfg: &KittenTts2Config) -> Result<Option<(PathBuf, String)>> {
     if !is_clone_mode(cfg) {
         return Ok(None);
     }
@@ -191,8 +186,7 @@ fn resolve_clone_reference(cfg: &KittenTts2Config, hf_token: Option<&str>) -> Re
     }
     let reference = resolve_wav_reference_clip(voice_id, &cfg.voice_dir)
         .ok_or_else(|| anyhow::anyhow!("Kitten TTS 2 voice clip '{voice_id}' was not found in the voice folder."))?;
-    let path =
-        resolve_hf_reference_blocking(&reference, hf_token).context("resolve Kitten TTS 2 reference voice clip")?;
+    let path = resolve_hf_reference_blocking(&reference).context("resolve Kitten TTS 2 reference voice clip")?;
     // audio.cpp refuses a kitten_tts2 clone without `reference_text`.
     let transcript = read_voice_transcript_file(&path).ok_or_else(|| {
         anyhow::anyhow!(
@@ -245,7 +239,7 @@ fn ensure_session<'a>(config: &TtsConfig, session: &'a mut Option<AudioCppSessio
 
 fn synthesize(config: &TtsConfig, session: &AudioCppSession, text: &str) -> Result<Vec<u8>> {
     let cfg = &config.kitten_tts_2;
-    let clone_ref = resolve_clone_reference(cfg, config.hf_token.as_deref())?;
+    let clone_ref = resolve_clone_reference(cfg)?;
     let speaker = match &clone_ref {
         Some((path, _)) => SpeakerRef::Clone(path),
         None => SpeakerRef::VoiceId(preset_voice(cfg)),
@@ -374,7 +368,7 @@ mod tests {
     #[test]
     fn test_clone_mode_needs_a_selected_clip() {
         let cfg = KittenTts2Config { voice_mode: "clone".into(), ..Default::default() };
-        let err = resolve_clone_reference(&cfg, None).unwrap_err().to_string();
+        let err = resolve_clone_reference(&cfg).unwrap_err().to_string();
         assert!(err.contains("no voice clip"), "{err}");
     }
 
@@ -388,17 +382,17 @@ mod tests {
             voice_dir: dir.path().to_string_lossy().into_owned(),
             ..Default::default()
         };
-        let err = resolve_clone_reference(&cfg, None).unwrap_err().to_string();
+        let err = resolve_clone_reference(&cfg).unwrap_err().to_string();
         assert!(err.contains("transcript"), "{err}");
 
         std::fs::write(dir.path().join("me.txt"), "  Hello, this is me.\n").unwrap();
-        let (path, transcript) = resolve_clone_reference(&cfg, None).unwrap().unwrap();
+        let (path, transcript) = resolve_clone_reference(&cfg).unwrap().unwrap();
         assert!(path.ends_with("me.wav"));
         assert_eq!(transcript, "Hello, this is me.");
     }
 
     #[test]
     fn test_preset_mode_has_no_clone_reference() {
-        assert!(resolve_clone_reference(&KittenTts2Config::default(), None).unwrap().is_none());
+        assert!(resolve_clone_reference(&KittenTts2Config::default()).unwrap().is_none());
     }
 }

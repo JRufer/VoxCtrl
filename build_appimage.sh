@@ -14,8 +14,7 @@ FORCE_VULKAN_FLAG=false
 # build host's glibc can run Dawn (see below), --webgpu / --no-webgpu override.
 WEBGPU_MODE=auto
 # --audiocpp-server=PATH (or AUDIOCPP_SERVER=PATH) bundles an audiocpp_server
-# you built yourself, e.g. from the reverb-tts branch so Reverb-TTS works with
-# no setting. It is linked against this machine's glibc, so the AppImage then
+# you built yourself, used in place of the release VoxCtrl downloads. It is linked against this machine's glibc, so the AppImage then
 # runs only on systems at least as new as this one; release builds never set it.
 BUNDLE_AUDIOCPP_SERVER="${AUDIOCPP_SERVER:-}"
 for arg in "$@"; do

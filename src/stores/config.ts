@@ -366,8 +366,6 @@ export interface TtsConfig {
   /** Playback volume for spoken output: 0 silent, 1 normal, up to 1.5. */
   volume: number;
   gpu: boolean;
-  /** One HuggingFace token for every gated model the app downloads. */
-  hf_token: string | null;
   pocket_tts: PocketTtsConfig;
   inflect_micro: InflectMicroConfig;
   breeze_tts_2: BreezeTts2Config;
@@ -379,7 +377,7 @@ export interface TtsConfig {
   neutts: NeuTtsConfig;
   /**
    * An audiocpp_server binary to use instead of the one VoxCtrl manages.
-   * Reverb-TTS needs one built with the `reverb` family. "" = managed.
+   * "" = managed.
    */
   audiocpp_server: string;
   memory_mode: TtsMemoryMode;
@@ -504,7 +502,6 @@ const defaultConfig: AppConfig = {
     speed: 1.0,
     volume: 1.0,
     gpu: false,
-    hf_token: null,
     pocket_tts: {
       voice: "alba",
       prewarm: false,

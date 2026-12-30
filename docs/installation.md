@@ -18,7 +18,6 @@
   nothing installed first. (Releases up to and including 0.3.7 used a runtime
   that needed `libfuse2`; on those, either `sudo apt install libfuse2` or run
   the AppImage with `--appimage-extract-and-run`.)
-- **For Pocket-TTS:** a HuggingFace account with the [`kyutai/pocket-tts`](https://huggingface.co/kyutai/pocket-tts) license accepted and an access token (see [Pocket-TTS](#pocket-tts) below)
 
 ### Windows
 - **OS:** Windows 10 (1903+) or Windows 11
@@ -182,7 +181,8 @@ lets every program running as your user read every keystroke on the system, not
 just VoxCtrl. See [Hotkeys → Why this changed](hotkeys.md#why-this-changed) for
 the full reasoning.
 
-The administrator prompt during setup is for installing packages only.
+The administrator prompt during setup, and the one behind **Install eSpeak-NG**,
+is for installing packages only.
 
 ### If your desktop has no shortcuts portal
 
@@ -348,15 +348,13 @@ server. For a fully local setup using [Ollama](https://ollama.ai/):
 To use a remote provider instead, set the **API URL** to its base URL and
 provide an **API Key**.
 
-### Pocket-TTS
+### Text-to-speech voices
 
-Pocket-TTS is a pure-Rust voice-cloning TTS engine (no system packages required) but its model weights live in a **gated** HuggingFace repository:
-
-1. Create a free [HuggingFace](https://huggingface.co/) account if you don't have one.
-2. Visit [`kyutai/pocket-tts`](https://huggingface.co/kyutai/pocket-tts) and accept the model license.
-3. Create an access token at [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) (read access is sufficient).
-4. Paste the token into **Settings → TTS → HuggingFace access token** (or the setup wizard's voice step — it is one token for every gated model), or export `HF_TOKEN` before launching VoxCtrl. An exported token wins over the saved one and is never written to the config; the fields show it read-only when it is set.
-5. Pick a voice and click **Download** in Settings → TTS. The model weights, tokenizer, and the selected voice's reference clip are downloaded once and cached locally under `~/.cache/huggingface/hub/`.
+Pick an engine and click **Download** in Settings → TTS or in the setup wizard.
+Every model comes from a public repository: no HuggingFace account or access
+token is needed. eSpeak-NG is a system package instead: the `.deb` and AUR packages
+bring it, and elsewhere on Linux an **Install eSpeak-NG** button adds it (Inflect
+Micro needs it too). On Windows the app gives the download and the steps.
 
 ### MCP Server (Claude Desktop / Cursor)
 1. Enable in Settings → Engine → MCP Server
@@ -495,10 +493,11 @@ end to end. Its steps say which. The two it cannot fix for you:
 ### TTS engines refuse to play
 - **Piper**: download a voice in Settings → TTS first — this also installs the
   standalone Piper engine into `~/.local/share/voxctrl/piper/`.
-- **eSpeak-NG**: requires the system package (`sudo pacman -S espeak-ng` /
-  `sudo apt install espeak-ng`).
-- **Pocket-TTS**: requires a one-time model download (and a HuggingFace token —
-  see above).
+- **eSpeak-NG** and **Inflect Micro**: need eSpeak-NG. On Windows, click **Download
+  eSpeak-NG** in Settings → TTS and follow the steps there. On Linux, click
+  **Install eSpeak-NG** in the same place, or run `sudo pacman -S espeak-ng` /
+  `sudo apt install espeak-ng`.
+- **Pocket-TTS**: requires a one-time model download.
 - Failures now surface directly in Settings → TTS next to the Test button.
 
 ### No audio devices found

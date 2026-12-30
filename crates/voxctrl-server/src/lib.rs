@@ -374,7 +374,6 @@ async fn run(cli: Cli) -> Result<()> {
         if !shown.api_key.is_empty() {
             shown.api_key = "(set)".into();
         }
-        // The Hugging Face token is a secret too.
         if !shown.admin_token.is_empty() {
             shown.admin_token = "(set)".into();
         }
@@ -383,9 +382,6 @@ async fn run(cli: Cli) -> Result<()> {
         }
         if !shown.agent.api_key.is_empty() {
             shown.agent.api_key = "(set)".into();
-        }
-        if shown.tts.hf_token.as_deref().is_some_and(|t| !t.is_empty()) {
-            shown.tts.hf_token = Some("(set)".into());
         }
         println!("# Effective settings: {} plus environment and flags", path.display());
         print!("{}", toml::to_string_pretty(&shown).context("Could not print the config")?);

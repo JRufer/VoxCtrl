@@ -80,8 +80,8 @@ fn runtime_can_run_qwen3(runtime: AudioCppRuntime) -> bool {
 
 /// Downloads the Qwen3-TTS GGUF into `model_dir`, installing or upgrading the
 /// managed audio.cpp runtime first (left alone when `tts.audiocpp_server` is
-/// set). The repository is not gated; `hf_token` is accepted for parity.
-pub async fn download_qwen3_tts_assets(model_dir: &str, hf_token: Option<String>) -> Result<()> {
+/// set).
+pub async fn download_qwen3_tts_assets(model_dir: &str) -> Result<()> {
     audiocpp::ensure_audiocpp_runtime().await?;
 
     let dir = resolve_qwen3_tts_dir(model_dir);
@@ -90,13 +90,9 @@ pub async fn download_qwen3_tts_assets(model_dir: &str, hf_token: Option<String>
     let dest = dir.join(QWEN3_TTS_MODEL_FILENAME);
     if !dest.exists() {
         info!("Downloading Qwen3-TTS model ({QWEN3_TTS_GGUF_FILE}, ~2.0 GB)...");
-        audiocpp::download_hf_file(
-            &format!("hf://{QWEN3_TTS_GGUF_REPO}/{QWEN3_TTS_GGUF_FILE}"),
-            &dest,
-            hf_token.as_deref(),
-        )
-        .await
-        .context("download qwen3-tts model")?;
+        audiocpp::download_hf_file(&format!("hf://{QWEN3_TTS_GGUF_REPO}/{QWEN3_TTS_GGUF_FILE}"), &dest)
+            .await
+            .context("download qwen3-tts model")?;
     }
 
     info!("Qwen3-TTS assets ready in {}", dir.display());
@@ -127,11 +123,11 @@ fn language(cfg: &Qwen3TtsConfig) -> Option<&str> {
 
 /// The reference clip for the selected voice, and its transcript when one sits
 /// next to it.
-fn resolve_reference(cfg: &Qwen3TtsConfig, hf_token: Option<&str>) -> Result<(PathBuf, Option<String>)> {
+fn resolve_reference(cfg: &Qwen3TtsConfig) -> Result<(PathBuf, Option<String>)> {
     let voice_id = voice(cfg);
     let reference = resolve_wav_reference_clip(voice_id, &cfg.voice_dir)
         .ok_or_else(|| anyhow::anyhow!("Qwen3-TTS voice '{voice_id}' was not found in the voice folder."))?;
-    let path = resolve_hf_reference_blocking(&reference, hf_token).context("resolve Qwen3-TTS reference voice clip")?;
+    let path = resolve_hf_reference_blocking(&reference).context("resolve Qwen3-TTS reference voice clip")?;
     let transcript = read_voice_transcript_file(&path);
     Ok((path, transcript))
 }
@@ -172,7 +168,7 @@ fn ensure_session<'a>(config: &TtsConfig, session: &'a mut Option<AudioCppSessio
 
 fn synthesize(config: &TtsConfig, session: &AudioCppSession, text: &str) -> Result<Vec<u8>> {
     let cfg = &config.qwen3_tts;
-    let (clip, transcript) = resolve_reference(cfg, config.hf_token.as_deref())?;
+    let (clip, transcript) = resolve_reference(cfg)?;
     let options = request_options(cfg, transcript.is_some());
     session.speak(&SpeakRequest {
         text,
@@ -301,11 +297,11 @@ mod tests {
             voice_dir: dir.path().to_string_lossy().into_owned(),
             ..Default::default()
         };
-        let (path, transcript) = resolve_reference(&cfg, None).unwrap();
+        let (path, transcript) = resolve_reference(&cfg).unwrap();
         assert!(path.ends_with("me.wav"));
         assert_eq!(transcript, None);
         std::fs::write(dir.path().join("me.txt"), "  Hello, this is me.\n").unwrap();
-        let (_, transcript) = resolve_reference(&cfg, None).unwrap();
+        let (_, transcript) = resolve_reference(&cfg).unwrap();
         assert_eq!(transcript.as_deref(), Some("Hello, this is me."));
     }
 
@@ -317,7 +313,7 @@ mod tests {
             voice_dir: dir.path().to_string_lossy().into_owned(),
             ..Default::default()
         };
-        let err = resolve_reference(&cfg, None).unwrap_err().to_string();
+        let err = resolve_reference(&cfg).unwrap_err().to_string();
         assert!(err.contains("not found"), "{err}");
     }
 }

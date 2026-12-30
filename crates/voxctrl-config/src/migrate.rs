@@ -2,21 +2,14 @@
 
 use super::*;
 
-/// Lift a HuggingFace token stored per engine onto the single `tts.hf_token`,
-/// clearing the old copies. Returns whether anything moved, so the caller
-/// knows to rewrite the file.
-///
-/// Pocket-TTS and Breeze-TTS-2 each used to hold their own copy, synchronized
-/// on load; they now share one key, and the same token downloads both.
-pub(crate) fn migrate_hf_token(data: &mut AppConfig) -> bool {
-    let legacy = data.tts.pocket_tts.legacy_hf_token.take().or_else(|| data.tts.breeze_tts_2.legacy_hf_token.take());
-    data.tts.breeze_tts_2.legacy_hf_token = None;
-
-    let Some(token) = legacy else { return false };
-    if data.tts.hf_token.is_none() {
-        data.tts.hf_token = Some(token);
-    }
-    true
+/// Whether a config file still holds a Hugging Face token from an older
+/// version, on `tts` or on one of its engines. Nothing VoxCtrl downloads needs
+/// one, so the setting is gone; loading drops the value, and the caller
+/// rewrites the file so the secret does not stay on disk.
+pub(crate) fn has_leftover_hf_token(text: &str) -> bool {
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(text) else { return false };
+    let Some(tts) = json.get("tts").and_then(|t| t.as_object()) else { return false };
+    tts.contains_key("hf_token") || tts.values().any(|engine| engine.get("hf_token").is_some())
 }
 
 /// Rename `<base>/voxctrl/pocket-tts-voices` to `<base>/voxctrl/cloned-tts-voices`,

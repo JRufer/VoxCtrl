@@ -199,10 +199,8 @@ pub fn is_pocket_tts_ready(voice: &str, voice_dir: &str) -> bool {
 }
 
 /// Downloads the Pocket-TTS GGUF model and the selected voice's embedding (or,
-/// for a custom clip, does nothing further — it is already on disk). The
-/// audio.cpp GGUF mirror is not gated, so `hf_token` is accepted for parity
-/// with the other engines but not required.
-pub async fn download_pocket_tts_assets(voice: &str, voice_dir: &str, hf_token: Option<String>) -> Result<()> {
+/// for a custom clip, does nothing further — it is already on disk).
+pub async fn download_pocket_tts_assets(voice: &str, voice_dir: &str) -> Result<()> {
     audiocpp::ensure_audiocpp_runtime().await?;
 
     let model_dir = pocket_tts_model_dir();
@@ -213,13 +211,9 @@ pub async fn download_pocket_tts_assets(voice: &str, voice_dir: &str, hf_token: 
     let model_dest = model_dir.join(POCKET_TTS_MODEL_FILENAME);
     if !model_dest.exists() {
         info!("Downloading Pocket-TTS model ({POCKET_TTS_GGUF_FILE})...");
-        audiocpp::download_hf_file(
-            &format!("hf://{POCKET_TTS_GGUF_REPO}/{POCKET_TTS_GGUF_FILE}"),
-            &model_dest,
-            hf_token.as_deref(),
-        )
-        .await
-        .context("download pocket-tts model")?;
+        audiocpp::download_hf_file(&format!("hf://{POCKET_TTS_GGUF_REPO}/{POCKET_TTS_GGUF_FILE}"), &model_dest)
+            .await
+            .context("download pocket-tts model")?;
     }
 
     match resolve_pocket_tts_voice(voice, voice_dir) {
@@ -227,7 +221,7 @@ pub async fn download_pocket_tts_assets(voice: &str, voice_dir: &str, hf_token: 
             let dest = embedding_path(&model_dir, id);
             if !dest.exists() {
                 info!("Downloading Pocket-TTS voice embedding: {id}");
-                let downloaded = resolve_hf_reference(&embedding_hf_reference(id), hf_token.as_deref())
+                let downloaded = resolve_hf_reference(&embedding_hf_reference(id))
                     .await
                     .context("download pocket-tts voice embedding")?;
                 if let Some(parent) = dest.parent() {

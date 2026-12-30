@@ -231,9 +231,9 @@ pub fn hotkey_status(health: &voxctrl_hotkeys::ListenerHealth) -> HotkeyStatusPa
         ),
         voxctrl_hotkeys::Backend::Starting => "Starting the shortcut listener…".to_string(),
         voxctrl_hotkeys::Backend::None if health.portal_refused() => {
-            "Global shortcuts require approval from your desktop. The system prompt was \
-             closed or declined before shortcuts were registered — click Approve Shortcuts \
-             below to display the prompt and confirm your keybinds."
+            "Your desktop did not register VoxCtrl's shortcuts. If you closed or declined its \
+             prompt, click Approve Shortcuts below to show it again and confirm your keybinds. \
+             If no prompt appeared, the desktop itself reported an error; the button tries again."
                 .to_string()
         }
         voxctrl_hotkeys::Backend::None => {

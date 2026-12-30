@@ -42,10 +42,8 @@ pub fn is_breeze_tts_2_ready(model_dir: &str) -> bool {
     resolve_breeze_tts_2_dir(model_dir).join(BREEZE_TTS_2_MODEL_FILENAME).exists()
 }
 
-/// Downloads the Breeze-TTS-2 GGUF model into `model_dir`. The audio.cpp GGUF
-/// mirror is not gated, so `hf_token` is accepted for parity with the other
-/// engines but not required.
-pub async fn download_breeze_tts_2_assets(model_dir: &str, hf_token: Option<String>) -> Result<()> {
+/// Downloads the Breeze-TTS-2 GGUF model into `model_dir`.
+pub async fn download_breeze_tts_2_assets(model_dir: &str) -> Result<()> {
     audiocpp::ensure_audiocpp_runtime().await?;
 
     let dir = resolve_breeze_tts_2_dir(model_dir);
@@ -56,13 +54,9 @@ pub async fn download_breeze_tts_2_assets(model_dir: &str, hf_token: Option<Stri
     let dest = dir.join(BREEZE_TTS_2_MODEL_FILENAME);
     if !dest.exists() {
         info!("Downloading Breeze-TTS-2 model ({BREEZE_TTS_2_GGUF_FILE})...");
-        audiocpp::download_hf_file(
-            &format!("hf://{BREEZE_TTS_2_GGUF_REPO}/{BREEZE_TTS_2_GGUF_FILE}"),
-            &dest,
-            hf_token.as_deref(),
-        )
-        .await
-        .context("download breeze-tts-2 model")?;
+        audiocpp::download_hf_file(&format!("hf://{BREEZE_TTS_2_GGUF_REPO}/{BREEZE_TTS_2_GGUF_FILE}"), &dest)
+            .await
+            .context("download breeze-tts-2 model")?;
     }
 
     info!("Breeze-TTS-2 assets ready in {}", dir.display());
@@ -83,10 +77,7 @@ fn read_voice_transcript_file(wav_path: &std::path::Path) -> Option<String> {
 
 /// Resolves the clone-mode reference clip + its (mandatory) transcript, or
 /// `None` when the config calls for Voice Design instead.
-fn resolve_clone_reference(
-    cfg: &voxctrl_config::BreezeTts2Config,
-    hf_token: Option<&str>,
-) -> Result<Option<(std::path::PathBuf, String)>> {
+fn resolve_clone_reference(cfg: &voxctrl_config::BreezeTts2Config) -> Result<Option<(std::path::PathBuf, String)>> {
     let is_clone_mode =
         cfg.voice_mode == "clone" || (!cfg.cloned_voice.trim().is_empty() && cfg.voice_mode != "prompt");
     if !is_clone_mode {
@@ -96,8 +87,7 @@ fn resolve_clone_reference(
     let voice_id = if cfg.cloned_voice.trim().is_empty() { "alba" } else { cfg.cloned_voice.trim() };
     let reference = resolve_wav_reference_clip(voice_id, &cfg.voice_dir)
         .unwrap_or_else(|| "hf://kyutai/tts-voices/alba-mackenna/casual.wav".to_string());
-    let path =
-        resolve_hf_reference_blocking(&reference, hf_token).context("resolve Breeze-TTS-2 reference voice clip")?;
+    let path = resolve_hf_reference_blocking(&reference).context("resolve Breeze-TTS-2 reference voice clip")?;
     // Breeze-TTS-2 cloning requires a matching transcript, unlike
     // Pocket-TTS/VoxCPM2 — audio.cpp rejects a clone request with no
     // `reference_text` for this family.
@@ -142,7 +132,7 @@ pub(crate) fn ensure_breeze_tts_2_loaded(config: &TtsConfig, session: &mut Optio
     }
     AudioCppSession::ensure(session, audiocpp::FAMILY_BREEZE_TTS, &model_dir, cfg.gpu)?;
 
-    let clone_ref = resolve_clone_reference(cfg, config.hf_token.as_deref())?;
+    let clone_ref = resolve_clone_reference(cfg)?;
     let speaker = speaker_ref(cfg, &clone_ref);
     session.as_ref().unwrap().speak(&SpeakRequest {
         text: " ",
@@ -169,7 +159,7 @@ pub(crate) fn synth_breeze_tts_2(
     }
     AudioCppSession::ensure(session, audiocpp::FAMILY_BREEZE_TTS, &model_dir, cfg.gpu)?;
 
-    let clone_ref = resolve_clone_reference(cfg, config.hf_token.as_deref())?;
+    let clone_ref = resolve_clone_reference(cfg)?;
     let speaker = speaker_ref(cfg, &clone_ref);
 
     info!(

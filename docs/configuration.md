@@ -127,7 +127,6 @@ Full schema with defaults:
     "speed": 1.0,
     "volume": 1.0,
     "gpu": false,
-    "hf_token": null,
     "pocket_tts": {
       "voice": "alba",
       "prewarm": false,
@@ -420,7 +419,7 @@ text) and the **user prompt** (the message itself). The user prompt must contain
 | `reverb` | object | | Reverb-TTS engine sub-configuration (see below) |
 | `qwen3_tts` | object | | Qwen3-TTS engine sub-configuration (see below) |
 | `neutts` | object | | NeuTTS engine sub-configuration (see below) |
-| `audiocpp_server` | string | `""` | Path to an `audiocpp_server` binary used by every audio.cpp engine instead of the one VoxCtrl manages. Reverb-TTS needs one built with the `reverb` family; see [tts.md](tts.md#reverb-tts-neural-7-languages-voice-cloning). Empty = managed |
+| `audiocpp_server` | string | `""` | Path to an `audiocpp_server` binary used by every audio.cpp engine instead of the one VoxCtrl manages. Empty = managed |
 | `server_engine` | string | `""` | With `engine: "server"`: which of the server's engines to speak with, by id (e.g. `"kitten_tts_2"`). Empty means the server's default |
 | `server_voice` | string | `""` | With `engine: "server"`: a voice of that engine, or `"custom:<name>"` for one of this computer's own voice clips, which is uploaded to the server. Empty means the engine's default on the server |
 | `pocket_tts` | object | | Pocket-TTS engine sub-configuration (see below) |
@@ -486,7 +485,7 @@ text) and the **user prompt** (the message itself). The user prompt must contain
 
 **`reverb` sub-object:**
 
-[Reverb-TTS](https://huggingface.co/software-mansion/Reverb-TTS) is a 297M-parameter voice-cloning model by Software Mansion for seven languages, released under **CC BY-NC 4.0** (non-commercial). It needs `audiocpp_server` set to a build with the `reverb` family. See [tts.md](tts.md#reverb-tts-neural-7-languages-voice-cloning).
+[Reverb-TTS](https://huggingface.co/software-mansion/Reverb-TTS) is a 297M-parameter voice-cloning model by Software Mansion for seven languages, released under **CC BY-NC 4.0** (non-commercial). See [tts.md](tts.md#reverb-tts-neural-7-languages-voice-cloning).
 
 | Key | Type | Default | Description |
 |---|---|---|---|

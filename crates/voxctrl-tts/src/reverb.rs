@@ -9,10 +9,6 @@
 //! 4.0 — see [`REVERB_LICENSE_NOTE`] and the Settings/setup-wizard warnings
 //! before download.
 //!
-//! The `reverb` family is not in an audio.cpp release yet (see
-//! [`audiocpp::AUDIOCPP_RELEASE_HAS_REVERB`]), so the engine needs an
-//! `audiocpp_server` that has it: `tts.audiocpp_server`, or one on PATH.
-//!
 //! Two ways to pick a voice: one of the 16 presets built into the GGUF, or
 //! cloning from a reference clip in the shared voice folder. Like Kitten TTS 2,
 //! a clone needs the clip's exact transcript in `<id>.txt` next to `<id>.wav`.
@@ -81,44 +77,23 @@ fn model_file(model_dir: &str) -> PathBuf {
     resolve_reverb_dir(model_dir).join(REVERB_MODEL_FILENAME)
 }
 
-/// Whether the runtime the audio.cpp engines would use right now can run the
-/// `reverb` family: one the user supplied (`tts.audiocpp_server`, or PATH with
-/// no managed install), or VoxCtrl's own once its pinned release has it.
-pub fn reverb_runtime_supported() -> bool {
-    runtime_can_run_reverb(audiocpp::audiocpp_runtime())
+/// Ready means the model is on disk *and* a runtime that can run it is
+/// installed: VoxCtrl's own at the pinned release, or one the user supplied
+/// (trusted, as VoxCtrl can't know what it supports). An outdated managed
+/// install, which lacks the family, is replaced by the Download button without
+/// re-fetching the model.
+pub fn is_reverb_ready(model_dir: &str) -> bool {
+    model_file(model_dir).exists() && runtime_can_run_reverb(audiocpp::audiocpp_runtime())
 }
 
 fn runtime_can_run_reverb(runtime: AudioCppRuntime) -> bool {
-    match runtime {
-        AudioCppRuntime::Custom | AudioCppRuntime::System | AudioCppRuntime::Bundled => true,
-        AudioCppRuntime::Current => audiocpp::AUDIOCPP_RELEASE_HAS_REVERB,
-        AudioCppRuntime::Outdated | AudioCppRuntime::Missing => false,
-    }
-}
-
-/// Ready means the model is on disk *and* a runtime that can run it is there.
-/// Why Reverb-TTS cannot run on the current audio.cpp runtime.
-pub(crate) const REVERB_RUNTIME_MISSING: &str =
-    "Reverb-TTS needs an audio.cpp server with the `reverb` model family, which no audio.cpp release \
-     has yet. Set \"audio.cpp server\" in TTS settings (tts.audiocpp_server, or \
-     VOXCTRL_SERVER_AUDIOCPP_SERVER for the server) to an audiocpp_server built from source, or build \
-     the server's Docker image with VOXCTRL_BUILD_AUDIOCPP_REF=reverb-tts (see docs/tts.md).";
-
-pub fn is_reverb_ready(model_dir: &str) -> bool {
-    is_reverb_downloaded(model_dir) && reverb_runtime_supported()
-}
-
-/// Whether the Reverb-TTS GGUF is on disk, whatever the runtime. Settings
-/// shows this and the runtime check separately, so a finished download reads
-/// as finished even before "audio.cpp server" is set.
-pub fn is_reverb_downloaded(model_dir: &str) -> bool {
-    model_file(model_dir).exists()
+    !matches!(runtime, AudioCppRuntime::Outdated | AudioCppRuntime::Missing)
 }
 
 /// Downloads the Reverb-TTS GGUF into `model_dir`, installing or upgrading the
 /// managed audio.cpp runtime first (left alone when `tts.audiocpp_server` is
-/// set). The repository is not gated; `hf_token` is accepted for parity.
-pub async fn download_reverb_assets(model_dir: &str, hf_token: Option<String>) -> Result<()> {
+/// set).
+pub async fn download_reverb_assets(model_dir: &str) -> Result<()> {
     audiocpp::ensure_audiocpp_runtime().await?;
 
     let dir = resolve_reverb_dir(model_dir);
@@ -127,13 +102,9 @@ pub async fn download_reverb_assets(model_dir: &str, hf_token: Option<String>) -
     let dest = dir.join(REVERB_MODEL_FILENAME);
     if !dest.exists() {
         info!("Downloading Reverb-TTS model ({REVERB_GGUF_REPO}/{REVERB_MODEL_FILENAME}, ~875 MB)...");
-        audiocpp::download_hf_file(
-            &format!("hf://{REVERB_GGUF_REPO}/{REVERB_MODEL_FILENAME}"),
-            &dest,
-            hf_token.as_deref(),
-        )
-        .await
-        .context("download reverb-tts model")?;
+        audiocpp::download_hf_file(&format!("hf://{REVERB_GGUF_REPO}/{REVERB_MODEL_FILENAME}"), &dest)
+            .await
+            .context("download reverb-tts model")?;
     }
 
     info!("Reverb-TTS assets ready in {}", dir.display());
@@ -177,7 +148,7 @@ fn language(cfg: &ReverbConfig) -> &str {
 }
 
 /// The reference clip and its (mandatory) transcript, or `None` in preset mode.
-fn resolve_clone_reference(cfg: &ReverbConfig, hf_token: Option<&str>) -> Result<Option<(PathBuf, String)>> {
+fn resolve_clone_reference(cfg: &ReverbConfig) -> Result<Option<(PathBuf, String)>> {
     if !is_clone_mode(cfg) {
         return Ok(None);
     }
@@ -187,8 +158,7 @@ fn resolve_clone_reference(cfg: &ReverbConfig, hf_token: Option<&str>) -> Result
     }
     let reference = resolve_wav_reference_clip(voice_id, &cfg.voice_dir)
         .ok_or_else(|| anyhow::anyhow!("Reverb-TTS voice clip '{voice_id}' was not found in the voice folder."))?;
-    let path =
-        resolve_hf_reference_blocking(&reference, hf_token).context("resolve Reverb-TTS reference voice clip")?;
+    let path = resolve_hf_reference_blocking(&reference).context("resolve Reverb-TTS reference voice clip")?;
     // audio.cpp refuses a reverb clone without `reference_text`.
     let transcript = read_voice_transcript_file(&path).ok_or_else(|| {
         anyhow::anyhow!(
@@ -216,9 +186,14 @@ fn ensure_session<'a>(config: &TtsConfig, session: &'a mut Option<AudioCppSessio
     if !model_file(&cfg.model_dir).exists() {
         anyhow::bail!("Reverb-TTS model not found. Download it from TTS settings.");
     }
+    // Before the check below, so an out-of-date runtime is replaced rather
+    // than reported, whenever it can be.
     audiocpp::upgrade_outdated_runtime_blocking();
-    if !reverb_runtime_supported() {
-        anyhow::bail!(REVERB_RUNTIME_MISSING);
+    if audiocpp::audiocpp_runtime() == AudioCppRuntime::Outdated {
+        anyhow::bail!(
+            "Reverb-TTS needs a newer audio.cpp runtime ({}). Click Download in TTS settings to update it.",
+            audiocpp::AUDIOCPP_RELEASE_VERSION
+        );
     }
     // The GGUF itself, not its folder: a folder holding both the Q8_0 and the
     // F16 conversion is ambiguous to audio.cpp, which then refuses to start.
@@ -229,7 +204,7 @@ fn ensure_session<'a>(config: &TtsConfig, session: &'a mut Option<AudioCppSessio
 fn synthesize(config: &TtsConfig, session: &AudioCppSession, text: &str) -> Result<Vec<u8>> {
     let cfg = &config.reverb;
     let language = language(cfg);
-    let clone_ref = resolve_clone_reference(cfg, config.hf_token.as_deref())?;
+    let clone_ref = resolve_clone_reference(cfg)?;
     let speaker = match &clone_ref {
         Some((path, _)) => SpeakerRef::Clone(path),
         None => SpeakerRef::VoiceId(preset_voice(cfg)),
@@ -312,9 +287,6 @@ mod tests {
     fn test_is_reverb_ready_false_when_empty() {
         let dir = tempdir().unwrap();
         assert!(!is_reverb_ready(dir.path().to_str().unwrap()));
-        assert!(!is_reverb_downloaded(dir.path().to_str().unwrap()));
-        std::fs::write(dir.path().join(REVERB_MODEL_FILENAME), b"GGUF").unwrap();
-        assert!(is_reverb_downloaded(dir.path().to_str().unwrap()));
     }
 
     #[test]
@@ -322,7 +294,7 @@ mod tests {
         assert!(runtime_can_run_reverb(AudioCppRuntime::Custom));
         assert!(runtime_can_run_reverb(AudioCppRuntime::System));
         assert!(runtime_can_run_reverb(AudioCppRuntime::Bundled));
-        assert_eq!(runtime_can_run_reverb(AudioCppRuntime::Current), audiocpp::AUDIOCPP_RELEASE_HAS_REVERB);
+        assert!(runtime_can_run_reverb(AudioCppRuntime::Current));
         assert!(!runtime_can_run_reverb(AudioCppRuntime::Outdated));
         assert!(!runtime_can_run_reverb(AudioCppRuntime::Missing));
     }
@@ -362,7 +334,7 @@ mod tests {
     #[test]
     fn test_clone_mode_needs_a_selected_clip_and_transcript() {
         let cfg = ReverbConfig { voice_mode: "clone".into(), ..Default::default() };
-        let err = resolve_clone_reference(&cfg, None).unwrap_err().to_string();
+        let err = resolve_clone_reference(&cfg).unwrap_err().to_string();
         assert!(err.contains("no voice clip"), "{err}");
 
         let dir = tempdir().unwrap();
@@ -373,16 +345,16 @@ mod tests {
             voice_dir: dir.path().to_string_lossy().into_owned(),
             ..Default::default()
         };
-        let err = resolve_clone_reference(&cfg, None).unwrap_err().to_string();
+        let err = resolve_clone_reference(&cfg).unwrap_err().to_string();
         assert!(err.contains("transcript"), "{err}");
         std::fs::write(dir.path().join("me.txt"), "  Hello, this is me.\n").unwrap();
-        let (path, transcript) = resolve_clone_reference(&cfg, None).unwrap().unwrap();
+        let (path, transcript) = resolve_clone_reference(&cfg).unwrap().unwrap();
         assert!(path.ends_with("me.wav"));
         assert_eq!(transcript, "Hello, this is me.");
     }
 
     #[test]
     fn test_preset_mode_has_no_clone_reference() {
-        assert!(resolve_clone_reference(&ReverbConfig::default(), None).unwrap().is_none());
+        assert!(resolve_clone_reference(&ReverbConfig::default()).unwrap().is_none());
     }
 }

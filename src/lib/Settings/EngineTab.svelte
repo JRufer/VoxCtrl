@@ -3,6 +3,7 @@
   import { config, configDirty, saveConfigNow } from "../../stores/config";
   import { invoke } from "@tauri-apps/api/core";
   import { onMount } from "svelte";
+  import DataDir from "./DataDir.svelte";
   import { listen } from "@tauri-apps/api/event";
   import { fallbackModel, fallbackOptions, statusSummary, type RemoteStatus } from "./remote-fallback";
 
@@ -924,7 +925,7 @@
         that auto-detect sometimes misidentifies.
       </p>
       <p class="hint">
-        Default model directory: <code>~/.local/share/voxctrl/models/</code>
+        Default model directory: <DataDir sub="models" />
       </p>
     </div>
   {:else if cfg.engine.backend === "moonshine"}

@@ -17,6 +17,7 @@ reqwest = { workspace = true }
 voxctrl-pairing = { workspace = true }
 flate2 = { workspace = true }
 tar = { workspace = true }
+zip = { workspace = true }
 tempfile = { workspace = true }
 dirs = { workspace = true }
 serde = { workspace = true }
@@ -50,6 +51,15 @@ xn = { version = "=0.2.15", optional = true }
 # this process, even on an ungraceful exit. See `audiocpp::AudioCppServer::spawn`.
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+
+# The same on Windows, where a job object does it. See `helper::end_with_this_process`.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
 
 [features]
 default = ["playback"]

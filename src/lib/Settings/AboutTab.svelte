@@ -3,6 +3,7 @@
   import { getVersion } from "@tauri-apps/api/app";
   import { invoke } from "@tauri-apps/api/core";
   import appIcon from "../../assets/voxctrl.gif";
+  import { system } from "../system.svelte";
   import VxIcon from "../ui/VxIcon.svelte";
 
   let version = $state("0.1.0");
@@ -10,6 +11,7 @@
   let clonedTtsVoicesDir = $state("");
 
   onMount(async () => {
+    void system.load();
     try {
       version = await getVersion();
     } catch (e) {
@@ -66,15 +68,15 @@
       <div class="kv"><span>Frontend</span><span>Svelte 5 + Tauri 2</span></div>
       <div class="kv"><span>Backend</span><span>Rust (Tokio async)</span></div>
       <div class="kv"><span>Inference</span><span>whisper.cpp, Moonshine &amp; Parakeet TDT</span></div>
-      <div class="kv"><span>Config</span><span><code class="vx-code">~/.config/voxctrl/</code></span></div>
-      <div class="kv"><span>Models</span><span><code class="vx-code">~/.local/share/voxctrl/models/</code></span></div>
+      <div class="kv"><span>Config</span><span><code class="vx-code">{system.folder(system.configDir)}</code></span></div>
+      <div class="kv"><span>Models</span><span><code class="vx-code">{system.folder(system.dataDir, "models")}</code></span></div>
       {#if customOverlaysDir}
         <div class="kv"><span>Custom overlays</span><span><code class="vx-code">{customOverlaysDir}</code></span></div>
       {/if}
       {#if clonedTtsVoicesDir}
         <div class="kv"><span>Cloned TTS voices</span><span><code class="vx-code">{clonedTtsVoicesDir}</code></span></div>
       {/if}
-      <div class="kv"><span>MCP socket</span><span><code class="vx-code">$XDG_RUNTIME_DIR/voxctrl-mcp.sock</code></span></div>
+      <div class="kv"><span>{system.windows ? "MCP pipe" : "MCP socket"}</span><span><code class="vx-code">{system.windows ? "\\\\.\\pipe\\voxctrl-mcp" : "$XDG_RUNTIME_DIR/voxctrl-mcp.sock"}</code></span></div>
     </div>
   </div>
 

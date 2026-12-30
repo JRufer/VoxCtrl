@@ -329,18 +329,26 @@ const ready = await invoke<boolean>('check_pocket_tts_ready', {
 
 ---
 
-#### `download_pocket_tts(voice: string, voiceDir: string, hfToken: string | null) → void`
-Downloads the gated model weights, tokenizer, and the selected voice's reference clip. For a custom voice resolved from `voiceDir`, the clip is already on disk so only the model weights/tokenizer are fetched.
+#### `download_pocket_tts(voice: string, voiceDir: string) → void`
+Downloads the model and the selected voice. For a custom voice resolved from `voiceDir`, the clip is already on disk so only the model is fetched.
 
 ```typescript
 await invoke('download_pocket_tts', {
   voice: 'alba',
   voiceDir: '',
-  hfToken: '<your HuggingFace token>',
 });
 ```
 
 ---
+
+#### `system_paths() → { windows, config_dir, data_dir }`
+Whether the app runs on Windows, and its settings and data folders as text to show (`~/.config/voxctrl`, or `C:\Users\…\AppData\Roaming\voxctrl` on Windows).
+
+#### `espeak_status() → { installed, can_install, manual_command, download_url }`
+Whether the `espeak-ng` program is on `PATH`, whether VoxCtrl can install it here (a known package manager and `pkexec`), and the terminal command that does the same (empty when none is known). `download_url` is the Windows installer, empty on Linux; on Windows `can_install` is false and `manual_command` empty.
+
+#### `install_espeak() → void`
+Installs the `espeak-ng` package through `pkexec`. Rejects with a readable reason when the prompt is canceled, access is refused, or the program is still missing afterwards.
 
 #### `inflect_micro_available() → boolean`
 Whether this build was compiled with the `inflect-micro` cargo feature. When `false` the engine can be selected and its model downloaded, but synthesis is unavailable — the Settings panel uses this to explain why Test TTS is disabled.
@@ -379,22 +387,19 @@ const signature = await invoke<unknown>('inflect_micro_inspect', { modelDir: '' 
 ---
 
 #### `check_kitten_tts_2_ready(modelDir: string) → boolean`
-Returns whether the Kitten TTS 2 GGUF exists locally and an audio.cpp runtime that can run it is installed (VoxCtrl's own at v0.9.4+, or one on `PATH`).
+Returns whether the Kitten TTS 2 GGUF exists locally and an audio.cpp runtime that can run it is installed (VoxCtrl's own at the pinned release, or one on `PATH`).
 
-#### `download_kitten_tts_2(modelDir: string, hfToken: string | null) → void`
-Downloads the Kitten TTS 2 GGUF (3.3 GB) from the ungated `audio-cpp/audio.cpp-gguf` mirror, installing or upgrading the audio.cpp runtime first. `hfToken` is optional.
+#### `download_kitten_tts_2(modelDir: string) → void`
+Downloads the Kitten TTS 2 GGUF (3.3 GB) from the ungated `audio-cpp/audio.cpp-gguf` mirror, installing or upgrading the audio.cpp runtime first.
 
 #### `list_kitten_tts_2_voices() → string[]`
 The built-in preset voice names Settings offers for Kitten TTS 2.
 
 #### `check_reverb_ready(modelDir: string, audiocppServer: string | null) → boolean`
-Returns whether the Reverb-TTS GGUF exists locally and the audio.cpp runtime has the `reverb` family. `audiocppServer` is the **audio.cpp server** path as typed (it need not be saved yet); it replaces the managed runtime for this check and later synthesis.
+Returns whether the Reverb-TTS GGUF exists locally and an audio.cpp runtime that can run it is installed. `audiocppServer` is the **audio.cpp server** path as typed (it need not be saved yet); it replaces the managed runtime for this check and later synthesis.
 
-#### `reverb_runtime_supported(audiocppServer: string | null) → boolean`
-Whether the runtime can run Reverb-TTS at all: true for a user-supplied `audiocpp_server` (the setting, or one on `PATH` with no managed install), false for the managed v0.9.4 runtime.
-
-#### `download_reverb(modelDir: string, hfToken: string | null) → void`
-Downloads `reverb-tts-q8_0.gguf` (875 MB) from the ungated `JRufer/Reverb-TTS-GGUF` repository. `hfToken` is optional.
+#### `download_reverb(modelDir: string) → void`
+Downloads `reverb-tts-q8_0.gguf` (875 MB) from the ungated `JRufer/Reverb-TTS-GGUF` repository.
 
 #### `list_reverb_voices() → string[]`
 The 16 built-in preset voice ids, e.g. `"en_female_narrator"`.
@@ -405,8 +410,8 @@ The language codes Reverb-TTS speaks: `en`, `de`, `fr`, `es`, `it`, `pl`, `pt`.
 #### `check_qwen3_tts_ready(modelDir: string) → boolean`
 Returns whether the Qwen3-TTS GGUF exists locally and the audio.cpp runtime can run it (the managed one at the pinned release, or one the user supplied).
 
-#### `download_qwen3_tts(modelDir: string, hfToken: string | null) → void`
-Downloads `qwen3-tts-12hz-0.6b-base-q8_0.gguf` (1.99 GB) from the ungated `audio-cpp/audio.cpp-gguf` mirror, installing or upgrading the audio.cpp runtime first. `hfToken` is optional.
+#### `download_qwen3_tts(modelDir: string) → void`
+Downloads `qwen3-tts-12hz-0.6b-base-q8_0.gguf` (1.99 GB) from the ungated `audio-cpp/audio.cpp-gguf` mirror, installing or upgrading the audio.cpp runtime first.
 
 #### `neutts_info() → { available, voices, languages, license_note, license }`
 Whether this install can run NeuTTS (Linux, with `voxctrl-neutts-sidecar` beside the app), its built-in voices (`{ name, gender, language, transcript }`), its languages (`{ code, name }`), and its license in short and whole.
@@ -414,8 +419,8 @@ Whether this install can run NeuTTS (Linux, with `voxctrl-neutts-sidecar` beside
 #### `check_neutts_ready(modelDir: string) → boolean`
 Returns whether every NeuTTS model file exists locally, whole.
 
-#### `download_neutts(modelDir: string, hfToken: string | null) → void`
-Downloads the NeuTTS model (128 MB) and checks it against pinned SHA-256 sums. `hfToken` is optional.
+#### `download_neutts(modelDir: string) → void`
+Downloads the NeuTTS model (128 MB) and checks it against pinned SHA-256 sums.
 
 #### `make_neutts_voice(neutts: NeuTtsConfig) → string[]`
 Makes the voice for the clip `neutts.cloned_voice` names, unless it is made already. Returns what is worth knowing about the clip, in words (noise, echo, words that don't match).
@@ -423,21 +428,16 @@ Makes the voice for the clip `neutts.cloned_voice` names, unless it is made alre
 #### `check_breeze_tts_2_ready(modelDir: string) → boolean`
 Returns whether Breeze-TTS-2 model weights and tokenizer exist locally.
 
-#### `download_breeze_tts_2(modelDir: string, hfToken: string | null) → void`
-Downloads gated Breeze-TTS-2 model weights from HuggingFace using the provided token.
+#### `download_breeze_tts_2(modelDir: string) → void`
+Downloads the Breeze-TTS-2 model from HuggingFace.
 
 ---
 
 #### `check_vox_cpm_2_ready(modelDir: string) → boolean`
 Returns whether VoxCPM2 model assets (`config.json`, `generation_config.json`, weights) exist locally.
 
-#### `download_vox_cpm_2(modelDir: string, hfToken: string | null) → void`
+#### `download_vox_cpm_2(modelDir: string) → void`
 Downloads VoxCPM2 model assets from HuggingFace.
-
----
-
-#### `hf_token_env() → string | null`
-Returns any `HF_TOKEN` exported in the application environment (takes precedence over UI config).
 
 ---
 
@@ -1314,7 +1314,6 @@ interface TtsConfig {
   speed: number;            // not used by pocket_tts
   volume: number;           // playback volume, 0.0 – 1.5; 1.0 = normal
   gpu: boolean;             // applies to piper; Breeze, VoxCPM2 and Kitten TTS 2 have their own flag
-  hf_token: string | null;  // one token for every gated model download
   pocket_tts: PocketTtsConfig;
   inflect_micro: InflectMicroConfig;
   breeze_tts_2: BreezeTts2Config;

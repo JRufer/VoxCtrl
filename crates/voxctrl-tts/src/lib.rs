@@ -36,8 +36,10 @@ pub mod breeze;
 pub mod clip;
 #[cfg(feature = "playback")]
 mod engine;
+mod espeak;
 #[cfg(feature = "playback")]
 mod fifo;
+mod helper;
 pub mod hf;
 pub mod inflect;
 pub mod kitten;
@@ -59,10 +61,6 @@ pub use clip::Clip;
 pub use engine::{stop_current_playback, TtsCommand, TtsEngineHandle, TtsEngineWorker};
 #[cfg(feature = "playback")]
 pub use fifo::run_fifo_responder;
-pub use hf::{
-    apply_hf_token, classify_download_error, effective_hf_token, hf_token_from_env, looks_like_auth_failure,
-    token_rejected, HF_TOKEN_ENV, HF_TOKEN_REJECTED_TAG,
-};
 pub use inflect::{
     download_inflect_micro_assets, inflect_micro_model_dir, is_inflect_micro_downloaded, INFLECT_MICRO_COMPILED,
 };
@@ -92,8 +90,7 @@ pub use qwen3::{
     QWEN3_TTS_LICENSE_NOTE, QWEN3_TTS_VOICES,
 };
 pub use reverb::{
-    download_reverb_assets, is_reverb_downloaded, is_reverb_ready, reverb_model_dir, reverb_runtime_supported,
-    REVERB_LANGUAGES, REVERB_LICENSE_NOTE, REVERB_VOICES,
+    download_reverb_assets, is_reverb_ready, reverb_model_dir, REVERB_LANGUAGES, REVERB_LICENSE_NOTE, REVERB_VOICES,
 };
 pub use utterance::{
     playing_time, ErrorCallback, PlaybackCallback, PlaybackStartCallback, Utterance, UtteranceCallback,

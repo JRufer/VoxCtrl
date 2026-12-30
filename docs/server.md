@@ -402,20 +402,18 @@ repository root:
 docker build -f packaging/docker/Dockerfile -t voxctrl-server .
 ```
 
-#### With Reverb-TTS
+#### With your own audio.cpp
 
-No audio.cpp release has the `reverb` family yet, so the published image cannot
-run Reverb-TTS. A self-built one can: set `VOXCTRL_BUILD_AUDIOCPP_REF=reverb-tts`
-in `.env` (or `--build-arg AUDIOCPP_REF=reverb-tts` with `docker build`). The
-image then builds `audiocpp_server` from that branch of JRufer/audio.cpp, with
-every model family, on the same Ubuntu base it runs on, and puts it in
-`/usr/local/lib/voxctrl/`. The server uses it in place of the runtime it would
-download, so `VOXCTRL_SERVER_AUDIOCPP_SERVER` stays blank.
+The neural voices run on an audio.cpp release the server downloads. To run them
+on a branch of JRufer/audio.cpp instead, set `VOXCTRL_BUILD_AUDIOCPP_REF` to it
+in `.env` (or `--build-arg AUDIOCPP_REF=...` with `docker build`). The image then
+builds `audiocpp_server` from that branch and puts it in `/usr/local/lib/voxctrl/`,
+where the server prefers it, so `VOXCTRL_SERVER_AUDIOCPP_SERVER` stays blank.
+Reverb-TTS needed this before VoxCtrl 1.0.76.
 
 The audio.cpp compile adds tens of minutes and needs memory:
 `VOXCTRL_BUILD_AUDIOCPP_JOBS` (default 2) sets the parallel compiles, each up to
-4–5 GB. With `VOXCTRL_BUILD_FEATURES=vulkan` it is a Vulkan build too, so
-Reverb-TTS can use the GPU (`[tts.reverb] gpu = true`).
+4–5 GB. With `VOXCTRL_BUILD_FEATURES=vulkan` it is a Vulkan build too.
 
 ---
 
@@ -806,7 +804,7 @@ nothing on a server.
 | `pocket_tts` | The audio.cpp runtime, the Pocket-TTS model and its five built-in voices | `[tts.pocket_tts] voice` |
 | `kitten_tts_2` | The audio.cpp runtime and the Kitten TTS 2 model | `[tts.kitten_tts_2] voice` |
 | `phonon` | The Phonon 31m model (65 MB). Runs inside the server, on the CPU. Its 24 English catalog voices are offered and each is fetched the first time it is used | `[tts.phonon] voice` |
-| `reverb` | The Reverb-TTS model. Needs an audio.cpp build with the `reverb` family, since no release has it yet: a self-built image with it ([With Reverb-TTS](#with-reverb-tts)), or `[tts] audiocpp_server` (`VOXCTRL_SERVER_AUDIOCPP_SERVER`) | `[tts.reverb] voice` |
+| `reverb` | The audio.cpp runtime and the Reverb-TTS model (875 MB) | `[tts.reverb] voice` |
 | `qwen3_tts` | The audio.cpp runtime and the Qwen3-TTS 0.6B model (2 GB). Offers the five built-in clips (`alba`, `anna`, `vera`, `charles`, `michael`), each fetched the first time it is used, and uploaded voices | `[tts.qwen3_tts] voice` |
 | `neutts` | The NeuTTS model (128 MB). Experimental. Runs on the CPU in `voxctrl-neutts-sidecar`, which has to be beside the server binary (the Docker image and the packages include it). Offers its 17 built-in voices in 7 languages, and uploaded voices up to 20 seconds long | `[tts.neutts] voice` |
 | `breeze_tts_2` | The audio.cpp runtime and the Breeze-TTS-2 model | set in `[tts.breeze_tts_2]` |
@@ -814,9 +812,7 @@ nothing on a server.
 
 Every engine the server offers is downloaded at startup, before it starts
 listening, so a client's first request never waits on a download. If one cannot
-be made ready the server does not start, and says why. For `reverb` that
-includes an audio.cpp runtime without the `reverb` family: the server stops
-before downloading the model, rather than failing at the first request.
+be made ready the server does not start, and says why.
 
 Inflect-Micro is not available on the server yet. The voice settings above are
 only each engine's **default**, used when a client picks none;
@@ -825,11 +821,10 @@ can pick among the Piper voices already downloaded on the server, which is the
 default one unless you have put more in the server's `piper-voices` folder.
 
 > **The neural engines need a recent system.** Pocket-TTS, Kitten TTS 2,
-> Breeze-TTS-2 and VoxCPM2 run on the audio.cpp runtime, whose v0.9.4 build
-> needs glibc 2.43 or newer (Ubuntu 26.04, or a rolling distribution such as Arch; **not**
-> Debian 13 or Ubuntu 24.04). On an older system the server fails at startup
-> with `GLIBC_2.43 not found`. The Docker image is built on Ubuntu 26.04 for
-> this reason. Piper and eSpeak have no such requirement.
+> Breeze-TTS-2 and VoxCPM2 run on the audio.cpp runtime, whose Linux build
+> needs glibc 2.38 or newer (Ubuntu 24.04, Debian 13, or a rolling distribution such as
+> Arch). On an older system the server fails at startup with `GLIBC_2.38 not found`.
+> The Docker image has a newer one. Piper and eSpeak have no such requirement.
 
 At startup the server logs `Speech:   on (kitten_tts_2, piper), clients may
 upload voices`. Check it from the server:
@@ -1138,8 +1133,8 @@ engine = "espeak"
 # [tts.reverb], [tts.qwen3_tts], [tts.phonon], [tts.neutts], [tts.breeze_tts_2],
 # [tts.vox_cpm_2].
 voice = "en-us-lessac-medium"
-# An audiocpp_server of your own for the audio.cpp engines; Reverb-TTS needs
-# one with the reverb family. Empty = the managed runtime.
+# An audiocpp_server of your own for the audio.cpp engines. Empty = the managed
+# runtime.
 # audiocpp_server = "/opt/audiocpp/audiocpp_server"
 
 [speech]
@@ -2127,12 +2122,11 @@ text-to-speech turned off answers HTTP 501 with `"type": "not_enabled"`. An Open
 
 ## Troubleshooting
 
-### A neural TTS engine will not start on the server: `GLIBC_2.43 not found`
+### A neural TTS engine will not start on the server: `GLIBC_2.38 not found`
 
 Pocket-TTS, Kitten TTS 2, Breeze-TTS-2 and VoxCPM2 run on a runtime that needs
-glibc 2.43 or newer. The published Docker image has it. One you built yourself
-before 0.9.11 was based on Debian 13, which is too old: build it again, or
-switch to the published image. For a system service on an older distribution, use Piper or eSpeak,
+glibc 2.38 or newer (2.43 before VoxCtrl 1.0.76). The published Docker image has
+it. For a system service on an older distribution, use Piper or eSpeak,
 or run the server in Docker.
 
 ### Nothing is spoken with the "VoxCtrl server" engine

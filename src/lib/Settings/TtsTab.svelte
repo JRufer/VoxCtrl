@@ -1,4 +1,6 @@
 <script lang="ts">
+  import DataDir from "./DataDir.svelte";
+  import { system } from "../system.svelte";
   import type { AppConfig } from "../../stores/config";
   import { config, configDirty, saveConfig } from "../../stores/config";
   import { invoke } from "@tauri-apps/api/core";
@@ -12,6 +14,8 @@
   import VxIcon from "../ui/VxIcon.svelte";
   import AddOwnVoice from "./AddOwnVoice.svelte";
   import NeuTtsVoice from "./NeuTtsVoice.svelte";
+  import EspeakInstall from "./EspeakInstall.svelte";
+  import { espeak } from "../espeak.svelte";
   import type { NeuTtsInfo } from "./neutts";
 
   let { cfg = $bindable() } = $props<{ cfg: AppConfig }>();
@@ -276,7 +280,9 @@
       if (inflectChecking) return "Checking local model files...";
       if (inflectDownloading) return "Downloading the model...";
       if (!inflectReady) return "Download the model first.";
+      if (!espeak.installed) return "Install eSpeak-NG first.";
     }
+    if (cfg.tts.engine === "espeak" && !espeak.installed) return "Install eSpeak-NG first.";
     if (cfg.tts.engine === "phonon") {
       if (!phononCompiled) return "This build of VoxCtrl was made without the Phonon engine.";
       if (phononChecking) return "Checking local model files...";
@@ -304,7 +310,6 @@
       if (reverbChecking) return "Checking local model files...";
       if (reverbDownloading) return "Downloading the model...";
       if (!reverbReady) return "Download the model first.";
-      if (!reverbRuntimeOk) return "Set an audio.cpp server that has Reverb-TTS first.";
       if (reverbCloneNeedsClip()) return "Pick a voice clip to clone first.";
     }
     if (cfg.tts.engine === "qwen3_tts") {
@@ -336,14 +341,15 @@
       return kittenChecking || kittenDownloading || !kittenReady || kittenCloneNeedsClip();
     }
     if (cfg.tts.engine === "reverb") {
-      return !reverbRuntimeOk || reverbChecking || reverbDownloading || !reverbReady || reverbCloneNeedsClip();
+      return reverbChecking || reverbDownloading || !reverbReady || reverbCloneNeedsClip();
     }
     if (cfg.tts.engine === "qwen3_tts") {
       return qwenChecking || qwenDownloading || !qwenReady;
     }
     if (cfg.tts.engine === "inflect_micro") {
-      return inflectChecking || inflectDownloading || !inflectReady || !inflectAvailable;
+      return inflectChecking || inflectDownloading || !inflectReady || !inflectAvailable || !espeak.installed;
     }
+    if (cfg.tts.engine === "espeak") return !espeak.installed;
     if (cfg.tts.engine === "phonon") {
       return !phononCompiled || phononChecking || phononDownloading || !phononReady;
     }
@@ -782,7 +788,6 @@
       await invoke("download_phonon", {
         modelDir: cfg.tts.phonon.model_dir,
         voice: cfg.tts.phonon.voice,
-        hfToken: cfg.tts.hf_token ?? null,
       });
       phononReady = true;
     } catch (e) {
@@ -977,7 +982,6 @@
       await invoke("download_pocket_tts", {
         voice: cfg.tts.pocket_tts.voice,
         voiceDir: cfg.tts.pocket_tts.voice_dir,
-        hfToken: cfg.tts.hf_token,
       });
       pocketTtsReady = true;
     } catch (e) {
@@ -1017,10 +1021,8 @@
     if (voxCpmDownloading) return;
     voxCpmDownloading = true;
     try {
-      const token = cfg.tts.hf_token;
       await invoke("download_vox_cpm_2", {
         modelDir: cfg.tts.vox_cpm_2.model_dir,
-        hfToken: token,
       });
       voxCpmReady = true;
     } catch (e) {
@@ -1060,7 +1062,7 @@
     if (qwenDownloading) return;
     qwenDownloading = true;
     try {
-      await invoke("download_qwen3_tts", { modelDir: cfg.tts.qwen3_tts.model_dir, hfToken: cfg.tts.hf_token });
+      await invoke("download_qwen3_tts", { modelDir: cfg.tts.qwen3_tts.model_dir });
       qwenReady = true;
     } catch (e) {
       alert(`Failed to download Qwen3-TTS assets: ${e}`);
@@ -1093,10 +1095,8 @@
     if (breezeDownloading) return;
     breezeDownloading = true;
     try {
-      const token = cfg.tts.hf_token;
       await invoke("download_breeze_tts_2", {
         modelDir: cfg.tts.breeze_tts_2.model_dir,
-        hfToken: token,
       });
       breezeReady = true;
     } catch (e) {
@@ -1167,7 +1167,6 @@
     try {
       await invoke("download_kitten_tts_2", {
         modelDir: cfg.tts.kitten_tts_2.model_dir,
-        hfToken: cfg.tts.hf_token,
       });
       kittenReady = true;
     } catch (e) {
@@ -1187,14 +1186,11 @@
   // ── Reverb-TTS ─────────────────────────────────────────────────────────────
   //
   // Presets built into the GGUF, or a clip from the shared voice folder with
-  // its exact transcript next to it. No audio.cpp release has the `reverb`
-  // family yet, so the engine also needs "audio.cpp server" pointed at a build
-  // that does; `reverbRuntimeOk` says whether the current runtime has it.
+  // its exact transcript next to it.
 
   let reverbReady = $state(false);
   let reverbChecking = $state(false);
   let reverbDownloading = $state(false);
-  let reverbRuntimeOk = $state(true);
   let reverbVoices = $state<string[]>(["en_female_narrator"]);
 
   const reverbVoiceModeOptions = [
@@ -1238,7 +1234,6 @@
     reverbChecking = true;
     try {
       const audiocppServer = cfg.tts.audiocpp_server ?? "";
-      reverbRuntimeOk = await invoke<boolean>("reverb_runtime_supported", { audiocppServer });
       reverbReady = await invoke<boolean>("check_reverb_ready", {
         modelDir: cfg.tts.reverb.model_dir,
         audiocppServer,
@@ -1257,7 +1252,6 @@
     try {
       await invoke("download_reverb", {
         modelDir: cfg.tts.reverb.model_dir,
-        hfToken: cfg.tts.hf_token,
       });
       await checkReverbReady();
     } catch (e) {
@@ -1272,25 +1266,6 @@
     if (cfg.tts.reverb.voice_mode === "clone") {
       await loadPocketTtsVoices();
     }
-  }
-
-  /**
-   * The single HuggingFace access token used by every gated TTS model VoxCtrl can
-   * download (Pocket-TTS, Breeze-TTS-2, VoxCPM2). Entering it here — or during
-   * the setup wizard — writes the same `tts.hf_token` field, so the two stay
-   * in sync automatically. A token exported as `HF_TOKEN` wins at download
-   * time, so when the session has one it is shown here read-only and never
-   * written to the config.
-   */
-  let envHfToken = $state<string | null>(null);
-  const hfFromEnv = $derived(!!envHfToken);
-  const hfTokenShown = $derived(envHfToken ?? cfg.tts.hf_token ?? "");
-
-  function onHfTokenChanged(e: Event) {
-    if (hfFromEnv) return;
-    const val = (e.target as HTMLInputElement).value;
-    cfg.tts.hf_token = val.trim() ? val.trim() : null;
-    markDirty();
   }
 
   async function onEngineChanged() {
@@ -1367,10 +1342,6 @@
   onMount(async () => {
     if (cfg.tts.engine === "server") checkServerTts();
     loadNeutts();
-
-    invoke<string | null>("hf_token_env")
-      .then((t) => (envHfToken = t && t.trim() ? t.trim() : null))
-      .catch(() => (envHfToken = null));
 
     // Voices the user added to the folder are discovered first, so the
     // picker lists them and the download check covers them too (#190).
@@ -1743,7 +1714,7 @@
     {#if voiceDirError}
       <p class="field-error-msg">{voiceDirError}</p>
     {/if}
-    <p class="hint">Default voice directory: <code>~/.local/share/voxctrl/piper-voices/</code></p>
+    <p class="hint">Default voice directory: <DataDir sub="piper-voices" /></p>
   </div>
   {/if}
 
@@ -1786,7 +1757,7 @@
         onchange={() => { markDirty(); validatePocketTtsVoiceDir(cfg.tts.vox_cpm_2.voice_dir); }}
       />
     </div>
-    <p class="hint">Default directory: <code>~/.local/share/voxctrl/cloned-tts-voices/</code></p>
+    <p class="hint">Default directory: <DataDir sub="cloned-tts-voices" /></p>
     <AddOwnVoice voiceDir={cfg.tts.vox_cpm_2.voice_dir ?? ""} server={voiceServer} onadded={ownVoiceAdded} />
 
     <label class="field">
@@ -1805,7 +1776,7 @@
       {#if voxCpmChecking}
         <span class="model-state muted"><span class="vx-spinner" aria-hidden="true"></span> Checking local model files…</span>
       {:else if voxCpmDownloading}
-        <span class="model-state accent"><span class="vx-spinner" aria-hidden="true"></span> Downloading VoxCPM2 model weights from HuggingFace (4.5 GB)…</span>
+        <span class="model-state accent"><span class="vx-spinner" aria-hidden="true"></span> Downloading VoxCPM2 model weights from HuggingFace (3.0 GB)…</span>
       {:else}
         <span class="model-state" class:good={voxCpmReady} class:bad={!voxCpmReady}>
           <VxIcon name={voxCpmReady ? "check" : "alert"} size={15} />
@@ -1827,10 +1798,7 @@
     </div>
 
     <p class="hint">
-      VoxCPM2 model files are hosted on HuggingFace at <code>huggingface.co/openbmb/VoxCPM2</code>.
-      An optional token can avoid anonymous download rate limits — configure it under
-      <strong>Hugging Face Downloads</strong> below.
-      {#if hfFromEnv}Currently using the <code>HF_TOKEN</code> environment variable.{/if}
+      VoxCPM2 model files are hosted on HuggingFace at <code>huggingface.co/audio-cpp/audio.cpp-gguf</code>.
     </p>
 
     <div class="field">
@@ -1841,7 +1809,7 @@
         onchange={markDirty}
       />
     </div>
-    <p class="hint">Default directory: <code>~/.local/share/voxctrl/models/voxcpm2/</code></p>
+    <p class="hint">Default directory: <DataDir sub="models/voxcpm2" /></p>
 
     <label class="field">
       <span>Pre-warm on startup</span>
@@ -1892,7 +1860,7 @@
         onchange={() => { markDirty(); validatePocketTtsVoiceDir(cfg.tts.qwen3_tts.voice_dir); }}
       />
     </div>
-    <p class="hint">Default directory: <code>~/.local/share/voxctrl/cloned-tts-voices/</code></p>
+    <p class="hint">Default directory: <DataDir sub="cloned-tts-voices" /></p>
     <AddOwnVoice voiceDir={cfg.tts.qwen3_tts.voice_dir ?? ""} server={voiceServer} onadded={ownVoiceAdded} />
 
     <label class="field col">
@@ -1928,14 +1896,14 @@
     <p class="hint">
       Slow on the CPU: on a four-core machine a 5 second reply takes about 13 seconds to make, and the whole
       reply is made before it starts playing. Turn on the GPU (Vulkan) if you have one. Uses about 3.5 GB of
-      memory. Needs glibc 2.43 or newer, like every audio.cpp engine.
+      memory.{system.windows ? "" : " Needs glibc 2.38 or newer, like every audio.cpp engine."}
     </p>
 
     <div class="field">
       <span>Model directory (leave blank for default)</span>
       <input type="text" bind:value={cfg.tts.qwen3_tts.model_dir} onchange={markDirty} />
     </div>
-    <p class="hint">Default directory: <code>~/.local/share/voxctrl/models/qwen3-tts/</code></p>
+    <p class="hint">Default directory: <DataDir sub="models/qwen3-tts" /></p>
 
     <label class="field">
       <span>Pre-warm on startup</span>
@@ -1961,20 +1929,6 @@
         </p>
       </div>
     </div>
-
-    {#if !reverbRuntimeOk}
-      <div class="vx-banner warn">
-        <VxIcon name="alert" size={16} />
-        <div class="banner-copy">
-          <strong>Needs an audio.cpp server with Reverb-TTS</strong>
-          <p>
-            No audio.cpp release includes Reverb-TTS yet. Build <code>audiocpp_server</code> from the
-            <code>reverb-tts</code> branch and enter its path under <strong>audio.cpp server</strong> below.
-            See docs/tts.md for the build steps.
-          </p>
-        </div>
-      </div>
-    {/if}
 
     <label class="field col">
       <span class="field-title">Voice source</span>
@@ -2004,7 +1958,7 @@
           onchange={() => { markDirty(); validatePocketTtsVoiceDir(cfg.tts.reverb.voice_dir); }}
         />
       </div>
-      <p class="hint">Default directory: <code>~/.local/share/voxctrl/cloned-tts-voices/</code></p>
+      <p class="hint">Default directory: <DataDir sub="cloned-tts-voices" /></p>
       <AddOwnVoice voiceDir={cfg.tts.reverb.voice_dir ?? ""} server={voiceServer} transcriptRequired={true} onadded={ownVoiceAdded} />
 
       <div class="vx-banner warn">
@@ -2050,11 +2004,7 @@
       {:else}
         <span class="model-state" class:good={reverbReady} class:bad={!reverbReady}>
           <VxIcon name={reverbReady ? "check" : "alert"} size={15} />
-          {reverbReady && reverbRuntimeOk
-            ? "Model downloaded and ready"
-            : reverbReady
-            ? "Model downloaded (set the audio.cpp server below to use it)"
-            : "Model file missing"}
+          {reverbReady ? "Model downloaded and ready" : "Model file missing"}
         </span>
         <button
           type="button"
@@ -2072,7 +2022,7 @@
     </div>
 
     <p class="hint">
-      Reverb-TTS is a 297M-parameter model run through audio.cpp — no HuggingFace token required.
+      Reverb-TTS is a 297M-parameter model run through audio.cpp.
       It uses about 2 GB of RAM (or VRAM with the GPU on) and is fast on CPU, CUDA and Vulkan.
     </p>
 
@@ -2081,7 +2031,7 @@
       <input
         type="text"
         bind:value={cfg.tts.audiocpp_server}
-        placeholder="~/src/audio.cpp/build/bin/audiocpp_server"
+        placeholder={system.windows ? "C:\\audio.cpp\\audiocpp_server.exe" : "~/src/audio.cpp/build/bin/audiocpp_server"}
         onchange={() => { markDirty(); checkReverbReady(); }}
       />
     </div>
@@ -2098,7 +2048,7 @@
         onchange={() => { markDirty(); checkReverbReady(); }}
       />
     </div>
-    <p class="hint">Default directory: <code>~/.local/share/voxctrl/models/reverb-tts/</code></p>
+    <p class="hint">Default directory: <DataDir sub="models/reverb-tts" /></p>
 
     <label class="field">
       <span>Pre-warm on startup</span>
@@ -2158,7 +2108,7 @@
           onchange={() => { markDirty(); validatePocketTtsVoiceDir(cfg.tts.kitten_tts_2.voice_dir); }}
         />
       </div>
-      <p class="hint">Default directory: <code>~/.local/share/voxctrl/cloned-tts-voices/</code></p>
+      <p class="hint">Default directory: <DataDir sub="cloned-tts-voices" /></p>
       <AddOwnVoice voiceDir={cfg.tts.kitten_tts_2.voice_dir ?? ""} server={voiceServer} transcriptRequired={true} onadded={ownVoiceAdded} />
 
       <div class="vx-banner warn">
@@ -2232,7 +2182,7 @@
     </div>
 
     <p class="hint">
-      Kitten TTS 2 runs through the audio.cpp engine — no HuggingFace token required. It is a
+      Kitten TTS 2 runs through the audio.cpp engine. It is a
       1.7B-parameter model: expect several GB of RAM (or VRAM with the GPU on). audio.cpp has
       validated it on CPU and NVIDIA CUDA; the Vulkan GPU path is still experimental.
     </p>
@@ -2245,7 +2195,7 @@
         onchange={() => { markDirty(); checkKittenReady(); }}
       />
     </div>
-    <p class="hint">Default directory: <code>~/.local/share/voxctrl/models/kitten-tts-2/</code></p>
+    <p class="hint">Default directory: <DataDir sub="models/kitten-tts-2" /></p>
 
     <label class="field">
       <span>Pre-warm on startup</span>
@@ -2294,7 +2244,7 @@
         onchange={() => { markDirty(); validatePocketTtsVoiceDir(cfg.tts.breeze_tts_2.voice_dir); }}
       />
     </div>
-    <p class="hint">Default directory: <code>~/.local/share/voxctrl/cloned-tts-voices/</code></p>
+    <p class="hint">Default directory: <DataDir sub="cloned-tts-voices" /></p>
     <AddOwnVoice voiceDir={cfg.tts.breeze_tts_2.voice_dir ?? ""} server={voiceServer} transcriptRequired={true} onadded={ownVoiceAdded} />
 
     <div class="vx-banner warn">
@@ -2337,7 +2287,7 @@
 
     <p class="hint">
       Breeze-TTS-2 runs through the audio.cpp engine, which downloads the model on its first use
-      here — no HuggingFace token required.
+      here.
     </p>
 
     <div class="field">
@@ -2348,7 +2298,7 @@
         onchange={markDirty}
       />
     </div>
-    <p class="hint">Default directory: <code>~/.local/share/voxctrl/models/breeze-tts-2/</code></p>
+    <p class="hint">Default directory: <DataDir sub="models/breeze-tts-2" /></p>
 
     <label class="field">
       <span>Pre-warm on startup</span>
@@ -2399,7 +2349,7 @@
 
     <p class="hint">
       Pocket-TTS runs through the audio.cpp engine, which downloads the model and voice clip on
-      their first use here — no HuggingFace token required.
+      their first use here.
     </p>
 
     <div class="field">
@@ -2420,7 +2370,7 @@
       Drop a <code>.wav</code> reference clip into this folder to add it to the voice list —
       the filename (without extension) becomes the voice's id, e.g. <code>narrator.wav</code> adds
       "Narrator (Custom)". Naming a clip after a built-in voice (e.g. <code>alba.wav</code>) replaces
-      that voice's reference clip. Default: <code>~/.local/share/voxctrl/cloned-tts-voices/</code>
+      that voice's reference clip. Default: <DataDir sub="cloned-tts-voices" />
     </p>
     <AddOwnVoice voiceDir={cfg.tts.pocket_tts.voice_dir ?? ""} server={voiceServer} onadded={ownVoiceAdded} />
 
@@ -2586,8 +2536,16 @@
         onchange={() => { markDirty(); checkPhononReady(); }}
       />
     </div>
-    <p class="hint">Default: <code>~/.local/share/voxctrl/models/phonon-31m-en/</code></p>
+    <p class="hint">Default: <DataDir sub="models/phonon-31m-en" /></p>
     {/if}
+  </div>
+  {/if}
+
+  {#if cfg.tts.engine === "espeak"}
+  <div class="field-group">
+    <h3>eSpeak-NG</h3>
+    <p class="hint">A small, instant, robotic voice. It comes from your system's packages, not from VoxCtrl.</p>
+    <EspeakInstall />
   </div>
   {/if}
 
@@ -2596,7 +2554,7 @@
     <h3>Inflect Micro</h3>
     <p class="hint">
       A 9.4M-parameter VITS model (38 MB) with a single fixed English voice at 24 kHz, so
-      there is no voice to choose. Needs <code>espeak-ng</code> installed for phonemization.
+      there is no voice to choose. It also needs eSpeak-NG, which works out how words are pronounced.
     </p>
 
     {#if !inflectAvailable}
@@ -2638,6 +2596,8 @@
         </button>
       {/if}
     </div>
+
+    <EspeakInstall />
 
     {#if inflectError}
       <div class="vx-banner bad" role="alert">
@@ -2695,7 +2655,7 @@
     </div>
     <p class="hint">
       Point this at an existing copy of the model to skip downloading. Default:
-      <code>~/.local/share/voxctrl/models/inflect-micro/</code>
+      <DataDir sub="models/inflect-micro" />
     </p>
 
     <div class="field">
@@ -2749,35 +2709,6 @@
         the cost of holding its memory even while TTS sits unused.
       </p>
     {/if}
-  </div>
-
-  <!-- ── Relocated Hugging Face Access Token ────────────────────────────── -->
-  <div class="field-group">
-    <div class="field-label-row">
-      <h3>Hugging Face Downloads</h3>
-      {#if hfFromEnv}
-        <span class="vx-pill good"><VxIcon name="check" size={12} /> HF_TOKEN set</span>
-      {/if}
-    </div>
-    <label class="field">
-      <span>Hugging Face Access Token (optional)</span>
-      <input
-        type="password"
-        value={hfTokenShown}
-        placeholder={hfFromEnv ? "Using HF_TOKEN environment variable" : "hf_…"}
-        readonly={hfFromEnv}
-        oninput={onHfTokenChanged}
-      />
-    </label>
-    <p class="hint">
-      Optional read token used when downloading large TTS models from Hugging Face (e.g. VoxCPM2)
-      to avoid anonymous rate limits.
-      {#if hfFromEnv}
-        Currently overridden by the <code>HF_TOKEN</code> environment variable in your shell.
-      {:else}
-        Synced with the Setup Wizard and stored locally in your config file.
-      {/if}
-    </p>
   </div>
   {/if}
 

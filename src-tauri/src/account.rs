@@ -411,9 +411,7 @@ async fn prepare_voice(app: &tauri::AppHandle) -> Result<(), String> {
     if fresh {
         tracing::info!("Account: downloading the on-device voice model");
     }
-    voxctrl_tts::download_phonon_assets(&model_dir, &voice, cfg.tts.hf_token.clone())
-        .await
-        .map_err(|e| format!("{e:#}"))?;
+    voxctrl_tts::download_phonon_assets(&model_dir, &voice).await.map_err(|e| format!("{e:#}"))?;
     if let Some(id) = voxctrl_tts::phonon_custom_id(&voice) {
         let session = load_session().ok_or("Signed out.")?;
         fetch_own_voice(&session, &model_dir, id).await?;

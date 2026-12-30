@@ -124,25 +124,16 @@ Supported sizes: `tiny`, `base`, `small`, `medium`, `large-v3`, `large-v3-turbo`
 
 ---
 
-## Piper TTS (optional)
+## Text-to-speech
 
-Piper is the default TTS engine, and on Windows it is the one thing VoxCtrl
-cannot install for you yet. Download the Windows release and place the binary at:
+Choose a voice in Settings → Text-to-Speech, or in the setup wizard, and click
+**Download**. That also installs the program the voice runs on: Piper into
+`%LOCALAPPDATA%\voxctrl\piper\`, and audio.cpp (Pocket-TTS, VoxCPM2, Breeze-TTS-2,
+Kitten TTS 2, Qwen3-TTS, Reverb-TTS) into `%LOCALAPPDATA%\voxctrl\audiocpp\`.
 
-```
-%LOCALAPPDATA%\voxctrl\piper\piper.exe
-```
-
-Download from: https://github.com/rhasspy/piper/releases
-
-Voice models go in `%LOCALAPPDATA%\voxctrl\piper-voices\`. The Settings UI has a
-download button for each supported voice, and those *do* work on Windows — it is
-only the engine binary that has to be placed by hand.
-
-**Or pick an engine that needs nothing.** Settings → Text-to-Speech offers
-Pocket-TTS and Breeze-TTS-2, which are pure Rust plus ONNX and work out of the box.
-eSpeak-NG and Inflect-Micro both shell out to `espeak-ng`, which is not on a stock
-Windows machine, so they need it installed and on `PATH` first.
+eSpeak-NG and Inflect-Micro both run `espeak-ng`, which is not on a stock Windows
+machine: choose either one and click **Download eSpeak-NG**, run the installer, then
+click **Check again**.
 
 ---
 

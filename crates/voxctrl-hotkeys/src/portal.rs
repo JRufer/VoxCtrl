@@ -202,6 +202,7 @@ pub async fn start(
     let known = [groups.clone(), transient_groups.clone()].concat();
     let bound = bind_groups(&portal, &session, &groups, Some(&known)).await?;
     health.set_bound_shortcuts(bound);
+    health.set_transient_shortcuts(Vec::new());
     // Claimed here rather than by the caller after the await: the listener task
     // below can fail immediately, and a late `set_backend(Portal)` racing that
     // failure would report a dead session as healthy.
@@ -586,7 +587,10 @@ async fn run(
         // Only reachable when the listener starts while VoxCtrl is already
         // speaking, which the "Approve shortcuts" button can do.
         match rebind(&portal, &transient_groups, None).await {
-            Ok((session, _)) => transient_session = Some(session),
+            Ok((session, bound)) => {
+                transient_session = Some(session);
+                health.set_transient_shortcuts(bound);
+            }
             Err(e) => tracing::warn!("Could not register the stop key: {e}"),
         }
     }
@@ -741,8 +745,14 @@ async fn run(
             event = changed.next() => {
                 let Some(event) = event else { break };
                 // The user re-assigned a shortcut in the desktop's settings.
-                let known = [groups.clone(), transient_groups.clone()].concat();
-                health.set_bound_shortcuts(describe(&known, event.shortcuts()));
+                // Each session answers for its own shortcuts: a desktop may
+                // list only those, and the others would then look unbound.
+                let stop_key = transient_session.as_ref().and_then(session_path);
+                if stop_key.as_deref() == Some(event.session_handle().as_str()) {
+                    health.set_transient_shortcuts(describe(&transient_groups, event.shortcuts()));
+                } else {
+                    health.set_bound_shortcuts(describe(&groups, event.shortcuts()));
+                }
             }
             _ = tokio::time::sleep_until(retry.map_or_else(tokio::time::Instant::now, |(at, _)| at)), if retry.is_some() => {
                 let waited = retry.map_or(RETRY_FIRST, |(_, waited)| waited);
@@ -857,6 +867,7 @@ async fn run(
                     if let Some(old) = transient_session.take() {
                         let _ = old.close().await;
                     }
+                    health.set_transient_shortcuts(Vec::new());
                     if transient_groups.is_empty() {
                         tracing::info!(
                             "portal hotkeys: released the stop key; the standing session \
@@ -874,6 +885,7 @@ async fn run(
                                      ({} bound)",
                                     bound.iter().filter(|s| s.bound).count()
                                 );
+                                health.set_transient_shortcuts(bound);
                             }
                             Err(e) => tracing::warn!("Could not register the stop key: {e}"),
                         }
@@ -890,6 +902,7 @@ async fn run(
     // Losing the session means no shortcut can arrive again, and anything held
     // at that moment would otherwise record until the safety timeout.
     engine.reset(&tx);
+    health.set_transient_shortcuts(Vec::new());
     health.set_backend_failed("the portal session ended".to_string());
     tracing::warn!("Portal shortcut session ended; global hotkeys are inactive");
 }

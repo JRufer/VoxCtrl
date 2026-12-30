@@ -32,28 +32,33 @@ use anyhow::{Context, Result};
 use serde::Serialize;
 use tracing::{info, warn};
 
+use crate::helper;
 use crate::piper::expand_tilde;
 
 /// The audio.cpp release VoxCtrl downloads. Bump alongside a verified test of
-/// the new release's server request fields for every family we drive.
+/// the new release for every family we drive: the "Voices check" workflow.
 ///
-/// v0.9.4 is the first release VoxCtrl uses that ships the `kitten_tts2`
-/// family (Kitten TTS 2); the server config schema (`models[].path`,
-/// `backend`, `lazy_load`) and the `/v1/audio/speech` fields VoxCtrl sends
-/// (`voice`, `voice_ref`, `reference_text`, `instruct`, `options`) are the
-/// same ones v0.8.0 accepted.
-pub const AUDIOCPP_RELEASE_VERSION: &str = "v0.9.4";
+/// v0.9.9 is the first release VoxCtrl uses that ships the `reverb` family.
+pub const AUDIOCPP_RELEASE_VERSION: &str = "v0.9.9";
 
-/// Which of the release's Linux builds VoxCtrl installs.
+/// Which of the release's builds VoxCtrl installs, or `None` where it has none
+/// to install.
 ///
-/// Upstream publishes two Vulkan builds. The plain one is compiled for the
-/// machine that built it and, as of v0.9.4, is full of AVX-512 code: on a CPU
-/// without AVX-512 the server starts, then dies with SIGILL ("Illegal
-/// instruction") on the first speech request, whichever backend was asked
-/// for. The `-portable` build ships a ggml CPU backend per processor
-/// generation as shared libraries and picks one at run time, so it runs on any
-/// x86-64 CPU. It is also the smaller download.
-const AUDIOCPP_LINUX_BUILD: &str = "ubuntu-x64-vulkan-portable";
+/// Upstream publishes two Vulkan builds per system. The plain one is compiled
+/// for the machine that built it and is full of AVX-512 code: on a CPU without
+/// AVX-512 the server starts, then dies with SIGILL ("Illegal instruction") on
+/// the first speech request, whichever backend was asked for. The `-portable`
+/// build ships a ggml CPU backend per processor generation as shared libraries
+/// and picks one at run time, so it runs on any x86-64 CPU. It is also the
+/// smaller download.
+fn release_asset() -> Option<String> {
+    let build = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => "ubuntu-x64-vulkan-portable.tar.gz",
+        ("windows", "x86_64") => "windows-x64-vulkan-portable.zip",
+        _ => return None,
+    };
+    Some(format!("audio-{AUDIOCPP_RELEASE_VERSION}-bin-{build}"))
+}
 
 /// What the version marker holds for the install VoxCtrl wants: the release
 /// and the build. An install of the right release but the other build (the
@@ -62,6 +67,8 @@ const AUDIOCPP_LINUX_BUILD: &str = "ubuntu-x64-vulkan-portable";
 fn wanted_install_id() -> String {
     format!("{AUDIOCPP_RELEASE_VERSION}-portable")
 }
+
+const SERVER_EXE: &str = if cfg!(target_os = "windows") { "audiocpp_server.exe" } else { "audiocpp_server" };
 
 /// Written next to the managed binaries after a successful install, holding
 /// the [`AUDIOCPP_RELEASE_VERSION`] that was installed. Installs from before
@@ -76,12 +83,6 @@ pub const FAMILY_VOXCPM2: &str = "voxcpm2";
 pub const FAMILY_KITTEN_TTS2: &str = "kitten_tts2";
 pub const FAMILY_REVERB: &str = "reverb";
 pub const FAMILY_QWEN3_TTS: &str = "qwen3_tts";
-
-/// Whether [`AUDIOCPP_RELEASE_VERSION`] ships the `reverb` family. No audio.cpp
-/// release does yet (it was contributed upstream after v0.9.4), so Reverb-TTS
-/// needs an `audiocpp_server` the user supplies: `tts.audiocpp_server`, or one
-/// on PATH with no managed install. Set this when the pinned release has it.
-pub const AUDIOCPP_RELEASE_HAS_REVERB: bool = false;
 
 pub fn audiocpp_dir() -> PathBuf {
     dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join("voxctrl").join("audiocpp")
@@ -130,8 +131,7 @@ fn audiocpp_server_binary() -> Option<PathBuf> {
     if let Some(bundled) = bundled_server() {
         return Some(bundled);
     }
-    let exe = if cfg!(target_os = "windows") { "audiocpp_server.exe" } else { "audiocpp_server" };
-    let local = audiocpp_dir().join(exe);
+    let local = audiocpp_dir().join(SERVER_EXE);
     if local.exists() {
         return Some(local);
     }
@@ -142,8 +142,7 @@ fn audiocpp_server_binary() -> Option<PathBuf> {
 /// binary: `usr/bin/voxctrl` → `usr/lib/voxctrl/audiocpp_server`. A local
 /// `build_appimage.sh --audiocpp-server PATH` build puts one there.
 fn bundled_server_beside(exe: &Path) -> Option<PathBuf> {
-    let name = if cfg!(target_os = "windows") { "audiocpp_server.exe" } else { "audiocpp_server" };
-    let path = exe.parent()?.parent()?.join("lib").join("voxctrl").join(name);
+    let path = exe.parent()?.parent()?.join("lib").join("voxctrl").join(SERVER_EXE);
     path.is_file().then_some(path)
 }
 
@@ -169,8 +168,7 @@ pub enum AudioCppRuntime {
     Custom,
     /// An `audiocpp_server` shipped inside the package (see
     /// [`bundled_server_beside`]). Wins over the managed install and PATH,
-    /// loses to `tts.audiocpp_server`. Only builds made from the `reverb-tts`
-    /// branch are bundled, so it is taken to have every family, Reverb included.
+    /// loses to `tts.audiocpp_server`.
     Bundled,
     Missing,
 }
@@ -183,8 +181,7 @@ fn installed_marker_version(dir: &Path) -> Option<String> {
 }
 
 fn classify_runtime(managed_dir: &Path, on_path: bool) -> AudioCppRuntime {
-    let exe = if cfg!(target_os = "windows") { "audiocpp_server.exe" } else { "audiocpp_server" };
-    if managed_dir.join(exe).exists() {
+    if managed_dir.join(SERVER_EXE).exists() {
         if installed_marker_version(managed_dir).as_deref() == Some(wanted_install_id().as_str()) {
             AudioCppRuntime::Current
         } else {
@@ -263,17 +260,21 @@ pub(crate) fn upgrade_outdated_runtime_blocking() {
 // ── Binary download ───────────────────────────────────────────────────────────
 
 /// Fetches and unpacks the prebuilt audio.cpp release archive for the current
-/// OS into `~/.local/share/voxctrl/audiocpp/`, replacing any older install in
-/// place. Only extracts the runtime (binary + shared libraries + model_specs +
-/// license) — the archive also ships audio.cpp's own Python
-/// model-manager/conversion tooling under `tools/`, which VoxCtrl never
-/// invokes and does not install.
-#[cfg(target_os = "linux")]
+/// OS into [`audiocpp_dir`], replacing any older install in place. Only
+/// extracts the runtime (binary + shared libraries + model_specs + license) —
+/// the archive also ships audio.cpp's own Python model-manager/conversion
+/// tooling under `tools/`, which VoxCtrl never invokes and does not install.
 pub async fn download_audiocpp_binary() -> Result<()> {
     let dest_dir = audiocpp_dir();
+    let Some(asset) = release_asset() else {
+        anyhow::bail!(
+            "VoxCtrl cannot install audio.cpp on this system: there is no ready-made build for it. Build \
+             audiocpp_server from https://github.com/0xShug0/audio.cpp and put it in {}, or on PATH.",
+            dest_dir.display()
+        );
+    };
     tokio::fs::create_dir_all(&dest_dir).await?;
 
-    let asset = format!("audio-{AUDIOCPP_RELEASE_VERSION}-bin-{AUDIOCPP_LINUX_BUILD}.tar.gz");
     let url = format!("https://github.com/0xShug0/audio.cpp/releases/download/{AUDIOCPP_RELEASE_VERSION}/{asset}");
     info!("Downloading audio.cpp runtime: {url}");
 
@@ -281,7 +282,7 @@ pub async fn download_audiocpp_binary() -> Result<()> {
     let bytes = response.bytes().await?;
 
     let extract_dir = dest_dir.clone();
-    tokio::task::spawn_blocking(move || extract_audiocpp_archive(&bytes, &extract_dir))
+    tokio::task::spawn_blocking(move || install_audiocpp_archive(&bytes, &extract_dir))
         .await
         .context("extract_audiocpp_archive task join")??;
     // Last, so an interrupted install never claims to be current.
@@ -293,22 +294,34 @@ pub async fn download_audiocpp_binary() -> Result<()> {
     Ok(())
 }
 
-/// VoxCtrl has no verified Windows/macOS release asset name or install path
-/// yet (see the audio.cpp Releases page), so — matching the precedent set by
-/// `piper::download_piper_binary`'s Windows stub — this reports what it
-/// cannot do instead of silently doing nothing.
-#[cfg(not(target_os = "linux"))]
-pub async fn download_audiocpp_binary() -> Result<()> {
-    anyhow::bail!(
-        "VoxCtrl cannot install audio.cpp automatically on this platform yet. Download a \
-         release from https://github.com/0xShug0/audio.cpp/releases and place \
-         audiocpp_cli{} in {}, or put it on PATH.",
-        if cfg!(target_os = "windows") { ".exe" } else { "" },
-        audiocpp_dir().display()
-    );
+/// Unpacks the release beside the installed one first, so that a download cut
+/// short or a full disk leaves the old runtime whole: speech falls back to it.
+fn install_audiocpp_archive(bytes: &[u8], dest_dir: &Path) -> Result<()> {
+    let unpacked = dest_dir.join(".new");
+    let _ = std::fs::remove_dir_all(&unpacked);
+    std::fs::create_dir_all(&unpacked)?;
+    let installed =
+        extract_audiocpp_archive(bytes, &unpacked).and_then(|()| helper::move_files_into(&unpacked, dest_dir));
+    let _ = std::fs::remove_dir_all(&unpacked);
+    installed
 }
 
-#[cfg(target_os = "linux")]
+/// Where a file of the release archive goes under the install directory, or
+/// `None` for the ones VoxCtrl leaves out. The archive ships everything at its
+/// own root (no wrapping directory), alongside audio.cpp's Python
+/// model-manager/conversion scripts under `tools/`.
+fn runtime_file(path: &Path) -> Option<PathBuf> {
+    let rel: PathBuf = path.components().filter(|c| matches!(c, std::path::Component::Normal(_))).collect();
+    let wanted = !rel.as_os_str().is_empty() && !rel.starts_with("tools") && rel.extension().is_none_or(|e| e != "py");
+    wanted.then_some(rel)
+}
+
+#[cfg(windows)]
+fn extract_audiocpp_archive(bytes: &[u8], dest_dir: &Path) -> Result<()> {
+    helper::unpack_zip(std::io::Cursor::new(bytes), dest_dir, runtime_file)
+}
+
+#[cfg(unix)]
 fn extract_audiocpp_archive(bytes: &[u8], dest_dir: &Path) -> Result<()> {
     let cursor = std::io::Cursor::new(bytes);
     let tar = flate2::read::GzDecoder::new(cursor);
@@ -316,33 +329,10 @@ fn extract_audiocpp_archive(bytes: &[u8], dest_dir: &Path) -> Result<()> {
 
     for entry in archive.entries()? {
         let mut entry = entry?;
-        let path = entry.path()?.into_owned();
-
-        // The archive ships everything at its own root (no wrapping
-        // directory), alongside audio.cpp's Python model-manager/conversion
-        // scripts under `tools/` — skip those, we only want the native runtime.
-        if path.components().next().map(|c| c.as_os_str() == "tools").unwrap_or(false) {
-            continue;
-        }
-        if path.extension().and_then(|e| e.to_str()) == Some("py") {
-            continue;
-        }
-
-        let rel: PathBuf = path.components().filter(|c| matches!(c, std::path::Component::Normal(_))).collect();
-        if rel.as_os_str().is_empty() {
-            continue;
-        }
-
+        let Some(rel) = runtime_file(&entry.path()?) else { continue };
         let dest = dest_dir.join(&rel);
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)?;
-        }
-        // Unlink before writing: on an upgrade, an older `audiocpp_server`
-        // may still be running from this file (another engine's resident
-        // session), and overwriting a running executable in place fails with
-        // ETXTBSY. The running process keeps its unlinked copy until it exits.
-        if entry.header().entry_type().is_file() {
-            let _ = std::fs::remove_file(&dest);
         }
         entry.unpack(&dest)?;
     }
@@ -385,14 +375,14 @@ fn hf_reference_parts(reference: &str) -> Result<(String, String, String, PathBu
 /// cache, or passes a plain local path straight through. Returns the local
 /// path either way. Async and `reqwest`-based, replacing the removed
 /// `pocket_tts::weights::download_if_necessary` (which relied on `hf-hub`).
-pub async fn resolve_hf_reference(reference: &str, hf_token: Option<&str>) -> Result<PathBuf> {
+pub async fn resolve_hf_reference(reference: &str) -> Result<PathBuf> {
     let Ok((_repo, _url, _filename, dest)) = hf_reference_parts(reference) else {
         return Ok(PathBuf::from(reference));
     };
     if dest.exists() {
         return Ok(dest);
     }
-    download_hf_file(reference, &dest, hf_token).await?;
+    download_hf_file(reference, &dest).await?;
     Ok(dest)
 }
 
@@ -400,7 +390,7 @@ pub async fn resolve_hf_reference(reference: &str, hf_token: Option<&str>) -> Re
 /// `dest` — for model GGUFs, which go into their engine's own model
 /// directory rather than through the clip cache (a copy from the cache would
 /// leave the same multi-gigabyte file on disk twice).
-pub(crate) async fn download_hf_file(reference: &str, dest: &Path, hf_token: Option<&str>) -> Result<()> {
+pub(crate) async fn download_hf_file(reference: &str, dest: &Path) -> Result<()> {
     let (repo, url, _filename, _cache_dest) = hf_reference_parts(reference)?;
     if let Some(parent) = dest.parent() {
         tokio::fs::create_dir_all(parent).await?;
@@ -416,14 +406,14 @@ pub(crate) async fn download_hf_file(reference: &str, dest: &Path, hf_token: Opt
         .build()
         .context("build reqwest client")?;
     let mut request = client.get(&url);
-    if let Some(token) = crate::hf::effective_hf_token(hf_token) {
+    if let Some(token) = crate::hf::hf_token_from_env() {
         request = request.bearer_auth(token);
     }
 
     let resp = request.send().await.with_context(|| format!("fetch {url}"))?;
     let status = resp.status();
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return Err(crate::hf::token_rejected(&repo));
+        return Err(crate::hf::refused(&repo));
     }
     if !status.is_success() {
         anyhow::bail!("fetch {url}: HTTP {status}");
@@ -487,7 +477,7 @@ async fn stream_to_file(mut resp: reqwest::Response, dest: &Path) -> Result<()> 
 /// worker thread (`engine.rs` is not async) — mirrors the old `pocket-tts`
 /// crate's own blocking download-on-first-use behavior for a reference voice
 /// clip picked at speak time (e.g. from a Voice Design prompt).
-pub(crate) fn resolve_hf_reference_blocking(reference: &str, hf_token: Option<&str>) -> Result<PathBuf> {
+pub(crate) fn resolve_hf_reference_blocking(reference: &str) -> Result<PathBuf> {
     let Ok((repo, url, _filename, dest)) = hf_reference_parts(reference) else {
         return Ok(PathBuf::from(reference));
     };
@@ -503,14 +493,14 @@ pub(crate) fn resolve_hf_reference_blocking(reference: &str, hf_token: Option<&s
         .build()
         .context("build reqwest client")?;
     let mut request = client.get(&url);
-    if let Some(token) = crate::hf::effective_hf_token(hf_token) {
+    if let Some(token) = crate::hf::hf_token_from_env() {
         request = request.bearer_auth(token);
     }
 
     let resp = request.send().with_context(|| format!("fetch {url}"))?;
     let status = resp.status();
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return Err(crate::hf::token_rejected(&repo));
+        return Err(crate::hf::refused(&repo));
     }
     if !status.is_success() {
         anyhow::bail!("fetch {url}: HTTP {status}");
@@ -586,7 +576,7 @@ fn free_local_port() -> Result<u16> {
 /// paths (the tray's Quit item, the updater's relaunch, a crash, `kill -9`)
 /// don't guarantee. Without this, a quit like that leaves `audiocpp_server`
 /// (and, if the model had loaded, its GPU/RAM footprint) running forever.
-/// `PR_SET_PDEATHSIG` is Linux-only, matching `download_audiocpp_binary`.
+/// `PR_SET_PDEATHSIG` is Linux-only; Windows has [`helper::end_with_this_process`].
 #[cfg(target_os = "linux")]
 pub(crate) fn die_with_this_process(cmd: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
@@ -673,10 +663,13 @@ impl AudioCppServer {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
+        helper::hide_console(&mut cmd);
         #[cfg(target_os = "linux")]
         die_with_this_process(&mut cmd);
 
         let mut child = cmd.spawn().with_context(|| format!("spawn {}", binary.display()))?;
+        #[cfg(target_os = "windows")]
+        helper::end_with_this_process(&child);
 
         let base_url = format!("http://127.0.0.1:{port}");
         let http = reqwest::blocking::Client::builder()
@@ -1116,7 +1109,7 @@ mod tests {
     #[test]
     fn test_custom_server_override_wins_and_clears() {
         let dir = tempfile::tempdir().unwrap();
-        let exe = dir.path().join("audiocpp_server");
+        let exe = dir.path().join(SERVER_EXE);
         std::fs::write(&exe, b"").unwrap();
         set_audiocpp_server_override(exe.to_str().unwrap());
         assert_eq!(audiocpp_runtime(), AudioCppRuntime::Custom);
@@ -1133,14 +1126,14 @@ mod tests {
     fn test_runtime_without_marker_is_outdated() {
         // Every install made before the marker existed looks like this.
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("audiocpp_server"), b"").unwrap();
+        std::fs::write(dir.path().join(SERVER_EXE), b"").unwrap();
         assert_eq!(classify_runtime(dir.path(), true), AudioCppRuntime::Outdated);
     }
 
     #[test]
     fn test_runtime_marker_must_match_release() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("audiocpp_server"), b"").unwrap();
+        std::fs::write(dir.path().join(SERVER_EXE), b"").unwrap();
         std::fs::write(dir.path().join(AUDIOCPP_VERSION_MARKER), "v0.8.0\n").unwrap();
         assert_eq!(classify_runtime(dir.path(), false), AudioCppRuntime::Outdated);
         // The right release, but the non-portable build earlier versions
@@ -1150,6 +1143,41 @@ mod tests {
 
         std::fs::write(dir.path().join(AUDIOCPP_VERSION_MARKER), format!("{}\n", wanted_install_id())).unwrap();
         assert_eq!(classify_runtime(dir.path(), false), AudioCppRuntime::Current);
+    }
+
+    #[test]
+    fn only_the_runtime_is_taken_from_the_release_archive() {
+        let kept = |p: &str| runtime_file(Path::new(p));
+        assert_eq!(kept("./audiocpp_server"), Some(PathBuf::from("audiocpp_server")));
+        assert_eq!(kept("model_specs/reverb.json"), Some(PathBuf::from("model_specs/reverb.json")));
+        assert_eq!(kept("./tools/model_manager/x.json"), None);
+        assert_eq!(kept("convert.py"), None);
+        assert_eq!(kept("./"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_broken_archive_leaves_the_installed_runtime_alone() {
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::none()));
+        for name in [SERVER_EXE, "libggml.so"] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(4096);
+            header.set_mode(0o644);
+            tar.append_data(&mut header, name, [b'n'; 4096].as_slice()).unwrap();
+        }
+        let archive = tar.into_inner().unwrap().finish().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let server = dir.path().join(SERVER_EXE);
+        std::fs::write(&server, "old").unwrap();
+
+        // Cut off in the second file, after the server itself was unpacked.
+        assert!(install_audiocpp_archive(&archive[..7000], dir.path()).is_err());
+        assert_eq!(std::fs::read_to_string(&server).unwrap(), "old");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+
+        install_audiocpp_archive(&archive, dir.path()).unwrap();
+        assert_eq!(std::fs::read(&server).unwrap(), [b'n'; 4096]);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[test]
@@ -1165,7 +1193,7 @@ mod tests {
         let exe = root.path().join("usr/bin/voxctrl");
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
         assert_eq!(bundled_server_beside(&exe), None);
-        let server = root.path().join("usr/lib/voxctrl/audiocpp_server");
+        let server = root.path().join("usr/lib/voxctrl").join(SERVER_EXE);
         std::fs::create_dir_all(server.parent().unwrap()).unwrap();
         std::fs::write(&server, b"#!/bin/sh\n").unwrap();
         assert_eq!(bundled_server_beside(&exe), Some(server));

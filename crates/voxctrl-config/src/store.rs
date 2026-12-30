@@ -69,9 +69,16 @@ impl Config {
 
     pub fn load() -> Self {
         let path = Self::config_path();
+        // Every migration below rewrites the file so it runs only once; they
+        // share a single save at the end rather than each writing it again.
+        let mut migrated = false;
+
         let mut data = if path.exists() {
             match std::fs::read_to_string(&path).map_err(ConfigError::Io) {
-                Ok(text) => parse_tolerant(&text),
+                Ok(text) => {
+                    migrated |= has_leftover_hf_token(&text);
+                    parse_tolerant(&text)
+                }
                 Err(e) => {
                     tracing::warn!("Failed to read config, using defaults: {e}");
                     AppConfig::default()
@@ -80,10 +87,6 @@ impl Config {
         } else {
             AppConfig::default()
         };
-
-        // Every migration below rewrites the file so it runs only once; they
-        // share a single save at the end rather than each writing it again.
-        let mut migrated = false;
 
         // Migrate show_notification from legacy features to ui struct if present
         if let Some(legacy_notif) = data.features.show_notification.take() {
@@ -113,10 +116,6 @@ impl Config {
             }
             migrated = true;
         }
-
-        // One token now serves every gated model; older configs carry a copy
-        // per engine. Rewrite the file so the duplicates go away for good.
-        migrated |= migrate_hf_token(&mut data);
 
         // The old default agent name, "Hermes", becomes no name ("Vox").
         migrated |= migrate_legacy_agent_name(&mut data);
