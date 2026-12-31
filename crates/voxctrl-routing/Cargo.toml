@@ -35,5 +35,9 @@ voxctrl-inject = { workspace = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { workspace = true }
 
+[target.'cfg(target_os = "windows")'.dependencies]
+# Opening addresses and locking the screen.
+voxctrl-winput = { workspace = true }
+
 [dev-dependencies]
 tempfile = { workspace = true }

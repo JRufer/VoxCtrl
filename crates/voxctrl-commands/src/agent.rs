@@ -504,7 +504,7 @@ mod tests {
 
     #[test]
     fn hey_and_the_name_leaves_targets_and_other_dictation_alone() {
-        let targets = [TargetName { id: "notes", label: "Notes" }];
+        let targets = [TargetName::new("notes", "Notes")];
         let carl = named("Carl");
         assert_eq!(parse_agent_command("Hey Carl, notes, buy milk", &carl, &targets), None);
         assert_eq!(parse_agent_command("Hey Carl, add this to my notes: buy milk", &carl, &targets), None);

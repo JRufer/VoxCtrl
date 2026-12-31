@@ -20,7 +20,7 @@ use ashpd::desktop::{
     PersistMode, Session,
 };
 use tracing::{debug, info, warn};
-use voxctrl_winput::{Key, Shortcut};
+use voxctrl_winput::{Chord, Key, Shortcut};
 
 // evdev key codes — the portal takes these, not X11 keycodes.
 const KEY_LEFTCTRL: i32 = 29;
@@ -210,6 +210,26 @@ pub async fn send_paste(shortcut: Shortcut) -> Result<()> {
 /// Press `key` `times` times, with `held` down, through the portal.
 pub async fn send_keys(held: Option<Key>, key: Key, times: usize) -> Result<()> {
     with_session(async |live| press_repeated(live, held, key, times).await).await
+}
+
+/// Press a shortcut through the portal.
+pub async fn send_chord(chord: &Chord) -> Result<()> {
+    with_session(async |live| {
+        let mut pressed = Ok(());
+        for (key, down) in chord.events() {
+            // After a failure only releases are sent: a modifier left down
+            // would change what the user types.
+            if pressed.is_err() && down {
+                continue;
+            }
+            let state = if down { KeyState::Pressed } else { KeyState::Released };
+            let sent = tap(live, key.code.into(), state).await;
+            pressed = pressed.and(sent);
+            tokio::time::sleep(Duration::from_millis(8)).await;
+        }
+        pressed
+    })
+    .await
 }
 
 async fn with_session(send: impl AsyncFnOnce(&Live) -> Result<()>) -> Result<()> {

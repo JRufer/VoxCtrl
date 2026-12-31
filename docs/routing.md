@@ -36,6 +36,8 @@ are under [`command` — Voice Command Router](#command--voice-command-router).
 |---|---|---|---|
 | `id` | string | required | Unique identifier, referenced by bindings |
 | `label` | string | required | The target's name — shown in the UI, and spoken to route dictation here through a `command` target (see [Voice Command Router](#command--voice-command-router)) |
+| `also_say` | string[] | `[]` | Other phrases that name this target, such as `["goodnight", "good night"]` ("Also Say" in the target editor) |
+| `words` | string | `"required"` | Whether something must be said after the name: `"required"`, `"optional"` or `"none"` (see [Commands without words](#commands-without-words)) |
 | `delivery` | string | required | Delivery type (see below) |
 | `strip_newlines` | bool | `false` | Replace newlines (`\n`) with spaces and strip carriage returns (`\r`). Honored by the `inject` and `command` targets |
 | `skip_history` | bool | `false` | Never add what's dictated to this target to the History window ("Don't keep in history" in the target editor). A dictation sent to several targets is kept if any of them allows it |
@@ -46,6 +48,26 @@ are under [`command` — Voice Command Router](#command--voice-command-router).
 > Two targets carry a conversation with an LLM. Use `chat` when the model is reachable
 > over an OpenAI-compatible HTTP API; use `pipe` + `response_pipe` when you are driving a
 > local agent process over FIFOs.
+
+### Commands without words
+
+*"Hey Vox, lock my screen"* has nothing after the command's name. `words` says
+what that means ("Words After the Name" in the target editor, shown for the
+`exec`, `http`, `webhook`, `mcp`, `socket`, `pipe` and `dbus` deliveries):
+
+| `words` | "Hey Vox, *name*" | "Hey Vox, *name*, more words" |
+|---|---|---|
+| `"required"` (default) | Nothing is sent, and a notification says so | The words are delivered |
+| `"optional"` | Runs with no words | The words are delivered |
+| `"none"` | Runs | Not this command, so "lock the door" doesn't run a target named "Lock" |
+
+With `"optional"` and `"none"`, a trailing "please", "now", "thanks" or "for me"
+is not counted as words. A `"none"` target needs no `{text}`, and one bound to
+its own hotkey ignores what is said. A command run by its name alone adds
+nothing to History.
+
+When a delivery other than typing fails, a notification names the command and
+the reason.
 
 ### Delivery Types
 
@@ -129,6 +151,102 @@ label = "Custom Script"
 delivery = "exec"
 command = "/home/user/scripts/handle-voice.sh"
 ```
+
+`{text}` in the command is replaced with the words; without it they become the
+last argument. The rules:
+
+- **No shell is started.** The line is split into a program and arguments
+  first and the words are put in afterwards, so they stay inside one argument
+  whatever they contain.
+- **Quotes** (single or double) keep a path or value with spaces together:
+  `"C:\Program Files\App\app.exe" {text}`. A backslash is an ordinary
+  character. `~/` at the start of the program or an argument is your home folder.
+- **In a web address** (`xdg-open https://example.com/?q={text}`) the words are
+  percent-encoded.
+- **No words, no argument.** With `words = "optional"` an argument that is only
+  `{text}` is left out when nothing was said.
+- **A shell script in quotes can't contain `{text}`.** `sh -c "echo {text}"`
+  is refused, because the words would run as code. Pass them after the script:
+  `sh -c 'echo "$0"' {text}`. The editor warns about any command that starts a
+  shell.
+- **Failures.** A command that can't be started, or that exits with an error
+  within a second, counts as failed. One still running after that is left
+  alone. Windows Explorer's exit code is ignored, since it reports an error
+  even when it worked.
+
+---
+
+#### `open` — Open a Website, Folder or File
+Opens something with the desktop's own program for it (`xdg-open` on Linux).
+
+```toml
+[[target]]
+id = "search"
+label = "Look Up"
+delivery = "open"
+open = "https://duckduckgo.com/?q={text}"
+
+[[target]]
+id = "downloads"
+label = "Open My Downloads"
+delivery = "open"
+open = "~/Downloads"
+words = "none"
+```
+
+`{text}` is only allowed in a web address, after the site's name, and is
+percent-encoded, so spoken words can't choose a file, a program or a site.
+
+---
+
+#### `keys` — Press Keys
+Presses a shortcut in the focused window. What is said is never typed.
+
+```toml
+[[target]]
+id = "reopen_tab"
+label = "Bring That Tab Back"
+delivery = "keys"
+keys = "ctrl+shift+t"
+words = "none"
+```
+
+Modifiers (`ctrl`, `shift`, `alt`, `super`) come first, then one key: a letter,
+digit, `f1`-`f12`, `enter`, `escape`, `tab`, `space`, `backspace`, `delete`,
+`insert`, `home`, `end`, `pageup`, `pagedown`, an arrow (`left`, `up`, …),
+`printscreen`, punctuation as written (`ctrl+-`), or a media key (`mute`,
+`volumeup`, `volumedown`, `playpause`, `nexttrack`, `previoustrack`). Spaces
+separate shortcuts pressed one after another: `ctrl+k ctrl+s`.
+
+The keys are sent the way a paste is ([Pasting Dictation](./paste.md)), so on
+GNOME and KDE under Wayland the desktop asks once for permission. There, and
+with `ydotool`, keys go by their position on a US keyboard, so on another layout
+a letter can come out as a different one.
+
+---
+
+#### `system` — System Control
+Sound, media, the screen lock and screenshots, without a script.
+
+```toml
+[[target]]
+id = "hush"
+label = "Hush"
+delivery = "system"
+system_action = "mute"
+words = "none"
+```
+
+| `system_action` | Linux | Windows |
+|---|---|---|
+| `mute`, `volume_up`, `volume_down` | `wpctl`, else `pactl`, else the media key | Media key |
+| `set_volume` (say 0 to 100, in digits or words) | `wpctl`, else `pactl` | Volume keys, to the nearest 2 |
+| `play_pause`, `next_track`, `previous_track` | `playerctl`, else the media key | Media key |
+| `lock_screen` | `loginctl`, else `xdg-screensaver` | Windows' own lock |
+| `screenshot` | `spectacle`, `gnome-screenshot` or `flameshot` | Win+Shift+S |
+
+In the editor these three types set `words` themselves. In a hand-written file,
+add `words = "none"` for a command that is only its name.
 
 ---
 
@@ -357,6 +475,36 @@ the unanswered turn is rolled back so it is not resent on the next dictation.
 > press **Fetch models** in the target editor.
 
 ---
+
+### The command library
+
+**Settings → Output Commands → Browse the Library** lists ready-made output
+commands. Adding one asks for the phrase to say and any setting it needs (a
+folder, a language), can run it once with **Try it now**, and then saves an
+ordinary `[[target]]` that can be edited like any other. Only commands for the
+system VoxCtrl runs on are shown, and a phrase another command already uses is
+refused.
+
+Each command is one file, `library/commands/<category>/<id>.json`, built into
+the app:
+
+| Field | Meaning |
+|---|---|
+| `title`, `about` | What the list shows |
+| `say` | Phrases, best first; the first becomes the command's name |
+| `sample` | Example words after the name; left out when it takes none |
+| `tags` | Extra words the search finds it by |
+| `platforms` | `linux`, `windows`; both when left out |
+| `needs` | Per system, groups of programs; one of each group must be installed |
+| `settings` | What to ask for: `key`, `label`, `value` or `example`, `hint`, `options`, `kind` (`number` or `name`) |
+| `target` | The output command, with `{{key}}` where a setting goes |
+
+`crates/voxctrl-routing/src/library_check.rs` fails the build's tests when a
+command breaks a rule: spoken words only as text in a file, message, search or
+single argument; no shell; only reviewed programs; no setting that could add
+arguments to a command line; and every phrase, with the whole library added at
+once, has to reach its own command. A new category also needs a line in
+`src/lib/Settings/command-library.ts`.
 
 ### Per-Target Processing
 

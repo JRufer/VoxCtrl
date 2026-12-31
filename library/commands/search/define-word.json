@@ -1,0 +1,20 @@
+{
+  "title": "Look up a word",
+  "about": "Opens a word in Wiktionary: meaning, origin and how it is said.",
+  "say": [
+    "define",
+    "what does this word mean",
+    "look up the word"
+  ],
+  "sample": "serendipity",
+  "tags": [
+    "dictionary",
+    "meaning",
+    "spelling"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://en.wiktionary.org/w/index.php?search={text}",
+    "words": "required"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "title": "Find pictures",
+  "about": "Searches Google Images.",
+  "say": [
+    "find pictures of",
+    "show me pictures of",
+    "search images for"
+  ],
+  "sample": "red pandas",
+  "tags": [
+    "images",
+    "photos"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://www.google.com/search?udm=2&q={text}",
+    "words": "required"
+  }
+}

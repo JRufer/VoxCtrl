@@ -1,0 +1,21 @@
+{
+  "title": "Open the calculator",
+  "about": "Starts the Windows calculator.",
+  "say": [
+    "open the calculator",
+    "open calculator",
+    "calculator"
+  ],
+  "tags": [
+    "math",
+    "app"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "calc.exe",
+    "words": "none"
+  }
+}

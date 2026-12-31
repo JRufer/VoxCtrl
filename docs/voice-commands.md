@@ -37,7 +37,10 @@ The name matches as written, with a possessive ("Carl's"), the spellings in
 In order:
 
 1. "stop", "be quiet" and the like: stop the reply (and, said again, the run).
-2. An output command's name: "Hey Carl, notes, buy milk" goes to **notes**.
+2. An output command's name, or another phrase set for it: "Hey Carl, notes, buy
+   milk" goes to **notes**. A command set to need no words runs on its name
+   alone ("Hey Carl, lock my screen"); see
+   [Commands without words](routing.md#commands-without-words).
 3. "type that" and the like: the last reply is typed at the cursor.
 4. An ending ("we're done", "goodbye", "end the conversation"): the
    conversation ends.

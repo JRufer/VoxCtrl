@@ -1,0 +1,20 @@
+{
+  "title": "Add a calendar event",
+  "about": "Opens a new Google Calendar event with your words as the title. You pick the time and save it.",
+  "say": [
+    "new calendar event",
+    "add a calendar event",
+    "schedule"
+  ],
+  "sample": "dentist appointment",
+  "tags": [
+    "meeting",
+    "appointment",
+    "google calendar"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://calendar.google.com/calendar/render?action=TEMPLATE&text={text}",
+    "words": "required"
+  }
+}

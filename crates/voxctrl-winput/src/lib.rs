@@ -20,6 +20,10 @@
 //! The chunking logic below is deliberately outside the platform gate so its
 //! tests run on the Linux lane, where the suite actually runs.
 
+mod chord;
+
+pub use chord::{Chord, ChordKey};
+
 /// Marker stamped into the `dwExtraInfo` of every keystroke VoxCtrl
 /// synthesises, so its own keyboard hook can tell the app's output from the
 /// user typing.
@@ -309,7 +313,7 @@ mod imp {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow};
 
-    use super::{chunk_boundaries, windows_class_wants_shift_insert, Key, Shortcut, CHUNK_UNITS, INJECTED_TAG};
+    use super::{chunk_boundaries, windows_class_wants_shift_insert, Chord, Key, Shortcut, CHUNK_UNITS, INJECTED_TAG};
 
     /// Type `text` into whatever currently has focus, character by character.
     pub fn type_text(text: &str) -> Result<()> {
@@ -461,6 +465,46 @@ mod imp {
         submit(&inputs)
     }
 
+    /// Press a shortcut in the focused window.
+    pub fn press_chord(chord: &Chord) -> Result<()> {
+        release_held_modifiers()?;
+        let inputs: Vec<INPUT> = chord
+            .events()
+            .into_iter()
+            .map(|(key, down)| {
+                let extended = if key.vk.1 { KEYEVENTF_EXTENDEDKEY } else { 0 };
+                key_event(key.vk.0, 0, if down { extended } else { extended | KEYEVENTF_KEYUP })
+            })
+            .collect();
+        submit(&inputs)
+    }
+
+    /// Open a web address, folder or file with the program Windows uses for it.
+    pub fn open(what: &str) -> Result<()> {
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let (verb, what) = (wide("open"), wide(what));
+        let none = std::ptr::null();
+        let code =
+            unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), what.as_ptr(), none, none, SW_SHOWNORMAL) }
+                as usize;
+        // Documented: anything above 32 is success.
+        if code <= 32 {
+            bail!("Windows could not open it (error {code})");
+        }
+        Ok(())
+    }
+
+    /// Lock the computer.
+    pub fn lock_screen() -> Result<()> {
+        if unsafe { windows_sys::Win32::System::Shutdown::LockWorkStation() } == 0 {
+            bail!("Windows refused to lock the screen: {}", std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
     /// Press the paste shortcut in the focused window.
     ///
     /// The clipboard handling around it (backup, restore) lives in
@@ -496,7 +540,9 @@ mod imp {
 }
 
 #[cfg(target_os = "windows")]
-pub use imp::{auto_shortcut, foreground_app, foreground_class, press_keys, press_paste, type_text};
+pub use imp::{
+    auto_shortcut, foreground_app, foreground_class, lock_screen, open, press_chord, press_keys, press_paste, type_text,
+};
 
 /// A program's name from its full path: the file name without its extension,
 /// lowercased (`C:\\...\\Slack.exe` → `slack`).

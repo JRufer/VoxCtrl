@@ -1,0 +1,20 @@
+{
+  "title": "Find on the map",
+  "about": "Finds a place, or a kind of place near you, on Google Maps.",
+  "say": [
+    "search maps for",
+    "find on the map",
+    "where is"
+  ],
+  "sample": "coffee near me",
+  "tags": [
+    "place",
+    "maps",
+    "location"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://www.google.com/maps/search/?api=1&query={text}",
+    "words": "required"
+  }
+}

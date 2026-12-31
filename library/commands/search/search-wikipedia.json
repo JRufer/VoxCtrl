@@ -1,0 +1,20 @@
+{
+  "title": "Look up on Wikipedia",
+  "about": "Opens the Wikipedia article, or a search when there is none by that name.",
+  "say": [
+    "look up",
+    "search Wikipedia for",
+    "Wikipedia"
+  ],
+  "sample": "the Library of Alexandria",
+  "tags": [
+    "article",
+    "facts",
+    "encyclopedia"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://en.wikipedia.org/w/index.php?search={text}",
+    "words": "required"
+  }
+}

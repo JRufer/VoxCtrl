@@ -2,6 +2,8 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::system_control::SystemAction;
+
 // ── Gesture types ─────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +121,12 @@ pub enum DeliveryType {
     Speak,
     Chat,
     Command,
+    /// Open a web address, folder or file.
+    Open,
+    /// Press a shortcut in the focused window.
+    Keys,
+    /// Sound, media, screen lock, screenshot.
+    System,
 }
 
 /// What the UI calls the built-in `default` target when it has no label.
@@ -164,16 +172,51 @@ impl TargetProcessingConfig {
     }
 }
 
+// ── Words after the name ─────────────────────────────────────────────────────
+
+/// Whether an output command needs something said after its name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpokenWords {
+    /// "Notes, buy milk": the name alone delivers nothing.
+    #[default]
+    Required,
+    /// "Switch audio" or "switch audio, headphones".
+    Optional,
+    /// "Lock my screen": runs on its name alone.
+    None,
+}
+
 // ── Output target ─────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OutputTarget {
     pub id: String,
     pub label: String,
+    /// Other names that can be said for this target, besides its label and id.
+    #[serde(default)]
+    pub also_say: Vec<String>,
+    /// Whether words are needed after the name.
+    #[serde(default)]
+    pub words: SpokenWords,
     pub delivery: DeliveryType,
 
     // Exec
     pub command: Option<String>,
+
+    // Open
+    /// A web address (which may hold `{text}`), or a folder or file.
+    #[serde(default)]
+    pub open: Option<String>,
+
+    // Keys
+    /// Shortcuts such as `ctrl+shift+t`, separated by spaces.
+    #[serde(default)]
+    pub keys: Option<String>,
+
+    // System
+    #[serde(default)]
+    pub system_action: Option<SystemAction>,
 
     // Pipe
     pub pipe_path: Option<String>,
@@ -296,8 +339,13 @@ impl OutputTarget {
         Self {
             id: "default".into(),
             label: "Focused Window".into(),
+            also_say: Vec::new(),
+            words: SpokenWords::default(),
             delivery: DeliveryType::Inject,
             command: None,
+            open: None,
+            keys: None,
+            system_action: None,
             pipe_path: None,
             socket_host: None,
             socket_port: None,

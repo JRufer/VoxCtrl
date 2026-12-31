@@ -8342,6 +8342,7 @@ dependencies = [
  "voxctrl-inject",
  "voxctrl-mcp",
  "voxctrl-text",
+ "voxctrl-winput",
  "zbus 4.4.0",
 ]
 

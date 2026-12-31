@@ -1,0 +1,26 @@
+{
+  "title": "Open a folder",
+  "about": "Opens one folder of your choice, such as a project. Add it again for each folder you want.",
+  "say": [
+    "open my project",
+    "open my folder"
+  ],
+  "tags": [
+    "files",
+    "directory",
+    "project"
+  ],
+  "settings": [
+    {
+      "key": "folder",
+      "label": "Folder",
+      "example": "~/Projects",
+      "hint": "~ is your home folder"
+    }
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "{{folder}}",
+    "words": "none"
+  }
+}

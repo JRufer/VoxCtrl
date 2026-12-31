@@ -141,3 +141,21 @@ pub async fn test_chat_target(target: OutputTarget) -> Result<OpenAiTestResult, 
 pub async fn preview_timestamp_format(format: String) -> Result<String, String> {
     voxctrl_routing::render_timestamp(&format, chrono::Utc::now())
 }
+
+/// Run an output command once with `text`, saved or not, so the command
+/// library and the editor can show that it works on this computer.
+#[tauri::command]
+pub async fn try_output_command(target: OutputTarget, text: String) -> Result<(), String> {
+    info!("Trying output command '{}'", target.id);
+    let result = voxctrl_routing::build_target(target).deliver(&text).await;
+    match result.error {
+        Some(e) if !result.success => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Which of `programs` are not installed here.
+#[tauri::command]
+pub fn missing_programs(programs: Vec<String>) -> Vec<String> {
+    programs.into_iter().filter(|p| voxctrl_config::find_in_path(p).is_none()).collect()
+}

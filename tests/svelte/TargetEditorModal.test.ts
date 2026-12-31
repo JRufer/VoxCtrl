@@ -200,3 +200,93 @@ describe("TargetEditorModal Target ID", () => {
     expect(queryByPlaceholderText("e.g. obsidian_vault")).toBeNull();
   });
 });
+
+describe("TargetEditorModal words after the name", () => {
+  function openExec(overrides: Record<string, unknown>) {
+    const target = { ...newTarget(), delivery: "exec", ...overrides } as any;
+    const onSave = vi.fn();
+    const view = render(TargetEditorModal, {
+      editingTarget: target,
+      isNew: true,
+      existingTargets: [],
+      onSave,
+      onCancel: () => {},
+    });
+    return { ...view, target, onSave };
+  }
+
+  test("a command without words saves without {text}", async () => {
+    const { getByText, onSave } = openExec({ command: "loginctl lock-session", words: "none" });
+    await fireEvent.click(getByText("Done"));
+    expect(onSave).toHaveBeenCalled();
+  });
+
+  test("a command that takes words still needs {text}", async () => {
+    const { getByText, container, onSave } = openExec({ command: "loginctl lock-session" });
+    await fireEvent.click(getByText("Done"));
+    expect(onSave).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("must contain '{text}'");
+  });
+
+  test("other phrases are read and saved as a list", async () => {
+    const { getByText, getByLabelText, target } = openExec({ command: "x {text}", also_say: ["good night"] });
+    await tick();
+    const field = getByLabelText("Also Say") as HTMLInputElement;
+    expect(field.value).toBe("good night");
+    await fireEvent.input(field, { target: { value: "good night, goodnight, " } });
+    await fireEvent.click(getByText("Done"));
+    expect(target.also_say).toEqual(["good night", "goodnight"]);
+  });
+
+  test("warns when a shell gets the words", () => {
+    expect(openExec({ command: "/bin/bash -c {text}" }).queryByTestId("shell-warning")).not.toBeNull();
+    document.body.innerHTML = "";
+    expect(openExec({ command: "xdg-open {text}" }).queryByTestId("shell-warning")).toBeNull();
+  });
+
+  test("a delivery that only carries text offers no choice and needs words", async () => {
+    const { getByText, container, target } = openExec({ delivery: "clipboard", words: "none" });
+    expect(container.textContent).not.toContain("Words After the Name");
+    await fireEvent.click(getByText("Done"));
+    expect(target.words).toBe("required");
+  });
+});
+
+describe("TargetEditorModal Open, Press Keys and System Control", () => {
+  async function save(overrides: Record<string, unknown>) {
+    const target = { ...newTarget(), ...overrides } as any;
+    const onSave = vi.fn();
+    const view = render(TargetEditorModal, {
+      editingTarget: target, isNew: true, existingTargets: [], onSave, onCancel: () => {},
+    });
+    await fireEvent.click(view.getByText("Done"));
+    view.unmount();
+    return { target, saved: onSave.mock.calls.length > 0 };
+  }
+
+  test("whether words are needed follows from the command", async () => {
+    for (const [overrides, words] of [
+      [{ delivery: "open", open: "~/Downloads" }, "none"],
+      [{ delivery: "open", open: "https://x.test/?q={text}" }, "required"],
+      [{ delivery: "keys", keys: "ctrl+t" }, "none"],
+      [{ delivery: "system", system_action: "mute" }, "none"],
+      [{ delivery: "system", system_action: "set_volume" }, "required"],
+    ] as const) {
+      const { target, saved } = await save(overrides);
+      expect(saved).toBe(true);
+      expect(target.words).toBe(words);
+    }
+  });
+
+  test("an unfinished command is not saved", async () => {
+    for (const overrides of [
+      { delivery: "open" },
+      { delivery: "open", open: "~/{text}" },
+      { delivery: "open", open: "https://{text}/" },
+      { delivery: "keys" },
+      { delivery: "system" },
+    ]) {
+      expect((await save(overrides)).saved).toBe(false);
+    }
+  });
+});

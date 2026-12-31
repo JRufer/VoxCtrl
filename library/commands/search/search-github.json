@@ -1,0 +1,19 @@
+{
+  "title": "Search GitHub",
+  "about": "Finds projects on GitHub.",
+  "say": [
+    "search GitHub for",
+    "search GitHub"
+  ],
+  "sample": "speech recognition",
+  "tags": [
+    "code",
+    "developer",
+    "repository"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://github.com/search?type=repositories&q={text}",
+    "words": "required"
+  }
+}

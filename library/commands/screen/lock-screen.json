@@ -1,0 +1,19 @@
+{
+  "title": "Lock my screen",
+  "about": "Locks the computer. Your programs keep running.",
+  "say": [
+    "lock my screen",
+    "lock the screen",
+    "lock my computer"
+  ],
+  "tags": [
+    "security",
+    "away",
+    "leave"
+  ],
+  "target": {
+    "delivery": "system",
+    "system_action": "lock_screen",
+    "words": "none"
+  }
+}

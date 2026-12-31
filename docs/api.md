@@ -146,6 +146,12 @@ try {
 }
 ```
 
+#### `try_output_command(target: OutputTarget, text: string) → void`
+Delivers `text` to a target once, saved or not. Rejects with the reason when it fails.
+
+#### `missing_programs(programs: string[]) → string[]`
+Which of these programs are not installed on this computer.
+
 ---
 
 ### Setup & First Run

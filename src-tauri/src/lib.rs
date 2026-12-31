@@ -20,7 +20,7 @@ mod custom_overlays;
 mod echo_cancel;
 mod hands_free;
 mod history;
-mod host_env;
+use voxctrl_config::host_env;
 mod installer;
 mod live_text;
 mod mint_shortcuts;
@@ -921,6 +921,8 @@ pub fn run() {
             stop_tts,
             reset_chat_conversation,
             test_chat_target,
+            try_output_command,
+            missing_programs,
             set_hotkeys_inhibited,
             add_custom_voice,
             account::account_status,

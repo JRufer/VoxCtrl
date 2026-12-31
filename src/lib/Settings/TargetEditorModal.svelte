@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import type { OutputTarget } from "./routing-types";
+  import { SYSTEM_ACTIONS, type OutputTarget } from "./routing-types";
   import { system } from "../system.svelte";
   import CustomSelect from "./CustomSelect.svelte";
   import VxModal from "../ui/VxModal.svelte";
@@ -79,11 +79,45 @@
     };
   });
 
+  /** Deliveries that can do something without any words: the rest only carry text. */
+  const RUNS_ON_NAME = ["exec", "http", "webhook", "mcp", "socket", "pipe", "dbus"];
+  let canRunOnName = $derived(RUNS_ON_NAME.includes(editingTarget?.delivery ?? ""));
+  /** This command ignores what is said after its name, so it needs no {text}. */
+  let noWords = $derived(canRunOnName && editingTarget?.words === "none");
+
+  /** Whether an Open, Press Keys or System Control command takes words follows from what it does. */
+  function impliedWords(t: OutputTarget): OutputTarget["words"] {
+    if (t.delivery === "open") return (t.open ?? "").includes("{text}") ? "required" : "none";
+    if (t.delivery === "keys") return "none";
+    if (t.delivery === "system") return t.system_action === "set_volume" ? "required" : "none";
+    return canRunOnName ? t.words : "required";
+  }
+
+  let openError = $derived.by(() => {
+    if (editingTarget?.delivery !== "open") return null;
+    const what = (editingTarget.open ?? "").trim();
+    if (!what) return "Enter a web address, folder or file.";
+    if (what.includes("{text}") && !/^https?:\/\/[^/?#{]+[/?#]/i.test(what)) {
+      return "Spoken words can only go into a web address, after the site's name.";
+    }
+    return null;
+  });
+
+  /** The "Also say" field, one phrase per comma. */
+  let alsoSay = $state("");
+
+  /** Programs that may run what they are given as code. */
+  const SHELL = /(^|[\\/"'])(sh|bash|dash|zsh|fish|ksh|cmd|powershell|pwsh)(\.exe)?["']?\s/i;
+  let shellWarning = $derived(
+    editingTarget?.delivery === "exec" && !noWords && SHELL.test(`${editingTarget.command ?? ""} `),
+  );
+
   // Derived validation for Terminal Command
   let commandError = $derived.by(() => {
     if (!editingTarget || editingTarget.delivery !== "exec") return null;
     const cmd = editingTarget.command || "";
-    if (!cmd.includes("{text}")) {
+    if (!cmd.trim()) return "Enter the command to run.";
+    if (!noWords && !cmd.includes("{text}")) {
       return "Command must contain '{text}' placeholder.";
     }
     return null;
@@ -97,7 +131,7 @@
     } catch (e: any) {
       return "Invalid JSON format: " + e.message;
     }
-    if (!editMcpArgsString.includes("{text}")) {
+    if (!noWords && !editMcpArgsString.includes("{text}")) {
       return "Arguments must contain '{text}' placeholder.";
     }
     return null;
@@ -111,7 +145,7 @@
     } catch (e: any) {
       return "Invalid JSON format: " + e.message;
     }
-    if (!editHttpTemplateString.includes("{text}")) {
+    if (!noWords && !editHttpTemplateString.includes("{text}")) {
       return "JSON template must contain '{text}' placeholder.";
     }
     return null;
@@ -125,7 +159,7 @@
     } catch (e: any) {
       return "Invalid JSON format: " + e.message;
     }
-    if (!editWebhookTemplateString.includes("{text}")) {
+    if (!noWords && !editWebhookTemplateString.includes("{text}")) {
       return "JSON template must contain '{text}' placeholder.";
     }
     return null;
@@ -205,6 +239,8 @@
         editingTarget.file_timestamp_format = DEFAULT_TIMESTAMP_FORMAT;
       }
       // Targets saved before the Chat delivery type existed have no chat fields.
+      editingTarget.words ??= "required";
+      alsoSay = (editingTarget.also_say ?? []).join(", ");
       editingTarget.chat_max_history ??= 20;
       editingTarget.chat_timeout_secs ??= 120;
       editingTarget.chat_reply_mode ||= "speak";
@@ -221,6 +257,21 @@
   function handleSave() {
     if (!editingTarget) return;
     validationBanner = null;
+    editingTarget.also_say = alsoSay.split(",").map((p) => p.trim()).filter(Boolean);
+    editingTarget.words = impliedWords(editingTarget);
+
+    if (openError) {
+      failValidation(openError);
+      return;
+    }
+    if (editingTarget.delivery === "keys" && !(editingTarget.keys ?? "").trim()) {
+      failValidation("Enter the shortcut to press.");
+      return;
+    }
+    if (editingTarget.delivery === "system" && !editingTarget.system_action) {
+      failValidation("Choose what this command controls.");
+      return;
+    }
     if (editingTarget.id.trim() === "") {
       failValidation("Target ID cannot be empty.");
       return;
@@ -335,6 +386,19 @@
           easy to say and easy for speech recognition to catch.
         </p>
 
+        {#if editingTarget.delivery !== "command"}
+          <label class="field">
+            <span>Also Say</span>
+            <input
+              type="text"
+              class="longer-display-label"
+              bind:value={alsoSay}
+              placeholder="e.g. my notes, jot this down"
+            />
+          </label>
+          <p class="hint">Other phrases for the same command, separated by commas. Optional.</p>
+        {/if}
+
         <label class="field col">
           <span class="field-title">Delivery System</span>
           <CustomSelect
@@ -343,6 +407,9 @@
               { value: "command", label: `Voice Command Router (${wake} / Vox Control keyword)` },
               { value: "inject", label: "Inject Text Directly (Simulate keyboard)" },
               { value: "clipboard", label: "Save to Clipboard" },
+              { value: "open", label: "Open a Website, Folder or File" },
+              { value: "keys", label: "Press Keys" },
+              { value: "system", label: "System Control (sound, media, lock, screenshot)" },
               { value: "exec", label: "Execute Command" },
               { value: "file", label: "Write to File" },
               { value: "pipe", label: system.windows ? "Named Pipe" : "FIFO Named Pipe" },
@@ -358,6 +425,20 @@
           />
         </label>
 
+        {#if canRunOnName}
+          <label class="field col">
+            <span class="field-title">Words After the Name</span>
+            <CustomSelect
+              bind:value={editingTarget.words}
+              options={[
+                { value: "required", label: "Needed (“notes, buy milk”)" },
+                { value: "optional", label: "Optional (“switch audio” or “switch audio, headphones”)" },
+                { value: "none", label: "None, the name is the whole command (“lock my screen”)" },
+              ]}
+            />
+          </label>
+        {/if}
+
         <!-- Dynamic morphing options based on delivery type -->
         {#if editingTarget.delivery === "command"}
           <div class="morph-section mcp-container">
@@ -365,6 +446,52 @@
             <p class="hint">
               Types dictated text into your active application by default. If your dictation contains <code>{wake} &lt;target_name&gt; &lt;text&gt;</code> or <code>Vox Control &lt;target_name&gt; &lt;text&gt;</code> (for example, <em>"{wake}, Notes Hello world"</em> or <em>"Vox Control Notes Hello world"</em>), VoxCtrl dynamically reroutes the text to that target instead.
             </p>
+          </div>
+        {/if}
+        {#if editingTarget.delivery === "open"}
+          <div class="morph-section">
+            <label class="field">
+              <span>What to Open</span>
+              <input
+                type="text"
+                class="longer-display-label"
+                bind:value={editingTarget.open}
+                placeholder={system.windows ? "e.g. C:\\Users\\me\\Downloads" : "e.g. ~/Downloads"}
+              />
+            </label>
+            <p class="hint">
+              A web address, folder or file. In a web address, <code>{"{text}"}</code> is what you say after the
+              name: <code>{"https://duckduckgo.com/?q={text}"}</code>.
+            </p>
+            {#if openError && editingTarget.open}
+              <span class="validation-error-msg">⚠️ {openError}</span>
+            {/if}
+          </div>
+        {/if}
+        {#if editingTarget.delivery === "keys"}
+          <div class="morph-section">
+            <label class="field">
+              <span>Shortcut</span>
+              <input
+                type="text"
+                class="longer-display-label"
+                bind:value={editingTarget.keys}
+                placeholder="e.g. ctrl+shift+t"
+              />
+            </label>
+            <p class="hint">
+              Pressed in whatever window is focused. Modifiers are <code>ctrl</code>, <code>shift</code>,
+              <code>alt</code> and <code>super</code> (the Windows key). For shortcuts one after another, put a space
+              between them: <code>ctrl+k ctrl+s</code>.
+            </p>
+          </div>
+        {/if}
+        {#if editingTarget.delivery === "system"}
+          <div class="morph-section">
+            <label class="field col">
+              <span class="field-title">What It Controls</span>
+              <CustomSelect bind:value={editingTarget.system_action} options={SYSTEM_ACTIONS} />
+            </label>
           </div>
         {/if}
         {#if editingTarget.delivery === "exec"}
@@ -381,7 +508,18 @@
                 placeholder={system.windows ? "e.g. explorer {text}" : "e.g. xdg-open {text}"}
                 class="full-width-input {commandError ? 'border-red-500! ring-2! ring-red-500/20! focus:border-red-500! focus:ring-red-500/20!' : ''}"
               />
-              <p class="hint">Use <code>{"{text}"}</code> inside the command string as a placeholder to substitute transcribed speech.</p>
+              <p class="hint">
+                {#if noWords}
+                  Runs exactly as written. Put quotes around a path or value that contains spaces.
+                {:else}
+                  Use <code>{"{text}"}</code> inside the command string as a placeholder to substitute transcribed speech. Put quotes around a path or value that contains spaces.
+                {/if}
+              </p>
+              {#if shellWarning}
+                <span class="validation-error-msg" data-testid="shell-warning">
+                  ⚠️ This starts a shell, which can run spoken words as code. It's safer to run the program directly.
+                </span>
+              {/if}
               {#if commandError}
                 <span class="validation-error-msg">
                   ⚠️ {commandError}

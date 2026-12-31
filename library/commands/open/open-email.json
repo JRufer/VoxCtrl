@@ -1,0 +1,28 @@
+{
+  "title": "Open my email",
+  "about": "Opens your mail in the browser.",
+  "say": [
+    "open my email",
+    "check my email",
+    "check my mail"
+  ],
+  "tags": [
+    "mail",
+    "gmail",
+    "outlook",
+    "inbox"
+  ],
+  "settings": [
+    {
+      "key": "address",
+      "label": "Your mail site",
+      "value": "https://mail.google.com/",
+      "hint": "For Outlook: https://outlook.live.com/mail/"
+    }
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "{{address}}",
+    "words": "none"
+  }
+}

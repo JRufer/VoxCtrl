@@ -4,7 +4,8 @@
   import type { AppConfig } from "../../stores/config";
   import { config, configDirty } from "../../stores/config";
   import type { OutputTarget, HotkeyBinding } from "./routing-types";
-  import { newOutputTarget } from "./routing-types";
+  import { newOutputTarget, SYSTEM_ACTIONS } from "./routing-types";
+  import CommandLibraryModal from "./CommandLibraryModal.svelte";
   import TargetEditorModal from "./TargetEditorModal.svelte";
   import CustomSelect from "./CustomSelect.svelte";
   import VxIcon from "../ui/VxIcon.svelte";
@@ -60,6 +61,7 @@
   let bindings = $state<HotkeyBinding[]>([]);
   let actionError = $state<string | null>(null);
 
+  let showLibrary = $state(false);
   let editingTarget = $state<OutputTarget | null>(null);
   let isEditingTargetNew = $state(false);
   let originalTargetId = $state<string | null>(null);
@@ -100,6 +102,12 @@
     } catch (e) {
       console.error("Failed to save bindings:", e);
     }
+  }
+
+  async function addFromLibrary(target: OutputTarget) {
+    const next = [...targets, target];
+    await invoke("save_targets", { targets: next });
+    targets = next;
   }
 
   function addNewTarget() {
@@ -185,9 +193,14 @@
         Control how transcribed text is delivered to apps, files, sockets, webhooks, or conversational LLMs.
       </p>
     </div>
-    <button type="button" class="vx-btn vx-primary" onclick={addNewTarget}>
-      <VxIcon name="plus" size={14} /> Add New Output Command
-    </button>
+    <div class="head-actions">
+      <button type="button" class="vx-btn" onclick={addNewTarget}>
+        <VxIcon name="plus" size={14} /> Add New Output Command
+      </button>
+      <button type="button" class="vx-btn vx-primary" onclick={() => (showLibrary = true)}>
+        <VxIcon name="search" size={14} /> Browse the Library
+      </button>
+    </div>
   </div>
 
   {#if activeCfg?.features}
@@ -388,6 +401,12 @@
             Types or pastes text directly into the focused application window.
           {:else if t.delivery === "clipboard"}
             Copies transcribed text directly to your system clipboard.
+          {:else if t.delivery === "open"}
+            Opens: <code class="vx-code">{t.open}</code>
+          {:else if t.delivery === "keys"}
+            Presses: <code class="vx-code">{t.keys}</code>
+          {:else if t.delivery === "system"}
+            {SYSTEM_ACTIONS.find((a) => a.value === t.system_action)?.label ?? "System control"}
           {:else if t.delivery === "exec"}
             Cmd: <code class="vx-code">{t.command}</code>
           {:else if t.delivery === "file"}
@@ -417,6 +436,10 @@
     {/each}
   </div>
 </section>
+
+{#if showLibrary}
+  <CommandLibraryModal existingTargets={targets} {wake} onAdd={addFromLibrary} onClose={() => (showLibrary = false)} />
+{/if}
 
 {#if editingTarget}
   <TargetEditorModal
@@ -461,6 +484,13 @@
   .unit {
     font-size: 12px;
     color: var(--vx-txt-2);
+  }
+
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
   }
 
   .targets-section {

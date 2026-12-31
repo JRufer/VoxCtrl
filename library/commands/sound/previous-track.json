@@ -1,0 +1,19 @@
+{
+  "title": "Previous song",
+  "about": "Goes back a song.",
+  "say": [
+    "previous song",
+    "last song",
+    "previous track"
+  ],
+  "tags": [
+    "music",
+    "media",
+    "back"
+  ],
+  "target": {
+    "delivery": "system",
+    "system_action": "previous_track",
+    "words": "none"
+  }
+}

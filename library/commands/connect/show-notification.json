@@ -1,0 +1,29 @@
+{
+  "title": "Show me a reminder",
+  "about": "Puts what you said in a desktop notification that stays until you close it.",
+  "say": [
+    "pin a reminder",
+    "show a reminder"
+  ],
+  "sample": "take the bread out",
+  "tags": [
+    "notification",
+    "note",
+    "sticky"
+  ],
+  "platforms": [
+    "linux"
+  ],
+  "needs": {
+    "linux": [
+      [
+        "notify-send"
+      ]
+    ]
+  },
+  "target": {
+    "delivery": "exec",
+    "command": "notify-send --urgency=critical -- \"Reminder\" {text}",
+    "words": "required"
+  }
+}

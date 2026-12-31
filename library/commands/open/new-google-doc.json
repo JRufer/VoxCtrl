@@ -1,0 +1,18 @@
+{
+  "title": "Start a Google Doc",
+  "about": "Opens a blank Google Doc.",
+  "say": [
+    "new document",
+    "start a new document",
+    "new Google Doc"
+  ],
+  "tags": [
+    "write",
+    "docs"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://docs.new/",
+    "words": "none"
+  }
+}
