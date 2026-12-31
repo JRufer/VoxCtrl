@@ -18,8 +18,9 @@ use voxctrl_agent::{
     Agent, AgentLink, Deliver, FieldAccess, LocalTarget, Marked, MarkerState, RemoteAgent, SentenceBuffer, TurnEvent,
 };
 use voxctrl_routing::{
-    is_selection_edit, parse_agent_command, parse_conversation_turn, parse_field_command,
-    parse_field_command_after_wake_word, parse_yes_no, AgentCommand, FieldCommand, OutputTarget, WakeWords,
+    is_selection_edit, match_target_exactly, parse_agent_command, parse_conversation_turn, parse_field_command,
+    parse_field_command_after_wake_word, parse_plain_target_command, parse_yes_no, AgentCommand, FieldCommand,
+    OutputTarget, WakeWords,
 };
 
 use voxctrl_inject::Selected;
@@ -77,6 +78,12 @@ pub enum Action {
     /// Nothing is sent to the agent. The pipeline delivers it (`pipeline.rs`).
     Write {
         text: String,
+    },
+    /// One of the user's output commands, said without a wake phrase where
+    /// plain speech would have gone to the agent. The pipeline runs it.
+    Command {
+        target_id: String,
+        payload: String,
     },
     Approve(bool),
     /// Something other than yes or no was said while an approval waits.
@@ -223,9 +230,20 @@ impl AgentService {
                 return Some(Action::Approve(yes));
             }
         }
-        if self.takes_notes.load(std::sync::atomic::Ordering::SeqCst)
-            && voxctrl_routing::after_wake_word(transcript, &wake).is_some_and(|w| asks_for_notes(w.rest))
-        {
+        // The user's own commands come first: before the built-in requests, and
+        // before anything the agent could make of the words.
+        let names = voxctrl_routing::target_names(targets);
+        let after = voxctrl_routing::after_wake_word(transcript, &wake).map(|w| w.rest);
+        match after {
+            Some(rest) if match_target_exactly(rest, &names).is_some() => return None,
+            None if inner.approval.is_some() || inner.reply_open || conversing => {
+                if let Some(c) = parse_plain_target_command(transcript, &names) {
+                    return Some(Action::Command { target_id: c.target_id, payload: c.payload });
+                }
+            }
+            _ => {}
+        }
+        if self.takes_notes.load(std::sync::atomic::Ordering::SeqCst) && after.is_some_and(asks_for_notes) {
             return Some(Action::TakeNotes);
         }
         // "Hey Carl, type that": the last reply, at the cursor. "Hey Carl,
@@ -235,7 +253,6 @@ impl AgentService {
             Some(_) => return Some(Action::TypeLast),
             None => {}
         }
-        let names = voxctrl_routing::target_names(targets);
         match parse_agent_command(transcript, &wake, &names) {
             // "Hey Carl, stop" belongs to the agent only while it has the floor.
             Some(AgentCommand::Stop) => (inner.card.is_some() || speaking).then_some(Action::Stop),
@@ -245,8 +262,7 @@ impl AgentService {
             None => {
                 // No wake phrase at all: inside the reply window, that is for
                 // the agent.
-                let plain = voxctrl_routing::after_wake_word(transcript, &wake).is_none();
-                if !plain {
+                if after.is_some() {
                     None
                 } else if inner.approval.is_some() {
                     Some(Action::ApprovalUnclear)
@@ -276,7 +292,9 @@ impl AgentService {
             return None;
         }
         let plain = voxctrl_routing::after_wake_word(transcript, &wake).is_none();
-        if plain && self.lock().approval.is_none() {
+        let names = voxctrl_routing::target_names(targets);
+        let command = plain && parse_plain_target_command(transcript, &names).is_some();
+        if plain && !command && self.lock().approval.is_none() {
             match parse_conversation_turn(transcript) {
                 Some(AgentCommand::End) => return Some(Action::End),
                 Some(AgentCommand::Stop) => return Some(Action::Stop),
@@ -532,6 +550,8 @@ async fn perform(state: Arc<AppState>, action: Action) {
                 tracing::warn!("Agent: the text to write could not be typed: {e:#}");
             }
         }
+        // The pipeline runs the user's own commands.
+        Action::Command { .. } => {}
         Action::Approve(yes) => answer_approval(&state, yes, "").await,
         Action::ApprovalUnclear => {
             let cfg = state.config.lock().await.data.agent.clone();
@@ -1551,6 +1571,54 @@ mod tests {
             send("Great, how big was it?")
         );
         assert_eq!(service.intercept(&hermes, false, "Hey Hermes, notes buy milk", &t, false), None);
+    }
+
+    #[test]
+    fn the_users_own_commands_come_before_the_agent() {
+        let service = AgentService::default();
+        let carl = named("Carl");
+        let mut t = notes();
+        for (id, label, words) in [
+            ("lock", "Lock my screen", "none"),
+            ("yt", "search YouTube for", "required"),
+            ("write", "Write up", "required"),
+        ] {
+            t.push(
+                serde_json::from_value(
+                    serde_json::json!({"id": id, "label": label, "words": words, "delivery": "open"}),
+                )
+                .unwrap(),
+            );
+        }
+        let run = |id: &str, payload: &str| Some(Action::Command { target_id: id.into(), payload: payload.into() });
+        // With the wake phrase the pipeline matches them; the agent stays out.
+        for said in [
+            "Hey Carl, lock my screen.",
+            "Hey Carl, go ahead and lock my screen, please.",
+            "Hey Carl, search you tube for lo-fi beats",
+            "Vox Control, search YouTube for Carl Sagan",
+            "Hey Carl, write up the budget meeting",
+        ] {
+            assert_eq!(service.intercept(&carl, true, said, &t, false), None, "{said}");
+            assert_eq!(service.conversation_turn(&carl, true, said, &t), None, "{said}");
+        }
+        // Without it, plain speech is only a command where the agent listens.
+        assert_eq!(service.intercept(&carl, false, "Lock my screen.", &t, false), None);
+        assert_eq!(service.conversation_turn(&carl, false, "Lock my screen.", &t), run("lock", ""));
+        service.lock().reply_open = true;
+        assert_eq!(service.intercept(&carl, false, "Lock my screen.", &t, false), run("lock", ""));
+        assert_eq!(service.intercept(&carl, false, "Hey Vox, can you lock my screen?", &t, false), run("lock", ""));
+        assert_eq!(
+            service.intercept(&carl, false, "Search YouTube for lo-fi beats", &t, false),
+            run("yt", "lo-fi beats")
+        );
+        // What isn't one is still a reply.
+        let reply = "Why did you lock my screen?";
+        assert_eq!(service.intercept(&carl, false, reply, &t, false), send(reply));
+        // A yes or no answers a waiting approval, and a command still runs.
+        service.lock().approval = Some(PendingApproval { run_id: "r".into(), request_id: None, generation: None });
+        assert_eq!(service.intercept(&carl, false, "Yes.", &t, false), Some(Action::Approve(true)));
+        assert_eq!(service.intercept(&carl, false, "Lock my screen.", &t, false), run("lock", ""));
     }
 
     #[test]

@@ -36,11 +36,11 @@ The name matches as written, with a possessive ("Carl's"), the spellings in
 
 In order:
 
-1. "stop", "be quiet" and the like: stop the reply (and, said again, the run).
-2. An output command's name, or another phrase set for it: "Hey Carl, notes, buy
+1. An output command's name, or another phrase set for it: "Hey Carl, notes, buy
    milk" goes to **notes**. A command set to need no words runs on its name
    alone ("Hey Carl, lock my screen"); see
    [Commands without words](routing.md#commands-without-words).
+2. "stop", "be quiet" and the like: stop the reply (and, said again, the run).
 3. "type that" and the like: the last reply is typed at the cursor.
 4. An ending ("we're done", "goodbye", "end the conversation"): the
    conversation ends.
@@ -50,6 +50,23 @@ In order:
 After "Vox Control" the long forms work for any name: "tell Carl …", "reply
 to Carl …", "new Carl conversation …", "done with Carl". There the name must
 follow the command words, so "Vox Control, notes I emailed Carl" is a note.
+
+### Your commands come before the agent
+
+However many output commands there are, one of them always wins over the agent:
+
+- After the wake phrase, filler may come before the name ("go ahead and lock my
+  screen, please"). Spacing, hyphens, apostrophes and punctuation don't matter:
+  "you tube" is "YouTube" and "to do list" is "to-do list".
+- In the reply window, while an approval waits and in a hands-free conversation,
+  plain speech is for the agent, but a sentence that opens with a command's name
+  runs that command without the wake phrase. So a reply that happens to start
+  with the name of a command that takes words ("Notes look good") goes to that
+  command. "Hey Vox" also works there when the agent has another name.
+- More said after the name of a command that takes no words makes it a different
+  sentence: "take a screenshot and explain it" is for the agent.
+- A yes or no still answers a waiting approval first, and "write …" is typed
+  unless a command's name opens the sentence.
 
 ## "Scratch that"
 

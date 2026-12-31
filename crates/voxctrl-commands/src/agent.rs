@@ -10,7 +10,7 @@
 //! Nothing matches without a wake phrase, so ordinary dictation that happens
 //! to mention the agent is typed, not sent.
 
-use crate::target::{match_target, TargetName};
+use crate::target::{complete, match_target, match_target_exactly, TargetCommand, TargetName};
 use crate::text::{bare, bare_words, clean_payload, fold_case, levenshtein_distance, trim_opening, words_with_offsets};
 use crate::wake::{after_wake_word, sounds_like_vox, WakeWords, MAX_LEAD_IN_WORDS};
 
@@ -173,8 +173,13 @@ fn after_garbled_wake_word(text: &str) -> Option<&str> {
 /// else, so it can go on to be matched against targets or typed.
 pub fn parse_agent_command(text: &str, wake: &WakeWords, targets: &[TargetName]) -> Option<AgentCommand> {
     if let Some(woken) = after_wake_word(text, wake) {
+        // The person's own commands come before anything the agent could make
+        // of the words.
+        if match_target(woken.rest, targets).is_some() {
+            return None;
+        }
         if woken.by_name {
-            return said_to_agent(woken.rest, targets);
+            return said_to_agent(woken.rest);
         }
         return parse_after(woken.rest, wake, false);
     }
@@ -184,17 +189,23 @@ pub fn parse_agent_command(text: &str, wake: &WakeWords, targets: &[TargetName])
     parse_after(after_garbled_wake_word(text)?, wake, true)
 }
 
+/// The target command in speech with no wake phrase in force, for the moments
+/// when plain speech would go to the agent (its reply window, a conversation):
+/// an exact command still wins. A wake phrase that isn't the one in force
+/// ("Hey Vox" to an agent called Carl) may come first.
+pub fn parse_plain_target_command(text: &str, targets: &[TargetName]) -> Option<TargetCommand> {
+    match_target_exactly(text, targets)
+        .or_else(|| complete(match_target(after_garbled_wake_word(text)?, targets)?, targets))
+}
+
 /// What follows "Hey Carl": anything that is not another command is for Carl.
-fn said_to_agent(rest: &str, targets: &[TargetName]) -> Option<AgentCommand> {
+fn said_to_agent(rest: &str) -> Option<AgentCommand> {
     let spoken = bare_words(rest);
     if spoken.is_empty() {
         return None;
     }
     if is_in(&spoken.join(" "), STOP_PHRASES) {
         return Some(AgentCommand::Stop);
-    }
-    if match_target(rest, targets).is_some() {
-        return None;
     }
     if spoken.iter().any(|w| is_in(w, END_WORDS))
         && spoken.iter().all(|w| is_in(w, END_WORDS) || is_in(w, CONVERSATION_WORDS) || is_in(w, END_COMPANIONS))

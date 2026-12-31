@@ -970,9 +970,15 @@ pub fn spawn_text_delivery_worker(
                 }
                 // "Write …" (said to the agent): the rest is typed as a
                 // dictation, exactly as said, and never reaches the agent.
-                let (action, written) = match action {
-                    Some(crate::agent::Action::Write { text }) => (None, Some(text)),
-                    other => (other, None),
+                // One of the user's own commands, said without the wake phrase in
+                // the middle of talking to the agent, runs as it would with it.
+                let (action, written, named) = match action {
+                    Some(crate::agent::Action::Write { text }) => (None, Some(text), None),
+                    Some(crate::agent::Action::Command { target_id, payload }) => {
+                        let named = voxctrl_routing::VoiceCommandParseResult { matched_target_id: target_id, payload };
+                        (None, None, Some(named))
+                    }
+                    other => (other, None, None),
                 };
                 if let Some(action) = action {
                     withdraw_early_command();
@@ -1004,6 +1010,7 @@ pub fn spawn_text_delivery_worker(
                 // last dictation comes back out. Anywhere else (a file, a chat)
                 // there is nothing to take back, and it is text like any other.
                 if written.is_none()
+                    && named.is_none()
                     && voxctrl_commands::is_scratch_that(&output.text)
                     && types_into_window(&targets, &output.target_id)
                 {
@@ -1030,7 +1037,9 @@ pub fn spawn_text_delivery_worker(
                 let (target_id, raw_text) = if let Some(text) = written {
                     withdraw_early_command();
                     (output.target_id.clone(), text)
-                } else if let Some(parsed) = voxctrl_routing::targets::parse_voice_command(&output.text, &targets) {
+                } else if let Some(parsed) =
+                    named.or_else(|| voxctrl_routing::targets::parse_voice_command(&output.text, &targets))
+                {
                     let matched_label = voxctrl_routing::targets_display_label(&parsed.matched_target_id, &targets);
                     if parsed.payload.trim().is_empty() && needs_words(&targets, &parsed.matched_target_id) {
                         withdraw_early_command();

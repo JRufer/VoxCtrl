@@ -8,7 +8,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 use serde::Deserialize;
-use voxctrl_commands::{parse_agent_command, parse_field_command_after_wake_word, parse_target_command, WakeWords};
+use voxctrl_commands::{
+    parse_agent_command, parse_field_command_after_wake_word, parse_plain_target_command, parse_target_command,
+    WakeWords,
+};
 
 use crate::exec_line::{fill_web_address, has_placeholder, CommandLine};
 use crate::models::{DeliveryType, OutputTarget, SpokenWords};
@@ -180,6 +183,15 @@ fn every_phrase_runs_its_own_command() {
                         (got.target_id.as_str(), got.payload.as_str()),
                         (target.id.as_str(), words),
                         "{spoken:?}"
+                    );
+                    // It is found without the wake phrase too, where the agent
+                    // is listening.
+                    let plain = format!("{phrase} {words}");
+                    let got = parse_plain_target_command(&plain, &names).unwrap_or_else(|| panic!("{plain:?}"));
+                    assert_eq!(
+                        (got.target_id.as_str(), got.payload.as_str()),
+                        (target.id.as_str(), words),
+                        "{plain:?}"
                     );
                     // Nor does the agent take it for something said to it.
                     assert_eq!(parse_field_command_after_wake_word(&spoken, &wake), None, "{spoken:?}");
