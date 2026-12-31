@@ -19,8 +19,14 @@ Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*", 
       Start-Process cmd.exe -ArgumentList "/c", "`"$($_.QuietUninstallString) /norestart`"" -Wait
     }
   }
+# The uninstallers leave files that something is using. A file in use can still be renamed.
+foreach ($file in $needed | Where-Object { Test-Path $_ }) {
+  takeown.exe /F $file /A | Out-Null
+  icacls.exe $file /grant "*S-1-5-32-544:F" | Out-Null
+  Move-Item $file "$file.removed" -Force
+}
 Write-Host "Missing before: $((Missing) -join ', ')"
-if ((Missing).Count -eq 0) { throw "The runtime could not be removed, so this run proves nothing" }
+if ((Missing).Count -ne $needed.Count) { throw "The runtime could not be removed, so this run proves nothing" }
 
 Start-Process "$PSScriptRoot\hooks-test.exe" -ArgumentList "/S" -Wait
 if ((Missing).Count -ne 0) { throw "Still missing after the installer: $((Missing) -join ', ')" }
