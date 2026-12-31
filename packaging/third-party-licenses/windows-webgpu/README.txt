@@ -26,6 +26,10 @@ does not include dxil.dll, Microsoft's closed-source DXIL signing library: the
 Dawn that VoxCtrl ships signs shaders with dxcompiler.dll alone, and the
 release build fails if a Dawn that still loads dxil.dll ever comes back.
 
+Nor does it include Microsoft's Visual C++ runtime, which these libraries and
+voxctrl.exe need: when Windows does not have it, the installer downloads
+Microsoft's own installer from Microsoft and runs it.
+
 ONNX Runtime itself is linked into voxctrl.exe. Its MIT licence and
 third-party notices are the onnxruntime-*.txt files in this folder.
 

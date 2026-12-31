@@ -299,6 +299,23 @@ jobs:
       - name: cargo test (speech programs)
         run: cargo test -p voxctrl-tts --no-default-features
 
+  # ── Windows installer ─────────────────────────────────────────────────────────
+  # The installer has to bring Microsoft's Visual C++ runtime to a Windows that
+  # lacks it; 1.0.76 and earlier did not, and the app could not start there. The
+  # runners all have the runtime, so this removes it first, runs the installer's
+  # hooks in a tiny installer of their own and checks that it is back.
+  windows-installer:
+    name: Windows installer (missing runtime)
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install NSIS
+        run: choco install nsis -y --no-progress
+      - name: Run the installer's hooks without the runtime
+        shell: pwsh
+        run: tests/windows-installer/run.ps1
+
   # ── Frontend type check ───────────────────────────────────────────────────────
   frontend-check:
     name: Frontend type check
