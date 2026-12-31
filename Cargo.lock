@@ -8032,6 +8032,7 @@ dependencies = [
  "voxctrl-server",
  "voxctrl-tts",
  "voxctrl-update",
+ "voxctrl-winput",
  "zbus 4.4.0",
 ]
 

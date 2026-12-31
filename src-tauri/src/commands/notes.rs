@@ -67,6 +67,6 @@ pub async fn save_note(state: State<'_, Arc<AppState>>, id: String, title: Strin
 
 /// Open the Notes window.
 #[tauri::command]
-pub fn open_notes(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn open_notes(app: tauri::AppHandle) -> Result<(), String> {
     crate::window::open_notes_window(&app)
 }

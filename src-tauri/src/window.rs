@@ -175,6 +175,23 @@ pub fn get_app_handle() -> Option<tauri::AppHandle> {
     APP_HANDLE.get().cloned()
 }
 
+/// Run `open`, which may build a window, from code on the main thread: a tray
+/// or menu handler, a second launch, a `run_on_main_thread` closure.
+///
+/// On Windows, building a window there deadlocks: WebView2 needs the main
+/// thread's event loop to finish, and the event loop is waiting for the window.
+/// The window stays white, cannot be closed, and the whole app hangs. So it is
+/// built from a thread of its own. Commands get the same by being `async`.
+pub fn open_from_main_thread(app: &tauri::AppHandle, open: impl FnOnce(&tauri::AppHandle) + Send + 'static) {
+    #[cfg(target_os = "windows")]
+    {
+        let app = app.clone();
+        std::thread::spawn(move || open(&app));
+    }
+    #[cfg(not(target_os = "windows"))]
+    open(app);
+}
+
 /// Show the Settings window, building it if the user has closed it.
 ///
 /// Closing a window destroys it, so every entry point into Settings — the tray,
@@ -984,6 +1001,39 @@ pub fn raise_window(window: &tauri::WebviewWindow, keep_on_top: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// On Windows a command that is not `async` runs on the main thread, where
+    /// building a window hangs the app (see `open_from_main_thread`).
+    #[test]
+    fn commands_that_open_windows_are_async() {
+        fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    sources(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let marker = concat!("#[tauri::", "command]");
+        let mut opening = 0;
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap().replace("\r\n", "\n");
+            for command in text.split(marker).skip(1) {
+                // Up to the end of the function: the first brace at the start of a line.
+                let body = command.split("\n}").next().unwrap();
+                if body.contains("_window(&app)") || body.contains("show_setup_window()") {
+                    opening += 1;
+                    let name = body.lines().find(|l| l.contains("fn ")).unwrap_or_default();
+                    assert!(name.contains("async fn"), "{}: make this command async: {name}", file.display());
+                }
+            }
+        }
+        assert!(opening >= 5, "found only {opening} commands that open windows: has this check gone stale?");
+    }
 
     /// With a compositor the overlay is kept mapped whatever is happening,
     /// exactly as before #181.

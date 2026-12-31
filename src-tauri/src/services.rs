@@ -387,9 +387,11 @@ pub fn register_answers(app_handle: &tauri::AppHandle) {
         Answered::ShowCommands => {
             let handle = app.clone();
             let _ = app.run_on_main_thread(move || {
-                if let Err(e) = crate::window::open_commands_window(&handle) {
-                    tracing::error!("{e}");
-                }
+                crate::window::open_from_main_thread(&handle, |app| {
+                    if let Err(e) = crate::window::open_commands_window(app) {
+                        tracing::error!("{e}");
+                    }
+                });
             });
         }
         Answered::Say { label, text, speak, show } => {
