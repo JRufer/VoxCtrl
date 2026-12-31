@@ -98,7 +98,7 @@ In **Settings → Hotkeys**, you can configure shortcuts to:
 - **Double-tap & hold** (double-tap and hold second tap)
 
 ### h. Pasting & Clipboard Restore
-By default VoxCtrl **pastes** dictation (Settings → Features → *Paste text instead of typing it*) and restores your clipboard afterwards. Check:
+By default VoxCtrl **pastes** dictation (Settings → Text Delivery → *Paste text instead of typing it*) and restores your clipboard afterwards. Check:
 - Copy some text, dictate into Notepad, then press **Ctrl+V** — you should get the text you **copied**, not the dictation.
 - Copy an image (Win+Shift+S), dictate, then paste into Paint — the image should be intact.
 - Copy files in Explorer, dictate, then paste into Explorer — the files.

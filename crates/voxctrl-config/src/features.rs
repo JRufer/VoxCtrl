@@ -40,7 +40,7 @@ pub struct FeaturesConfig {
     /// terminal on GNOME.
     #[serde(default = "default_paste_shortcut")]
     pub paste_shortcut: String,
-    /// Hands-free mode (Settings → Commands, "Keep listening after \"send\""):
+    /// Hands-free mode (Settings → Text Delivery, "Keep listening after \"send\""):
     /// during a toggle or double-tap recording, saying "send" on its own
     /// after a finished thought delivers what was said so far and keeps
     /// listening. Hold gestures are never hands-free. See

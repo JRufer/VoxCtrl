@@ -128,6 +128,11 @@ mode on or off. Full detail in [Your account and hosted mode](./account.md).
 - Single-line mode for `inject` and `command` targets
 - **Don't keep in history** (Privacy), for targets whose dictation shouldn't appear in the History tab
 
+### Text Delivery Tab
+Titled "Text Delivery & Voice Routing" (`DeliveryTab.svelte`), next to Output Commands.
+- **Typing and pasting**: paste instead of typing (greyed out with the reason where pasting can't work) and the paste shortcut
+- **Listening for commands**: recognise commands while you're still speaking, keep listening after "send" (beta) and, with that on and the agent unlocked, ending a turn after a pause and talking over the agent
+
 ### Visual Feedback Tab
 - Preview and selection of overlay animation styles
 - **Show live transcript in overlay**: Checkbox (shown while the overlay is on) that displays the words being transcribed as you speak, then the finished transcript (`show_live_text`, default on). See [Live transcript text](./overlays.md#live-transcript-text).
