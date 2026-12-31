@@ -4,11 +4,12 @@ use tokio::net::TcpStream;
 #[cfg(unix)]
 use tokio::net::UnixStream;
 
-use crate::models::{DeliveryResult, DeliveryType, OutputTarget, TestResult};
+use crate::exec_line::CommandLine;
+use crate::models::{DeliveryResult, DeliveryType, OutputTarget, SpokenWords, TestResult};
 
 use std::sync::Arc;
 use std::sync::OnceLock;
-use voxctrl_commands::{TargetName, WakeWords};
+use voxctrl_commands::{TargetName, TargetWords, WakeWords};
 
 pub type SpeakCallback = Arc<dyn Fn(&str) + Send + Sync + 'static>;
 static SPEAK_CALLBACK: OnceLock<SpeakCallback> = OnceLock::new();
@@ -256,6 +257,15 @@ impl DeliveryTarget for ClipboardTarget {
 
 pub struct ExecTarget(OutputTarget);
 
+/// How long a started command has to fail before it counts as delivered.
+const EXEC_FAILURE_WINDOW: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Windows Explorer exits with 1 even when it opened what it was asked to.
+fn ignores_exit_code(program: &str) -> bool {
+    let name = program.rsplit(['/', '\\']).next().unwrap_or("").to_lowercase();
+    matches!(name.as_str(), "explorer" | "explorer.exe")
+}
+
 #[async_trait::async_trait]
 impl DeliveryTarget for ExecTarget {
     async fn deliver(&self, text: &str) -> DeliveryResult {
@@ -266,24 +276,23 @@ impl DeliveryTarget for ExecTarget {
                 return DeliveryResult::err("No command configured");
             }
         };
-        let raw_parts: Vec<&str> = template.split_whitespace().collect();
-        if raw_parts.is_empty() {
+        let line = CommandLine::parse(&template);
+        if line.program().is_empty() {
             tracing::error!(target_id = %self.0.id, "Exec target failed: Empty command");
             return DeliveryResult::err("Empty command");
         }
-        let has_placeholder = template.contains("{TEXT}") || template.contains("{text}");
-        let cmd_binary = raw_parts[0].replace("{TEXT}", text).replace("{text}", text);
-        let mut cmd = tokio::process::Command::new(&cmd_binary);
-        let mut arg_count = 0usize;
-        for part in &raw_parts[1..] {
-            let substituted = part.replace("{TEXT}", text).replace("{text}", text);
-            cmd.arg(substituted);
-            arg_count += 1;
+        if line.puts_words_in_a_script() {
+            tracing::error!(target_id = %self.0.id, "Exec target refused: the dictation would become part of a script");
+            return DeliveryResult::err(
+                "This command would run your spoken words as code. Put {text} after the script, outside its quotes.",
+            );
         }
-        if !has_placeholder {
-            cmd.arg(text);
-            arg_count += 1;
-        }
+        // A command that takes no words runs as written, whatever was said.
+        let takes_words = self.0.words != SpokenWords::None;
+        let (program, args) = line.fill(if takes_words { text } else { "" }, takes_words);
+        let arg_count = args.len();
+        let mut cmd = tokio::process::Command::new(&program);
+        cmd.args(args);
         // The template is the user's own configuration; the arguments built
         // from it carry the dictation, so only their number is logged. Never
         // the words: logs reach the journal and bug reports (docs/privacy.md).
@@ -295,10 +304,18 @@ impl DeliveryTarget for ExecTarget {
             "Activating Exec command target"
         );
         match cmd.spawn() {
-            Ok(_) => DeliveryResult::ok(text.into()),
+            // Programs that keep running (a browser, a music player) are left to
+            // it; one that gives up straight away is a failure worth telling.
+            Ok(mut child) => match tokio::time::timeout(EXEC_FAILURE_WINDOW, child.wait()).await {
+                Ok(Ok(status)) if !status.success() && !ignores_exit_code(&program) => {
+                    tracing::error!(target_id = %self.0.id, %status, "Exec target's command failed");
+                    DeliveryResult::err(format!("{program} failed ({status})"))
+                }
+                _ => DeliveryResult::ok(text.into()),
+            },
             Err(e) => {
                 tracing::error!(target_id = %self.0.id, error = %e, "Exec target failed to spawn command");
-                DeliveryResult::err(e.to_string())
+                DeliveryResult::err(format!("{program} could not be started: {e}"))
             }
         }
     }
@@ -307,7 +324,8 @@ impl DeliveryTarget for ExecTarget {
         let Some(cmd) = &self.0.command else {
             return TestResult { reachable: false, detail: "No command configured".into() };
         };
-        let binary = cmd.split_whitespace().next().unwrap_or("");
+        let line = CommandLine::parse(cmd);
+        let binary = line.program();
         if which(binary) {
             TestResult { reachable: true, detail: format!("{binary} found on PATH") }
         } else {
@@ -1063,7 +1081,7 @@ pub fn chat_api_base_pub(s: &str) -> String {
     chat_api_base(s)
 }
 
-fn shellexpand_tilde(s: &str) -> String {
+pub(crate) fn shellexpand_tilde(s: &str) -> String {
     if let Some(home) = dirs::home_dir() {
         if s == "~" {
             return home.to_string_lossy().into_owned();
@@ -1148,12 +1166,21 @@ pub fn parse_voice_command(text: &str, targets: &[OutputTarget]) -> Option<Voice
 }
 
 /// The targets that can be named in a voice command: every one but the
-/// command router itself.
+/// command router itself, once for its label and once for each other phrase.
 pub fn target_names(targets: &[OutputTarget]) -> Vec<TargetName<'_>> {
     targets
         .iter()
         .filter(|t| t.delivery != DeliveryType::Command)
-        .map(|t| TargetName { id: &t.id, label: &t.label })
+        .flat_map(|t| {
+            let words = match t.words {
+                SpokenWords::Required => TargetWords::Required,
+                SpokenWords::Optional => TargetWords::Optional,
+                SpokenWords::None => TargetWords::None,
+            };
+            std::iter::once(&t.label)
+                .chain(t.also_say.iter().filter(|p| !p.trim().is_empty()))
+                .map(move |said| TargetName { id: &t.id, label: said.trim(), words })
+        })
         .collect()
 }
 

@@ -8,6 +8,10 @@ export interface TargetProcessingConfig {
 export interface OutputTarget {
   id: string;
   label: string;
+  /** Other phrases that name this command, besides its label and id. */
+  also_say?: string[];
+  /** Whether words are needed after the name. Missing means "required". */
+  words?: "required" | "optional" | "none";
   delivery: string;
   command?: string;
   pipe_path?: string;

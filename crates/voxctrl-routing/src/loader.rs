@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use chrono::Utc;
 use thiserror::Error;
 
-use crate::models::{DeliveryType, GestureType, HotkeyBinding, OutputTarget, TargetProcessingConfig};
+use crate::models::{DeliveryType, GestureType, HotkeyBinding, OutputTarget, SpokenWords, TargetProcessingConfig};
 
 const FORMAT_VERSION: &str = "1.1";
 const KEEP_BACKUPS: usize = 20;
@@ -45,6 +45,10 @@ struct RawTarget {
     id: String,
     label: String,
     delivery: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    also_say: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    words: Option<String>,
     command: Option<String>,
     pipe_path: Option<String>,
     socket_host: Option<String>,
@@ -199,6 +203,12 @@ fn raw_to_target(r: RawTarget) -> OutputTarget {
         id: r.id,
         label: r.label,
         delivery,
+        also_say: r.also_say,
+        words: match r.words.as_deref() {
+            Some("optional") => SpokenWords::Optional,
+            Some("none") => SpokenWords::None,
+            _ => SpokenWords::Required,
+        },
         command: r.command,
         pipe_path: r.pipe_path,
         socket_host: r.socket_host,
@@ -272,6 +282,12 @@ fn target_to_raw(t: &OutputTarget) -> RawTarget {
         id: t.id.clone(),
         label: t.label.clone(),
         delivery: format!("{:?}", t.delivery).to_lowercase(),
+        also_say: t.also_say.clone(),
+        words: match t.words {
+            SpokenWords::Required => None,
+            SpokenWords::Optional => Some("optional".into()),
+            SpokenWords::None => Some("none".into()),
+        },
         command: t.command.clone(),
         pipe_path: t.pipe_path.clone(),
         socket_host: t.socket_host.clone(),

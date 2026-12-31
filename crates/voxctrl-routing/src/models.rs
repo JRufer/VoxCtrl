@@ -164,12 +164,33 @@ impl TargetProcessingConfig {
     }
 }
 
+// ── Words after the name ─────────────────────────────────────────────────────
+
+/// Whether an output command needs something said after its name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpokenWords {
+    /// "Notes, buy milk": the name alone delivers nothing.
+    #[default]
+    Required,
+    /// "Switch audio" or "switch audio, headphones".
+    Optional,
+    /// "Lock my screen": runs on its name alone.
+    None,
+}
+
 // ── Output target ─────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OutputTarget {
     pub id: String,
     pub label: String,
+    /// Other names that can be said for this target, besides its label and id.
+    #[serde(default)]
+    pub also_say: Vec<String>,
+    /// Whether words are needed after the name.
+    #[serde(default)]
+    pub words: SpokenWords,
     pub delivery: DeliveryType,
 
     // Exec
@@ -296,6 +317,8 @@ impl OutputTarget {
         Self {
             id: "default".into(),
             label: "Focused Window".into(),
+            also_say: Vec::new(),
+            words: SpokenWords::default(),
             delivery: DeliveryType::Inject,
             command: None,
             pipe_path: None,

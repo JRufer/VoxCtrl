@@ -1,3 +1,4 @@
+mod exec_line;
 pub mod loader;
 pub mod models;
 pub mod router;
@@ -7,7 +8,7 @@ pub mod timestamp;
 // What a dictation asks for: one set of rules, shared with VoxCtrl Keys.
 pub use loader::{config_dir, load_bindings, load_targets, save_bindings, save_targets};
 pub use models::{
-    targets_display_label, DeliveryResult, DeliveryType, GestureType, HotkeyBinding, OutputTarget,
+    targets_display_label, DeliveryResult, DeliveryType, GestureType, HotkeyBinding, OutputTarget, SpokenWords,
     TargetProcessingConfig, TestResult, DEFAULT_TARGET_LABEL, NOTES_BINDING_ID, TTS_STOP_BINDING_ID,
 };
 pub use router::OutputTargetRouter;

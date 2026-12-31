@@ -200,3 +200,54 @@ describe("TargetEditorModal Target ID", () => {
     expect(queryByPlaceholderText("e.g. obsidian_vault")).toBeNull();
   });
 });
+
+describe("TargetEditorModal words after the name", () => {
+  function openExec(overrides: Record<string, unknown>) {
+    const target = { ...newTarget(), delivery: "exec", ...overrides } as any;
+    const onSave = vi.fn();
+    const view = render(TargetEditorModal, {
+      editingTarget: target,
+      isNew: true,
+      existingTargets: [],
+      onSave,
+      onCancel: () => {},
+    });
+    return { ...view, target, onSave };
+  }
+
+  test("a command without words saves without {text}", async () => {
+    const { getByText, onSave } = openExec({ command: "loginctl lock-session", words: "none" });
+    await fireEvent.click(getByText("Done"));
+    expect(onSave).toHaveBeenCalled();
+  });
+
+  test("a command that takes words still needs {text}", async () => {
+    const { getByText, container, onSave } = openExec({ command: "loginctl lock-session" });
+    await fireEvent.click(getByText("Done"));
+    expect(onSave).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("must contain '{text}'");
+  });
+
+  test("other phrases are read and saved as a list", async () => {
+    const { getByText, getByLabelText, target } = openExec({ command: "x {text}", also_say: ["good night"] });
+    await tick();
+    const field = getByLabelText("Also Say") as HTMLInputElement;
+    expect(field.value).toBe("good night");
+    await fireEvent.input(field, { target: { value: "good night, goodnight, " } });
+    await fireEvent.click(getByText("Done"));
+    expect(target.also_say).toEqual(["good night", "goodnight"]);
+  });
+
+  test("warns when a shell gets the words", () => {
+    expect(openExec({ command: "/bin/bash -c {text}" }).queryByTestId("shell-warning")).not.toBeNull();
+    document.body.innerHTML = "";
+    expect(openExec({ command: "xdg-open {text}" }).queryByTestId("shell-warning")).toBeNull();
+  });
+
+  test("a delivery that only carries text offers no choice and needs words", async () => {
+    const { getByText, container, target } = openExec({ delivery: "clipboard", words: "none" });
+    expect(container.textContent).not.toContain("Words After the Name");
+    await fireEvent.click(getByText("Done"));
+    expect(target.words).toBe("required");
+  });
+});

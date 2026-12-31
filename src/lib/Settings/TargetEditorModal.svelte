@@ -79,11 +79,27 @@
     };
   });
 
+  /** Deliveries that can do something without any words: the rest only carry text. */
+  const RUNS_ON_NAME = ["exec", "http", "webhook", "mcp", "socket", "pipe", "dbus"];
+  let canRunOnName = $derived(RUNS_ON_NAME.includes(editingTarget?.delivery ?? ""));
+  /** This command ignores what is said after its name, so it needs no {text}. */
+  let noWords = $derived(canRunOnName && editingTarget?.words === "none");
+
+  /** The "Also say" field, one phrase per comma. */
+  let alsoSay = $state("");
+
+  /** Programs that may run what they are given as code. */
+  const SHELL = /(^|[\\/"'])(sh|bash|dash|zsh|fish|ksh|cmd|powershell|pwsh)(\.exe)?["']?\s/i;
+  let shellWarning = $derived(
+    editingTarget?.delivery === "exec" && !noWords && SHELL.test(`${editingTarget.command ?? ""} `),
+  );
+
   // Derived validation for Terminal Command
   let commandError = $derived.by(() => {
     if (!editingTarget || editingTarget.delivery !== "exec") return null;
     const cmd = editingTarget.command || "";
-    if (!cmd.includes("{text}")) {
+    if (!cmd.trim()) return "Enter the command to run.";
+    if (!noWords && !cmd.includes("{text}")) {
       return "Command must contain '{text}' placeholder.";
     }
     return null;
@@ -97,7 +113,7 @@
     } catch (e: any) {
       return "Invalid JSON format: " + e.message;
     }
-    if (!editMcpArgsString.includes("{text}")) {
+    if (!noWords && !editMcpArgsString.includes("{text}")) {
       return "Arguments must contain '{text}' placeholder.";
     }
     return null;
@@ -111,7 +127,7 @@
     } catch (e: any) {
       return "Invalid JSON format: " + e.message;
     }
-    if (!editHttpTemplateString.includes("{text}")) {
+    if (!noWords && !editHttpTemplateString.includes("{text}")) {
       return "JSON template must contain '{text}' placeholder.";
     }
     return null;
@@ -125,7 +141,7 @@
     } catch (e: any) {
       return "Invalid JSON format: " + e.message;
     }
-    if (!editWebhookTemplateString.includes("{text}")) {
+    if (!noWords && !editWebhookTemplateString.includes("{text}")) {
       return "JSON template must contain '{text}' placeholder.";
     }
     return null;
@@ -205,6 +221,8 @@
         editingTarget.file_timestamp_format = DEFAULT_TIMESTAMP_FORMAT;
       }
       // Targets saved before the Chat delivery type existed have no chat fields.
+      editingTarget.words ??= "required";
+      alsoSay = (editingTarget.also_say ?? []).join(", ");
       editingTarget.chat_max_history ??= 20;
       editingTarget.chat_timeout_secs ??= 120;
       editingTarget.chat_reply_mode ||= "speak";
@@ -221,6 +239,8 @@
   function handleSave() {
     if (!editingTarget) return;
     validationBanner = null;
+    editingTarget.also_say = alsoSay.split(",").map((p) => p.trim()).filter(Boolean);
+    if (!canRunOnName) editingTarget.words = "required";
     if (editingTarget.id.trim() === "") {
       failValidation("Target ID cannot be empty.");
       return;
@@ -335,6 +355,19 @@
           easy to say and easy for speech recognition to catch.
         </p>
 
+        {#if editingTarget.delivery !== "command"}
+          <label class="field">
+            <span>Also Say</span>
+            <input
+              type="text"
+              class="longer-display-label"
+              bind:value={alsoSay}
+              placeholder="e.g. my notes, jot this down"
+            />
+          </label>
+          <p class="hint">Other phrases for the same command, separated by commas. Optional.</p>
+        {/if}
+
         <label class="field col">
           <span class="field-title">Delivery System</span>
           <CustomSelect
@@ -357,6 +390,20 @@
             ]}
           />
         </label>
+
+        {#if canRunOnName}
+          <label class="field col">
+            <span class="field-title">Words After the Name</span>
+            <CustomSelect
+              bind:value={editingTarget.words}
+              options={[
+                { value: "required", label: "Needed (“notes, buy milk”)" },
+                { value: "optional", label: "Optional (“switch audio” or “switch audio, headphones”)" },
+                { value: "none", label: "None, the name is the whole command (“lock my screen”)" },
+              ]}
+            />
+          </label>
+        {/if}
 
         <!-- Dynamic morphing options based on delivery type -->
         {#if editingTarget.delivery === "command"}
@@ -381,7 +428,18 @@
                 placeholder={system.windows ? "e.g. explorer {text}" : "e.g. xdg-open {text}"}
                 class="full-width-input {commandError ? 'border-red-500! ring-2! ring-red-500/20! focus:border-red-500! focus:ring-red-500/20!' : ''}"
               />
-              <p class="hint">Use <code>{"{text}"}</code> inside the command string as a placeholder to substitute transcribed speech.</p>
+              <p class="hint">
+                {#if noWords}
+                  Runs exactly as written. Put quotes around a path or value that contains spaces.
+                {:else}
+                  Use <code>{"{text}"}</code> inside the command string as a placeholder to substitute transcribed speech. Put quotes around a path or value that contains spaces.
+                {/if}
+              </p>
+              {#if shellWarning}
+                <span class="validation-error-msg" data-testid="shell-warning">
+                  ⚠️ This starts a shell, which can run spoken words as code. It's safer to run the program directly.
+                </span>
+              {/if}
               {#if commandError}
                 <span class="validation-error-msg">
                   ⚠️ {commandError}
