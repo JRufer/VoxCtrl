@@ -1,0 +1,27 @@
+{
+  "title": "Catch me up",
+  "about": "Opens the top news and the weather.",
+  "say": [
+    "catch me up",
+    "morning briefing page"
+  ],
+  "tags": [
+    "news",
+    "weather",
+    "morning"
+  ],
+  "target": {
+    "delivery": "routine",
+    "steps": [
+      {
+        "target": "search-news",
+        "text": "top stories"
+      },
+      {
+        "target": "weather",
+        "text": "my area today"
+      }
+    ],
+    "words": "none"
+  }
+}

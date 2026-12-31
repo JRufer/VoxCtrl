@@ -1,0 +1,19 @@
+{
+  "title": "Turn captions on or off",
+  "about": "Shows or hides the captions on YouTube.",
+  "say": [
+    "toggle the captions",
+    "captions on",
+    "captions off"
+  ],
+  "tags": [
+    "youtube",
+    "subtitles",
+    "watch"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "c",
+    "words": "none"
+  }
+}

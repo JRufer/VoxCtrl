@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { SYSTEM_ACTIONS, type OutputTarget } from "./routing-types";
+  import { QUESTIONS, SYSTEM_ACTIONS, type OutputTarget } from "./routing-types";
   import { system } from "../system.svelte";
+  import RoutineSteps from "./RoutineSteps.svelte";
   import CustomSelect from "./CustomSelect.svelte";
   import VxModal from "../ui/VxModal.svelte";
   import VxIcon from "../ui/VxIcon.svelte";
@@ -88,7 +89,7 @@
   /** Whether an Open, Press Keys or System Control command takes words follows from what it does. */
   function impliedWords(t: OutputTarget): OutputTarget["words"] {
     if (t.delivery === "open") return (t.open ?? "").includes("{text}") ? "required" : "none";
-    if (t.delivery === "keys") return "none";
+    if (["keys", "answer", "routine"].includes(t.delivery)) return "none";
     if (t.delivery === "system") return t.system_action === "set_volume" ? "required" : "none";
     return canRunOnName ? t.words : "required";
   }
@@ -272,6 +273,25 @@
       failValidation("Choose what this command controls.");
       return;
     }
+    if (editingTarget.delivery === "answer" && !editingTarget.question) {
+      failValidation("Choose what this command answers.");
+      return;
+    }
+    if (editingTarget.delivery === "routine") {
+      const silent = (editingTarget.steps ?? []).find((s) => {
+        const command = existingTargets.find((t) => t.id === s.target);
+        return !command || ((command.words ?? "required") === "required" && !s.text?.trim());
+      });
+      if (!editingTarget.steps?.length) {
+        failValidation("Add at least one step.");
+        return;
+      }
+      if (silent) {
+        const label = existingTargets.find((t) => t.id === silent.target)?.label;
+        failValidation(label ? `Fill in what to say to “${label}”.` : "A step's command was deleted. Choose another.");
+        return;
+      }
+    }
     if (editingTarget.id.trim() === "") {
       failValidation("Target ID cannot be empty.");
       return;
@@ -410,6 +430,8 @@
               { value: "open", label: "Open a Website, Folder or File" },
               { value: "keys", label: "Press Keys" },
               { value: "system", label: "System Control (sound, media, lock, screenshot)" },
+              { value: "answer", label: "Answer a Question (time, battery, disk space)" },
+              { value: "routine", label: "Routine (run several commands)" },
               { value: "exec", label: "Execute Command" },
               { value: "file", label: "Write to File" },
               { value: "pipe", label: system.windows ? "Named Pipe" : "FIFO Named Pipe" },
@@ -492,6 +514,37 @@
               <span class="field-title">What It Controls</span>
               <CustomSelect bind:value={editingTarget.system_action} options={SYSTEM_ACTIONS} />
             </label>
+          </div>
+        {/if}
+        {#if editingTarget.delivery === "answer"}
+          <div class="morph-section">
+            <label class="field col">
+              <span class="field-title">What It Answers</span>
+              <CustomSelect bind:value={editingTarget.question} options={QUESTIONS} />
+            </label>
+            {#if editingTarget.question !== "commands"}
+              <label class="field col">
+                <span class="field-title">How It Answers</span>
+                <CustomSelect
+                  bind:value={() => editingTarget?.answer_mode ?? "both", (v) => editingTarget && (editingTarget.answer_mode = v)}
+                  options={[
+                    { value: "both", label: "Out loud and on screen" },
+                    { value: "speak", label: "Out loud" },
+                    { value: "show", label: "On screen" },
+                  ]}
+                />
+              </label>
+              <p class="hint">Out loud needs Text-to-Speech turned on. Without it, the answer is shown.</p>
+            {/if}
+          </div>
+        {/if}
+        {#if editingTarget.delivery === "routine"}
+          <div class="morph-section">
+            <span class="field-title">Steps, in Order</span>
+            <RoutineSteps
+              bind:steps={() => editingTarget?.steps ?? [], (v) => editingTarget && (editingTarget.steps = v)}
+              commands={existingTargets.filter((t) => t.id !== editingTarget?.id)}
+            />
           </div>
         {/if}
         {#if editingTarget.delivery === "exec"}

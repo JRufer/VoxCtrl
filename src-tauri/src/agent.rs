@@ -42,7 +42,8 @@ pub struct AgentCard {
     /// `sent`, `working`, `replying`, `approval`, `reply` (the reply window
     /// is open), `done` (a pinned reply), `typing` (text for the cursor is
     /// arriving), `typed` (it was typed), `copied`, `remote` (the phone ran
-    /// one of this computer's targets) or `error`.
+    /// one of this computer's targets), `answer` (an output command's own
+    /// answer) or `error`.
     pub phase: &'static str,
     /// The agent's name.
     pub agent: String,
@@ -126,6 +127,8 @@ struct Inner {
     last_reply: Option<String>,
     card: Option<AgentCard>,
     stops: u8,
+    /// How many `answer` commands have been shown, to tell their cards apart.
+    answers: u64,
     /// The turn whose reply the person talked over: nothing more of it is
     /// spoken (`interrupt`).
     silenced_turn: Option<u64>,
@@ -764,6 +767,36 @@ pub async fn run_for_phone(state: &Arc<AppState>, target: &str, text: &str, from
         });
     }
     (ok, output)
+}
+
+/// Give the answer to an `answer` command: say it, show it on the card, or
+/// both. It is shown whenever it can't be said, and while the agent has the
+/// card it goes in a notification instead.
+pub(crate) async fn answer(state: Arc<AppState>, label: String, text: String, speak: bool, show: bool) {
+    let speak = speak && state.tts_handle.lock().await.is_some();
+    if speak {
+        say(&state, &label, &text).await;
+        if !show {
+            return;
+        }
+    }
+    let ours = |c: &AgentCard| c.phase == "answer";
+    if state.agent.lock().card.as_ref().is_some_and(|c| !ours(c)) {
+        return voxctrl_inject::show_notification(&label, &text);
+    }
+    let mut shown = card("answer", &label, &text);
+    // A later answer to the same question has its own time on screen.
+    shown.detail = state.agent.lock().answers.wrapping_add(1).to_string();
+    state.agent.lock().answers += 1;
+    state.agent.set_card(Some(shown.clone()));
+    // Long enough to read, and at least as long as it is being read out.
+    tokio::time::sleep(Duration::from_millis((text.chars().count() as u64 * 60).clamp(5_000, 20_000))).await;
+    while speak && state.is_speaking() {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    if state.agent.card().as_ref() == Some(&shown) {
+        state.agent.set_card(None);
+    }
 }
 
 async fn fail(state: &AppState, speak_replies: bool, name: &str, message: &str, turn: u64) {

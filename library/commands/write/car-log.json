@@ -1,0 +1,31 @@
+{
+  "title": "Log something about the car",
+  "about": "Keeps fill-ups, services and repairs in one place.",
+  "say": [
+    "car log",
+    "log for the car"
+  ],
+  "sample": "oil change at 42000 miles",
+  "tags": [
+    "maintenance",
+    "fuel",
+    "vehicle"
+  ],
+  "settings": [
+    {
+      "key": "file",
+      "label": "File",
+      "value": "~/VoxCtrl/Car.md",
+      "hint": "Created the first time. ~ is your home folder"
+    }
+  ],
+  "target": {
+    "delivery": "file",
+    "file_path": "{{file}}",
+    "file_mode": "append",
+    "file_prefix": "- ",
+    "file_timestamp": true,
+    "file_timestamp_format": "%Y-%m-%d",
+    "words": "required"
+  }
+}

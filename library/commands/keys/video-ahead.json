@@ -1,0 +1,18 @@
+{
+  "title": "Skip ahead in the video",
+  "about": "Jumps ahead ten seconds on YouTube.",
+  "say": [
+    "skip ahead",
+    "jump ahead"
+  ],
+  "tags": [
+    "youtube",
+    "watch",
+    "fast forward"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "l",
+    "words": "none"
+  }
+}

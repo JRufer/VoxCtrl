@@ -14,6 +14,7 @@
   import OverlayStep from "./steps/OverlayStep.svelte";
   import TestStep from "./steps/TestStep.svelte";
   import VoiceStep from "./steps/VoiceStep.svelte";
+  import CommandsStep from "./steps/CommandsStep.svelte";
   import DoneStep from "./steps/DoneStep.svelte";
 
   // Steps report back what still has to happen before "Continue" may fire:
@@ -223,6 +224,8 @@
       <TestStep />
     {:else if step === 5}
       <VoiceStep {setBlocker} />
+    {:else if step === 6}
+      <CommandsStep {registerGate} />
     {:else}
       <DoneStep />
     {/if}

@@ -1,0 +1,31 @@
+{
+  "title": "Send to Make",
+  "about": "Starts a Make scenario with what you say.",
+  "say": [
+    "send to my scenario",
+    "start my scenario"
+  ],
+  "sample": "invoice 214 is paid",
+  "tags": [
+    "automation",
+    "integromat",
+    "workflow"
+  ],
+  "settings": [
+    {
+      "key": "address",
+      "label": "Webhook address",
+      "example": "https://hook.eu1.make.com/XXXX",
+      "hint": "From a Custom webhook module"
+    }
+  ],
+  "target": {
+    "delivery": "http",
+    "http_url": "{{address}}",
+    "http_method": "POST",
+    "http_json_template": {
+      "text": "{text}"
+    },
+    "words": "required"
+  }
+}

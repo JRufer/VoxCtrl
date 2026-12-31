@@ -1,0 +1,18 @@
+{
+  "title": "Put in today's date",
+  "about": "Types today's date into the cell in Google Sheets, Excel and LibreOffice.",
+  "say": [
+    "put in today's date",
+    "date in this cell"
+  ],
+  "tags": [
+    "spreadsheet",
+    "excel",
+    "google sheets"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+;",
+    "words": "none"
+  }
+}

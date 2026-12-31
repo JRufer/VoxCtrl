@@ -1,0 +1,17 @@
+{
+  "title": "Go to a file",
+  "about": "Opens the file picker in VS Code and similar editors.",
+  "say": [
+    "go to a file",
+    "quick open"
+  ],
+  "tags": [
+    "vs code",
+    "editor"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+p",
+    "words": "none"
+  }
+}

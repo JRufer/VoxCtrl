@@ -1,0 +1,24 @@
+{
+  "title": "Copy everything here",
+  "about": "Selects all the text in the window and copies it.",
+  "say": [
+    "copy everything",
+    "copy the whole thing"
+  ],
+  "tags": [
+    "clipboard",
+    "all"
+  ],
+  "target": {
+    "delivery": "routine",
+    "steps": [
+      {
+        "target": "select-all"
+      },
+      {
+        "target": "copy-selection"
+      }
+    ],
+    "words": "none"
+  }
+}

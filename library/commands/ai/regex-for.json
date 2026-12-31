@@ -1,0 +1,40 @@
+{
+  "title": "Write a regular expression",
+  "about": "Copies a regular expression to the clipboard. Check it before you use it.",
+  "say": [
+    "regex for",
+    "regular expression for"
+  ],
+  "sample": "dates like 2026-12-31",
+  "tags": [
+    "code",
+    "developer",
+    "pattern"
+  ],
+  "settings": [
+    {
+      "key": "server",
+      "label": "AI server",
+      "value": "http://localhost:11434",
+      "hint": "Ollama, LM Studio or any OpenAI-compatible server. If it needs a key, add the key with Edit afterwards",
+      "from": "ai_server"
+    },
+    {
+      "key": "model",
+      "label": "Model",
+      "value": "llama3.2",
+      "hint": "A model your server has",
+      "from": "ai_model"
+    }
+  ],
+  "target": {
+    "delivery": "chat",
+    "chat_provider": "openai",
+    "chat_url": "{{server}}",
+    "chat_model": "{{model}}",
+    "chat_system_prompt": "Write one regular expression that matches what the user describes. Reply with the text only: no introduction, no quotes, no explanation.",
+    "chat_reply_mode": "clipboard",
+    "chat_max_history": 1,
+    "words": "required"
+  }
+}

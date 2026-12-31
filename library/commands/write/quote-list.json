@@ -1,0 +1,30 @@
+{
+  "title": "Save a quote",
+  "about": "Adds a line you liked to a file of quotes.",
+  "say": [
+    "save this quote",
+    "quote of the day"
+  ],
+  "sample": "done is better than perfect",
+  "tags": [
+    "saying",
+    "inspiration"
+  ],
+  "settings": [
+    {
+      "key": "file",
+      "label": "File",
+      "value": "~/VoxCtrl/Quotes.md",
+      "hint": "Created the first time. ~ is your home folder"
+    }
+  ],
+  "target": {
+    "delivery": "file",
+    "file_path": "{{file}}",
+    "file_mode": "append",
+    "file_prefix": "- ",
+    "file_timestamp": true,
+    "file_timestamp_format": "%Y-%m-%d",
+    "words": "required"
+  }
+}

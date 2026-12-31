@@ -123,7 +123,7 @@ describe("SetupWizard shell", () => {
   test("opens on the welcome screen and counts the steps", async () => {
     render(SetupWizard);
     expect(await screen.findByText(/Speak to/)).toBeTruthy();
-    expect(screen.getByText(/step 1 \/ 7/)).toBeTruthy();
+    expect(screen.getByText(/step 1 \/ 8/)).toBeTruthy();
   });
 
   test("says when a step continues below the window, and starts each step at the top", async () => {
@@ -156,7 +156,7 @@ describe("SetupWizard shell", () => {
   });
 
   test("finishing marks setup complete so the wizard does not reappear", async () => {
-    wizard.step = 6;
+    wizard.step = 7;
     wizard.visited = 6;
     render(SetupWizard);
     const finish = await screen.findByText("Finish");
@@ -202,7 +202,7 @@ describe("SetupWizard shell", () => {
   });
 
   test("says 'Finish anyway' when problems were logged along the way", async () => {
-    wizard.step = 6;
+    wizard.step = 7;
     wizard.visited = 6;
     wizard.recordIssue({ id: "x", step: 1, title: "broken", detail: "detail" });
     render(SetupWizard);

@@ -1,0 +1,31 @@
+{
+  "title": "Post in Discord",
+  "about": "Posts what you say in one Discord channel.",
+  "say": [
+    "post in Discord",
+    "Discord message"
+  ],
+  "sample": "game night starts at eight",
+  "tags": [
+    "chat",
+    "channel",
+    "gaming"
+  ],
+  "settings": [
+    {
+      "key": "address",
+      "label": "Discord webhook address",
+      "example": "https://discord.com/api/webhooks/000/XXXX",
+      "hint": "Channel settings, Integrations, Webhooks. Anyone who has it can post there, so keep it to yourself"
+    }
+  ],
+  "target": {
+    "delivery": "http",
+    "http_url": "{{address}}",
+    "http_method": "POST",
+    "http_json_template": {
+      "content": "{text}"
+    },
+    "words": "required"
+  }
+}

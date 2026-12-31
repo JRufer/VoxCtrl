@@ -374,7 +374,7 @@ Press again ──► STOP RECORDING
 ```
 For longer dictations where holding a key would be tiring.
 
-With **Keep listening after "send"** on (Settings → Commands), `toggle` and
+With **Keep listening after "send"** on (Settings → Text Delivery), `toggle` and
 `double_tap` recordings are hands-free: saying "send" on its own after a
 finished sentence delivers what was said so far, and the recording carries on
 ([Voice commands](voice-commands.md#hands-free-mode-send)). `hold` and

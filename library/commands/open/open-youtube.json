@@ -1,0 +1,16 @@
+{
+  "title": "Open YouTube",
+  "about": "Opens YouTube.",
+  "say": [
+    "open YouTube"
+  ],
+  "tags": [
+    "video",
+    "watch"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://www.youtube.com/",
+    "words": "none"
+  }
+}

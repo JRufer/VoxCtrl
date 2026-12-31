@@ -1,0 +1,40 @@
+{
+  "title": "Send to Pushover",
+  "about": "Sends what you say to your devices through Pushover.",
+  "say": [
+    "send to Pushover",
+    "Pushover message"
+  ],
+  "sample": "pick up the dry cleaning",
+  "tags": [
+    "notification",
+    "phone"
+  ],
+  "settings": [
+    {
+      "key": "user",
+      "label": "User key",
+      "example": "uQiRzpo4DXgh",
+      "hint": "On your Pushover start page",
+      "kind": "name"
+    },
+    {
+      "key": "token",
+      "label": "Application token",
+      "example": "azGDORePK8gM",
+      "hint": "From an application you create there. Keep both to yourself",
+      "kind": "name"
+    }
+  ],
+  "target": {
+    "delivery": "http",
+    "http_url": "https://api.pushover.net/1/messages.json",
+    "http_method": "POST",
+    "http_json_template": {
+      "token": "{{token}}",
+      "user": "{{user}}",
+      "message": "{text}"
+    },
+    "words": "required"
+  }
+}

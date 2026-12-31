@@ -1,0 +1,18 @@
+{
+  "title": "Start a gist",
+  "about": "Opens a blank GitHub gist.",
+  "say": [
+    "new gist",
+    "start a new gist"
+  ],
+  "tags": [
+    "code",
+    "snippet",
+    "share"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://gist.github.com/",
+    "words": "none"
+  }
+}

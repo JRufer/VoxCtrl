@@ -4,8 +4,13 @@ import CommandsTab from "../../src/lib/Settings/CommandsTab.svelte";
 import {
   CATEGORIES,
   LIBRARY,
+  STARTERS_TICKED,
+  addedFrom,
+  buildAsIs,
   buildTarget,
+  routineParts,
   searchLibrary,
+  starterCommands,
   settingError,
   startingValues,
   takenPhrases,
@@ -62,6 +67,34 @@ describe("the library's data", () => {
     expect(settingError(address, "voxctrl.com")).toMatch(/https/);
     expect(settingError(address, "https://voxctrl.com")).toBeNull();
     expect(settingError(command("open-folder").settings![0], "~/{text}")).toMatch(/brackets/);
+  });
+
+  test("a routine brings the commands it is missing, and uses the ones there are", () => {
+    const mail = { ...buildAsIs(command("open-email"), []), label: "my inbox" };
+    const parts = routineParts(command("start-workday"), [mail]);
+    expect(parts["open-email"]).toBe(mail);
+    expect(Object.keys(parts)).toEqual(["open-email", "open-calendar", "tell-date"]);
+  });
+
+  test("a command added as it comes leaves out phrases that are taken", () => {
+    const mine = { ...buildAsIs(command("quick-note"), []), id: "mine", label: "mute", also_say: [] };
+    const mute = buildAsIs(command("mute-sound"), [mine]);
+    expect([mute.label, ...mute.also_say!]).not.toContain("mute");
+    expect(addedFrom(command("mute-sound"), [mine, mute])).toEqual([mute]);
+  });
+
+  test("setup offers at least five commands on each system, and the ticked ones are among them", () => {
+    for (const os of ["linux", "windows"] as const) {
+      const ids = starterCommands(os).map((c) => c.id);
+      expect(ids.length).toBeGreaterThanOrEqual(10);
+      expect(ids).toEqual(expect.arrayContaining(STARTERS_TICKED));
+      expect(starterCommands(os).every((c) => (c.settings ?? []).every((s) => s.value))).toBe(true);
+    }
+  });
+
+  test("an AI helper starts with the server set under OpenAI API", () => {
+    const values = startingValues(command("say-it-politely"), { ai_server: "http://gpu:8080", ai_model: "qwen3" });
+    expect(values).toEqual({ server: "http://gpu:8080", model: "qwen3" });
   });
 
   test("phrases in use are found", () => {
@@ -146,6 +179,27 @@ describe("the library screen", () => {
     await fireEvent.click(screen.getByText("Back"));
     await vi.advanceTimersByTimeAsync(5000);
     expect(calls("try_output_command")).toHaveLength(0);
+  });
+
+  test("a routine is added with the commands in it, and can be tried before that", async () => {
+    await open("Movie mode");
+    await fireEvent.click(screen.getByText(/Try it now/));
+    const tried = calls("try_output_command")[0] as any;
+    expect(tried.parts.map((p: any) => p.id)).toEqual(["set-volume", "full-screen"]);
+
+    await fireEvent.click(screen.getByLabelText("Remove step 2"));
+    await fireEvent.click(screen.getByText("Add command"));
+    const [{ targets }] = calls("save_targets") as any[];
+    expect(targets.map((t: any) => t.id)).toEqual(["set-volume", "movie-night"]);
+    expect(targets[1].steps).toEqual([{ target: "set-volume", text: "60" }]);
+  });
+
+  test("a step that takes words needs them", async () => {
+    await open("Movie mode");
+    await fireEvent.input(screen.getByLabelText(/Words for/), { target: { value: " " } });
+    await fireEvent.click(screen.getByText("Add command"));
+    expect(screen.getByText(/Fill in what to say/)).toBeTruthy();
+    expect(calls("save_targets")).toHaveLength(0);
   });
 
   test("says when a program is missing", async () => {

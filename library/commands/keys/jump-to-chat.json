@@ -1,0 +1,18 @@
+{
+  "title": "Jump to a chat",
+  "about": "Opens the quick switcher in Slack, Discord and many other apps.",
+  "say": [
+    "jump to a chat",
+    "quick switcher"
+  ],
+  "tags": [
+    "slack",
+    "discord",
+    "conversation"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+k",
+    "words": "none"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "title": "What can I say?",
+  "about": "Opens a list of every command you have, with what to say for each.",
+  "say": [
+    "what can I say",
+    "show my commands",
+    "list my commands"
+  ],
+  "tags": [
+    "help",
+    "commands",
+    "cheat sheet"
+  ],
+  "target": {
+    "delivery": "answer",
+    "question": "commands",
+    "answer_mode": "both",
+    "words": "none"
+  }
+}

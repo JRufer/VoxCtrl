@@ -1,0 +1,19 @@
+{
+  "title": "Tell me the week number",
+  "about": "Says which week of the year it is.",
+  "say": [
+    "what week is it",
+    "which week is it",
+    "week number"
+  ],
+  "tags": [
+    "calendar",
+    "planning"
+  ],
+  "target": {
+    "delivery": "answer",
+    "question": "week_number",
+    "answer_mode": "both",
+    "words": "none"
+  }
+}

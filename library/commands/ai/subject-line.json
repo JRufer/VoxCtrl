@@ -1,0 +1,38 @@
+{
+  "title": "Write a subject line",
+  "about": "Types a subject line for an email about what you say.",
+  "say": [
+    "subject line for"
+  ],
+  "sample": "an email asking the team to fill in the survey by Friday",
+  "tags": [
+    "email",
+    "headline"
+  ],
+  "settings": [
+    {
+      "key": "server",
+      "label": "AI server",
+      "value": "http://localhost:11434",
+      "hint": "Ollama, LM Studio or any OpenAI-compatible server. If it needs a key, add the key with Edit afterwards",
+      "from": "ai_server"
+    },
+    {
+      "key": "model",
+      "label": "Model",
+      "value": "llama3.2",
+      "hint": "A model your server has",
+      "from": "ai_model"
+    }
+  ],
+  "target": {
+    "delivery": "chat",
+    "chat_provider": "openai",
+    "chat_url": "{{server}}",
+    "chat_model": "{{model}}",
+    "chat_system_prompt": "Write one email subject line of at most eight words for what the user describes. Reply with the text only: no introduction, no quotes, no explanation.",
+    "chat_reply_mode": "inject",
+    "chat_max_history": 1,
+    "words": "required"
+  }
+}

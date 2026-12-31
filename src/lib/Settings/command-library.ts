@@ -18,6 +18,8 @@ export interface LibrarySetting {
   /** "number": digits only. "name": letters, digits, dashes and underscores. */
   kind?: "number" | "name";
   options?: { value: string; label: string }[];
+  /** Starts as what is set under OpenAI API, when that is in use. */
+  from?: "ai_server" | "ai_model";
 }
 
 export interface LibraryCommand {
@@ -46,7 +48,11 @@ export const CATEGORIES: { id: string; label: string }[] = [
   { id: "sound", label: "Sound and music" },
   { id: "screen", label: "Screen and windows" },
   { id: "keys", label: "Tabs and editing" },
-  { id: "connect", label: "Phone, home and timers" },
+  { id: "answer", label: "Ask your computer" },
+  { id: "routine", label: "Routines" },
+  { id: "ai", label: "AI helpers" },
+  { id: "connect", label: "Phone, home and services" },
+  { id: "dev", label: "Developer tools" },
 ];
 
 const files = import.meta.glob<Omit<LibraryCommand, "id" | "category">>("../../../library/commands/*/*.json", {
@@ -83,8 +89,11 @@ export function searchLibrary(commands: LibraryCommand[], query: string): Librar
 }
 
 /** The command's settings as they start out. */
-export function startingValues(command: LibraryCommand): Record<string, string> {
-  return Object.fromEntries((command.settings ?? []).map((s) => [s.key, s.value ?? ""]));
+export function startingValues(
+  command: LibraryCommand,
+  mine: Partial<Record<"ai_server" | "ai_model", string>> = {},
+): Record<string, string> {
+  return Object.fromEntries((command.settings ?? []).map((s) => [s.key, (s.from && mine[s.from]) || s.value || ""]));
 }
 
 /** What is wrong with a setting's value, or null. */
@@ -115,7 +124,7 @@ export function buildTarget(
 ): OutputTarget {
   const fill = (v: unknown): unknown => {
     if (typeof v === "string") {
-// "http://home:8123/" before "/api" would double the slash.
+      // "http://home:8123/" before "/api" would double the slash.
       return v.replace(/\{\{(\w+)\}\}(\/?)/g, (_, key, slash) => {
         const value = (values[key] ?? "").trim();
         return slash ? value.replace(/\/+$/, "") + slash : value;
@@ -136,7 +145,50 @@ export function buildTarget(
   } as OutputTarget;
 }
 
-/** Whether `target` came from this library command. */
+/** The commands that came from this library command. */
+export function addedFrom(command: LibraryCommand, existing: OutputTarget[]): OutputTarget[] {
+  const copy = new RegExp(`^${command.id}-\\d+$`);
+  return existing.filter((t) => t.id === command.id || copy.test(t.id));
+}
+
 export function isAdded(command: LibraryCommand, existing: OutputTarget[]): boolean {
-  return existing.some((t) => t.id === command.id || new RegExp(`^${command.id}-\\d+$`).test(t.id));
+  return addedFrom(command, existing).length > 0;
+}
+
+/** `command` ready to save as it comes, leaving out phrases that are taken. */
+export function buildAsIs(command: LibraryCommand, existing: OutputTarget[]): OutputTarget {
+  const free = command.say.filter((p) => takenPhrases([p], existing).length === 0);
+  return buildTarget(command, free.length > 0 ? free : [command.title], startingValues(command), existing);
+}
+
+/** For each command a library routine runs: the one the person has, or the library's, to be added with it. */
+export function routineParts(command: LibraryCommand, existing: OutputTarget[]): Record<string, OutputTarget> {
+  const parts: Record<string, OutputTarget> = {};
+  for (const { target } of command.target.steps ?? []) {
+    const part = LIBRARY.find((c) => c.id === target);
+    if (!part) continue;
+    parts[target] ??= addedFrom(part, existing)[0] ?? buildAsIs(part, [...existing, ...Object.values(parts)]);
+  }
+  return parts;
+}
+
+/** Offered on the setup wizard's commands page; the first five start ticked. */
+const STARTERS = [
+  "what-can-i-say",
+  "search-google",
+  "quick-note",
+  "mute-sound",
+  "take-screenshot",
+  "tell-time",
+  "todo-list",
+  "play-pause",
+  "open-email",
+  "weather",
+  "lock-screen",
+  "reopen-tab",
+];
+export const STARTERS_TICKED = STARTERS.slice(0, 5);
+
+export function starterCommands(platform: Platform): LibraryCommand[] {
+  return STARTERS.map((id) => LIBRARY.find((c) => c.id === id)).filter((c) => !!c && runsOn(c, platform)) as LibraryCommand[];
 }

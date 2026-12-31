@@ -1,0 +1,17 @@
+{
+  "title": "Open my GitHub notifications",
+  "about": "Opens your GitHub inbox.",
+  "say": [
+    "open my GitHub notifications",
+    "GitHub notifications"
+  ],
+  "tags": [
+    "code",
+    "inbox"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://github.com/notifications",
+    "words": "none"
+  }
+}

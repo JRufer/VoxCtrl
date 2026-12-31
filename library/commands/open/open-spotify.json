@@ -1,0 +1,16 @@
+{
+  "title": "Open Spotify",
+  "about": "Opens Spotify in the browser.",
+  "say": [
+    "open Spotify"
+  ],
+  "tags": [
+    "music",
+    "listen"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://open.spotify.com/",
+    "words": "none"
+  }
+}

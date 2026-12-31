@@ -1,0 +1,30 @@
+{
+  "title": "Start an n8n workflow",
+  "about": "Starts one of your n8n workflows with what you say.",
+  "say": [
+    "start my workflow",
+    "send to my workflow"
+  ],
+  "sample": "add Dana to the newsletter",
+  "tags": [
+    "automation",
+    "self-hosted"
+  ],
+  "settings": [
+    {
+      "key": "address",
+      "label": "Webhook address",
+      "example": "http://localhost:5678/webhook/XXXX",
+      "hint": "The Production URL of a Webhook node set to POST"
+    }
+  ],
+  "target": {
+    "delivery": "http",
+    "http_url": "{{address}}",
+    "http_method": "POST",
+    "http_json_template": {
+      "text": "{text}"
+    },
+    "words": "required"
+  }
+}

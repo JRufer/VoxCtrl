@@ -1,0 +1,19 @@
+{
+  "title": "Search DevDocs",
+  "about": "Finds a function or a page across many languages.",
+  "say": [
+    "search dev docs for"
+  ],
+  "sample": "array map",
+  "tags": [
+    "code",
+    "developer",
+    "reference",
+    "api"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://devdocs.io/#q={text}",
+    "words": "required"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "title": "Open battery settings",
+  "about": "Shows battery use and power saving.",
+  "say": [
+    "battery settings",
+    "open battery settings"
+  ],
+  "tags": [
+    "power",
+    "laptop",
+    "energy"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "ms-settings:batterysaver",
+    "words": "none"
+  }
+}

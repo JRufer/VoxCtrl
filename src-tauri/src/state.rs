@@ -536,7 +536,7 @@ impl AppState {
         let targets = self.targets.lock().await;
         targets.iter().any(|t| {
             t.id == target_id
-                && (t.delivery == DeliveryType::Speak
+                && (matches!(t.delivery, DeliveryType::Speak | DeliveryType::Answer)
                     || t.response_pipe.as_deref().is_some_and(|p| !p.trim().is_empty()))
         })
     }

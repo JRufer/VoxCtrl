@@ -1,0 +1,36 @@
+{
+  "title": "Start the slide show",
+  "about": "Starts presenting from the first slide.",
+  "say": [
+    "start the slide show",
+    "start the slideshow"
+  ],
+  "tags": [
+    "presentation",
+    "powerpoint",
+    "google slides",
+    "impress"
+  ],
+  "settings": [
+    {
+      "key": "keys",
+      "label": "Presentation app",
+      "value": "f5",
+      "options": [
+        {
+          "value": "f5",
+          "label": "PowerPoint or LibreOffice"
+        },
+        {
+          "value": "ctrl+f5",
+          "label": "Google Slides"
+        }
+      ]
+    }
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "{{keys}}",
+    "words": "none"
+  }
+}

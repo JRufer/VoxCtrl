@@ -1,0 +1,47 @@
+{
+  "title": "Post in Microsoft Teams",
+  "about": "Posts what you say in one Teams channel.",
+  "say": [
+    "post in Teams",
+    "Teams message"
+  ],
+  "sample": "the demo went well",
+  "tags": [
+    "chat",
+    "channel",
+    "work"
+  ],
+  "settings": [
+    {
+      "key": "address",
+      "label": "Teams workflow address",
+      "example": "https://example.logic.azure.com/workflows/XXXX",
+      "hint": "From the channel's Workflows, \"Post to a channel when a webhook request is received\""
+    }
+  ],
+  "target": {
+    "delivery": "http",
+    "http_url": "{{address}}",
+    "http_method": "POST",
+    "http_json_template": {
+      "type": "message",
+      "attachments": [
+        {
+          "contentType": "application/vnd.microsoft.card.adaptive",
+          "content": {
+            "type": "AdaptiveCard",
+            "version": "1.4",
+            "body": [
+              {
+                "type": "TextBlock",
+                "text": "{text}",
+                "wrap": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "words": "required"
+  }
+}

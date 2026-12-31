@@ -1,0 +1,18 @@
+{
+  "title": "Find and replace",
+  "about": "Opens find and replace in Google Docs, Word and most editors.",
+  "say": [
+    "find and replace",
+    "replace text"
+  ],
+  "tags": [
+    "edit",
+    "word",
+    "google docs"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+h",
+    "words": "none"
+  }
+}

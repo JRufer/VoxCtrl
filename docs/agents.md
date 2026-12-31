@@ -100,7 +100,7 @@ window, which the overlay shows. The examples use an agent named Carl.
 | "Hey Carl, we're done" (also "goodbye", "end the conversation") | Closes the reply window and ends the conversation |
 | "Vox Control, tell Carl …" (also "ask Carl", "reply to Carl …", "new Carl conversation …", "done with Carl") | The long form. "Vox Control" always works, whatever the agent is called |
 
-**Hands-free.** With **Keep listening after "send"** on (Settings → Commands),
+**Hands-free.** With **Keep listening after "send"** on (Settings → Text Delivery),
 one toggle or double-tap recording can hold a whole conversation: once a part
 of it goes to Carl, everything else you say in it goes to Carl without "Hey
 Carl", you hear each reply with the microphone still on, a pause can end your

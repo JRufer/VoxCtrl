@@ -13,6 +13,7 @@
   import AudioTab from "./AudioTab.svelte";
   import HotkeysTab from "./HotkeysTab.svelte";
   import CommandsTab from "./CommandsTab.svelte";
+  import DeliveryTab from "./DeliveryTab.svelte";
   import TtsTab from "./TtsTab.svelte";
   import OpenAiTab from "./OpenAiTab.svelte";
   import AgentTab from "./AgentTab.svelte";
@@ -28,6 +29,7 @@
     | "features"
     | "hotkeys"
     | "commands"
+    | "delivery"
     | "visual"
     | "tts"
     | "openai"
@@ -53,6 +55,7 @@
       items: [
         { id: "hotkeys", label: "Hotkeys", icon: "keyboard" },
         { id: "commands", label: "Output Commands", icon: "route" },
+        { id: "delivery", label: "Text Delivery", icon: "copy" },
         { id: "visual", label: "Visual Feedback", icon: "monitor" },
       ],
     },
@@ -256,6 +259,8 @@
         <HotkeysTab />
       {:else if activeTab === "commands"}
         <CommandsTab bind:cfg={$config} />
+      {:else if activeTab === "delivery"}
+        <DeliveryTab bind:cfg={$config} />
       {:else if activeTab === "visual"}
         <VisualTab bind:cfg={$config} />
       {:else if activeTab === "tts"}

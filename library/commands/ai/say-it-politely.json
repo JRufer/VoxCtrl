@@ -1,0 +1,41 @@
+{
+  "title": "Say it politely",
+  "about": "Types a courteous version of what you say.",
+  "say": [
+    "say it politely",
+    "politely say"
+  ],
+  "sample": "stop sending me these reports every day",
+  "tags": [
+    "tone",
+    "professional",
+    "work",
+    "email"
+  ],
+  "settings": [
+    {
+      "key": "server",
+      "label": "AI server",
+      "value": "http://localhost:11434",
+      "hint": "Ollama, LM Studio or any OpenAI-compatible server. If it needs a key, add the key with Edit afterwards",
+      "from": "ai_server"
+    },
+    {
+      "key": "model",
+      "label": "Model",
+      "value": "llama3.2",
+      "hint": "A model your server has",
+      "from": "ai_model"
+    }
+  ],
+  "target": {
+    "delivery": "chat",
+    "chat_provider": "openai",
+    "chat_url": "{{server}}",
+    "chat_model": "{{model}}",
+    "chat_system_prompt": "Rewrite the user's text so it is polite, warm and clear. Keep it about as long. Reply with the text only: no introduction, no quotes, no explanation.",
+    "chat_reply_mode": "inject",
+    "chat_max_history": 1,
+    "words": "required"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "title": "Go to the definition",
+  "about": "Jumps to where the code under the cursor is defined.",
+  "say": [
+    "go to the definition",
+    "go to definition"
+  ],
+  "tags": [
+    "vs code",
+    "code"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "f12",
+    "words": "none"
+  }
+}

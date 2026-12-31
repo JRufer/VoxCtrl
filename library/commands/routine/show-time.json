@@ -1,0 +1,25 @@
+{
+  "title": "Get ready to present",
+  "about": "Mutes the sound and makes the window you are using fill the screen.",
+  "say": [
+    "get ready to present",
+    "presentation mode"
+  ],
+  "tags": [
+    "slides",
+    "meeting",
+    "share"
+  ],
+  "target": {
+    "delivery": "routine",
+    "steps": [
+      {
+        "target": "mute-sound"
+      },
+      {
+        "target": "full-screen"
+      }
+    ],
+    "words": "none"
+  }
+}

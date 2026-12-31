@@ -46,6 +46,8 @@ struct Setting {
     #[allow(dead_code)]
     hint: Option<String>,
     kind: Option<String>,
+    /// Where the app takes the first value from, if the person has set it up.
+    from: Option<String>,
     #[serde(default)]
     options: Vec<Choice>,
 }
@@ -115,10 +117,31 @@ fn every_command_is_complete() {
 
 #[test]
 fn every_command_is_safe() {
-    for (id, (entry, target)) in library() {
-        match target.delivery {
+    let all = library();
+    for (id, (entry, target)) in &all {
+        match &target.delivery {
             DeliveryType::File | DeliveryType::Clipboard | DeliveryType::System => {
                 assert!(target.delivery != DeliveryType::System || target.system_action.is_some(), "{id}");
+            }
+            DeliveryType::Answer => assert!(target.question.is_some(), "{id}"),
+            DeliveryType::Routine => {
+                assert!(target.steps.len() > 1 && entry.settings.is_empty(), "{id}");
+                for step in &target.steps {
+                    let (part, does) = all.get(&step.target).unwrap_or_else(|| panic!("{id}: no {}", step.target));
+                    assert!(does.delivery != DeliveryType::Routine, "{id}: a routine in a routine");
+                    assert!(entry.platforms.iter().all(|p| part.platforms.contains(p)), "{id}: {}", step.target);
+                    // Its commands are added with it, as they come.
+                    assert!(part.settings.iter().all(|s| s.value.is_some()), "{id}: {} asks something", step.target);
+                    assert!(step.text.is_empty() == (does.words == SpokenWords::None), "{id}: {}", step.target);
+                }
+            }
+            DeliveryType::Chat => {
+                // The person's own server and model, and a reply that is only text.
+                assert_eq!(target.chat_provider, "openai", "{id}");
+                assert!(entry.settings.iter().any(|s| s.from.as_deref() == Some("ai_server")), "{id}: the server");
+                assert!(entry.settings.iter().any(|s| s.from.as_deref() == Some("ai_model")), "{id}: the model");
+                assert!(target.chat_api_key.is_none() && target.chat_system_prompt.is_some(), "{id}");
+                assert!(["speak", "inject", "clipboard"].contains(&target.chat_reply_mode.as_str()), "{id}");
             }
             DeliveryType::Keys => {
                 let choices = entry.settings.iter().flat_map(|s| &s.options).map(|o| o.value.as_str());
@@ -137,7 +160,10 @@ fn every_command_is_safe() {
                     let page = page.is_some_and(|p| p.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'));
                     assert!(page || WINDOWS_APPS.contains(&what), "{id}: {what}");
                 } else {
-                    assert!(what.starts_with("https://") || what.starts_with("~/"), "{id}: {what}");
+                    assert!(
+                        what.starts_with("https://") || what.starts_with("http://localhost:") || what.starts_with("~/"),
+                        "{id}: {what}"
+                    );
                 }
             }
             DeliveryType::Http => {
@@ -159,6 +185,7 @@ fn every_command_is_safe() {
             }
             other => panic!("{id}: {other:?} is not reviewed for the library"),
         }
+        assert!(entry.settings.iter().all(|s| s.from.is_none()) || target.delivery == DeliveryType::Chat, "{id}");
     }
 }
 

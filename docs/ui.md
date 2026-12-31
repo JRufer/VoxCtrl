@@ -16,7 +16,7 @@ VoxCtrl opens several `WebviewWindow`s managed by Tauri:
 | Notes | `/notes` | 860 × 720 (min 560 × 420) | Resizable, built on demand from the tray menu; see [Recording notes](./recording-notes.md) and [To-dos and conversations](./daily.md) |
 | Overlay | `/overlay` | 592 × 222 | Transparent, always-on-top, no decorations, click-through |
 
-Settings, the Wizard, and Setup/Diagnostics are declared in `src-tauri/tauri.conf.json`, start hidden (`visible: false`), and are shown programmatically. The Overlay, Update, History and Notes windows are built entirely in code (`window::open_overlay_window` / `window::open_update_window` / `window::open_history_window` / `window::open_notes_window` in `src-tauri/src/window.rs`) rather than declared statically.
+Settings, the Wizard, and Setup/Diagnostics are declared in `src-tauri/tauri.conf.json`, start hidden (`visible: false`), and are shown programmatically. The Overlay, Update, History, Notes and Commands ("What can I say?") windows are built entirely in code (`window::open_overlay_window` / `window::open_update_window` / `window::open_history_window` / `window::open_notes_window` / `window::open_commands_window` in `src-tauri/src/window.rs`) rather than declared statically.
 
 The default size is what a window opens at when the display has room. On a
 smaller or scaled display `window::fit_to_display` cuts it down, on each axis
@@ -127,6 +127,11 @@ mode on or off. Full detail in [Your account and hosted mode](./account.md).
 - Per-target processing override controls (filler removal, spoken punctuation, list formatting, code mode)
 - Single-line mode for `inject` and `command` targets
 - **Don't keep in history** (Privacy), for targets whose dictation shouldn't appear in the History tab
+
+### Text Delivery Tab
+Titled "Text Delivery & Voice Routing" (`DeliveryTab.svelte`), next to Output Commands.
+- **Typing and pasting**: paste instead of typing (greyed out with the reason where pasting can't work) and the paste shortcut
+- **Listening for commands**: recognise commands while you're still speaking, keep listening after "send" (beta) and, with that on and the agent unlocked, ending a turn after a pause and talking over the agent
 
 ### Visual Feedback Tab
 - Preview and selection of overlay animation styles

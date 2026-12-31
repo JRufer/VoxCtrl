@@ -1,0 +1,41 @@
+{
+  "title": "What can I cook?",
+  "about": "Suggests a dish for the ingredients you name.",
+  "say": [
+    "what can I cook with",
+    "what can I make with"
+  ],
+  "sample": "eggs, spinach and a bit of feta",
+  "tags": [
+    "recipe",
+    "food",
+    "dinner",
+    "ingredients"
+  ],
+  "settings": [
+    {
+      "key": "server",
+      "label": "AI server",
+      "value": "http://localhost:11434",
+      "hint": "Ollama, LM Studio or any OpenAI-compatible server. If it needs a key, add the key with Edit afterwards",
+      "from": "ai_server"
+    },
+    {
+      "key": "model",
+      "label": "Model",
+      "value": "llama3.2",
+      "hint": "A model your server has",
+      "from": "ai_model"
+    }
+  ],
+  "target": {
+    "delivery": "chat",
+    "chat_provider": "openai",
+    "chat_url": "{{server}}",
+    "chat_model": "{{model}}",
+    "chat_system_prompt": "Suggest one simple dish that uses mostly the ingredients the user names, and how to make it. Your reply is read aloud, so answer in one to three short sentences without lists or formatting.",
+    "chat_reply_mode": "speak",
+    "chat_max_history": 1,
+    "words": "required"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "title": "Show my browsing history",
+  "about": "Opens the history in your browser.",
+  "say": [
+    "show my browsing history",
+    "browsing history"
+  ],
+  "tags": [
+    "browser",
+    "visited"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+h",
+    "words": "none"
+  }
+}

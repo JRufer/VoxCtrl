@@ -3,7 +3,7 @@
   "identifier": "default",
   "description": "Default capability set for VoxCtr windows",
   "platforms": ["linux", "windows", "macOS"],
-  "windows": ["settings", "wizard", "overlay", "udev-warning", "update", "history", "notes"],
+  "windows": ["settings", "wizard", "overlay", "udev-warning", "update", "history", "notes", "commands"],
   "permissions": [
     "core:default",
     "core:window:allow-close",

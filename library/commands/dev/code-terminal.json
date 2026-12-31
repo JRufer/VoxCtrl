@@ -1,0 +1,17 @@
+{
+  "title": "Show the editor's terminal",
+  "about": "Shows or hides the terminal in VS Code.",
+  "say": [
+    "toggle the terminal",
+    "show the terminal"
+  ],
+  "tags": [
+    "vs code",
+    "console"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+`",
+    "words": "none"
+  }
+}

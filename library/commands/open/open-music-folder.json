@@ -1,0 +1,24 @@
+{
+  "title": "Open my music folder",
+  "about": "Opens your Music folder.",
+  "say": [
+    "open my music folder"
+  ],
+  "tags": [
+    "songs",
+    "files"
+  ],
+  "settings": [
+    {
+      "key": "folder",
+      "label": "Folder",
+      "value": "~/Music",
+      "hint": "~ is your home folder"
+    }
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "{{folder}}",
+    "words": "none"
+  }
+}

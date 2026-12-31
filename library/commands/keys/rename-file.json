@@ -1,0 +1,18 @@
+{
+  "title": "Rename this file",
+  "about": "Starts renaming the selected file in your file manager.",
+  "say": [
+    "rename this file",
+    "rename the file"
+  ],
+  "tags": [
+    "folder",
+    "explorer",
+    "files"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "f2",
+    "words": "none"
+  }
+}

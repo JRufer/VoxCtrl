@@ -93,7 +93,7 @@ never tried on Wayland, where it could reach a window that isn't focused.
 
 ## Settings
 
-**Settings → Features → Text Delivery**, or `config.json` (see
+**Settings → Text Delivery**, or `config.json` (see
 [Configuration](./configuration.md#features-section)):
 
 | Key | Default | |
@@ -213,4 +213,4 @@ stand-in portal. Windows and the real desktop portals are checked by hand:
 | Dictate twice quickly | Both appear, in order |
 | Dictate with a clipboard manager running | The dictation is not in its history; your copy is restored |
 | (Wayland) First dictation | The permission dialog appears once, before anything is pasted |
-| (Linux Mint) Settings → Features | The paste toggle is greyed out with the reason |
+| (Linux Mint) Settings → Text Delivery | The paste toggle is greyed out with the reason |

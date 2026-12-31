@@ -257,7 +257,7 @@ On a machine with no `~/.config/voxctrl/config.json`, VoxCtrl will:
 2. Create `~/.local/share/voxctrl/` for model and voice storage
 3. Open the **setup wizard**, and nothing else
 
-The wizard covers everything needed to dictate, in seven steps:
+The wizard covers everything needed to dictate, in eight steps:
 
 1. **Welcome** — what the remaining steps will ask
 2. **Engine** — a speech engine (on this computer, or your own server) and a model size. Continuing downloads
@@ -267,7 +267,9 @@ The wizard covers everything needed to dictate, in seven steps:
 4. **Overlay** — which on-screen indicator to show while the mic is live, or none
 5. **Test** — a real dictation into a box on screen, using the hotkey you just bound
 6. **Voice** — optionally enable speech output and download an engine
-7. **Done** — a summary, plus anything that failed and the error behind it
+7. **Commands** — optionally add a few ready-made voice commands from the
+   [library](./routing.md#the-command-library)
+8. **Done** — a summary, plus anything that failed and the error behind it
 
 Every choice is written to the config as it is made, so quitting the wizard
 halfway keeps what you picked. If something fails — a model that will not

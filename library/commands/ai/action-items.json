@@ -1,0 +1,40 @@
+{
+  "title": "Pull out the action items",
+  "about": "Types a checklist of what has to be done.",
+  "say": [
+    "action items from",
+    "find the action items in"
+  ],
+  "sample": "Sam will call the bank and I have to print the forms before noon",
+  "tags": [
+    "tasks",
+    "meeting",
+    "checklist"
+  ],
+  "settings": [
+    {
+      "key": "server",
+      "label": "AI server",
+      "value": "http://localhost:11434",
+      "hint": "Ollama, LM Studio or any OpenAI-compatible server. If it needs a key, add the key with Edit afterwards",
+      "from": "ai_server"
+    },
+    {
+      "key": "model",
+      "label": "Model",
+      "value": "llama3.2",
+      "hint": "A model your server has",
+      "from": "ai_model"
+    }
+  ],
+  "target": {
+    "delivery": "chat",
+    "chat_provider": "openai",
+    "chat_url": "{{server}}",
+    "chat_model": "{{model}}",
+    "chat_system_prompt": "List the actions in the user's text as a checklist, one per line starting with '- [ ] ', naming who does it if it is said. Reply with the text only: no introduction, no quotes, no explanation.",
+    "chat_reply_mode": "inject",
+    "chat_max_history": 1,
+    "words": "required"
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "title": "Pick an emoji for me",
+  "about": "Types an emoji that fits what you say.",
+  "say": [
+    "emoji for",
+    "find an emoji for"
+  ],
+  "sample": "getting over a cold",
+  "tags": [
+    "smiley",
+    "reaction"
+  ],
+  "settings": [
+    {
+      "key": "server",
+      "label": "AI server",
+      "value": "http://localhost:11434",
+      "hint": "Ollama, LM Studio or any OpenAI-compatible server. If it needs a key, add the key with Edit afterwards",
+      "from": "ai_server"
+    },
+    {
+      "key": "model",
+      "label": "Model",
+      "value": "llama3.2",
+      "hint": "A model your server has",
+      "from": "ai_model"
+    }
+  ],
+  "target": {
+    "delivery": "chat",
+    "chat_provider": "openai",
+    "chat_url": "{{server}}",
+    "chat_model": "{{model}}",
+    "chat_system_prompt": "Reply with the one or two emoji that best fit what the user describes, and nothing else.",
+    "chat_reply_mode": "inject",
+    "chat_max_history": 1,
+    "words": "required"
+  }
+}

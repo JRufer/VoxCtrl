@@ -1,0 +1,18 @@
+{
+  "title": "Test my internet speed",
+  "about": "Opens fast.com, which starts measuring right away.",
+  "say": [
+    "test my internet speed",
+    "run a speed test"
+  ],
+  "tags": [
+    "network",
+    "wifi",
+    "slow"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://fast.com/",
+    "words": "none"
+  }
+}

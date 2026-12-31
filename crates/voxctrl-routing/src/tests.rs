@@ -16,6 +16,9 @@ fn test_mcp_config_roundtrip() {
         open: None,
         keys: None,
         system_action: None,
+        question: None,
+        answer_mode: "both".into(),
+        steps: Vec::new(),
         command: None,
         pipe_path: None,
         socket_host: None,
@@ -133,6 +136,9 @@ async fn test_mcp_delivery_handshake() {
         open: None,
         keys: None,
         system_action: None,
+        question: None,
+        answer_mode: "both".into(),
+        steps: Vec::new(),
         command: None,
         pipe_path: None,
         socket_host: None,
@@ -1350,6 +1356,9 @@ async fn test_mcp_delivery_failure_server_error() {
         open: None,
         keys: None,
         system_action: None,
+        question: None,
+        answer_mode: "both".into(),
+        steps: Vec::new(),
         command: None,
         pipe_path: None,
         socket_host: None,
@@ -1411,6 +1420,9 @@ fn test_strip_newlines_config_roundtrip() {
         open: None,
         keys: None,
         system_action: None,
+        question: None,
+        answer_mode: "both".into(),
+        steps: Vec::new(),
         command: None,
         pipe_path: None,
         socket_host: None,
@@ -1830,6 +1842,9 @@ fn test_parse_voice_command_no_keyword() {
         open: None,
         keys: None,
         system_action: None,
+        question: None,
+        answer_mode: "both".into(),
+        steps: Vec::new(),
         file_path: Some("/tmp/notes.txt".into()),
         file_prefix: "".into(),
         file_timestamp_format: crate::timestamp::default_file_timestamp_format(),
@@ -1888,6 +1903,9 @@ fn test_parse_voice_command_matched_target() {
         open: None,
         keys: None,
         system_action: None,
+        question: None,
+        answer_mode: "both".into(),
+        steps: Vec::new(),
         file_path: Some("/tmp/notes.txt".into()),
         file_prefix: "".into(),
         file_timestamp_format: crate::timestamp::default_file_timestamp_format(),
@@ -2045,6 +2063,9 @@ fn test_parse_voice_command_disambiguates_longest_target_name() {
             open: None,
             keys: None,
             system_action: None,
+            question: None,
+            answer_mode: "both".into(),
+            steps: Vec::new(),
             file_path: Some("/tmp/notes.txt".into()),
             file_prefix: "".into(),
             file_timestamp_format: crate::timestamp::default_file_timestamp_format(),
@@ -2089,6 +2110,9 @@ fn test_parse_voice_command_disambiguates_longest_target_name() {
             open: None,
             keys: None,
             system_action: None,
+            question: None,
+            answer_mode: "both".into(),
+            steps: Vec::new(),
             file_path: Some("/tmp/personal.txt".into()),
             file_prefix: "".into(),
             file_timestamp_format: crate::timestamp::default_file_timestamp_format(),
@@ -2150,6 +2174,9 @@ async fn test_voice_command_router_integration() {
             open: None,
             keys: None,
             system_action: None,
+            question: None,
+            answer_mode: "both".into(),
+            steps: Vec::new(),
             file_prefix: "".into(),
             file_timestamp_format: crate::timestamp::default_file_timestamp_format(),
             file_timestamp: false,
@@ -2194,6 +2221,9 @@ async fn test_voice_command_router_integration() {
             open: None,
             keys: None,
             system_action: None,
+            question: None,
+            answer_mode: "both".into(),
+            steps: Vec::new(),
             file_path: Some(temp_path.clone()),
             file_prefix: "".into(),
             file_timestamp_format: crate::timestamp::default_file_timestamp_format(),
@@ -2265,6 +2295,9 @@ async fn test_command_trigger_callback_notification() {
             open: None,
             keys: None,
             system_action: None,
+            question: None,
+            answer_mode: "both".into(),
+            steps: Vec::new(),
             command: None,
             pipe_path: None,
             socket_host: None,
@@ -2309,6 +2342,9 @@ async fn test_command_trigger_callback_notification() {
             open: None,
             keys: None,
             system_action: None,
+            question: None,
+            answer_mode: "both".into(),
+            steps: Vec::new(),
             file_path: Some(temp_path.to_string_lossy().into()),
             file_prefix: String::new(),
             file_timestamp_format: crate::timestamp::default_file_timestamp_format(),
@@ -2613,4 +2649,57 @@ fn a_lead_in_does_not_make_ordinary_speech_a_command() {
     ] {
         assert!(parse_voice_command(text, &targets).is_none(), "should not match: {text:?}");
     }
+}
+
+#[tokio::test]
+async fn a_routine_runs_its_commands_in_order_and_says_what_failed() {
+    use crate::models::{RoutineStep, SpokenWords};
+    use crate::OutputTargetRouter;
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log.txt");
+    let file = |id: &str| OutputTarget {
+        id: id.into(),
+        label: id.into(),
+        delivery: DeliveryType::File,
+        file_path: Some(log.to_str().unwrap().into()),
+        file_timestamp: false,
+        ..OutputTarget::default_inject()
+    };
+    let step = |target: &str, text: &str| RoutineStep { target: target.into(), text: text.into() };
+    let routine = |id: &str, steps| OutputTarget {
+        id: id.into(),
+        label: id.into(),
+        words: SpokenWords::None,
+        delivery: DeliveryType::Routine,
+        steps,
+        ..OutputTarget::default_inject()
+    };
+    let good = routine("morning", vec![step("one", "first"), step("two", "second")]);
+    // A step that can't run doesn't stop the ones after it, and a routine
+    // can't hold itself.
+    let bad = routine("bad", vec![step("gone", ""), step("bad", ""), step("one", ""), step("two", "third")]);
+
+    save_targets(&[file("one"), file("two"), good, bad], dir.path()).unwrap();
+    let router = OutputTargetRouter::new(load_targets(dir.path()).unwrap());
+    assert!(router.deliver_direct("morning", "").await.success);
+    let problem = router.deliver("bad", "").await.error.unwrap();
+    assert!(problem.contains("“gone” no longer exists") && problem.contains("“one” needs words"), "{problem}");
+    assert!(problem.contains("“bad” can't be part of a routine"), "{problem}");
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "first\nsecond\nthird\n");
+}
+
+#[test]
+fn an_answer_command_is_saved_and_loaded() {
+    use crate::answers::Question;
+    let dir = tempfile::tempdir().unwrap();
+    let ask = OutputTarget {
+        delivery: DeliveryType::Answer,
+        question: Some(Question::DiskSpace),
+        answer_mode: "show".into(),
+        ..OutputTarget::default_inject()
+    };
+    save_targets(&[ask], dir.path()).unwrap();
+    let loaded = load_targets(dir.path()).unwrap().remove(0);
+    assert_eq!((loaded.question, loaded.answer_mode.as_str()), (Some(Question::DiskSpace), "show"));
+    assert_eq!(loaded.delivery, DeliveryType::Answer);
 }

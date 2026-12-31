@@ -1,0 +1,19 @@
+{
+  "title": "Make it a heading",
+  "about": "Turns the line into a large heading in Google Docs and Word.",
+  "say": [
+    "make this a heading",
+    "heading one"
+  ],
+  "tags": [
+    "format",
+    "title",
+    "google docs",
+    "word"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+alt+1",
+    "words": "none"
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "title": "Quiz me",
+  "about": "Asks you questions about a subject. Say the command again with your answer.",
+  "say": [
+    "quiz me on",
+    "my answer is"
+  ],
+  "sample": "the capitals of South America",
+  "tags": [
+    "study",
+    "learn",
+    "school",
+    "practice"
+  ],
+  "settings": [
+    {
+      "key": "server",
+      "label": "AI server",
+      "value": "http://localhost:11434",
+      "hint": "Ollama, LM Studio or any OpenAI-compatible server. If it needs a key, add the key with Edit afterwards",
+      "from": "ai_server"
+    },
+    {
+      "key": "model",
+      "label": "Model",
+      "value": "llama3.2",
+      "hint": "A model your server has",
+      "from": "ai_model"
+    }
+  ],
+  "target": {
+    "delivery": "chat",
+    "chat_provider": "openai",
+    "chat_url": "{{server}}",
+    "chat_model": "{{model}}",
+    "chat_system_prompt": "Quiz the user on the subject they name, one question at a time. When they answer, say whether it is right and ask the next question. Your reply is read aloud, so answer in one to three short sentences without lists or formatting.",
+    "chat_reply_mode": "speak",
+    "chat_max_history": 20,
+    "words": "required"
+  }
+}

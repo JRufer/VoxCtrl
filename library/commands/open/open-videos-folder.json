@@ -1,0 +1,24 @@
+{
+  "title": "Open my videos folder",
+  "about": "Opens your Videos folder.",
+  "say": [
+    "open my videos folder"
+  ],
+  "tags": [
+    "movies",
+    "files"
+  ],
+  "settings": [
+    {
+      "key": "folder",
+      "label": "Folder",
+      "value": "~/Videos",
+      "hint": "~ is your home folder"
+    }
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "{{folder}}",
+    "words": "none"
+  }
+}

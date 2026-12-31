@@ -1,0 +1,26 @@
+{
+  "title": "Open my local site",
+  "about": "Opens the site you are building, on this computer.",
+  "say": [
+    "open my local site",
+    "open localhost"
+  ],
+  "tags": [
+    "code",
+    "developer",
+    "web"
+  ],
+  "settings": [
+    {
+      "key": "port",
+      "label": "Port",
+      "value": "3000",
+      "kind": "number"
+    }
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "http://localhost:{{port}}/",
+    "words": "none"
+  }
+}

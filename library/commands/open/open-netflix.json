@@ -1,0 +1,17 @@
+{
+  "title": "Open Netflix",
+  "about": "Opens Netflix.",
+  "say": [
+    "open Netflix"
+  ],
+  "tags": [
+    "watch",
+    "movie",
+    "show"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://www.netflix.com/",
+    "words": "none"
+  }
+}

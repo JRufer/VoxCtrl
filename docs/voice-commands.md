@@ -93,7 +93,7 @@ stays in History, and what was typed is remembered in memory only.
 
 ## Hands-free mode: "send"
 
-With **Keep listening after "send"** on (Settings → Commands, beta; off by
+With **Keep listening after "send"** on (Settings → Text Delivery, beta; off by
 default), a tap or toggle recording doesn't end when you've finished a
 message: say "send" on its own after a finished thought, then pause, and what
 you said so far is delivered while the microphone stays on. Hold gestures are
@@ -194,7 +194,7 @@ that reply is not spoken; what you are saying is your next turn. The first
 second of each reply stays muted even so, while the canceller learns it, so
 the reply's own opening words can't pass for you talking over it.
 
-- **Desktop:** **Let me talk over Carl** (Settings → Commands, on by
+- **Desktop:** **Let me talk over Carl** (Settings → Text Delivery, on by
   default) runs PipeWire's echo canceller for the length of the conversation:
   VoxCtrl starts its own PipeWire client (`pipewire -c` with a config that
   loads `libpipewire-module-echo-cancel` in monitor mode, so whatever the

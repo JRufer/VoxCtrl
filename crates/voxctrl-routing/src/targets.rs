@@ -96,6 +96,8 @@ pub fn build_target(config: OutputTarget) -> Box<dyn DeliveryTarget> {
         DeliveryType::Open => Box::new(OpenTarget(config)),
         DeliveryType::Keys => Box::new(KeysTarget(config)),
         DeliveryType::System => Box::new(SystemTarget(config)),
+        DeliveryType::Answer => Box::new(crate::answers::AnswerTarget(config)),
+        DeliveryType::Routine => Box::new(RoutineTarget(config)),
     }
 }
 
@@ -452,6 +454,23 @@ impl DeliveryTarget for SystemTarget {
             Some(action) => TestResult { reachable: true, detail: action.name().replace('_', " ") },
             None => TestResult { reachable: false, detail: "Nothing chosen".into() },
         }
+    }
+}
+
+// ── RoutineTarget ─────────────────────────────────────────────────────────────
+
+/// Stands in for a routine where only its own settings are known: the router
+/// runs the steps, since it holds the other commands.
+pub struct RoutineTarget(OutputTarget);
+
+#[async_trait::async_trait]
+impl DeliveryTarget for RoutineTarget {
+    async fn deliver(&self, _text: &str) -> DeliveryResult {
+        DeliveryResult::err("A routine can only be run together with the commands in it.")
+    }
+
+    async fn test(&self) -> TestResult {
+        TestResult { reachable: !self.0.steps.is_empty(), detail: format!("{} steps", self.0.steps.len()) }
     }
 }
 

@@ -1,0 +1,37 @@
+{
+  "title": "Send to Gotify",
+  "about": "Sends what you say as a notification through your Gotify server.",
+  "say": [
+    "send to Gotify",
+    "Gotify message"
+  ],
+  "sample": "the laundry is done",
+  "tags": [
+    "notification",
+    "phone",
+    "self-hosted"
+  ],
+  "settings": [
+    {
+      "key": "server",
+      "label": "Gotify address",
+      "example": "https://gotify.example.com"
+    },
+    {
+      "key": "token",
+      "label": "App token",
+      "example": "AbCdEf123",
+      "hint": "From Apps in Gotify. Keep it to yourself"
+    }
+  ],
+  "target": {
+    "delivery": "http",
+    "http_url": "{{server}}/message?token={{token}}",
+    "http_method": "POST",
+    "http_json_template": {
+      "title": "VoxCtrl",
+      "message": "{text}"
+    },
+    "words": "required"
+  }
+}

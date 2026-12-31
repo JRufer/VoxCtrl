@@ -263,6 +263,25 @@ describe("issue log", () => {
   });
 });
 
+describe("the starter commands", () => {
+  test("are added once, and unticking takes back only what this run added", async () => {
+    let saved: any[] = [{ id: "todo-list", label: "chores", delivery: "file" }];
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: any) => {
+      if (cmd === "save_targets") saved = args.targets;
+      return cmd === "get_targets" ? saved : null;
+    });
+    const offered = ["what-can-i-say", "quick-note", "todo-list"];
+    wizard.starters = ["what-can-i-say", "quick-note", "todo-list"];
+    await wizard.saveStarters(offered);
+    await wizard.saveStarters(offered);
+    expect(saved.map((t) => t.id)).toEqual(["todo-list", "what-can-i-say", "quick-note"]);
+
+    wizard.starters = ["what-can-i-say"];
+    await wizard.saveStarters(offered);
+    expect(saved.map((t) => t.id)).toEqual(["todo-list", "what-can-i-say"]);
+  });
+});
+
 describe("step navigation", () => {
   test("moving forward records how far the user has reached", async () => {
     vi.useFakeTimers();

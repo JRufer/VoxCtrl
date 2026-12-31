@@ -21,6 +21,8 @@
 //! tests run on the Linux lane, where the suite actually runs.
 
 mod chord;
+#[cfg(target_os = "windows")]
+pub mod computer;
 
 pub use chord::{Chord, ChordKey};
 
