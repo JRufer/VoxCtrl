@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, bail, Result};
 use tracing::{debug, warn};
-use voxctrl_winput::{Key, Shortcut};
+use voxctrl_winput::{Chord, Key, Shortcut};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, Window, KEY_PRESS_EVENT, KEY_RELEASE_EVENT};
 use x11rb::protocol::xtest::ConnectionExt as _;
@@ -314,6 +314,51 @@ pub async fn send_keys(held: Option<Key>, key: Key, times: usize) -> Result<()> 
     bail!("no tool could press {key:?} (tried wtype, ydotool and the portal, or X11/XTEST and xdotool)")
 }
 
+/// Press a shortcut in the focused window, by the same routes as
+/// [`send_keys`].
+pub async fn send_chord(chord: &Chord) -> Result<()> {
+    if wayland_session() {
+        if wtype_usable() {
+            let args = wtype_args(chord);
+            if run("wtype", &args.iter().map(String::as_str).collect::<Vec<_>>()).await? {
+                return Ok(());
+            }
+        }
+        if have("ydotool") {
+            let mut args = vec!["key".to_string()];
+            args.extend(chord.events().into_iter().map(|(k, down)| format!("{}:{}", k.code, u8::from(down))));
+            if run("ydotool", &args.iter().map(String::as_str).collect::<Vec<_>>()).await? {
+                return Ok(());
+            }
+        }
+        return crate::portal_keys::send_chord(chord).await;
+    }
+    if std::env::var_os("DISPLAY").is_some() {
+        let c = chord.clone();
+        match tokio::task::spawn_blocking(move || x11_send_chord(&c)).await {
+            Ok(Ok(())) => return Ok(()),
+            Ok(Err(e)) => debug!("native X11 key events failed: {e:#}"),
+            Err(e) => debug!("native X11 key task failed: {e}"),
+        }
+        if have("xdotool") {
+            let keys: Vec<&str> = chord.held.iter().chain([&chord.key]).map(|k| k.keysym.1).collect();
+            if run("xdotool", &["key", "--clearmodifiers", &keys.join("+")]).await? {
+                return Ok(());
+            }
+        }
+    }
+    bail!("nothing could press the keys (tried wtype, ydotool and the portal, or X11/XTEST and xdotool)")
+}
+
+/// `wtype` names its modifiers its own way.
+fn wtype_args(chord: &Chord) -> Vec<String> {
+    let modifier = |written: &'static str| if written == "super" { "logo" } else { written };
+    let held = |flag: &'static str| {
+        chord.held.iter().flat_map(move |k| [flag.to_string(), modifier(k.written).to_string()]).collect::<Vec<_>>()
+    };
+    [held("-M"), vec!["-k".into(), chord.key.keysym.1.into()], held("-m")].concat()
+}
+
 // ── Native X11 ────────────────────────────────────────────────────────────────
 
 fn connect() -> Result<(RustConnection, Window)> {
@@ -463,6 +508,19 @@ fn x11_send_keys(held: Option<Key>, key: Key, times: usize) -> Result<()> {
     })
 }
 
+fn x11_send_chord(chord: &Chord) -> Result<()> {
+    x11_send_events(|keys| {
+        chord
+            .events()
+            .into_iter()
+            .map(|(k, down)| {
+                let code = keycode_for(&keys.map, keys.per, keys.min, &[k.keysym.0], k.code + 8);
+                (if down { KEY_PRESS_EVENT } else { KEY_RELEASE_EVENT }, code)
+            })
+            .collect()
+    })
+}
+
 fn x11_send_events(events: impl FnOnce(&Keys) -> Vec<(u8, u8)>) -> Result<()> {
     let (conn, root) = connect()?;
     conn.xtest_get_version(2, 1)
@@ -530,6 +588,12 @@ mod tests {
         for c in ["firefox", "Navigator firefox", "Code", "slack", "libreoffice-writer", "Gedit"] {
             assert!(!is_terminal_class(c), "{c} should not be a terminal");
         }
+    }
+
+    #[test]
+    fn wtype_gets_its_own_modifier_names() {
+        let chord = Chord::parse("super+shift+s").unwrap();
+        assert_eq!(wtype_args(&chord), ["-M", "logo", "-M", "shift", "-k", "s", "-m", "logo", "-m", "shift"]);
     }
 
     #[test]

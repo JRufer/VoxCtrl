@@ -4,7 +4,7 @@
   import type { AppConfig } from "../../stores/config";
   import { config, configDirty } from "../../stores/config";
   import type { OutputTarget, HotkeyBinding } from "./routing-types";
-  import { newOutputTarget } from "./routing-types";
+  import { newOutputTarget, SYSTEM_ACTIONS } from "./routing-types";
   import TargetEditorModal from "./TargetEditorModal.svelte";
   import CustomSelect from "./CustomSelect.svelte";
   import VxIcon from "../ui/VxIcon.svelte";
@@ -388,6 +388,12 @@
             Types or pastes text directly into the focused application window.
           {:else if t.delivery === "clipboard"}
             Copies transcribed text directly to your system clipboard.
+          {:else if t.delivery === "open"}
+            Opens: <code class="vx-code">{t.open}</code>
+          {:else if t.delivery === "keys"}
+            Presses: <code class="vx-code">{t.keys}</code>
+          {:else if t.delivery === "system"}
+            {SYSTEM_ACTIONS.find((a) => a.value === t.system_action)?.label ?? "System control"}
           {:else if t.delivery === "exec"}
             Cmd: <code class="vx-code">{t.command}</code>
           {:else if t.delivery === "file"}

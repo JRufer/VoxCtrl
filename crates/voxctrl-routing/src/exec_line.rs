@@ -100,6 +100,14 @@ fn is_web_address(part: &str) -> bool {
     lower.starts_with("http://") || lower.starts_with("https://")
 }
 
+/// `address` with the words encoded into it, or `None` when it is not a web
+/// address or the words would choose the site.
+pub(crate) fn fill_web_address(address: &str, text: &str) -> Option<String> {
+    let site_end = is_web_address(address).then(|| address.find("//").map(|i| i + 2))??;
+    let path = site_end + address[site_end..].find(['/', '?', '#'])?;
+    (!has_placeholder(&address[..path])).then(|| fill(address, &percent_encode(text)))
+}
+
 /// Everything but the characters RFC 3986 leaves unreserved, as `%XX`.
 fn percent_encode(text: &str) -> String {
     text.bytes().fold(String::with_capacity(text.len()), |mut out, b| {
@@ -156,6 +164,15 @@ mod tests {
         );
         // A path or an address said aloud is passed as it is.
         assert_eq!(run("xdg-open {text}", "https://x.test/?a=b"), ["xdg-open", "https://x.test/?a=b"]);
+    }
+
+    #[test]
+    fn words_never_choose_the_site() {
+        assert_eq!(fill_web_address("https://x.test/s?q={text}", "a b").as_deref(), Some("https://x.test/s?q=a%20b"));
+        assert_eq!(fill_web_address("https://x.test?q={text}", "a").as_deref(), Some("https://x.test?q=a"));
+        for bad in ["https://{text}", "https://{text}.test/", "~/{text}", "file:///{text}", "{text}"] {
+            assert_eq!(fill_web_address(bad, "a"), None, "{bad}");
+        }
     }
 
     #[test]

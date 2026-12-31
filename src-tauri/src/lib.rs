@@ -20,7 +20,7 @@ mod custom_overlays;
 mod echo_cancel;
 mod hands_free;
 mod history;
-mod host_env;
+use voxctrl_config::host_env;
 mod installer;
 mod live_text;
 mod mint_shortcuts;

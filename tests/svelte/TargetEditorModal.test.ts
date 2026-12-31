@@ -251,3 +251,42 @@ describe("TargetEditorModal words after the name", () => {
     expect(target.words).toBe("required");
   });
 });
+
+describe("TargetEditorModal Open, Press Keys and System Control", () => {
+  async function save(overrides: Record<string, unknown>) {
+    const target = { ...newTarget(), ...overrides } as any;
+    const onSave = vi.fn();
+    const view = render(TargetEditorModal, {
+      editingTarget: target, isNew: true, existingTargets: [], onSave, onCancel: () => {},
+    });
+    await fireEvent.click(view.getByText("Done"));
+    view.unmount();
+    return { target, saved: onSave.mock.calls.length > 0 };
+  }
+
+  test("whether words are needed follows from the command", async () => {
+    for (const [overrides, words] of [
+      [{ delivery: "open", open: "~/Downloads" }, "none"],
+      [{ delivery: "open", open: "https://x.test/?q={text}" }, "required"],
+      [{ delivery: "keys", keys: "ctrl+t" }, "none"],
+      [{ delivery: "system", system_action: "mute" }, "none"],
+      [{ delivery: "system", system_action: "set_volume" }, "required"],
+    ] as const) {
+      const { target, saved } = await save(overrides);
+      expect(saved).toBe(true);
+      expect(target.words).toBe(words);
+    }
+  });
+
+  test("an unfinished command is not saved", async () => {
+    for (const overrides of [
+      { delivery: "open" },
+      { delivery: "open", open: "~/{text}" },
+      { delivery: "open", open: "https://{text}/" },
+      { delivery: "keys" },
+      { delivery: "system" },
+    ]) {
+      expect((await save(overrides)).saved).toBe(false);
+    }
+  });
+});

@@ -4,7 +4,7 @@ use tokio::net::TcpStream;
 #[cfg(unix)]
 use tokio::net::UnixStream;
 
-use crate::exec_line::CommandLine;
+use crate::exec_line::{fill_web_address, has_placeholder, CommandLine};
 use crate::models::{DeliveryResult, DeliveryType, OutputTarget, SpokenWords, TestResult};
 
 use std::sync::Arc;
@@ -93,6 +93,9 @@ pub fn build_target(config: OutputTarget) -> Box<dyn DeliveryTarget> {
         DeliveryType::Speak => Box::new(SpeakTarget(config)),
         DeliveryType::Chat => Box::new(ChatTarget(config)),
         DeliveryType::Command => Box::new(CommandTarget(config)),
+        DeliveryType::Open => Box::new(OpenTarget(config)),
+        DeliveryType::Keys => Box::new(KeysTarget(config)),
+        DeliveryType::System => Box::new(SystemTarget(config)),
     }
 }
 
@@ -260,6 +263,22 @@ pub struct ExecTarget(OutputTarget);
 /// How long a started command has to fail before it counts as delivered.
 const EXEC_FAILURE_WINDOW: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// Start a program and give it a moment to fail.
+///
+/// Programs that keep running (a browser, a music player) are left to it; one
+/// that gives up straight away is a failure worth telling.
+pub(crate) async fn start_and_watch(cmd: std::process::Command) -> Result<(), String> {
+    let program = cmd.get_program().to_string_lossy().into_owned();
+    let mut child =
+        tokio::process::Command::from(cmd).spawn().map_err(|e| format!("{program} could not be started: {e}"))?;
+    match tokio::time::timeout(EXEC_FAILURE_WINDOW, child.wait()).await {
+        Ok(Ok(status)) if !status.success() && !ignores_exit_code(&program) => {
+            Err(format!("{program} failed ({status})"))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Windows Explorer exits with 1 even when it opened what it was asked to.
 fn ignores_exit_code(program: &str) -> bool {
     let name = program.rsplit(['/', '\\']).next().unwrap_or("").to_lowercase();
@@ -291,7 +310,7 @@ impl DeliveryTarget for ExecTarget {
         let takes_words = self.0.words != SpokenWords::None;
         let (program, args) = line.fill(if takes_words { text } else { "" }, takes_words);
         let arg_count = args.len();
-        let mut cmd = tokio::process::Command::new(&program);
+        let mut cmd = voxctrl_config::host_env::host_command(&program);
         cmd.args(args);
         // The template is the user's own configuration; the arguments built
         // from it carry the dictation, so only their number is logged. Never
@@ -303,19 +322,11 @@ impl DeliveryTarget for ExecTarget {
             words = text.split_whitespace().count(),
             "Activating Exec command target"
         );
-        match cmd.spawn() {
-            // Programs that keep running (a browser, a music player) are left to
-            // it; one that gives up straight away is a failure worth telling.
-            Ok(mut child) => match tokio::time::timeout(EXEC_FAILURE_WINDOW, child.wait()).await {
-                Ok(Ok(status)) if !status.success() && !ignores_exit_code(&program) => {
-                    tracing::error!(target_id = %self.0.id, %status, "Exec target's command failed");
-                    DeliveryResult::err(format!("{program} failed ({status})"))
-                }
-                _ => DeliveryResult::ok(text.into()),
-            },
+        match start_and_watch(cmd).await {
+            Ok(()) => DeliveryResult::ok(text.into()),
             Err(e) => {
-                tracing::error!(target_id = %self.0.id, error = %e, "Exec target failed to spawn command");
-                DeliveryResult::err(format!("{program} could not be started: {e}"))
+                tracing::error!(target_id = %self.0.id, "Exec target: {e}");
+                DeliveryResult::err(e)
             }
         }
     }
@@ -330,6 +341,115 @@ impl DeliveryTarget for ExecTarget {
             TestResult { reachable: true, detail: format!("{binary} found on PATH") }
         } else {
             TestResult { reachable: false, detail: format!("{binary} not found on PATH") }
+        }
+    }
+}
+
+// ── OpenTarget ────────────────────────────────────────────────────────────────
+
+pub struct OpenTarget(OutputTarget);
+
+impl OpenTarget {
+    /// What to open, with the words filled in. Words only ever go into a web
+    /// address, encoded: they never choose a file, a program or a site.
+    fn address(&self, text: &str) -> Result<String, String> {
+        let Some(what) = self.0.open.as_deref().map(str::trim).filter(|w| !w.is_empty()) else {
+            return Err("Nothing to open is set.".into());
+        };
+        if !has_placeholder(what) {
+            return Ok(shellexpand_tilde(what));
+        }
+        fill_web_address(what, text)
+            .ok_or_else(|| "Spoken words can only go into a web address, after the site's name.".into())
+    }
+}
+
+#[async_trait::async_trait]
+impl DeliveryTarget for OpenTarget {
+    async fn deliver(&self, text: &str) -> DeliveryResult {
+        let address = match self.address(text) {
+            Ok(address) => address,
+            Err(e) => return DeliveryResult::err(e),
+        };
+        match open_with_desktop(address).await {
+            Ok(()) => DeliveryResult::ok(text.into()),
+            Err(e) => {
+                tracing::error!(target_id = %self.0.id, "Open target: {e}");
+                DeliveryResult::err(e)
+            }
+        }
+    }
+
+    async fn test(&self) -> TestResult {
+        match self.address("test") {
+            Ok(address) => TestResult { reachable: true, detail: format!("Opens {address}") },
+            Err(detail) => TestResult { reachable: false, detail },
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+async fn open_with_desktop(address: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || voxctrl_winput::open(&address))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(not(target_os = "windows"))]
+async fn open_with_desktop(address: String) -> Result<(), String> {
+    let mut cmd = voxctrl_config::host_env::host_command("xdg-open");
+    cmd.arg(address);
+    start_and_watch(cmd).await
+}
+
+// ── KeysTarget ────────────────────────────────────────────────────────────────
+
+/// Presses a shortcut. What was said is never typed.
+pub struct KeysTarget(OutputTarget);
+
+#[async_trait::async_trait]
+impl DeliveryTarget for KeysTarget {
+    async fn deliver(&self, text: &str) -> DeliveryResult {
+        let chords = match voxctrl_inject::Chord::parse_sequence(self.0.keys.as_deref().unwrap_or("")) {
+            Ok(chords) => chords,
+            Err(e) => return DeliveryResult::err(e),
+        };
+        match voxctrl_inject::press_chords(&chords).await {
+            Ok(()) => DeliveryResult::ok(text.into()),
+            Err(e) => DeliveryResult::err(e.to_string()),
+        }
+    }
+
+    async fn test(&self) -> TestResult {
+        let keys = self.0.keys.as_deref().unwrap_or("");
+        match voxctrl_inject::Chord::parse_sequence(keys) {
+            Ok(_) => TestResult { reachable: true, detail: format!("Presses {keys}") },
+            Err(detail) => TestResult { reachable: false, detail },
+        }
+    }
+}
+
+// ── SystemTarget ──────────────────────────────────────────────────────────────
+
+pub struct SystemTarget(OutputTarget);
+
+#[async_trait::async_trait]
+impl DeliveryTarget for SystemTarget {
+    async fn deliver(&self, text: &str) -> DeliveryResult {
+        let Some(action) = self.0.system_action else {
+            return DeliveryResult::err("Choose what this command controls.");
+        };
+        match action.run(text).await {
+            Ok(()) => DeliveryResult::ok(text.into()),
+            Err(e) => DeliveryResult::err(e),
+        }
+    }
+
+    async fn test(&self) -> TestResult {
+        match self.0.system_action {
+            Some(action) => TestResult { reachable: true, detail: action.name().replace('_', " ") },
+            None => TestResult { reachable: false, detail: "Nothing chosen".into() },
         }
     }
 }

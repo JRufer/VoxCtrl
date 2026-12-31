@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use tracing::{debug, warn};
-pub use voxctrl_winput::Shortcut;
+pub use voxctrl_winput::{Chord, Shortcut};
 
 #[cfg(target_os = "linux")]
 mod keys_linux;
@@ -298,6 +298,40 @@ where
         Ok(Err(e)) => anyhow::bail!("{what} task failed: {e}"),
         Err(_) => anyhow::bail!("{what} timed out after {limit:?}"),
     }
+}
+
+/// Press shortcuts in the focused window, one after another. They wait their
+/// turn behind a dictation still being typed, and for the dictation key to be
+/// released.
+pub async fn press_chords(chords: &[Chord]) -> Result<()> {
+    let _one_at_a_time = INJECT_LOCK.lock().await;
+    wait_for_key_up().await;
+    let names: Vec<&'static str> = chords.iter().flat_map(Chord::key_names).collect();
+    let _injecting = voxctrl_winput::begin_self_injection(&names);
+    for (i, chord) in chords.iter().enumerate() {
+        if i > 0 {
+            // An application needs a moment to see "ctrl+k" before "ctrl+s".
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        match tokio::time::timeout(SEND_TIMEOUT, send_chord(chord)).await {
+            Ok(sent) => sent?,
+            Err(_) => anyhow::bail!("pressing the keys timed out"),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+use keys_linux::send_chord;
+
+#[cfg(target_os = "windows")]
+async fn send_chord(chord: &Chord) -> Result<()> {
+    voxctrl_winput::press_chord(chord)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+async fn send_chord(_: &Chord) -> Result<()> {
+    anyhow::bail!("Pressing keys is not supported on this platform")
 }
 
 /// Put `text` on the clipboard and leave it there for the user to paste

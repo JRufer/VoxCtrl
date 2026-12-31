@@ -4,6 +4,7 @@ use chrono::Utc;
 use thiserror::Error;
 
 use crate::models::{DeliveryType, GestureType, HotkeyBinding, OutputTarget, SpokenWords, TargetProcessingConfig};
+use crate::system_control::SystemAction;
 
 const FORMAT_VERSION: &str = "1.1";
 const KEEP_BACKUPS: usize = 20;
@@ -50,6 +51,9 @@ struct RawTarget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     words: Option<String>,
     command: Option<String>,
+    open: Option<String>,
+    keys: Option<String>,
+    system_action: Option<String>,
     pipe_path: Option<String>,
     socket_host: Option<String>,
     socket_port: Option<u16>,
@@ -174,6 +178,9 @@ fn raw_to_target(r: RawTarget) -> OutputTarget {
         "speak" => DeliveryType::Speak,
         "chat" => DeliveryType::Chat,
         "command" => DeliveryType::Command,
+        "open" => DeliveryType::Open,
+        "keys" => DeliveryType::Keys,
+        "system" => DeliveryType::System,
         _ => DeliveryType::Inject,
     };
 
@@ -210,6 +217,9 @@ fn raw_to_target(r: RawTarget) -> OutputTarget {
             _ => SpokenWords::Required,
         },
         command: r.command,
+        open: r.open,
+        keys: r.keys,
+        system_action: r.system_action.as_deref().and_then(SystemAction::from_name),
         pipe_path: r.pipe_path,
         socket_host: r.socket_host,
         socket_port: r.socket_port,
@@ -289,6 +299,9 @@ fn target_to_raw(t: &OutputTarget) -> RawTarget {
             SpokenWords::None => Some("none".into()),
         },
         command: t.command.clone(),
+        open: t.open.clone(),
+        keys: t.keys.clone(),
+        system_action: t.system_action.map(|a| a.name().into()),
         pipe_path: t.pipe_path.clone(),
         socket_host: t.socket_host.clone(),
         socket_port: t.socket_port,

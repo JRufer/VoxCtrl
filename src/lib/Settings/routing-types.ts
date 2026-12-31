@@ -5,6 +5,29 @@ export interface TargetProcessingConfig {
   code_mode?: boolean;
 }
 
+export type SystemAction =
+  | "mute"
+  | "volume_up"
+  | "volume_down"
+  | "set_volume"
+  | "play_pause"
+  | "next_track"
+  | "previous_track"
+  | "lock_screen"
+  | "screenshot";
+
+export const SYSTEM_ACTIONS: { value: SystemAction; label: string }[] = [
+  { value: "mute", label: "Mute or unmute the sound" },
+  { value: "volume_up", label: "Volume up" },
+  { value: "volume_down", label: "Volume down" },
+  { value: "set_volume", label: "Set the volume (say 0 to 100)" },
+  { value: "play_pause", label: "Play or pause" },
+  { value: "next_track", label: "Next track" },
+  { value: "previous_track", label: "Previous track" },
+  { value: "lock_screen", label: "Lock the screen" },
+  { value: "screenshot", label: "Take a screenshot" },
+];
+
 export interface OutputTarget {
   id: string;
   label: string;
@@ -14,6 +37,11 @@ export interface OutputTarget {
   words?: "required" | "optional" | "none";
   delivery: string;
   command?: string;
+  /** A web address (may hold {text}), folder or file. */
+  open?: string;
+  /** Shortcuts such as "ctrl+shift+t", separated by spaces. */
+  keys?: string;
+  system_action?: SystemAction;
   pipe_path?: string;
   socket_host?: string;
   socket_port?: number;

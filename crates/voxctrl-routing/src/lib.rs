@@ -2,6 +2,7 @@ mod exec_line;
 pub mod loader;
 pub mod models;
 pub mod router;
+pub mod system_control;
 pub mod targets;
 pub mod timestamp;
 

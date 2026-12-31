@@ -176,6 +176,80 @@ last argument. The rules:
 
 ---
 
+#### `open` — Open a Website, Folder or File
+Opens something with the desktop's own program for it (`xdg-open` on Linux).
+
+```toml
+[[target]]
+id = "search"
+label = "Look Up"
+delivery = "open"
+open = "https://duckduckgo.com/?q={text}"
+
+[[target]]
+id = "downloads"
+label = "Open My Downloads"
+delivery = "open"
+open = "~/Downloads"
+words = "none"
+```
+
+`{text}` is only allowed in a web address, after the site's name, and is
+percent-encoded, so spoken words can't choose a file, a program or a site.
+
+---
+
+#### `keys` — Press Keys
+Presses a shortcut in the focused window. What is said is never typed.
+
+```toml
+[[target]]
+id = "reopen_tab"
+label = "Bring That Tab Back"
+delivery = "keys"
+keys = "ctrl+shift+t"
+words = "none"
+```
+
+Modifiers (`ctrl`, `shift`, `alt`, `super`) come first, then one key: a letter,
+digit, `f1`-`f12`, `enter`, `escape`, `tab`, `space`, `backspace`, `delete`,
+`insert`, `home`, `end`, `pageup`, `pagedown`, an arrow (`left`, `up`, …),
+`printscreen`, punctuation as written (`ctrl+-`), or a media key (`mute`,
+`volumeup`, `volumedown`, `playpause`, `nexttrack`, `previoustrack`). Spaces
+separate shortcuts pressed one after another: `ctrl+k ctrl+s`.
+
+The keys are sent the way a paste is ([Pasting Dictation](./paste.md)), so on
+GNOME and KDE under Wayland the desktop asks once for permission. There, and
+with `ydotool`, keys go by their position on a US keyboard, so on another layout
+a letter can come out as a different one.
+
+---
+
+#### `system` — System Control
+Sound, media, the screen lock and screenshots, without a script.
+
+```toml
+[[target]]
+id = "hush"
+label = "Hush"
+delivery = "system"
+system_action = "mute"
+words = "none"
+```
+
+| `system_action` | Linux | Windows |
+|---|---|---|
+| `mute`, `volume_up`, `volume_down` | `wpctl`, else `pactl`, else the media key | Media key |
+| `set_volume` (say 0 to 100, in digits or words) | `wpctl`, else `pactl` | Volume keys, to the nearest 2 |
+| `play_pause`, `next_track`, `previous_track` | `playerctl`, else the media key | Media key |
+| `lock_screen` | `loginctl`, else `xdg-screensaver` | Windows' own lock |
+| `screenshot` | `spectacle`, `gnome-screenshot` or `flameshot` | Win+Shift+S |
+
+In the editor these three types set `words` themselves. In a hand-written file,
+add `words = "none"` for a command that is only its name.
+
+---
+
 #### `http` — HTTP POST
 POSTs the text as a JSON body to an HTTP endpoint.
 

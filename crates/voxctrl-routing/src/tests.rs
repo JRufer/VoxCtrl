@@ -13,6 +13,9 @@ fn test_mcp_config_roundtrip() {
         delivery: DeliveryType::Mcp,
         also_say: Vec::new(),
         words: SpokenWords::default(),
+        open: None,
+        keys: None,
+        system_action: None,
         command: None,
         pipe_path: None,
         socket_host: None,
@@ -127,6 +130,9 @@ async fn test_mcp_delivery_handshake() {
         delivery: DeliveryType::Mcp,
         also_say: Vec::new(),
         words: SpokenWords::default(),
+        open: None,
+        keys: None,
+        system_action: None,
         command: None,
         pipe_path: None,
         socket_host: None,
@@ -599,6 +605,40 @@ fn other_phrases_and_words_are_saved_and_heard() {
         assert_eq!((parsed.matched_target_id.as_str(), parsed.payload.as_str()), ("lock", ""));
     }
     assert!(parse_voice_command("Hey Vox, good night everyone", &targets).is_none());
+}
+
+#[tokio::test]
+async fn open_keys_and_system_targets_are_saved_and_checked() {
+    use crate::system_control::SystemAction;
+    let target = |id: &str, delivery| OutputTarget { id: id.into(), delivery, ..OutputTarget::default_inject() };
+    let mut open = target("web", DeliveryType::Open);
+    open.open = Some("https://x.test/?q={text}".into());
+    let mut keys = target("tab", DeliveryType::Keys);
+    keys.keys = Some("ctrl+shift+t".into());
+    let mut mute = target("hush", DeliveryType::System);
+    mute.system_action = Some(SystemAction::Mute);
+
+    let dir = tempfile::tempdir().unwrap();
+    save_targets(&[open, keys, mute], dir.path()).unwrap();
+    let loaded = load_targets(dir.path()).unwrap();
+    assert_eq!(loaded[0].delivery, DeliveryType::Open);
+    assert_eq!(loaded[1].keys.as_deref(), Some("ctrl+shift+t"));
+    assert_eq!(loaded[2].system_action, Some(SystemAction::Mute));
+    for t in loaded.clone() {
+        assert!(build_target(t).test().await.reachable);
+    }
+
+    let mut bad = loaded;
+    bad[0].open = Some("~/{text}".into());
+    bad[1].keys = Some("ctrl+banana".into());
+    bad[2].system_action = None;
+    for t in bad {
+        assert!(!build_target(t).deliver("anything").await.success);
+    }
+    let mut volume = target("volume", DeliveryType::System);
+    volume.system_action = Some(SystemAction::SetVolume);
+    let res = build_target(volume).deliver("a bit louder").await;
+    assert_eq!(res.error.as_deref(), Some("Say a volume from 0 to 100."));
 }
 
 // 4. Pipe Target
@@ -1307,6 +1347,9 @@ async fn test_mcp_delivery_failure_server_error() {
         delivery: DeliveryType::Mcp,
         also_say: Vec::new(),
         words: SpokenWords::default(),
+        open: None,
+        keys: None,
+        system_action: None,
         command: None,
         pipe_path: None,
         socket_host: None,
@@ -1365,6 +1408,9 @@ fn test_strip_newlines_config_roundtrip() {
         delivery: DeliveryType::Inject,
         also_say: Vec::new(),
         words: SpokenWords::default(),
+        open: None,
+        keys: None,
+        system_action: None,
         command: None,
         pipe_path: None,
         socket_host: None,
@@ -1781,6 +1827,9 @@ fn test_parse_voice_command_no_keyword() {
         delivery: DeliveryType::File,
         also_say: Vec::new(),
         words: SpokenWords::default(),
+        open: None,
+        keys: None,
+        system_action: None,
         file_path: Some("/tmp/notes.txt".into()),
         file_prefix: "".into(),
         file_timestamp_format: crate::timestamp::default_file_timestamp_format(),
@@ -1836,6 +1885,9 @@ fn test_parse_voice_command_matched_target() {
         delivery: DeliveryType::File,
         also_say: Vec::new(),
         words: SpokenWords::default(),
+        open: None,
+        keys: None,
+        system_action: None,
         file_path: Some("/tmp/notes.txt".into()),
         file_prefix: "".into(),
         file_timestamp_format: crate::timestamp::default_file_timestamp_format(),
@@ -1990,6 +2042,9 @@ fn test_parse_voice_command_disambiguates_longest_target_name() {
             delivery: DeliveryType::File,
             also_say: Vec::new(),
             words: SpokenWords::default(),
+            open: None,
+            keys: None,
+            system_action: None,
             file_path: Some("/tmp/notes.txt".into()),
             file_prefix: "".into(),
             file_timestamp_format: crate::timestamp::default_file_timestamp_format(),
@@ -2031,6 +2086,9 @@ fn test_parse_voice_command_disambiguates_longest_target_name() {
             delivery: DeliveryType::File,
             also_say: Vec::new(),
             words: SpokenWords::default(),
+            open: None,
+            keys: None,
+            system_action: None,
             file_path: Some("/tmp/personal.txt".into()),
             file_prefix: "".into(),
             file_timestamp_format: crate::timestamp::default_file_timestamp_format(),
@@ -2089,6 +2147,9 @@ async fn test_voice_command_router_integration() {
             delivery: DeliveryType::Command,
             also_say: Vec::new(),
             words: SpokenWords::default(),
+            open: None,
+            keys: None,
+            system_action: None,
             file_prefix: "".into(),
             file_timestamp_format: crate::timestamp::default_file_timestamp_format(),
             file_timestamp: false,
@@ -2130,6 +2191,9 @@ async fn test_voice_command_router_integration() {
             delivery: DeliveryType::File,
             also_say: Vec::new(),
             words: SpokenWords::default(),
+            open: None,
+            keys: None,
+            system_action: None,
             file_path: Some(temp_path.clone()),
             file_prefix: "".into(),
             file_timestamp_format: crate::timestamp::default_file_timestamp_format(),
@@ -2198,6 +2262,9 @@ async fn test_command_trigger_callback_notification() {
             delivery: DeliveryType::Command,
             also_say: Vec::new(),
             words: SpokenWords::default(),
+            open: None,
+            keys: None,
+            system_action: None,
             command: None,
             pipe_path: None,
             socket_host: None,
@@ -2239,6 +2306,9 @@ async fn test_command_trigger_callback_notification() {
             delivery: DeliveryType::File,
             also_say: Vec::new(),
             words: SpokenWords::default(),
+            open: None,
+            keys: None,
+            system_action: None,
             file_path: Some(temp_path.to_string_lossy().into()),
             file_prefix: String::new(),
             file_timestamp_format: crate::timestamp::default_file_timestamp_format(),
