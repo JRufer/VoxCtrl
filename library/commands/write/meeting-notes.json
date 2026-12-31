@@ -1,0 +1,30 @@
+{
+  "title": "Take a meeting note",
+  "about": "Adds a line with the time to a meeting notes file.",
+  "say": [
+    "meeting note",
+    "meeting notes"
+  ],
+  "sample": "Priya will send the budget by Friday",
+  "tags": [
+    "work",
+    "minutes"
+  ],
+  "settings": [
+    {
+      "key": "file",
+      "label": "File",
+      "value": "~/VoxCtrl/Meetings.md",
+      "hint": "Created the first time. ~ is your home folder"
+    }
+  ],
+  "target": {
+    "delivery": "file",
+    "file_path": "{{file}}",
+    "file_mode": "append",
+    "file_prefix": "- ",
+    "file_timestamp": true,
+    "file_timestamp_format": "%Y-%m-%d %H:%M",
+    "words": "required"
+  }
+}

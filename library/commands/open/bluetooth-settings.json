@@ -1,0 +1,21 @@
+{
+  "title": "Open Bluetooth settings",
+  "about": "Shows your Bluetooth devices.",
+  "say": [
+    "Bluetooth settings",
+    "open Bluetooth settings"
+  ],
+  "tags": [
+    "headphones",
+    "pair",
+    "devices"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "ms-settings:bluetooth",
+    "words": "none"
+  }
+}

@@ -59,8 +59,9 @@ fn both() -> Vec<String> {
 /// Programs a library command may start. A shell, or anything that runs its
 /// arguments as code, never belongs here.
 const PROGRAMS: &[&str] = &["notify-send", "systemd-run"];
-/// Windows things an Open command may start besides sites and folders.
-const WINDOWS_APPS: &[&str] = &["calc.exe", "taskmgr.exe", "ms-settings:"];
+/// Windows programs an Open command may start. Pages of the Settings app are
+/// fine too.
+const WINDOWS_APPS: &[&str] = &["calc.exe", "mspaint.exe", "notepad.exe", "taskmgr.exe"];
 
 /// Every library command as the app would add it, with its settings filled in.
 fn library() -> BTreeMap<String, (Entry, OutputTarget)> {
@@ -117,7 +118,11 @@ fn every_command_is_safe() {
                 assert!(target.delivery != DeliveryType::System || target.system_action.is_some(), "{id}");
             }
             DeliveryType::Keys => {
-                voxctrl_inject::Chord::parse_sequence(target.keys.as_deref().unwrap()).unwrap();
+                let choices = entry.settings.iter().flat_map(|s| &s.options).map(|o| o.value.as_str());
+                for keys in choices.chain(target.keys.as_deref()) {
+                    voxctrl_inject::Chord::parse_sequence(keys).unwrap_or_else(|e| panic!("{id}: {e}"));
+                }
+                assert!(entry.settings.iter().all(|s| !s.options.is_empty()), "{id}: shortcuts are chosen, not typed");
             }
             DeliveryType::Open => {
                 let what = target.open.as_deref().unwrap();
@@ -125,7 +130,9 @@ fn every_command_is_safe() {
                     assert!(what.starts_with("https://"), "{id}");
                     assert!(fill_web_address(what, "a b").is_some(), "{id}: words choose more than a search");
                 } else if entry.platforms == ["windows"] {
-                    assert!(WINDOWS_APPS.contains(&what), "{id}: {what}");
+                    let page = what.strip_prefix("ms-settings:");
+                    let page = page.is_some_and(|p| p.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'));
+                    assert!(page || WINDOWS_APPS.contains(&what), "{id}: {what}");
                 } else {
                     assert!(what.starts_with("https://") || what.starts_with("~/"), "{id}: {what}");
                 }

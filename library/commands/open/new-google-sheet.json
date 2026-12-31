@@ -1,0 +1,18 @@
+{
+  "title": "Start a Google Sheet",
+  "about": "Opens a blank Google Sheet.",
+  "say": [
+    "new spreadsheet",
+    "start a new spreadsheet",
+    "new Google Sheet"
+  ],
+  "tags": [
+    "excel",
+    "table"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://sheets.new/",
+    "words": "none"
+  }
+}

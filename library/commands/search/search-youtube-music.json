@@ -1,0 +1,18 @@
+{
+  "title": "Search YouTube Music",
+  "about": "Finds music on YouTube Music.",
+  "say": [
+    "search YouTube Music for",
+    "search YouTube Music"
+  ],
+  "sample": "rainy day jazz",
+  "tags": [
+    "song",
+    "artist"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://music.youtube.com/search?q={text}",
+    "words": "required"
+  }
+}

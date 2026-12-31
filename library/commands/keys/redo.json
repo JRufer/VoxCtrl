@@ -1,0 +1,34 @@
+{
+  "title": "Redo",
+  "about": "Brings back the change you just undid.",
+  "say": [
+    "redo",
+    "redo that change"
+  ],
+  "tags": [
+    "edit",
+    "undo"
+  ],
+  "settings": [
+    {
+      "key": "keys",
+      "label": "Your programs use",
+      "value": "ctrl+shift+z",
+      "options": [
+        {
+          "value": "ctrl+shift+z",
+          "label": "Ctrl+Shift+Z"
+        },
+        {
+          "value": "ctrl+y",
+          "label": "Ctrl+Y"
+        }
+      ]
+    }
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "{{keys}}",
+    "words": "none"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "title": "Open quick settings",
+  "about": "Shows the Wi-Fi, Bluetooth and brightness panel.",
+  "say": [
+    "quick settings"
+  ],
+  "tags": [
+    "wifi",
+    "bluetooth",
+    "brightness"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "super+a",
+    "words": "none"
+  }
+}

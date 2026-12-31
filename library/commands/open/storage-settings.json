@@ -1,0 +1,22 @@
+{
+  "title": "See what fills the disk",
+  "about": "Shows what is using disk space.",
+  "say": [
+    "what's filling my disk",
+    "storage settings",
+    "how much space is left"
+  ],
+  "tags": [
+    "space",
+    "drive",
+    "full"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "ms-settings:storagesense",
+    "words": "none"
+  }
+}

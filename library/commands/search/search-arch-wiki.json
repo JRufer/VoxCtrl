@@ -1,0 +1,22 @@
+{
+  "title": "Search the Arch Wiki",
+  "about": "Finds Linux help that is useful on any distribution.",
+  "say": [
+    "search the Arch wiki for",
+    "Arch wiki"
+  ],
+  "sample": "bluetooth headset",
+  "tags": [
+    "linux",
+    "help",
+    "manual"
+  ],
+  "platforms": [
+    "linux"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://wiki.archlinux.org/index.php?search={text}",
+    "words": "required"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "title": "Search Steam",
+  "about": "Finds games in the Steam store.",
+  "say": [
+    "search Steam for",
+    "find the game"
+  ],
+  "sample": "Stardew Valley",
+  "tags": [
+    "games",
+    "gaming",
+    "play"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://store.steampowered.com/search/?term={text}",
+    "words": "required"
+  }
+}

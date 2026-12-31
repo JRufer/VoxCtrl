@@ -1,0 +1,18 @@
+{
+  "title": "Pick an emoji",
+  "about": "Opens the emoji picker of Windows or KDE Plasma.",
+  "say": [
+    "pick an emoji",
+    "emoji picker",
+    "insert an emoji"
+  ],
+  "tags": [
+    "smiley",
+    "symbol"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "super+period",
+    "words": "none"
+  }
+}

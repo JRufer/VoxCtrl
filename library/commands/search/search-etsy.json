@@ -1,0 +1,20 @@
+{
+  "title": "Search Etsy",
+  "about": "Finds handmade things on Etsy.",
+  "say": [
+    "search Etsy for",
+    "search Etsy"
+  ],
+  "sample": "wooden phone stand",
+  "tags": [
+    "shopping",
+    "buy",
+    "gift",
+    "handmade"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://www.etsy.com/search?q={text}",
+    "words": "required"
+  }
+}

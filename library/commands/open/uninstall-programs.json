@@ -1,0 +1,21 @@
+{
+  "title": "Open installed apps",
+  "about": "Shows installed apps, where you can remove one.",
+  "say": [
+    "show my installed apps",
+    "installed apps"
+  ],
+  "tags": [
+    "uninstall",
+    "remove",
+    "programs"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "ms-settings:appsfeatures",
+    "words": "none"
+  }
+}

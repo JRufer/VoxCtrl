@@ -1,0 +1,18 @@
+{
+  "title": "Switch windows",
+  "about": "Goes to the window you used before this one.",
+  "say": [
+    "switch windows",
+    "switch back",
+    "last window"
+  ],
+  "tags": [
+    "alt tab",
+    "program"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "alt+tab",
+    "words": "none"
+  }
+}

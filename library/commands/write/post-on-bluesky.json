@@ -1,0 +1,17 @@
+{
+  "title": "Write a post on Bluesky",
+  "about": "Opens a new Bluesky post with your words in it. You press Post.",
+  "say": [
+    "new post on Bluesky",
+    "new Bluesky post"
+  ],
+  "sample": "Good morning from the mountains",
+  "tags": [
+    "social"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://bsky.app/intent/compose?text={text}",
+    "words": "required"
+  }
+}

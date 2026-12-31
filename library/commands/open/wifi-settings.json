@@ -1,0 +1,21 @@
+{
+  "title": "Open Wi-Fi settings",
+  "about": "Shows your wireless networks.",
+  "say": [
+    "Wi-Fi settings",
+    "open Wi-Fi settings",
+    "wifi settings"
+  ],
+  "tags": [
+    "internet",
+    "network"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "ms-settings:network-wifi",
+    "words": "none"
+  }
+}

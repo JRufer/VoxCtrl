@@ -1,0 +1,20 @@
+{
+  "title": "Search research papers",
+  "about": "Finds papers on Google Scholar.",
+  "say": [
+    "find papers about",
+    "search Google Scholar for"
+  ],
+  "sample": "sleep and memory",
+  "tags": [
+    "science",
+    "study",
+    "academic",
+    "school"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://scholar.google.com/scholar?q={text}",
+    "words": "required"
+  }
+}

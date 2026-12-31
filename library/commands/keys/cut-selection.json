@@ -1,0 +1,17 @@
+{
+  "title": "Cut the selection",
+  "about": "Cuts what is selected.",
+  "say": [
+    "cut the selection",
+    "cut selected text"
+  ],
+  "tags": [
+    "clipboard",
+    "edit"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+x",
+    "words": "none"
+  }
+}

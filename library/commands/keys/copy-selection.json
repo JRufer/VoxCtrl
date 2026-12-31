@@ -1,0 +1,17 @@
+{
+  "title": "Copy the selection",
+  "about": "Copies what is selected.",
+  "say": [
+    "copy the selection",
+    "copy selected text"
+  ],
+  "tags": [
+    "clipboard",
+    "edit"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+c",
+    "words": "none"
+  }
+}

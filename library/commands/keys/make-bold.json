@@ -1,0 +1,17 @@
+{
+  "title": "Bold",
+  "about": "Makes the selected text bold, or turns bold on.",
+  "say": [
+    "bold",
+    "bold text"
+  ],
+  "tags": [
+    "format",
+    "document"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+b",
+    "words": "none"
+  }
+}

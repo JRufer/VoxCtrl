@@ -1,0 +1,19 @@
+{
+  "title": "Open Notepad",
+  "about": "Starts Notepad.",
+  "say": [
+    "open Notepad"
+  ],
+  "tags": [
+    "text",
+    "app"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "notepad.exe",
+    "words": "none"
+  }
+}

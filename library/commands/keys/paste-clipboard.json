@@ -1,0 +1,17 @@
+{
+  "title": "Paste from the clipboard",
+  "about": "Pastes what you copied.",
+  "say": [
+    "paste from the clipboard",
+    "clipboard paste"
+  ],
+  "tags": [
+    "clipboard",
+    "edit"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+v",
+    "words": "none"
+  }
+}

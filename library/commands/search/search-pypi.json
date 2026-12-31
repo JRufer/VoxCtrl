@@ -1,0 +1,20 @@
+{
+  "title": "Search Python packages",
+  "about": "Finds packages on PyPI.",
+  "say": [
+    "search Python packages for",
+    "search PyPI for"
+  ],
+  "sample": "pdf reader",
+  "tags": [
+    "code",
+    "developer",
+    "pip",
+    "package"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://pypi.org/search/?q={text}",
+    "words": "required"
+  }
+}

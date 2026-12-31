@@ -1,0 +1,19 @@
+{
+  "title": "New virtual desktop",
+  "about": "Adds an empty desktop and goes to it.",
+  "say": [
+    "new desktop",
+    "add a desktop"
+  ],
+  "tags": [
+    "workspace"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "super+ctrl+d",
+    "words": "none"
+  }
+}

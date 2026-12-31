@@ -1,0 +1,19 @@
+{
+  "title": "Look for a hotel",
+  "about": "Searches Google for places to stay.",
+  "say": [
+    "find a hotel in",
+    "find hotels in"
+  ],
+  "sample": "Santa Fe",
+  "tags": [
+    "travel",
+    "trip",
+    "stay"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://www.google.com/travel/search?q=hotels%20in%20{text}",
+    "words": "required"
+  }
+}

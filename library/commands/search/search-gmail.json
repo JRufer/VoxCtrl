@@ -1,0 +1,20 @@
+{
+  "title": "Search my email",
+  "about": "Finds messages in Gmail.",
+  "say": [
+    "search my email for",
+    "find the email about",
+    "search my mail for"
+  ],
+  "sample": "dentist",
+  "tags": [
+    "gmail",
+    "inbox",
+    "message"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://mail.google.com/mail/u/0/#search/{text}",
+    "words": "required"
+  }
+}

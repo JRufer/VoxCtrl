@@ -1,0 +1,18 @@
+{
+  "title": "Scroll down",
+  "about": "Moves down one screen.",
+  "say": [
+    "scroll down",
+    "page down"
+  ],
+  "tags": [
+    "read",
+    "page",
+    "hands free"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "pagedown",
+    "words": "none"
+  }
+}

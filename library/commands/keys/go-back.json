@@ -1,0 +1,18 @@
+{
+  "title": "Go back a page",
+  "about": "Goes back in the browser or file manager.",
+  "say": [
+    "go back a page",
+    "go back",
+    "previous page"
+  ],
+  "tags": [
+    "browser",
+    "history"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "alt+left",
+    "words": "none"
+  }
+}

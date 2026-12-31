@@ -1,0 +1,18 @@
+{
+  "title": "Write a post on X",
+  "about": "Opens a new X post with your words in it. You press Post.",
+  "say": [
+    "new post on X",
+    "new tweet"
+  ],
+  "sample": "Good morning from the mountains",
+  "tags": [
+    "twitter",
+    "social"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://x.com/intent/post?text={text}",
+    "words": "required"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "title": "Find another word",
+  "about": "Opens a word in a thesaurus.",
+  "say": [
+    "another word for",
+    "synonyms for"
+  ],
+  "sample": "happy",
+  "tags": [
+    "thesaurus",
+    "synonym",
+    "writing"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://www.thesaurus.com/browse/{text}",
+    "words": "required"
+  }
+}

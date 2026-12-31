@@ -44,7 +44,7 @@ export const CATEGORIES: { id: string; label: string }[] = [
   { id: "open", label: "Open things" },
   { id: "write", label: "Notes and lists" },
   { id: "sound", label: "Sound and music" },
-  { id: "screen", label: "Screen" },
+  { id: "screen", label: "Screen and windows" },
   { id: "keys", label: "Tabs and editing" },
   { id: "connect", label: "Phone, home and timers" },
 ];

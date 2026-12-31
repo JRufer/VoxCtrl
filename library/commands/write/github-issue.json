@@ -1,0 +1,28 @@
+{
+  "title": "File a GitHub issue",
+  "about": "Opens a new issue with your words as the title. You press Create.",
+  "say": [
+    "new issue",
+    "file an issue",
+    "file a bug"
+  ],
+  "sample": "the export button does nothing",
+  "tags": [
+    "bug",
+    "developer",
+    "code"
+  ],
+  "settings": [
+    {
+      "key": "repo",
+      "label": "Repository",
+      "example": "sam/recipes",
+      "hint": "The owner and name, as in the address"
+    }
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://github.com/{{repo}}/issues/new?title={text}",
+    "words": "required"
+  }
+}

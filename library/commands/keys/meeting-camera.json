@@ -1,0 +1,42 @@
+{
+  "title": "Turn my camera on or off",
+  "about": "Turns your camera off in the call, or on again. The meeting window has to be in front.",
+  "say": [
+    "turn off my camera",
+    "turn on my camera",
+    "camera off"
+  ],
+  "tags": [
+    "zoom",
+    "teams",
+    "google meet",
+    "video",
+    "call"
+  ],
+  "settings": [
+    {
+      "key": "keys",
+      "label": "Meeting app",
+      "value": "ctrl+e",
+      "options": [
+        {
+          "value": "ctrl+e",
+          "label": "Google Meet"
+        },
+        {
+          "value": "alt+v",
+          "label": "Zoom"
+        },
+        {
+          "value": "ctrl+shift+o",
+          "label": "Microsoft Teams"
+        }
+      ]
+    }
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "{{keys}}",
+    "words": "none"
+  }
+}
