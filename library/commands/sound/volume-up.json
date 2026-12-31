@@ -1,0 +1,18 @@
+{
+  "title": "Turn it up",
+  "about": "Raises the volume a little.",
+  "say": [
+    "turn it up",
+    "volume up",
+    "louder"
+  ],
+  "tags": [
+    "sound",
+    "loud"
+  ],
+  "target": {
+    "delivery": "system",
+    "system_action": "volume_up",
+    "words": "none"
+  }
+}

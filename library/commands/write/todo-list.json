@@ -1,0 +1,34 @@
+{
+  "title": "Add to my to-do list",
+  "about": "Adds a checkbox line to a to-do file. Works with Obsidian and other Markdown apps.",
+  "say": [
+    "to-do list",
+    "add to my to-do list",
+    "todo list",
+    "remind me to"
+  ],
+  "sample": "call the plumber",
+  "tags": [
+    "task",
+    "todo",
+    "checklist",
+    "obsidian"
+  ],
+  "settings": [
+    {
+      "key": "file",
+      "label": "File",
+      "value": "~/VoxCtrl/To-do.md",
+      "hint": "Created the first time. ~ is your home folder"
+    }
+  ],
+  "target": {
+    "delivery": "file",
+    "file_path": "{{file}}",
+    "file_mode": "append",
+    "file_prefix": "- [ ] ",
+    "file_timestamp": false,
+    "file_timestamp_format": "%Y-%m-%d %H:%M",
+    "words": "required"
+  }
+}

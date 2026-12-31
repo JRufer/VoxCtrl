@@ -359,7 +359,8 @@ impl OpenTarget {
         if !has_placeholder(what) {
             return Ok(shellexpand_tilde(what));
         }
-        fill_web_address(what, text)
+        // Dictation ends its sentences; "serendipity." is not the word to look up.
+        fill_web_address(what, text.trim_end_matches(['.', ',']))
             .ok_or_else(|| "Spoken words can only go into a web address, after the site's name.".into())
     }
 }

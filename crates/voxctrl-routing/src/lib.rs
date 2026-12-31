@@ -27,4 +27,6 @@ pub use voxctrl_commands::{
 };
 
 #[cfg(test)]
+mod library_check;
+#[cfg(test)]
 mod tests;

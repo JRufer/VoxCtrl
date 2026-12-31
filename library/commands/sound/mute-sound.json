@@ -1,0 +1,20 @@
+{
+  "title": "Mute the sound",
+  "about": "Mutes the speakers. Say it again to turn the sound back on.",
+  "say": [
+    "mute the sound",
+    "mute",
+    "unmute",
+    "unmute the sound"
+  ],
+  "tags": [
+    "quiet",
+    "silence",
+    "volume"
+  ],
+  "target": {
+    "delivery": "system",
+    "system_action": "mute",
+    "words": "none"
+  }
+}

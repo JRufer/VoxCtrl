@@ -5,6 +5,7 @@
   import { config, configDirty } from "../../stores/config";
   import type { OutputTarget, HotkeyBinding } from "./routing-types";
   import { newOutputTarget, SYSTEM_ACTIONS } from "./routing-types";
+  import CommandLibraryModal from "./CommandLibraryModal.svelte";
   import TargetEditorModal from "./TargetEditorModal.svelte";
   import CustomSelect from "./CustomSelect.svelte";
   import VxIcon from "../ui/VxIcon.svelte";
@@ -60,6 +61,7 @@
   let bindings = $state<HotkeyBinding[]>([]);
   let actionError = $state<string | null>(null);
 
+  let showLibrary = $state(false);
   let editingTarget = $state<OutputTarget | null>(null);
   let isEditingTargetNew = $state(false);
   let originalTargetId = $state<string | null>(null);
@@ -100,6 +102,12 @@
     } catch (e) {
       console.error("Failed to save bindings:", e);
     }
+  }
+
+  async function addFromLibrary(target: OutputTarget) {
+    const next = [...targets, target];
+    await invoke("save_targets", { targets: next });
+    targets = next;
   }
 
   function addNewTarget() {
@@ -185,9 +193,14 @@
         Control how transcribed text is delivered to apps, files, sockets, webhooks, or conversational LLMs.
       </p>
     </div>
-    <button type="button" class="vx-btn vx-primary" onclick={addNewTarget}>
-      <VxIcon name="plus" size={14} /> Add New Output Command
-    </button>
+    <div class="head-actions">
+      <button type="button" class="vx-btn" onclick={addNewTarget}>
+        <VxIcon name="plus" size={14} /> Add New Output Command
+      </button>
+      <button type="button" class="vx-btn vx-primary" onclick={() => (showLibrary = true)}>
+        <VxIcon name="search" size={14} /> Browse the Library
+      </button>
+    </div>
   </div>
 
   {#if activeCfg?.features}
@@ -424,6 +437,10 @@
   </div>
 </section>
 
+{#if showLibrary}
+  <CommandLibraryModal existingTargets={targets} {wake} onAdd={addFromLibrary} onClose={() => (showLibrary = false)} />
+{/if}
+
 {#if editingTarget}
   <TargetEditorModal
     bind:editingTarget
@@ -467,6 +484,13 @@
   .unit {
     font-size: 12px;
     color: var(--vx-txt-2);
+  }
+
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
   }
 
   .targets-section {

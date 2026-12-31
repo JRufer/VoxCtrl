@@ -1,0 +1,17 @@
+{
+  "title": "Close this tab",
+  "about": "Closes the tab you are looking at.",
+  "say": [
+    "close this tab",
+    "close tab",
+    "close the tab"
+  ],
+  "tags": [
+    "browser"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+w",
+    "words": "none"
+  }
+}

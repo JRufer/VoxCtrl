@@ -1,0 +1,32 @@
+{
+  "title": "Add to my shopping list",
+  "about": "Adds a line to a shopping list file.",
+  "say": [
+    "shopping list",
+    "grocery list",
+    "we need to buy"
+  ],
+  "sample": "eggs and oat milk",
+  "tags": [
+    "groceries",
+    "food",
+    "buy"
+  ],
+  "settings": [
+    {
+      "key": "file",
+      "label": "File",
+      "value": "~/VoxCtrl/Shopping.md",
+      "hint": "Created the first time. ~ is your home folder"
+    }
+  ],
+  "target": {
+    "delivery": "file",
+    "file_path": "{{file}}",
+    "file_mode": "append",
+    "file_prefix": "- [ ] ",
+    "file_timestamp": false,
+    "file_timestamp_format": "%Y-%m-%d %H:%M",
+    "words": "required"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "title": "Open Task Manager",
+  "about": "Shows what is running and what is slowing the computer down.",
+  "say": [
+    "open task manager",
+    "task manager",
+    "what's slowing my computer down"
+  ],
+  "tags": [
+    "process",
+    "memory",
+    "slow"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "taskmgr.exe",
+    "words": "none"
+  }
+}

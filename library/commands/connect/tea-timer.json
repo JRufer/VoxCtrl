@@ -1,0 +1,41 @@
+{
+  "title": "Start a timer",
+  "about": "Shows a notification when the time is up.",
+  "say": [
+    "start the tea timer",
+    "start my timer",
+    "start the timer"
+  ],
+  "tags": [
+    "alarm",
+    "minutes",
+    "countdown",
+    "cooking"
+  ],
+  "platforms": [
+    "linux"
+  ],
+  "needs": {
+    "linux": [
+      [
+        "systemd-run"
+      ],
+      [
+        "notify-send"
+      ]
+    ]
+  },
+  "settings": [
+    {
+      "key": "minutes",
+      "label": "Minutes",
+      "value": "5",
+      "kind": "number"
+    }
+  ],
+  "target": {
+    "delivery": "exec",
+    "command": "systemd-run --user --on-active={{minutes}}m notify-send \"VoxCtrl\" \"Your {{minutes}} minutes are up\"",
+    "words": "none"
+  }
+}

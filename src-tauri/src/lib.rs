@@ -921,6 +921,8 @@ pub fn run() {
             stop_tts,
             reset_chat_conversation,
             test_chat_target,
+            try_output_command,
+            missing_programs,
             set_hotkeys_inhibited,
             add_custom_voice,
             account::account_status,

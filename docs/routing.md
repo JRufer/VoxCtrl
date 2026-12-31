@@ -476,6 +476,36 @@ the unanswered turn is rolled back so it is not resent on the next dictation.
 
 ---
 
+### The command library
+
+**Settings → Output Commands → Browse the Library** lists ready-made output
+commands. Adding one asks for the phrase to say and any setting it needs (a
+folder, a language), can run it once with **Try it now**, and then saves an
+ordinary `[[target]]` that can be edited like any other. Only commands for the
+system VoxCtrl runs on are shown, and a phrase another command already uses is
+refused.
+
+Each command is one file, `library/commands/<category>/<id>.json`, built into
+the app:
+
+| Field | Meaning |
+|---|---|
+| `title`, `about` | What the list shows |
+| `say` | Phrases, best first; the first becomes the command's name |
+| `sample` | Example words after the name; left out when it takes none |
+| `tags` | Extra words the search finds it by |
+| `platforms` | `linux`, `windows`; both when left out |
+| `needs` | Per system, groups of programs; one of each group must be installed |
+| `settings` | What to ask for: `key`, `label`, `value` or `example`, `hint`, `options`, `kind` (`number` or `name`) |
+| `target` | The output command, with `{{key}}` where a setting goes |
+
+`crates/voxctrl-routing/src/library_check.rs` fails the build's tests when a
+command breaks a rule: spoken words only as text in a file, message, search or
+single argument; no shell; only reviewed programs; no setting that could add
+arguments to a command line; and every phrase, with the whole library added at
+once, has to reach its own command. A new category also needs a line in
+`src/lib/Settings/command-library.ts`.
+
 ### Per-Target Processing
 
 Each target can override global post-processing settings. All fields are optional (`null` = inherit global config). Snippet expansion is not among them — snippets always apply, and are switched off only by defining none.

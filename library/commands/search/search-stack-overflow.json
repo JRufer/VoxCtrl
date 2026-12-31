@@ -1,0 +1,19 @@
+{
+  "title": "Search Stack Overflow",
+  "about": "Finds programming answers.",
+  "say": [
+    "search Stack Overflow for",
+    "search Stack Overflow"
+  ],
+  "sample": "reverse a string in Rust",
+  "tags": [
+    "code",
+    "developer",
+    "programming"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://stackoverflow.com/search?q={text}",
+    "words": "required"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "title": "Search YouTube",
+  "about": "Finds videos on YouTube.",
+  "say": [
+    "search YouTube for",
+    "search YouTube",
+    "find a video about"
+  ],
+  "sample": "lo-fi beats",
+  "tags": [
+    "video",
+    "music",
+    "watch"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://www.youtube.com/results?search_query={text}",
+    "words": "required"
+  }
+}

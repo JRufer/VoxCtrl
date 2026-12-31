@@ -1,0 +1,20 @@
+{
+  "title": "Draft an email",
+  "about": "Opens a new Gmail message with your words in it. Nothing is sent until you send it.",
+  "say": [
+    "draft an email",
+    "start an email",
+    "compose an email"
+  ],
+  "sample": "Hi Sam, are we still on for Friday?",
+  "tags": [
+    "gmail",
+    "mail",
+    "compose"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://mail.google.com/mail/?view=cm&fs=1&body={text}",
+    "words": "required"
+  }
+}

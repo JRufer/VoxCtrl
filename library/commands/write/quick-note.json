@@ -1,0 +1,32 @@
+{
+  "title": "Take a note",
+  "about": "Adds a line to a notes file.",
+  "say": [
+    "take a note",
+    "make a note",
+    "note to self"
+  ],
+  "sample": "the spare key is with Sam",
+  "tags": [
+    "notes",
+    "remember",
+    "jot"
+  ],
+  "settings": [
+    {
+      "key": "file",
+      "label": "File",
+      "value": "~/VoxCtrl/Notes.md",
+      "hint": "Created the first time. ~ is your home folder"
+    }
+  ],
+  "target": {
+    "delivery": "file",
+    "file_path": "{{file}}",
+    "file_mode": "append",
+    "file_prefix": "- ",
+    "file_timestamp": true,
+    "file_timestamp_format": "%Y-%m-%d %H:%M",
+    "words": "required"
+  }
+}

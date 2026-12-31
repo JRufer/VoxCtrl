@@ -1,0 +1,18 @@
+{
+  "title": "Find on this page",
+  "about": "Opens the search box of the page or document.",
+  "say": [
+    "find on this page",
+    "search this page"
+  ],
+  "tags": [
+    "browser",
+    "document",
+    "search"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+f",
+    "words": "none"
+  }
+}

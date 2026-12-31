@@ -1,0 +1,61 @@
+{
+  "title": "Search Amazon",
+  "about": "Finds products on Amazon.",
+  "say": [
+    "search Amazon for",
+    "search Amazon",
+    "shop for"
+  ],
+  "sample": "USB-C cable",
+  "tags": [
+    "shopping",
+    "buy",
+    "store"
+  ],
+  "settings": [
+    {
+      "key": "site",
+      "label": "Amazon site",
+      "value": "www.amazon.com",
+      "options": [
+        {
+          "value": "www.amazon.com",
+          "label": "amazon.com"
+        },
+        {
+          "value": "www.amazon.co.uk",
+          "label": "amazon.co.uk"
+        },
+        {
+          "value": "www.amazon.ca",
+          "label": "amazon.ca"
+        },
+        {
+          "value": "www.amazon.com.au",
+          "label": "amazon.com.au"
+        },
+        {
+          "value": "www.amazon.de",
+          "label": "amazon.de"
+        },
+        {
+          "value": "www.amazon.fr",
+          "label": "amazon.fr"
+        },
+        {
+          "value": "www.amazon.it",
+          "label": "amazon.it"
+        },
+        {
+          "value": "www.amazon.es",
+          "label": "amazon.es"
+        }
+      ]
+    }
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://{{site}}/s?k={text}",
+    "words": "required"
+  }
+}

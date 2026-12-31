@@ -1,0 +1,34 @@
+{
+  "title": "Send to my phone",
+  "about": "Sends what you said to your phone as a notification, through the free ntfy app. Anyone who knows the topic name can read it, so pick one that is hard to guess.",
+  "say": [
+    "send to my phone",
+    "text my phone"
+  ],
+  "sample": "the parking spot is B14",
+  "tags": [
+    "ntfy",
+    "notification",
+    "mobile",
+    "push"
+  ],
+  "settings": [
+    {
+      "key": "topic",
+      "label": "Your ntfy topic",
+      "example": "sam-kitchen-7391",
+      "hint": "The topic you subscribed to in the ntfy app",
+      "kind": "name"
+    }
+  ],
+  "target": {
+    "delivery": "http",
+    "http_url": "https://ntfy.sh/",
+    "http_method": "POST",
+    "http_json_template": {
+      "topic": "{{topic}}",
+      "message": "{text}"
+    },
+    "words": "required"
+  }
+}

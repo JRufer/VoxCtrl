@@ -1,0 +1,21 @@
+{
+  "title": "Play or pause",
+  "about": "Pauses what is playing, or starts it again.",
+  "say": [
+    "pause the music",
+    "play the music",
+    "pause",
+    "resume the music"
+  ],
+  "tags": [
+    "media",
+    "song",
+    "video",
+    "stop"
+  ],
+  "target": {
+    "delivery": "system",
+    "system_action": "play_pause",
+    "words": "none"
+  }
+}
