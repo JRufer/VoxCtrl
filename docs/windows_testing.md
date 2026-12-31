@@ -20,7 +20,8 @@ This should take about fifteen minutes.
    **Run anyway**.
 3. Follow the installer steps, then launch VoxCtrl.
 
-Windows 10 (version 21H2 or newer) or Windows 11. Nothing else to install first.
+Windows 10 (version 21H2 or newer) or Windows 11. Nothing else to install first: if Microsoft's
+Visual C++ runtime is missing, the installer downloads it and Windows asks for permission.
 
 ## 2. First run & Setup Wizard
 
