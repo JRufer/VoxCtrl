@@ -1,0 +1,31 @@
+{
+  "title": "Post in Google Chat",
+  "about": "Posts what you say in one Google Chat space.",
+  "say": [
+    "post in Google Chat",
+    "Google Chat message"
+  ],
+  "sample": "lunch is here",
+  "tags": [
+    "chat",
+    "space",
+    "work"
+  ],
+  "settings": [
+    {
+      "key": "address",
+      "label": "Google Chat webhook address",
+      "example": "https://chat.googleapis.com/v1/spaces/XXXX/messages",
+      "hint": "Space settings, Apps and integrations, Webhooks. Keep it to yourself"
+    }
+  ],
+  "target": {
+    "delivery": "http",
+    "http_url": "{{address}}",
+    "http_method": "POST",
+    "http_json_template": {
+      "text": "{text}"
+    },
+    "words": "required"
+  }
+}

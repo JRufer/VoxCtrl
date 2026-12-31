@@ -1,0 +1,18 @@
+{
+  "title": "Start a numbered list",
+  "about": "Turns the lines into a numbered list in Google Docs and Gmail.",
+  "say": [
+    "start a numbered list",
+    "make this a numbered list"
+  ],
+  "tags": [
+    "format",
+    "google docs",
+    "gmail"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+shift+7",
+    "words": "none"
+  }
+}

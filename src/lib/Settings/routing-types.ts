@@ -28,6 +28,41 @@ export const SYSTEM_ACTIONS: { value: SystemAction; label: string }[] = [
   { value: "screenshot", label: "Take a screenshot" },
 ];
 
+export type Question =
+  | "time"
+  | "date"
+  | "week_number"
+  | "battery"
+  | "disk_space"
+  | "memory"
+  | "uptime"
+  | "ip_address"
+  | "selection"
+  | "commands";
+
+/** What an Answer command can be asked; `answer` completes "Says …". */
+export const QUESTIONS: { value: Question; label: string; answer: string }[] = [
+  { value: "time", label: "What time it is", answer: "the time" },
+  { value: "date", label: "What day it is", answer: "today's date" },
+  { value: "week_number", label: "The week number", answer: "the week number" },
+  { value: "battery", label: "How full the battery is", answer: "how full the battery is" },
+  { value: "disk_space", label: "How much disk space is left", answer: "how much disk space is left" },
+  { value: "memory", label: "How much memory is in use", answer: "how much memory is in use" },
+  { value: "uptime", label: "How long the computer has been on", answer: "how long the computer has been on" },
+  { value: "ip_address", label: "This computer's network address", answer: "this computer's network address" },
+  { value: "selection", label: "Read the selected text", answer: "the text you selected" },
+  { value: "commands", label: "What can I say? (opens the list)", answer: "what you can say" },
+];
+
+/** One command a routine runs, and what to say to it. */
+export interface RoutineStep {
+  target: string;
+  text?: string;
+}
+
+/** Whether a command can be part of a routine (crates/voxctrl-routing/src/router.rs). */
+export const canBeStep = (t: OutputTarget) => t.delivery !== "routine" && t.delivery !== "command";
+
 export interface OutputTarget {
   id: string;
   label: string;
@@ -42,6 +77,10 @@ export interface OutputTarget {
   /** Shortcuts such as "ctrl+shift+t", separated by spaces. */
   keys?: string;
   system_action?: SystemAction;
+  question?: Question;
+  /** "both" (say and show), "speak" or "show". */
+  answer_mode?: string;
+  steps?: RoutineStep[];
   pipe_path?: string;
   socket_host?: string;
   socket_port?: number;

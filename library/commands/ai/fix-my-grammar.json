@@ -1,0 +1,40 @@
+{
+  "title": "Clean up my wording",
+  "about": "Types what you say with the grammar and flow fixed.",
+  "say": [
+    "clean this up",
+    "fix my grammar"
+  ],
+  "sample": "me and him was going to the store but it were closed",
+  "tags": [
+    "proofread",
+    "edit",
+    "rewrite"
+  ],
+  "settings": [
+    {
+      "key": "server",
+      "label": "AI server",
+      "value": "http://localhost:11434",
+      "hint": "Ollama, LM Studio or any OpenAI-compatible server. If it needs a key, add the key with Edit afterwards",
+      "from": "ai_server"
+    },
+    {
+      "key": "model",
+      "label": "Model",
+      "value": "llama3.2",
+      "hint": "A model your server has",
+      "from": "ai_model"
+    }
+  ],
+  "target": {
+    "delivery": "chat",
+    "chat_provider": "openai",
+    "chat_url": "{{server}}",
+    "chat_model": "{{model}}",
+    "chat_system_prompt": "Correct the grammar and flow of the user's text and keep its meaning and tone. Reply with the text only: no introduction, no quotes, no explanation.",
+    "chat_reply_mode": "inject",
+    "chat_max_history": 1,
+    "words": "required"
+  }
+}

@@ -4,6 +4,8 @@ import { get } from "svelte/store";
 import type { AppConfig } from "../../stores/config";
 import type { GestureId } from "./wizard-data";
 import { GESTURES, STEP_LABELS } from "./wizard-data";
+import { LIBRARY, STARTERS_TICKED, addedFrom, buildAsIs } from "../Settings/command-library";
+import type { OutputTarget } from "../Settings/routing-types";
 
 /**
  * Cross-step state for the first-run wizard.
@@ -116,6 +118,32 @@ class WizardState {
    *  a choice already made. */
   engineChosen = $state(false);
   modelChosen = $state(false);
+
+  /** Library commands ticked on the commands step. */
+  starters = $state<string[]>([...STARTERS_TICKED]);
+  /** The ones this run of the wizard has added, so that unticking takes only those out again. */
+  private startersAdded: string[] = [];
+
+  /**
+   * Add the ticked commands, once each: a second run of the wizard, or a
+   * command added in Settings, leaves what is there as it is.
+   */
+  async saveStarters(offered: string[]): Promise<void> {
+    const before = await invoke<OutputTarget[]>("get_targets");
+    const wanted = offered.filter((id) => this.starters.includes(id));
+    const dropped = this.startersAdded.filter((id) => !wanted.includes(id));
+    let targets = before.filter((t) => !dropped.includes(t.id));
+    const added: string[] = [];
+    for (const command of wanted.map((id) => LIBRARY.find((c) => c.id === id)!)) {
+      if (addedFrom(command, targets).length > 0) continue;
+      const target = buildAsIs(command, targets);
+      targets = [...targets, target];
+      added.push(target.id);
+    }
+    if (added.length === 0 && targets.length === before.length) return;
+    await invoke("save_targets", { targets });
+    this.startersAdded = [...this.startersAdded.filter((id) => wanted.includes(id)), ...added];
+  }
 
   get gestureInfo() {
     return GESTURES.find((g) => g.id === this.gesture) ?? GESTURES[2];
@@ -266,6 +294,8 @@ class WizardState {
     this.issues = [];
     this.engineChosen = false;
     this.modelChosen = false;
+    this.starters = [...STARTERS_TICKED];
+    this.startersAdded = [];
   }
 }
 

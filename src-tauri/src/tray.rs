@@ -197,6 +197,7 @@ pub fn create_tray(app: &tauri::App) -> Result<tauri::tray::TrayIcon, tauri::Err
 
     let settings_i = tauri::menu::MenuItem::with_id(app, "settings", "⚙  Settings", true, None::<&str>)?;
     let history_i = tauri::menu::MenuItem::with_id(app, "history", "🕘  History", true, None::<&str>)?;
+    let commands_i = tauri::menu::MenuItem::with_id(app, "commands", "💬  What you can say", true, None::<&str>)?;
     let setup_i = tauri::menu::MenuItem::with_id(app, "setup", TRAY_SETUP_OK, true, None::<&str>)?;
     let update_i = tauri::menu::MenuItem::with_id(app, "update", TRAY_CHECK_FOR_UPDATES, true, None::<&str>)?;
     let tts_memory_i = tauri::menu::CheckMenuItem::with_id(
@@ -213,7 +214,7 @@ pub fn create_tray(app: &tauri::App) -> Result<tauri::tray::TrayIcon, tauri::Err
     let quit_i = tauri::menu::MenuItem::with_id(app, "quit", "Quit VoxCtrl", true, None::<&str>)?;
     let menu = tauri::menu::Menu::with_items(
         app,
-        &[&settings_i, &history_i, &setup_i, &tts_memory_i, &update_i, &separator, &quit_i],
+        &[&settings_i, &history_i, &commands_i, &setup_i, &tts_memory_i, &update_i, &separator, &quit_i],
     )?;
     let _ = NOTES_ITEMS.set(NotesItems {
         menu: menu.clone(),
@@ -239,6 +240,11 @@ pub fn create_tray(app: &tauri::App) -> Result<tauri::tray::TrayIcon, tauri::Err
                 "history" => {
                     if let Err(e) = crate::window::open_history_window(app) {
                         tracing::error!("Could not open History: {e}");
+                    }
+                }
+                "commands" => {
+                    if let Err(e) = crate::window::open_commands_window(app) {
+                        tracing::error!("{e}");
                     }
                 }
                 "notes" => {

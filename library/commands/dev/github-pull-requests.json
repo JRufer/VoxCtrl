@@ -1,0 +1,18 @@
+{
+  "title": "Open my pull requests",
+  "about": "Opens the pull requests you opened on GitHub.",
+  "say": [
+    "open my pull requests",
+    "show my pull requests"
+  ],
+  "tags": [
+    "code",
+    "review",
+    "pr"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://github.com/pulls",
+    "words": "none"
+  }
+}

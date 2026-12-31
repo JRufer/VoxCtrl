@@ -1,0 +1,18 @@
+{
+  "title": "Open the developer tools",
+  "about": "Shows the developer tools in your browser.",
+  "say": [
+    "open the developer tools",
+    "open dev tools"
+  ],
+  "tags": [
+    "browser",
+    "inspect",
+    "web"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "f12",
+    "words": "none"
+  }
+}

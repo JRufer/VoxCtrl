@@ -1,0 +1,40 @@
+{
+  "title": "Say it casually",
+  "about": "Types a relaxed, friendly version of what you say.",
+  "say": [
+    "say it casually",
+    "casually say"
+  ],
+  "sample": "I would like to inquire whether you are available this evening",
+  "tags": [
+    "tone",
+    "chat",
+    "friendly"
+  ],
+  "settings": [
+    {
+      "key": "server",
+      "label": "AI server",
+      "value": "http://localhost:11434",
+      "hint": "Ollama, LM Studio or any OpenAI-compatible server. If it needs a key, add the key with Edit afterwards",
+      "from": "ai_server"
+    },
+    {
+      "key": "model",
+      "label": "Model",
+      "value": "llama3.2",
+      "hint": "A model your server has",
+      "from": "ai_model"
+    }
+  ],
+  "target": {
+    "delivery": "chat",
+    "chat_provider": "openai",
+    "chat_url": "{{server}}",
+    "chat_model": "{{model}}",
+    "chat_system_prompt": "Rewrite the user's text so it sounds relaxed and friendly, as in a chat message. Reply with the text only: no introduction, no quotes, no explanation.",
+    "chat_reply_mode": "inject",
+    "chat_max_history": 1,
+    "words": "required"
+  }
+}

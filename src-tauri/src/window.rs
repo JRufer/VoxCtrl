@@ -18,6 +18,8 @@ pub const WIZARD_WINDOW: &str = "wizard";
 pub const UPDATE_WINDOW: &str = "update";
 /// Label of the dictation history window (tray → History).
 pub const HISTORY_WINDOW: &str = "history";
+/// Label of the list of voice commands (tray → What you can say).
+pub const COMMANDS_WINDOW: &str = "commands";
 /// Label of the window with recorded notes (tray → Notes).
 pub const NOTES_WINDOW: &str = "notes";
 
@@ -822,6 +824,28 @@ pub fn open_history_window(app: &tauri::AppHandle) -> Result<(), String> {
         .map_err(|e| format!("Could not open History: {e}"))?;
 
     fit_to_display(&window, (720.0, 780.0), (480.0, 420.0));
+    show_and_focus_window(&window);
+    Ok(())
+}
+
+/// Show what can be said ("What can I say?"), building the window if it has been closed.
+pub fn open_commands_window(app: &tauri::AppHandle) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window(COMMANDS_WINDOW) {
+        show_and_focus_window(&existing);
+        return Ok(());
+    }
+
+    let window = tauri::WebviewWindowBuilder::new(app, COMMANDS_WINDOW, tauri::WebviewUrl::App("/commands".into()))
+        .title("VoxCtrl: what you can say")
+        .inner_size(620.0, 720.0)
+        .min_inner_size(420.0, 380.0)
+        .center()
+        .resizable(true)
+        .decorations(true)
+        .build()
+        .map_err(|e| format!("Could not open the list of commands: {e}"))?;
+
+    fit_to_display(&window, (620.0, 720.0), (420.0, 380.0));
     show_and_focus_window(&window);
     Ok(())
 }

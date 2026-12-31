@@ -1,0 +1,17 @@
+{
+  "title": "Open the map",
+  "about": "Opens Google Maps.",
+  "say": [
+    "open the map",
+    "open Google Maps"
+  ],
+  "tags": [
+    "location",
+    "directions"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://www.google.com/maps",
+    "words": "none"
+  }
+}

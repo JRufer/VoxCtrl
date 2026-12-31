@@ -1,0 +1,31 @@
+{
+  "title": "Log something about the house",
+  "about": "Keeps repairs and maintenance in one place.",
+  "say": [
+    "house log",
+    "log a repair"
+  ],
+  "sample": "changed the furnace filter",
+  "tags": [
+    "maintenance",
+    "home",
+    "repair"
+  ],
+  "settings": [
+    {
+      "key": "file",
+      "label": "File",
+      "value": "~/VoxCtrl/House.md",
+      "hint": "Created the first time. ~ is your home folder"
+    }
+  ],
+  "target": {
+    "delivery": "file",
+    "file_path": "{{file}}",
+    "file_mode": "append",
+    "file_prefix": "- ",
+    "file_timestamp": true,
+    "file_timestamp_format": "%Y-%m-%d",
+    "words": "required"
+  }
+}

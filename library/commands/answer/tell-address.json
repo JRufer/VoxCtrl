@@ -1,0 +1,19 @@
+{
+  "title": "What is this computer's address?",
+  "about": "Shows the address other devices on your network can reach this computer at.",
+  "say": [
+    "what's my IP address",
+    "show my IP address"
+  ],
+  "tags": [
+    "network",
+    "ip",
+    "lan"
+  ],
+  "target": {
+    "delivery": "answer",
+    "question": "ip_address",
+    "answer_mode": "show",
+    "words": "none"
+  }
+}

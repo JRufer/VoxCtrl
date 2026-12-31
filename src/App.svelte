@@ -6,6 +6,7 @@
   import SetupWizard from "./lib/Wizard/SetupWizard.svelte";
   import UpdateDialog from "./lib/Update/UpdateDialog.svelte";
   import HistoryWindow from "./lib/History/HistoryWindow.svelte";
+  import CommandsWindow from "./lib/Commands/CommandsWindow.svelte";
   import NotesWindow from "./lib/Notes/NotesWindow.svelte";
 
   // Determine which view to render based on the URL path
@@ -18,6 +19,7 @@
     if (path.startsWith("/update")) return "update";
     if (path.startsWith("/history")) return "history";
     if (path.startsWith("/notes")) return "notes";
+    if (path.startsWith("/commands")) return "commands";
     return "settings";
   }
 
@@ -40,6 +42,8 @@
   <HistoryWindow />
 {:else if view === "notes"}
   <NotesWindow />
+{:else if view === "commands"}
+  <CommandsWindow />
 {:else}
   <Settings />
 {/if}

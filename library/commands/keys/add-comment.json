@@ -1,0 +1,18 @@
+{
+  "title": "Comment on this",
+  "about": "Starts a comment on the selected text in Google Docs and Word.",
+  "say": [
+    "comment on this",
+    "add a comment here"
+  ],
+  "tags": [
+    "review",
+    "google docs",
+    "word"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+alt+m",
+    "words": "none"
+  }
+}

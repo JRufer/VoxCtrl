@@ -849,8 +849,10 @@ pub fn spawn_text_delivery_worker(
                             voxctrl_routing::targets::notify_command_trigger(&matched_label, &parsed.payload);
 
                             let leads_to_speech = matched_target.is_some_and(|t| {
-                                t.delivery == voxctrl_routing::DeliveryType::Speak
-                                    || t.response_pipe.as_deref().is_some_and(|p| !p.trim().is_empty())
+                                matches!(
+                                    t.delivery,
+                                    voxctrl_routing::DeliveryType::Speak | voxctrl_routing::DeliveryType::Answer
+                                ) || t.response_pipe.as_deref().is_some_and(|p| !p.trim().is_empty())
                             });
                             if leads_to_speech {
                                 let state_c = state.clone();

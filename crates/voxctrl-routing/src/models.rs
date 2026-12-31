@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::answers::Question;
 use crate::system_control::SystemAction;
 
 // ── Gesture types ─────────────────────────────────────────────────────────────
@@ -127,6 +128,10 @@ pub enum DeliveryType {
     Keys,
     /// Sound, media, screen lock, screenshot.
     System,
+    /// Answer a question about this computer, out loud or on screen.
+    Answer,
+    /// Run other commands, one after another.
+    Routine,
 }
 
 /// What the UI calls the built-in `default` target when it has no label.
@@ -187,6 +192,16 @@ pub enum SpokenWords {
     None,
 }
 
+/// One command a routine runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoutineStep {
+    /// The id of the output command.
+    pub target: String,
+    /// What to give a command that takes words.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+}
+
 // ── Output target ─────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -217,6 +232,17 @@ pub struct OutputTarget {
     // System
     #[serde(default)]
     pub system_action: Option<SystemAction>,
+
+    // Answer
+    #[serde(default)]
+    pub question: Option<Question>,
+    /// `both` (say it and show it), `speak` or `show`.
+    #[serde(default = "default_answer_mode")]
+    pub answer_mode: String,
+
+    // Routine
+    #[serde(default)]
+    pub steps: Vec<RoutineStep>,
 
     // Pipe
     pub pipe_path: Option<String>,
@@ -304,6 +330,9 @@ pub struct OutputTarget {
     pub response_pipe: Option<String>,
 }
 
+pub(crate) fn default_answer_mode() -> String {
+    "both".into()
+}
 fn bool_true() -> bool {
     true
 }
@@ -346,6 +375,9 @@ impl OutputTarget {
             open: None,
             keys: None,
             system_action: None,
+            question: None,
+            answer_mode: default_answer_mode(),
+            steps: Vec::new(),
             pipe_path: None,
             socket_host: None,
             socket_port: None,

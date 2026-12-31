@@ -1,0 +1,18 @@
+{
+  "title": "Go back in the video",
+  "about": "Jumps back ten seconds on YouTube.",
+  "say": [
+    "rewind",
+    "jump back"
+  ],
+  "tags": [
+    "youtube",
+    "watch",
+    "replay"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "j",
+    "words": "none"
+  }
+}

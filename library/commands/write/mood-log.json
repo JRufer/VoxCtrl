@@ -1,0 +1,31 @@
+{
+  "title": "Log how I feel",
+  "about": "Adds the date, the time and how you feel to a file.",
+  "say": [
+    "I'm feeling",
+    "log my mood"
+  ],
+  "sample": "rested and ready for the week",
+  "tags": [
+    "health",
+    "feelings",
+    "diary"
+  ],
+  "settings": [
+    {
+      "key": "file",
+      "label": "File",
+      "value": "~/VoxCtrl/Mood.md",
+      "hint": "Created the first time. ~ is your home folder"
+    }
+  ],
+  "target": {
+    "delivery": "file",
+    "file_path": "{{file}}",
+    "file_mode": "append",
+    "file_prefix": "- ",
+    "file_timestamp": true,
+    "file_timestamp_format": "%Y-%m-%d %H:%M",
+    "words": "required"
+  }
+}

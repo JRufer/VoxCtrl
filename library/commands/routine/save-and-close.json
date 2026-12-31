@@ -1,0 +1,24 @@
+{
+  "title": "Save and close",
+  "about": "Saves your work, then closes the window.",
+  "say": [
+    "save and close",
+    "save and close this"
+  ],
+  "tags": [
+    "done",
+    "finish"
+  ],
+  "target": {
+    "delivery": "routine",
+    "steps": [
+      {
+        "target": "save-file"
+      },
+      {
+        "target": "close-window"
+      }
+    ],
+    "words": "none"
+  }
+}

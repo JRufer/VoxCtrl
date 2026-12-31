@@ -1,0 +1,20 @@
+{
+  "title": "How much disk space is left?",
+  "about": "Says how much room is left on the disk your home folder is on.",
+  "say": [
+    "how much disk space is left",
+    "how full is my disk",
+    "disk space"
+  ],
+  "tags": [
+    "storage",
+    "drive",
+    "full"
+  ],
+  "target": {
+    "delivery": "answer",
+    "question": "disk_space",
+    "answer_mode": "both",
+    "words": "none"
+  }
+}

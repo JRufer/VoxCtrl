@@ -1,0 +1,40 @@
+{
+  "title": "Suggest a title",
+  "about": "Reads out three possible titles.",
+  "say": [
+    "suggest a title for",
+    "title ideas for"
+  ],
+  "sample": "a blog post about growing tomatoes on a balcony",
+  "tags": [
+    "headline",
+    "name",
+    "writing"
+  ],
+  "settings": [
+    {
+      "key": "server",
+      "label": "AI server",
+      "value": "http://localhost:11434",
+      "hint": "Ollama, LM Studio or any OpenAI-compatible server. If it needs a key, add the key with Edit afterwards",
+      "from": "ai_server"
+    },
+    {
+      "key": "model",
+      "label": "Model",
+      "value": "llama3.2",
+      "hint": "A model your server has",
+      "from": "ai_model"
+    }
+  ],
+  "target": {
+    "delivery": "chat",
+    "chat_provider": "openai",
+    "chat_url": "{{server}}",
+    "chat_model": "{{model}}",
+    "chat_system_prompt": "Suggest three short titles for what the user describes. Your reply is read aloud, so answer in one to three short sentences without lists or formatting.",
+    "chat_reply_mode": "speak",
+    "chat_max_history": 1,
+    "words": "required"
+  }
+}

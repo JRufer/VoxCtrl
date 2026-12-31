@@ -591,6 +591,7 @@ pub fn run() {
             // Register Speak target callback
             services::register_speak_target(app.handle());
             services::register_vox_ai_target(app.handle());
+            services::register_answers(app.handle());
 
             // Register Command trigger target callback
             services::register_command_trigger_target(app.handle());
@@ -829,6 +830,7 @@ pub fn run() {
             send_history_entry,
             speak_history_entry,
             open_history,
+            open_commands,
             get_custom_overlays,
             get_custom_overlay,
             detect_focused_app,

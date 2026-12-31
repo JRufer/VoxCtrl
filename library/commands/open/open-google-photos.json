@@ -1,0 +1,16 @@
+{
+  "title": "Open Google Photos",
+  "about": "Opens your pictures in Google Photos.",
+  "say": [
+    "open Google Photos"
+  ],
+  "tags": [
+    "pictures",
+    "album"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://photos.google.com/",
+    "words": "none"
+  }
+}

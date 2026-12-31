@@ -1,0 +1,37 @@
+{
+  "title": "Tell Home Assistant something",
+  "about": "Sends what you say to an automation, for example to announce it on a speaker.",
+  "say": [
+    "announce",
+    "announce in the house"
+  ],
+  "sample": "dinner is ready",
+  "tags": [
+    "smart home",
+    "speaker",
+    "broadcast"
+  ],
+  "settings": [
+    {
+      "key": "server",
+      "label": "Home Assistant address",
+      "value": "http://homeassistant.local:8123"
+    },
+    {
+      "key": "webhook",
+      "label": "Webhook ID",
+      "example": "announce-5f2c",
+      "hint": "From the automation's Webhook trigger. The words arrive as trigger.json.message",
+      "kind": "name"
+    }
+  ],
+  "target": {
+    "delivery": "http",
+    "http_url": "{{server}}/api/webhook/{{webhook}}",
+    "http_method": "POST",
+    "http_json_template": {
+      "message": "{text}"
+    },
+    "words": "required"
+  }
+}

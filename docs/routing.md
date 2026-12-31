@@ -245,8 +245,62 @@ words = "none"
 | `lock_screen` | `loginctl`, else `xdg-screensaver` | Windows' own lock |
 | `screenshot` | `spectacle`, `gnome-screenshot` or `flameshot` | Win+Shift+S |
 
-In the editor these three types set `words` themselves. In a hand-written file,
+In the editor these types, and the two below, set `words` themselves. In a hand-written file,
 add `words = "none"` for a command that is only its name.
+
+#### `answer` — Answer a Question
+VoxCtrl answers the question itself, out loud, on the overlay's card, or both.
+Nothing leaves the computer.
+
+```toml
+[[target]]
+id = "disk"
+label = "How much disk space is left"
+delivery = "answer"
+question = "disk_space"
+answer_mode = "both"      # Default: "both"; or "speak" or "show"
+words = "none"
+```
+
+| `question` | The answer |
+|---|---|
+| `time`, `date`, `week_number` | From the computer's clock; the time is written the way your system does (3:05 PM or 15:05) |
+| `battery` | Percent, and whether it is plugged in |
+| `disk_space` | Free and total space on the disk your home folder is on |
+| `memory`, `uptime` | Memory in use; time since the last start |
+| `ip_address` | The address other devices on your network reach this computer at |
+| `selection` | Reads back the text selected in the focused window (not in terminals) |
+| `commands` | "What can I say?": opens the list of everything you can say, also in the tray menu |
+
+Speaking needs Text-to-Speech turned on; without it the answer is shown, also
+with `answer_mode = "speak"`. While your AI agent has the card, the answer comes
+as a notification.
+
+---
+
+#### `routine` — Run Several Commands
+Runs other output commands in order, about half a second apart.
+
+```toml
+[[target]]
+id = "movie"
+label = "Movie mode"
+delivery = "routine"
+words = "none"
+
+[[target.steps]]
+target = "set-volume"     # The id of the command
+text = "60"               # What to say to it, for a command that takes words
+
+[[target.steps]]
+target = "full-screen"
+```
+
+A step that fails doesn't stop the ones after it; a notification says which it
+was. A routine can't contain another routine or a Voice Command Router. Settings
+won't delete a command while a routine uses it.
+
+---
 
 ---
 
@@ -496,13 +550,14 @@ the app:
 | `tags` | Extra words the search finds it by |
 | `platforms` | `linux`, `windows`; both when left out |
 | `needs` | Per system, groups of programs; one of each group must be installed |
-| `settings` | What to ask for: `key`, `label`, `value` or `example`, `hint`, `options`, `kind` (`number` or `name`) |
-| `target` | The output command, with `{{key}}` where a setting goes |
+| `settings` | What to ask for: `key`, `label`, `value` or `example`, `hint`, `options`, `kind` (`number` or `name`), `from` (`ai_server`, `ai_model`: start as what is set under OpenAI API) |
+| `target` | The output command, with `{{key}}` where a setting goes. A routine's `steps` name other library commands, which are added with it |
 
 `crates/voxctrl-routing/src/library_check.rs` fails the build's tests when a
 command breaks a rule: spoken words only as text in a file, message, search or
 single argument; no shell; only reviewed programs; no setting that could add
-arguments to a command line; and every phrase, with the whole library added at
+arguments to a command line; AI helpers only through the person's own server,
+with the reply used as text; and every phrase, with the whole library added at
 once, has to reach its own command. A new category also needs a line in
 `src/lib/Settings/command-library.ts`.
 

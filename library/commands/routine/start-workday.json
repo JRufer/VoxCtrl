@@ -1,0 +1,28 @@
+{
+  "title": "Start my workday",
+  "about": "Opens your email and your calendar, and tells you the date.",
+  "say": [
+    "start my workday",
+    "start my day"
+  ],
+  "tags": [
+    "morning",
+    "work",
+    "open"
+  ],
+  "target": {
+    "delivery": "routine",
+    "steps": [
+      {
+        "target": "open-email"
+      },
+      {
+        "target": "open-calendar"
+      },
+      {
+        "target": "tell-date"
+      }
+    ],
+    "words": "none"
+  }
+}

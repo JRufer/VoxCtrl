@@ -1,0 +1,41 @@
+{
+  "title": "Ask my own AI",
+  "about": "Asks the AI model you run and reads the answer aloud. It remembers the last few questions.",
+  "say": [
+    "ask my model",
+    "ask the model"
+  ],
+  "sample": "why is the sky blue",
+  "tags": [
+    "ollama",
+    "local",
+    "question",
+    "private"
+  ],
+  "settings": [
+    {
+      "key": "server",
+      "label": "AI server",
+      "value": "http://localhost:11434",
+      "hint": "Ollama, LM Studio or any OpenAI-compatible server. If it needs a key, add the key with Edit afterwards",
+      "from": "ai_server"
+    },
+    {
+      "key": "model",
+      "label": "Model",
+      "value": "llama3.2",
+      "hint": "A model your server has",
+      "from": "ai_model"
+    }
+  ],
+  "target": {
+    "delivery": "chat",
+    "chat_provider": "openai",
+    "chat_url": "{{server}}",
+    "chat_model": "{{model}}",
+    "chat_system_prompt": "You are a helpful assistant. Your reply is read aloud, so answer in one to three short sentences without lists or formatting.",
+    "chat_reply_mode": "speak",
+    "chat_max_history": 10,
+    "words": "required"
+  }
+}

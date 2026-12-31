@@ -1,13 +1,15 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import type { OutputTarget } from "./routing-types";
-  import { SYSTEM_ACTIONS } from "./routing-types";
+  import type { OutputTarget, RoutineStep } from "./routing-types";
+  import { describeCommand } from "./describe-command";
+  import RoutineSteps from "./RoutineSteps.svelte";
   import {
     CATEGORIES,
     LIBRARY,
     buildTarget,
     isAdded,
+    routineParts,
     runsOn,
     searchLibrary,
     settingError,
@@ -16,6 +18,7 @@
     type LibraryCommand,
     type Platform,
   } from "./command-library";
+  import { config } from "../../stores/config";
   import { system } from "../system.svelte";
   import CustomSelect from "./CustomSelect.svelte";
   import VxModal from "../ui/VxModal.svelte";
@@ -30,8 +33,8 @@
     existingTargets: OutputTarget[];
     /** "Hey Vox", or "Hey" and the agent's name. */
     wake: string;
-    /** Saves the command; rejects when it could not be saved. */
-    onAdd: (target: OutputTarget) => Promise<void>;
+    /** Saves the command, after any it needs; rejects when they could not be saved. */
+    onAdd: (targets: OutputTarget[]) => Promise<void>;
     onClose: () => void;
   } = $props();
 
@@ -51,6 +54,9 @@
   let alsoSay = $state("");
   let values = $state<Record<string, string>>({});
   let sample = $state("");
+  /** A routine's commands: the ones to add with it, and what it runs. */
+  let parts = $state.raw<OutputTarget[]>([]);
+  let steps = $state<RoutineStep[]>([]);
   let missing = $state<string[][]>([]);
   let showErrors = $state(false);
   let saveError = $state<string | null>(null);
@@ -70,14 +76,27 @@
   const phraseError = $derived.by(() => {
     if (!phrase.trim()) return "Enter what you want to say.";
     if (new Set(say.map((p) => p.toLowerCase())).size < say.length) return "The same phrase is there twice.";
-    const taken = takenPhrases(say, existingTargets);
+    const taken = takenPhrases(say, [...existingTargets, ...newParts]);
     return taken.length > 0 ? `You already have a command for “${taken.join("”, “")}”. Choose other words.` : null;
+  });
+  const newParts = $derived(parts.filter((p) => steps.some((s) => s.target === p.id)));
+  const isRoutine = $derived(picked?.target.delivery === "routine");
+  const stepsError = $derived.by(() => {
+    if (!isRoutine) return null;
+    if (steps.length === 0) return "Add at least one step.";
+    const known = [...existingTargets, ...parts];
+    const silent = steps.find((s) => known.find((k) => k.id === s.target)?.words === "required" && !s.text?.trim());
+    return silent ? `Fill in what to say to “${known.find((k) => k.id === silent.target)?.label}”.` : null;
   });
   const settingErrors = $derived(
     Object.fromEntries((picked?.settings ?? []).map((s) => [s.key, settingError(s, values[s.key] ?? "")])),
   );
   const settingsOk = $derived(Object.values(settingErrors).every((e) => !e));
-  const target = $derived(picked ? buildTarget(picked, say, values, existingTargets) : null);
+  const target = $derived.by(() => {
+    if (!picked) return null;
+    const built = buildTarget(picked, say, values, existingTargets);
+    return isRoutine ? { ...built, steps } : built;
+  });
 
   function stopTrying() {
     attempt++;
@@ -93,8 +112,12 @@
     picked = command;
     phrase = command.say[0];
     alsoSay = command.say.slice(1).join(", ");
-    values = startingValues(command);
+    const ai = $config?.openai;
+    values = startingValues(command, ai?.enabled && !ai.on_server ? { ai_server: ai.endpoint, ai_model: ai.model } : {});
     sample = command.sample ?? "";
+    const made = routineParts(command, existingTargets);
+    parts = Object.values(made).filter((p) => !existingTargets.includes(p));
+    steps = (command.target.steps ?? []).map((s) => ({ target: made[s.target].id, text: s.text ?? "" }));
     missing = [];
     showErrors = false;
     saveError = null;
@@ -118,30 +141,10 @@
     return `${wake}, ${command.say[0]}${command.sample ? ` ${command.sample}` : ""}`;
   }
 
-  /** In plain words, what adding the command lets it do. */
-  function does(t: OutputTarget): string {
-    switch (t.delivery) {
-      case "open":
-        return `Opens ${t.open?.replace("{text}", "…your words…")}`;
-      case "keys":
-        return `Presses ${t.keys} in the window you are using`;
-      case "system":
-        return SYSTEM_ACTIONS.find((a) => a.value === t.system_action)?.label ?? "";
-      case "file":
-        return `Adds a line to ${t.file_path}`;
-      case "clipboard":
-        return "Copies your words to the clipboard";
-      case "http":
-        return `Sends ${t.words === "none" ? "a request" : "your words"} to ${t.http_url}`;
-      default:
-        return `Runs ${t.command?.replace("{text}", "…your words…")}`;
-    }
-  }
-
   function tryIt() {
     if (!target) return;
     stopTrying();
-    if (!settingsOk) {
+    if (!settingsOk || stepsError) {
       showErrors = true;
       return;
     }
@@ -165,7 +168,11 @@
   async function run(mine: number) {
     let result: { ok: boolean; message: string };
     try {
-      await invoke("try_output_command", { target: $state.snapshot(target), text: picked?.sample ? sample.trim() : "" });
+      await invoke("try_output_command", {
+        target: $state.snapshot(target),
+        text: picked?.sample ? sample.trim() : "",
+        parts: isRoutine ? $state.snapshot([...existingTargets, ...parts]) : null,
+      });
       result = { ok: true, message: "Sent. Check that it did what you expected." };
     } catch (e) {
       result = { ok: false, message: `That didn't work: ${e}` };
@@ -178,10 +185,10 @@
   async function add() {
     if (!target || !picked) return;
     showErrors = true;
-    if (phraseError || !settingsOk) return;
+    if (phraseError || !settingsOk || stepsError) return;
     const said = `${wake}, ${phrase.trim()}${picked.sample ? ` ${picked.sample}` : ""}`;
     try {
-      await onAdd($state.snapshot(target) as OutputTarget);
+      await onAdd($state.snapshot([...newParts, target]) as OutputTarget[]);
       back();
       justAdded = said;
     } catch (e) {
@@ -247,15 +254,33 @@
       </div>
     {/each}
 
+    {#if isRoutine}
+      <div class="lib-field">
+        <span>What it does, in order</span>
+        <RoutineSteps bind:steps commands={[...existingTargets, ...parts]} />
+        {#if stepsError && showErrors}
+          <p class="problem" role="alert">{stepsError}</p>
+        {/if}
+        {#if newParts.length > 0}
+          <small>
+            Adds {newParts.length === 1 ? "this command" : "these commands"} too, so you can also say
+            {newParts.length === 1 ? "it on its own" : "them on their own"}: {newParts.map((p) => p.label).join(", ")}.
+          </small>
+        {/if}
+      </div>
+    {/if}
+
     <div class="summary">
       <p>
         Say <em>“{wake}, {phrase.trim() || "…"}{picked.sample ? ` ${sample.trim() || "…"}` : ""}”</em>
       </p>
-      <p class="does" data-testid="does">{does(target)}</p>
+      <p class="does" data-testid="does">{describeCommand(target, [...existingTargets, ...parts])}</p>
       <p class="safety">
         <VxIcon name="shield" size={13} />
         {picked.sample
-          ? "What you say is only ever used as text. It can't run anything else."
+          ? picked.target.delivery === "chat"
+            ? "What you say goes to the AI model you chose, and its reply is only ever used as text."
+            : "What you say is only ever used as text. It can't run anything else."
           : "It always does this one thing, whatever else you say."}
       </p>
     </div>

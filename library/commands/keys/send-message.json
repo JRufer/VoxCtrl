@@ -1,0 +1,18 @@
+{
+  "title": "Send this message",
+  "about": "Sends the email or message you are writing, in Gmail, Outlook on the web and many others.",
+  "say": [
+    "send this message",
+    "send this email"
+  ],
+  "tags": [
+    "email",
+    "gmail",
+    "submit"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+enter",
+    "words": "none"
+  }
+}

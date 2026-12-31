@@ -317,6 +317,7 @@ export const STEP_LABELS = [
   "Overlay",
   "Test",
   "Voice",
+  "Commands",
   "Done",
 ] as const;
 

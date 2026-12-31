@@ -1,0 +1,20 @@
+{
+  "title": "How full is the battery?",
+  "about": "Says how full the battery is and whether it is charging.",
+  "say": [
+    "how's my battery",
+    "how much battery is left",
+    "battery level"
+  ],
+  "tags": [
+    "laptop",
+    "charge",
+    "power"
+  ],
+  "target": {
+    "delivery": "answer",
+    "question": "battery",
+    "answer_mode": "both",
+    "words": "none"
+  }
+}

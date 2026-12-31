@@ -1,0 +1,40 @@
+{
+  "title": "Write an email for me",
+  "about": "Turns a few spoken points into a complete email and types it.",
+  "say": [
+    "email saying",
+    "compose a full email saying"
+  ],
+  "sample": "I can't make Friday, ask if Monday works",
+  "tags": [
+    "mail",
+    "reply",
+    "draft"
+  ],
+  "settings": [
+    {
+      "key": "server",
+      "label": "AI server",
+      "value": "http://localhost:11434",
+      "hint": "Ollama, LM Studio or any OpenAI-compatible server. If it needs a key, add the key with Edit afterwards",
+      "from": "ai_server"
+    },
+    {
+      "key": "model",
+      "label": "Model",
+      "value": "llama3.2",
+      "hint": "A model your server has",
+      "from": "ai_model"
+    }
+  ],
+  "target": {
+    "delivery": "chat",
+    "chat_provider": "openai",
+    "chat_url": "{{server}}",
+    "chat_model": "{{model}}",
+    "chat_system_prompt": "Write a short, friendly email that makes the points the user gives. Leave [Name] where a name is needed. Reply with the text only: no introduction, no quotes, no explanation.",
+    "chat_reply_mode": "inject",
+    "chat_max_history": 1,
+    "words": "required"
+  }
+}

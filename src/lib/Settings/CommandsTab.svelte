@@ -4,7 +4,8 @@
   import type { AppConfig } from "../../stores/config";
   import { config, configDirty } from "../../stores/config";
   import type { OutputTarget, HotkeyBinding } from "./routing-types";
-  import { newOutputTarget, SYSTEM_ACTIONS } from "./routing-types";
+  import { newOutputTarget } from "./routing-types";
+  import { describeCommand } from "./describe-command";
   import CommandLibraryModal from "./CommandLibraryModal.svelte";
   import TargetEditorModal from "./TargetEditorModal.svelte";
   import CustomSelect from "./CustomSelect.svelte";
@@ -104,8 +105,8 @@
     }
   }
 
-  async function addFromLibrary(target: OutputTarget) {
-    const next = [...targets, target];
+  async function addFromLibrary(added: OutputTarget[]) {
+    const next = [...targets, ...added];
     await invoke("save_targets", { targets: next });
     targets = next;
   }
@@ -160,7 +161,12 @@
         }
       }
 
-      targets = targets.map((t) => (t.id === originalTargetId ? editingTarget! : t));
+      const [from, to] = [originalTargetId, editingTarget.id];
+      targets = targets.map((t) => {
+        if (t.id === from) return editingTarget!;
+        const steps = t.steps?.map((s) => (s.target === from ? { ...s, target: to } : s));
+        return steps ? { ...t, steps } : t;
+      });
     }
     editingTarget = null;
     originalTargetId = null;
@@ -179,6 +185,11 @@
       actionError = `Cannot delete target — it is currently used by hotkeys: ${usedBy.join(", ")}`;
       return;
     }
+    const routines = targets.filter((t) => t.id !== id && t.steps?.some((s) => s.target === id)).map((t) => t.label);
+    if (routines.length > 0) {
+      actionError = `Cannot delete this command: it is part of the routine ${routines.join(", ")}`;
+      return;
+    }
     targets = targets.filter((t) => t.id !== id);
     await persistTargets();
   }
@@ -194,6 +205,9 @@
       </p>
     </div>
     <div class="head-actions">
+      <button type="button" class="vx-btn" onclick={() => invoke("open_commands")}>
+        <VxIcon name="info" size={14} /> What Can I Say?
+      </button>
       <button type="button" class="vx-btn" onclick={addNewTarget}>
         <VxIcon name="plus" size={14} /> Add New Output Command
       </button>
@@ -406,7 +420,9 @@
           {:else if t.delivery === "keys"}
             Presses: <code class="vx-code">{t.keys}</code>
           {:else if t.delivery === "system"}
-            {SYSTEM_ACTIONS.find((a) => a.value === t.system_action)?.label ?? "System control"}
+            {describeCommand(t)}
+          {:else if t.delivery === "answer" || t.delivery === "routine"}
+            {describeCommand(t, targets)}
           {:else if t.delivery === "exec"}
             Cmd: <code class="vx-code">{t.command}</code>
           {:else if t.delivery === "file"}

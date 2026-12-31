@@ -1,0 +1,18 @@
+{
+  "title": "Rename this symbol",
+  "about": "Starts renaming the code under the cursor everywhere.",
+  "say": [
+    "rename this symbol",
+    "rename symbol"
+  ],
+  "tags": [
+    "vs code",
+    "code",
+    "refactor"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "f2",
+    "words": "none"
+  }
+}

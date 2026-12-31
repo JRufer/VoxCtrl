@@ -146,8 +146,11 @@ try {
 }
 ```
 
-#### `try_output_command(target: OutputTarget, text: string) → void`
-Delivers `text` to a target once, saved or not. Rejects with the reason when it fails.
+#### `try_output_command(target: OutputTarget, text: string, parts?: OutputTarget[]) → void`
+Delivers `text` to a target once, saved or not. A routine needs the commands it runs, in `parts`. Rejects with the reason when it fails.
+
+#### `open_commands() → void`
+Opens the "What can I say?" window, the list of everything that can be said.
 
 #### `missing_programs(programs: string[]) → string[]`
 Which of these programs are not installed on this computer.

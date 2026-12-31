@@ -1,0 +1,20 @@
+{
+  "title": "Which browsers support it?",
+  "about": "Looks up a web feature on Can I use.",
+  "say": [
+    "which browsers support",
+    "browser support for"
+  ],
+  "sample": "container queries",
+  "tags": [
+    "code",
+    "developer",
+    "css",
+    "web"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://caniuse.com/?search={text}",
+    "words": "required"
+  }
+}

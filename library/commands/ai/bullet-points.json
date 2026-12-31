@@ -1,0 +1,40 @@
+{
+  "title": "Turn it into bullet points",
+  "about": "Types what you say as a tidy bullet list.",
+  "say": [
+    "bullet points for",
+    "make bullet points from"
+  ],
+  "sample": "we need a venue and a caterer and someone has to send the invitations",
+  "tags": [
+    "list",
+    "outline",
+    "notes"
+  ],
+  "settings": [
+    {
+      "key": "server",
+      "label": "AI server",
+      "value": "http://localhost:11434",
+      "hint": "Ollama, LM Studio or any OpenAI-compatible server. If it needs a key, add the key with Edit afterwards",
+      "from": "ai_server"
+    },
+    {
+      "key": "model",
+      "label": "Model",
+      "value": "llama3.2",
+      "hint": "A model your server has",
+      "from": "ai_model"
+    }
+  ],
+  "target": {
+    "delivery": "chat",
+    "chat_provider": "openai",
+    "chat_url": "{{server}}",
+    "chat_model": "{{model}}",
+    "chat_system_prompt": "Turn the user's text into a short bullet list, one point per line starting with '- '. Reply with the text only: no introduction, no quotes, no explanation.",
+    "chat_reply_mode": "inject",
+    "chat_max_history": 1,
+    "words": "required"
+  }
+}

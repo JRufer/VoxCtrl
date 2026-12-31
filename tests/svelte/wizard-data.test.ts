@@ -193,8 +193,8 @@ describe("wizard tables", () => {
     }
   });
 
-  test("there are seven steps and the tracker labels them all", () => {
-    expect(STEP_LABELS).toHaveLength(7);
+  test("there are eight steps and the tracker labels them all", () => {
+    expect(STEP_LABELS).toHaveLength(8);
     expect(STEP_LABELS[0]).toBe("Welcome");
     expect(STEP_LABELS[STEP_LABELS.length - 1]).toBe("Done");
   });

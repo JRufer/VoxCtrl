@@ -1,0 +1,40 @@
+{
+  "title": "Raise my hand",
+  "about": "Raises or lowers your hand in the call. The meeting window has to be in front.",
+  "say": [
+    "raise my hand",
+    "lower my hand"
+  ],
+  "tags": [
+    "zoom",
+    "teams",
+    "google meet",
+    "call"
+  ],
+  "settings": [
+    {
+      "key": "keys",
+      "label": "Meeting app",
+      "value": "ctrl+alt+h",
+      "options": [
+        {
+          "value": "ctrl+alt+h",
+          "label": "Google Meet"
+        },
+        {
+          "value": "alt+y",
+          "label": "Zoom"
+        },
+        {
+          "value": "ctrl+shift+k",
+          "label": "Microsoft Teams"
+        }
+      ]
+    }
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "{{keys}}",
+    "words": "none"
+  }
+}

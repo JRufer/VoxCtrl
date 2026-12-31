@@ -1,0 +1,19 @@
+{
+  "title": "Tell me the time",
+  "about": "Says what time it is.",
+  "say": [
+    "what time is it",
+    "what's the time",
+    "tell me the time"
+  ],
+  "tags": [
+    "clock",
+    "hour"
+  ],
+  "target": {
+    "delivery": "answer",
+    "question": "time",
+    "answer_mode": "both",
+    "words": "none"
+  }
+}

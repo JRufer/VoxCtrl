@@ -1,0 +1,17 @@
+{
+  "title": "Show the browser's downloads",
+  "about": "Opens the list of downloaded files in your browser.",
+  "say": [
+    "show my browser downloads",
+    "recent downloads"
+  ],
+  "tags": [
+    "browser",
+    "files"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+j",
+    "words": "none"
+  }
+}
