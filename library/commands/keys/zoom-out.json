@@ -1,0 +1,17 @@
+{
+  "title": "Make it smaller",
+  "about": "Zooms out of the page.",
+  "say": [
+    "make it smaller",
+    "zoom out"
+  ],
+  "tags": [
+    "text size",
+    "accessibility"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+minus",
+    "words": "none"
+  }
+}

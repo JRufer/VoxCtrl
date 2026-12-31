@@ -1,0 +1,18 @@
+{
+  "title": "Add a Todoist task",
+  "about": "Opens Todoist with a new task ready to save.",
+  "say": [
+    "new Todoist task",
+    "Todoist"
+  ],
+  "sample": "renew the car insurance",
+  "tags": [
+    "todo",
+    "task"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://todoist.com/add?content={text}",
+    "words": "required"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "title": "Open display settings",
+  "about": "Shows brightness, scale and monitor settings.",
+  "say": [
+    "display settings",
+    "open display settings"
+  ],
+  "tags": [
+    "monitor",
+    "brightness",
+    "resolution"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "ms-settings:display",
+    "words": "none"
+  }
+}

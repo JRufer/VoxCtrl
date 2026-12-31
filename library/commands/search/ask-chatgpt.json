@@ -1,0 +1,18 @@
+{
+  "title": "Ask ChatGPT",
+  "about": "Opens ChatGPT with your question.",
+  "say": [
+    "ask ChatGPT",
+    "ask chat GPT"
+  ],
+  "sample": "explain compound interest simply",
+  "tags": [
+    "ai",
+    "assistant"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://chatgpt.com/?q={text}",
+    "words": "required"
+  }
+}

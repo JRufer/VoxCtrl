@@ -1,0 +1,19 @@
+{
+  "title": "Look up a book",
+  "about": "Finds books on Goodreads.",
+  "say": [
+    "look up the book",
+    "search Goodreads for"
+  ],
+  "sample": "The Hobbit",
+  "tags": [
+    "goodreads",
+    "author",
+    "read"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://www.goodreads.com/search?q={text}",
+    "words": "required"
+  }
+}

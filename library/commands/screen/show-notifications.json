@@ -1,0 +1,20 @@
+{
+  "title": "Show my notifications",
+  "about": "Opens the notification panel.",
+  "say": [
+    "show my notifications",
+    "notification center"
+  ],
+  "tags": [
+    "alerts",
+    "calendar"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "super+n",
+    "words": "none"
+  }
+}

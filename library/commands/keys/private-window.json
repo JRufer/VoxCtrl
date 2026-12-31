@@ -1,0 +1,36 @@
+{
+  "title": "New private window",
+  "about": "Opens a private browser window.",
+  "say": [
+    "private window",
+    "incognito window",
+    "new private window"
+  ],
+  "tags": [
+    "browser",
+    "incognito",
+    "privacy"
+  ],
+  "settings": [
+    {
+      "key": "keys",
+      "label": "Your browser",
+      "value": "ctrl+shift+n",
+      "options": [
+        {
+          "value": "ctrl+shift+n",
+          "label": "Chrome, Edge, Brave or Vivaldi"
+        },
+        {
+          "value": "ctrl+shift+p",
+          "label": "Firefox"
+        }
+      ]
+    }
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "{{keys}}",
+    "words": "none"
+  }
+}

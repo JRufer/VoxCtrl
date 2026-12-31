@@ -1,0 +1,18 @@
+{
+  "title": "Full screen",
+  "about": "Fills the screen with the browser. Say it again to leave.",
+  "say": [
+    "full screen",
+    "go full screen",
+    "exit full screen"
+  ],
+  "tags": [
+    "browser",
+    "video"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "f11",
+    "words": "none"
+  }
+}

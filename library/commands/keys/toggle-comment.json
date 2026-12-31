@@ -1,0 +1,18 @@
+{
+  "title": "Comment this line",
+  "about": "Comments the line out in most code editors, or brings it back.",
+  "say": [
+    "comment this line",
+    "toggle comment"
+  ],
+  "tags": [
+    "vs code",
+    "developer",
+    "code"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+slash",
+    "words": "none"
+  }
+}

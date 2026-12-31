@@ -1,0 +1,25 @@
+{
+  "title": "Open my documents",
+  "about": "Opens your Documents folder.",
+  "say": [
+    "open my documents",
+    "show my documents"
+  ],
+  "tags": [
+    "folder",
+    "files"
+  ],
+  "settings": [
+    {
+      "key": "folder",
+      "label": "Folder",
+      "value": "~/Documents",
+      "hint": "~ is your home folder"
+    }
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "{{folder}}",
+    "words": "none"
+  }
+}

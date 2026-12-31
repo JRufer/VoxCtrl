@@ -1,0 +1,27 @@
+{
+  "title": "Open my pictures",
+  "about": "Opens your Pictures folder.",
+  "say": [
+    "open my pictures",
+    "show my photos",
+    "open my photos"
+  ],
+  "tags": [
+    "folder",
+    "photos",
+    "images"
+  ],
+  "settings": [
+    {
+      "key": "folder",
+      "label": "Folder",
+      "value": "~/Pictures",
+      "hint": "~ is your home folder"
+    }
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "{{folder}}",
+    "words": "none"
+  }
+}

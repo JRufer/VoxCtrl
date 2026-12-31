@@ -1,0 +1,17 @@
+{
+  "title": "Italic",
+  "about": "Makes the selected text italic, or turns italic on.",
+  "say": [
+    "italic",
+    "italics"
+  ],
+  "tags": [
+    "format",
+    "document"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+i",
+    "words": "none"
+  }
+}

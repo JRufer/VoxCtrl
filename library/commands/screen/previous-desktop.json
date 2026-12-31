@@ -1,0 +1,19 @@
+{
+  "title": "Previous desktop",
+  "about": "Goes to the desktop on the left.",
+  "say": [
+    "previous desktop"
+  ],
+  "tags": [
+    "workspace",
+    "switch"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "super+ctrl+left",
+    "words": "none"
+  }
+}

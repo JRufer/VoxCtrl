@@ -1,0 +1,31 @@
+{
+  "title": "Add to my watch list",
+  "about": "Adds a line to a list of things to watch.",
+  "say": [
+    "watch list",
+    "I want to watch"
+  ],
+  "sample": "the new nature documentary",
+  "tags": [
+    "movie",
+    "show",
+    "film"
+  ],
+  "settings": [
+    {
+      "key": "file",
+      "label": "File",
+      "value": "~/VoxCtrl/Watch list.md",
+      "hint": "Created the first time. ~ is your home folder"
+    }
+  ],
+  "target": {
+    "delivery": "file",
+    "file_path": "{{file}}",
+    "file_mode": "append",
+    "file_prefix": "- ",
+    "file_timestamp": true,
+    "file_timestamp_format": "%Y-%m-%d",
+    "words": "required"
+  }
+}

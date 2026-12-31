@@ -1,0 +1,21 @@
+{
+  "title": "Look up a movie",
+  "about": "Finds films, shows and actors on IMDb.",
+  "say": [
+    "look up the movie",
+    "look up the actor",
+    "search IMDb for"
+  ],
+  "sample": "Spirited Away",
+  "tags": [
+    "film",
+    "imdb",
+    "show",
+    "cast"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://www.imdb.com/find/?q={text}",
+    "words": "required"
+  }
+}

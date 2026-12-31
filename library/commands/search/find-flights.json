@@ -1,0 +1,20 @@
+{
+  "title": "Look for flights",
+  "about": "Searches Google Flights.",
+  "say": [
+    "find flights",
+    "search flights",
+    "look for flights"
+  ],
+  "sample": "from Chicago to Denver on March 3",
+  "tags": [
+    "travel",
+    "plane",
+    "trip"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://www.google.com/travel/flights?q={text}",
+    "words": "required"
+  }
+}

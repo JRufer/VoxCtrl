@@ -1,0 +1,19 @@
+{
+  "title": "Next desktop",
+  "about": "Goes to the desktop on the right.",
+  "say": [
+    "next desktop"
+  ],
+  "tags": [
+    "workspace",
+    "switch"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "super+ctrl+right",
+    "words": "none"
+  }
+}

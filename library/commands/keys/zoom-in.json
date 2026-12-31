@@ -1,0 +1,18 @@
+{
+  "title": "Make it bigger",
+  "about": "Zooms in on the page.",
+  "say": [
+    "make it bigger",
+    "zoom in"
+  ],
+  "tags": [
+    "text size",
+    "larger",
+    "accessibility"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+equal",
+    "words": "none"
+  }
+}

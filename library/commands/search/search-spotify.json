@@ -1,0 +1,21 @@
+{
+  "title": "Search Spotify",
+  "about": "Finds music and podcasts in the Spotify web player.",
+  "say": [
+    "search Spotify for",
+    "search Spotify",
+    "find the song"
+  ],
+  "sample": "Miles Davis",
+  "tags": [
+    "music",
+    "song",
+    "podcast",
+    "artist"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://open.spotify.com/search/{text}",
+    "words": "required"
+  }
+}

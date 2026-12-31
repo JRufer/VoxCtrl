@@ -1,0 +1,18 @@
+{
+  "title": "Ask Perplexity",
+  "about": "Asks Perplexity, which answers with sources.",
+  "say": [
+    "ask Perplexity"
+  ],
+  "sample": "is oat milk good for you",
+  "tags": [
+    "ai",
+    "assistant",
+    "sources"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://www.perplexity.ai/search?q={text}",
+    "words": "required"
+  }
+}

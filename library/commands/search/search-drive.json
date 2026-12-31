@@ -1,0 +1,19 @@
+{
+  "title": "Search my Google Drive",
+  "about": "Finds files in Google Drive.",
+  "say": [
+    "search my drive for",
+    "find the document about"
+  ],
+  "sample": "tax return",
+  "tags": [
+    "files",
+    "docs",
+    "google"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://drive.google.com/drive/search?q={text}",
+    "words": "required"
+  }
+}

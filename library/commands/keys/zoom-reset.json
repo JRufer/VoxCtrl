@@ -1,0 +1,17 @@
+{
+  "title": "Back to normal size",
+  "about": "Returns the page to its normal size.",
+  "say": [
+    "normal size",
+    "reset the zoom"
+  ],
+  "tags": [
+    "zoom",
+    "text size"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+0",
+    "words": "none"
+  }
+}

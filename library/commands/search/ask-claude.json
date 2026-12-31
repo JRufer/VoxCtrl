@@ -1,0 +1,17 @@
+{
+  "title": "Ask Claude",
+  "about": "Opens Claude with your question ready to send.",
+  "say": [
+    "ask Claude"
+  ],
+  "sample": "explain compound interest simply",
+  "tags": [
+    "ai",
+    "assistant"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://claude.ai/new?q={text}",
+    "words": "required"
+  }
+}

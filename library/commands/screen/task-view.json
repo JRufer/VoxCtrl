@@ -1,0 +1,20 @@
+{
+  "title": "Show all my windows",
+  "about": "Shows every open window side by side.",
+  "say": [
+    "show all my windows",
+    "task view"
+  ],
+  "tags": [
+    "overview",
+    "switch"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "super+tab",
+    "words": "none"
+  }
+}
