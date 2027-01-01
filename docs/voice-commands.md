@@ -51,6 +51,14 @@ After "Vox Control" the long forms work for any name: "tell Carl …", "reply
 to Carl …", "new Carl conversation …", "done with Carl". There the name must
 follow the command words, so "Vox Control, notes I emailed Carl" is a note.
 
+### When no command matches
+
+A dictation that opens with the wake phrase, names no output command and isn't
+for the agent is delivered as text, as it always was. A notification says what
+was heard and suggests the command whose name is closest ("find pictures of" for
+"find images of cats", `closest_target`), or points to "What you can say" when
+none is close.
+
 ### Your commands come before the agent
 
 However many output commands there are, one of them always wins over the agent:

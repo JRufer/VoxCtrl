@@ -4,7 +4,11 @@
   "say": [
     "find pictures of",
     "show me pictures of",
-    "search images for"
+    "search images for",
+    "find images of",
+    "show me images of",
+    "find photos of",
+    "show me photos of"
   ],
   "sample": "red pandas",
   "tags": [

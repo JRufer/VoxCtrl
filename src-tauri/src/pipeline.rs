@@ -1056,6 +1056,12 @@ pub fn spawn_text_delivery_worker(
                     (parsed.matched_target_id, parsed.payload)
                 } else {
                     withdraw_early_command();
+                    // Meant as a command, but it names none. It is still
+                    // delivered as text, which shows nothing where there is no
+                    // text field.
+                    if let Some(notice) = voxctrl_routing::targets::unmatched_command_notice(&output.text, &targets) {
+                        voxctrl_inject::show_notification("VoxCtrl: no command matches", &notice);
+                    }
                     (output.target_id.clone(), output.text.clone())
                 };
 

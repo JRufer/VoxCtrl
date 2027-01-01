@@ -2703,3 +2703,18 @@ fn an_answer_command_is_saved_and_loaded() {
     assert_eq!((loaded.question, loaded.answer_mode.as_str()), (Some(Question::DiskSpace), "show"));
     assert_eq!(loaded.delivery, DeliveryType::Answer);
 }
+
+#[test]
+fn a_command_that_matches_nothing_gets_a_suggestion() {
+    use crate::targets::unmatched_command_notice;
+    let pictures =
+        OutputTarget { id: "pics".into(), label: "find pictures of".into(), ..OutputTarget::default_inject() };
+    let targets = [pictures];
+    let notice = |text: &str| unmatched_command_notice(text, &targets);
+    let close = notice("Hey Vox, find images of red pandas.").unwrap();
+    assert!(close.contains("“find images of red pandas”") && close.contains("find pictures of”?"), "{close}");
+    assert!(notice("Hey Vox, sing me a song").unwrap().contains("What you can say"));
+    assert!(notice("Hey Vox.").is_none());
+    assert!(notice("An ordinary sentence about images.").is_none());
+    assert!(notice("I told everyone at work about it and then hey Vox came up").is_none());
+}

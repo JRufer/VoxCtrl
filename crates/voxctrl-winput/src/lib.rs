@@ -483,15 +483,26 @@ mod imp {
 
     /// Open a web address, folder or file with the program Windows uses for it.
     pub fn open(what: &str) -> Result<()> {
+        use windows_sys::Win32::System::Com::{
+            CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+        };
         use windows_sys::Win32::UI::Shell::ShellExecuteW;
         use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
         let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
         let (verb, what) = (wide("open"), wide(what));
         let none = std::ptr::null();
+        // Some programs are started through COM, which ShellExecute leaves to
+        // its caller to set up. A thread already set up another way is used as
+        // it is, and isn't this function's to undo.
+        let flags = (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32;
+        let com_ready = unsafe { CoInitializeEx(std::ptr::null(), flags) } >= 0;
         let code =
             unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), what.as_ptr(), none, none, SW_SHOWNORMAL) }
                 as usize;
+        if com_ready {
+            unsafe { CoUninitialize() };
+        }
         // Documented: anything above 32 is success.
         if code <= 32 {
             bail!("Windows could not open it (error {code})");

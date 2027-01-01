@@ -251,6 +251,39 @@ pub fn parse_target_command(text: &str, wake: &WakeWords, targets: &[TargetName]
     match_target(after_wake_word(text, wake)?.rest, targets)
 }
 
+/// Words too common to tell one command from another.
+const LINKING_WORDS: &[&str] =
+    &["a", "an", "the", "of", "for", "to", "in", "on", "at", "my", "me", "is", "it", "this", "that", "about", "with"];
+
+/// The name most like the opening of `after` (what followed the wake phrase),
+/// for suggesting when nothing matched: "find pictures of" for "find images of
+/// cats". `None` when no name shares enough of its words.
+pub fn closest_target<'a>(after: &str, targets: &[TargetName<'a>]) -> Option<&'a str> {
+    let weight = |word: &str| if LINKING_WORDS.contains(&word) { 1 } else { 2 };
+    let said: Vec<String> =
+        spoken_words(after).into_iter().map(|(_, _, w)| w).skip_while(|w| FILLER_WORDS.contains(&w.as_str())).collect();
+    let mut best: Option<(usize, usize, &'a str)> = None;
+    for target in targets {
+        let name: Vec<String> = spoken_words(target.label).into_iter().map(|(_, _, w)| w).collect();
+        let opening = &said[..said.len().min(name.len() + 1)];
+        let shared = name.iter().filter(|w| opening.contains(w));
+        let (mut got, mut telling) = (0, false);
+        for word in shared {
+            got += weight(word);
+            telling |= weight(word) == 2;
+        }
+        let all: usize = name.iter().map(|w| weight(w)).sum();
+        // At least three fifths of the name, and not by its linking words alone.
+        if !telling || got * 5 < all * 3 {
+            continue;
+        }
+        if best.is_none_or(|(g, a, _)| got * a > g * all) {
+            best = Some((got, all, target.label));
+        }
+    }
+    best.map(|(_, _, label)| label)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,6 +313,23 @@ mod tests {
         assert_eq!(parse("Box control, speak, hello there", &vox), hit("say", "hello there"));
         assert_eq!(parse("Hey Vox, I emailed the notes", &vox), None);
         assert_eq!(parse("notes buy milk", &vox), None);
+    }
+
+    #[test]
+    fn a_near_miss_suggests_the_closest_name() {
+        let targets = [
+            TargetName::new("images", "find pictures of"),
+            TargetName::new("flights", "find flights"),
+            TargetName::new("docs", "open my documents"),
+            TargetName { id: "lock", label: "lock my screen", words: TargetWords::None },
+        ];
+        let closest = |text: &str| closest_target(text, &targets);
+        assert_eq!(closest("find images of red pandas."), Some("find pictures of"));
+        assert_eq!(closest("please find some pictures of cats"), Some("find pictures of"));
+        assert_eq!(closest("lock the screen"), Some("lock my screen"));
+        assert_eq!(closest("what is the capital of France?"), None);
+        assert_eq!(closest("the history of my house"), None);
+        assert_eq!(closest(""), None);
     }
 
     #[test]
