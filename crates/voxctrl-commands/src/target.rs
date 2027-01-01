@@ -186,13 +186,22 @@ fn spoken_words(text: &str) -> Vec<(usize, usize, String)> {
     words
 }
 
+/// Words of command names that speech recognition often writes as another
+/// word, and those words. Without them "ask Claude …" heard as "asked cloud …"
+/// misses the user's command and goes to the agent.
+const MISHEARD: &[(&str, &[&str])] = &[
+    ("claude", &["cloud", "clouds", "claud", "claudes", "clawed", "clawd", "clod", "clyde", "klaud", "klaude"]),
+    ("ask", &["asked", "asks"]),
+];
+
 /// Where a run of whole words starting at `from` spells `name`, however the
 /// words were spaced and punctuated: "you tube" is "YouTube", "to do list" is
 /// "to-do list". The answer is the last word's index.
-fn spells(words: &[(usize, usize, String)], from: usize, name: &str) -> Option<usize> {
+fn spells(words: &[(usize, usize, String)], from: usize, name: &str, misheard: bool) -> Option<usize> {
     let mut left = name;
     for (i, (_, _, word)) in words.iter().enumerate().skip(from) {
-        left = left.strip_prefix(word.as_str())?;
+        let meant = MISHEARD.iter().find(|(_, heard)| misheard && heard.contains(&word.as_str()));
+        left = meant.and_then(|(name, _)| left.strip_prefix(name)).or_else(|| left.strip_prefix(word.as_str()))?;
         if left.is_empty() {
             return Some(i);
         }
@@ -214,11 +223,14 @@ fn find_target(text: &str, targets: &[TargetName], lead_ok: impl Fn(&str) -> boo
     let words = spoken_words(text);
     // How far in a name may start.
     let starts = words.iter().take_while(|(start, _, _)| lead_ok(&text[..*start])).count();
-    for (target, said) in &candidates {
-        for from in 0..starts {
-            let Some(last) = spells(&words, from, said) else { continue };
-            if let Some(payload) = payload_for(target.words, &text[words[last].1..]) {
-                return Some(TargetCommand { target_id: target.id.to_string(), payload });
+    // What was written counts first: "ask cloud" may be a name of its own.
+    for misheard in [false, true] {
+        for (target, said) in &candidates {
+            for from in 0..starts {
+                let Some(last) = spells(&words, from, said, misheard) else { continue };
+                if let Some(payload) = payload_for(target.words, &text[words[last].1..]) {
+                    return Some(TargetCommand { target_id: target.id.to_string(), payload });
+                }
             }
         }
     }
@@ -251,6 +263,39 @@ pub fn parse_target_command(text: &str, wake: &WakeWords, targets: &[TargetName]
     match_target(after_wake_word(text, wake)?.rest, targets)
 }
 
+/// Words too common to tell one command from another.
+const LINKING_WORDS: &[&str] =
+    &["a", "an", "the", "of", "for", "to", "in", "on", "at", "my", "me", "is", "it", "this", "that", "about", "with"];
+
+/// The name most like the opening of `after` (what followed the wake phrase),
+/// for suggesting when nothing matched: "find pictures of" for "find images of
+/// cats". `None` when no name shares enough of its words.
+pub fn closest_target<'a>(after: &str, targets: &[TargetName<'a>]) -> Option<&'a str> {
+    let weight = |word: &str| if LINKING_WORDS.contains(&word) { 1 } else { 2 };
+    let said: Vec<String> =
+        spoken_words(after).into_iter().map(|(_, _, w)| w).skip_while(|w| FILLER_WORDS.contains(&w.as_str())).collect();
+    let mut best: Option<(usize, usize, &'a str)> = None;
+    for target in targets {
+        let name: Vec<String> = spoken_words(target.label).into_iter().map(|(_, _, w)| w).collect();
+        let opening = &said[..said.len().min(name.len() + 1)];
+        let shared = name.iter().filter(|w| opening.contains(w));
+        let (mut got, mut telling) = (0, false);
+        for word in shared {
+            got += weight(word);
+            telling |= weight(word) == 2;
+        }
+        let all: usize = name.iter().map(|w| weight(w)).sum();
+        // At least three fifths of the name, and not by its linking words alone.
+        if !telling || got * 5 < all * 3 {
+            continue;
+        }
+        if best.is_none_or(|(g, a, _)| got * a > g * all) {
+            best = Some((got, all, target.label));
+        }
+    }
+    best.map(|(_, _, label)| label)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,6 +325,36 @@ mod tests {
         assert_eq!(parse("Box control, speak, hello there", &vox), hit("say", "hello there"));
         assert_eq!(parse("Hey Vox, I emailed the notes", &vox), None);
         assert_eq!(parse("notes buy milk", &vox), None);
+    }
+
+    #[test]
+    fn a_misheard_name_still_runs_its_command() {
+        let claude = TargetName::new("claude", "ask Claude");
+        let cloud = TargetName::new("cloud", "ask cloud");
+        let id = |text: &str, targets: &[TargetName]| match_target_exactly(text, targets).map(|c| c.target_id);
+        assert_eq!(id("ask cloud what time it is", &[claude]), Some("claude".into()));
+        assert_eq!(id("ask Claud, what time is it?", &[claude]), Some("claude".into()));
+        assert_eq!(id("Asked Claude what time it is", &[claude]), Some("claude".into()));
+        assert_eq!(id("asked cloud what time it is", &[claude]), Some("claude".into()));
+        assert_eq!(id("ask cloud what time it is", &[claude, cloud]), Some("cloud".into()));
+        assert_eq!(id("ask about the cloud", &[claude]), None);
+    }
+
+    #[test]
+    fn a_near_miss_suggests_the_closest_name() {
+        let targets = [
+            TargetName::new("images", "find pictures of"),
+            TargetName::new("flights", "find flights"),
+            TargetName::new("docs", "open my documents"),
+            TargetName { id: "lock", label: "lock my screen", words: TargetWords::None },
+        ];
+        let closest = |text: &str| closest_target(text, &targets);
+        assert_eq!(closest("find images of red pandas."), Some("find pictures of"));
+        assert_eq!(closest("please find some pictures of cats"), Some("find pictures of"));
+        assert_eq!(closest("lock the screen"), Some("lock my screen"));
+        assert_eq!(closest("what is the capital of France?"), None);
+        assert_eq!(closest("the history of my house"), None);
+        assert_eq!(closest(""), None);
     }
 
     #[test]

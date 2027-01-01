@@ -1615,6 +1615,7 @@ mod tests {
             ("lock", "Lock my screen", "none"),
             ("yt", "search YouTube for", "required"),
             ("write", "Write up", "required"),
+            ("claude", "ask Claude", "required"),
         ] {
             t.push(
                 serde_json::from_value(
@@ -1631,6 +1632,7 @@ mod tests {
             "Hey Carl, search you tube for lo-fi beats",
             "Vox Control, search YouTube for Carl Sagan",
             "Hey Carl, write up the budget meeting",
+            "Hey Carl, ask cloud what time it is",
         ] {
             assert_eq!(service.intercept(&carl, true, said, &t, false), None, "{said}");
             assert_eq!(service.conversation_turn(&carl, true, said, &t), None, "{said}");

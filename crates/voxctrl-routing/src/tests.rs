@@ -2703,3 +2703,83 @@ fn an_answer_command_is_saved_and_loaded() {
     assert_eq!((loaded.question, loaded.answer_mode.as_str()), (Some(Question::DiskSpace), "show"));
     assert_eq!(loaded.delivery, DeliveryType::Answer);
 }
+
+#[test]
+fn a_command_that_matches_nothing_gets_a_suggestion() {
+    use crate::targets::unmatched_command_notice;
+    let pictures =
+        OutputTarget { id: "pics".into(), label: "find pictures of".into(), ..OutputTarget::default_inject() };
+    let targets = [pictures];
+    let notice = |text: &str| unmatched_command_notice(text, &targets);
+    let close = notice("Hey Vox, find images of red pandas.").unwrap();
+    assert!(close.contains("“find images of red pandas”") && close.contains("find pictures of”?"), "{close}");
+    assert!(notice("Hey Vox, sing me a song").unwrap().contains("What you can say"));
+    assert!(notice("Hey Vox.").is_none());
+    assert!(notice("Hey Vox…").is_none());
+    assert!(notice("Vox Control, find images of cats").is_some());
+    assert!(notice("VoxCtrl is a voice app.").is_none());
+    assert!(notice("I use Vox Control every day").is_none());
+    assert!(notice("the Vox Control panel is broken").is_none());
+    assert!(notice("An ordinary sentence about images.").is_none());
+    let other = notice("Hey Capri, find pictures of cats").unwrap();
+    assert!(other.contains("“Hey Capri”") && other.contains("“Hey Vox”"), "{other}");
+    assert!(notice("Hey Mary Ann, find pictures of cats").unwrap().contains("“Hey Mary Ann”"));
+    assert!(notice("Hi Sam, thanks for the pictures of the cats").is_none());
+    assert!(notice("I told everyone at work about it and then hey Vox came up").is_none());
+}
+
+/// A spoken command, from its words to Windows starting what it opens: a
+/// scheme of the test's own, whose program leaves a file behind.
+#[cfg(target_os = "windows")]
+#[tokio::test]
+async fn a_spoken_command_opens_its_address_on_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let mark = dir.path().join("opened.txt");
+    let key = r"HKCU\Software\Classes\voxctrl-open-test";
+    let reg = |args: &[&str]| {
+        assert!(std::process::Command::new("reg").args(args).status().unwrap().success(), "reg {args:?}");
+    };
+    reg(&["add", key, "/v", "URL Protocol", "/d", "", "/f"]);
+    let run = format!("cmd.exe /c copy /y nul \"{}\"", mark.display());
+    reg(&["add", &format!(r"{key}\shell\open\command"), "/ve", "/d", &run, "/f"]);
+
+    let target = OutputTarget {
+        id: "opens".into(),
+        label: "open the test page".into(),
+        delivery: DeliveryType::Open,
+        words: SpokenWords::None,
+        open: Some("voxctrl-open-test:page".into()),
+        ..OutputTarget::default_inject()
+    };
+    let said = parse_voice_command("Hey Vox, open the test page.", std::slice::from_ref(&target)).unwrap();
+    let router = crate::OutputTargetRouter::new(vec![target]);
+    let result = router.deliver_direct(&said.matched_target_id, &said.payload).await;
+    let mut opened = false;
+    for _ in 0..100 {
+        opened = mark.exists();
+        if opened {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    reg(&["delete", key, "/f"]);
+    assert!(result.success, "{:?}", result.error);
+    assert!(opened, "Windows reported success but started nothing");
+}
+
+/// Giving the agent a name must not switch off "Hey Vox" for the user's own
+/// commands: the library says "Hey Vox" everywhere.
+#[test]
+fn hey_vox_runs_commands_whatever_the_agent_is_called() {
+    use crate::targets::{parse_voice_command_for, unmatched_command_notice_for};
+    let capri = crate::WakeWords::named("Capri");
+    let claude = [OutputTarget { id: "claude".into(), label: "ask Claude".into(), ..OutputTarget::default_inject() }];
+    for said in ["hey Vox, ask Claude what time it is", "Hey Capri, ask Claude what time it is"] {
+        let parsed = parse_voice_command_for(said, &capri, &claude).unwrap_or_else(|| panic!("{said}"));
+        assert_eq!((parsed.matched_target_id.as_str(), parsed.payload.as_str()), ("claude", "what time it is"));
+    }
+    let other = "hey vox, what time is it";
+    assert!(parse_voice_command_for(other, &capri, &claude).is_none());
+    assert!(unmatched_command_notice_for(other, &capri, &claude).unwrap().contains("“Hey Capri”"));
+    assert!(parse_voice_command_for("I said hey Vox, ask Claude", &capri, &claude).is_none());
+}

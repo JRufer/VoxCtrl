@@ -21,7 +21,7 @@ for any target.
 |---|---|
 | "Vox Control" (also "VoxCtrl", "vox ctrl", and mishearings such as "box control") | Always |
 | "Hey Vox" (also "hey box", "hey fox") | When the agent has no name, or is off |
-| "Hey" and the agent's name ("Hey Carl"; also "Hi Carl", "Okay Carl") | When the agent is on and named; it replaces "Hey Vox" |
+| "Hey" and the agent's name ("Hey Carl"; also "Hi Carl", "Okay Carl") | When the agent is on and named; "Hey Vox" then only runs output commands |
 
 "Vox Control" and "Hey Vox" are found anywhere in a dictation; their
 mishearings only in the opening few words. "Hey Carl" counts only at the very
@@ -51,6 +51,16 @@ After "Vox Control" the long forms work for any name: "tell Carl …", "reply
 to Carl …", "new Carl conversation …", "done with Carl". There the name must
 follow the command words, so "Vox Control, notes I emailed Carl" is a note.
 
+### When no command matches
+
+A dictation that opens with the wake phrase, names no output command and isn't
+for the agent is delivered as text, as it always was. A notification says what
+was heard and suggests the command whose name is closest ("find pictures of" for
+"find images of cats", `closest_target`), or points to "What you can say" when
+none is close. "Hey Capri, find pictures of cats" on a machine whose agent isn't
+called Capri gets a notification with the name it does answer to. "Hey Vox"
+runs output commands whatever the agent is called.
+
 ### Your commands come before the agent
 
 However many output commands there are, one of them always wins over the agent:
@@ -58,6 +68,8 @@ However many output commands there are, one of them always wins over the agent:
 - After the wake phrase, filler may come before the name ("go ahead and lock my
   screen, please"). Spacing, hyphens, apostrophes and punctuation don't matter:
   "you tube" is "YouTube" and "to do list" is "to-do list".
+  "Claude" in a command's name is also recognised in its usual mishearings ("ask
+  cloud …"), unless another command has that very name.
 - In the reply window, while an approval waits and in a hands-free conversation,
   plain speech is for the agent, but a sentence that opens with a command's name
   runs that command without the wake phrase. So a reply that happens to start

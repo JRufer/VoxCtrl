@@ -552,6 +552,20 @@ async fn type_text(_text: &str) -> Result<()> {
 
 // ── Desktop notifications ─────────────────────────────────────────────────────
 
+/// Show a notification as VoxCtrl. Without a name of its own it would be sent
+/// as Windows PowerShell's, and depend on that app's shortcut and settings.
+#[cfg(target_os = "windows")]
+fn notify_windows(summary: &str, body: &str) {
+    let mut notification = notify_rust::Notification::new();
+    notification.summary(summary).body(body);
+    if let Some(id) = voxctrl_winput::computer::notification_app_id() {
+        notification.app_id(id);
+    }
+    if let Err(e) = notification.show() {
+        tracing::warn!("Windows would not show a notification: {e}");
+    }
+}
+
 pub fn show_notification(summary: &str, body: &str) {
     let summary = summary.to_string();
     let body = body.to_string();
@@ -566,9 +580,7 @@ pub fn show_notification(summary: &str, body: &str) {
                 .show();
         }
         #[cfg(target_os = "windows")]
-        {
-            let _ = notify_rust::Notification::new().summary(&summary).body(&body).show();
-        }
+        notify_windows(&summary, &body);
     });
 }
 
@@ -594,10 +606,12 @@ pub fn show_lasting_notification(summary: &str, body: &str) {
                 .timeout(notify_rust::Timeout::Never)
                 .show();
         }
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        #[cfg(target_os = "macos")]
         {
             let _ = notify_rust::Notification::new().summary(&summary).body(&body).show();
         }
+        #[cfg(target_os = "windows")]
+        notify_windows(&summary, &body);
     });
 }
 
@@ -626,6 +640,9 @@ pub fn show_opening_notification(summary: &str, body: &str, open: impl FnOnce() 
         #[cfg(not(target_os = "linux"))]
         {
             drop(open);
+            #[cfg(target_os = "windows")]
+            notify_windows(&summary, &body);
+            #[cfg(not(target_os = "windows"))]
             let _ = notify_rust::Notification::new().summary(&summary).body(&body).show();
         }
     });
