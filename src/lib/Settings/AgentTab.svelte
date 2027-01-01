@@ -257,7 +257,32 @@
   });
 
   const ttsOff = $derived(cfg.agent.speak_replies && !cfg.tts.enabled);
-  const noServer = $derived(cfg.agent.on_server && !cfg.engine?.remote_openai?.endpoint?.trim());
+  /** The address `engine.remote_openai` starts with. No VoxCtrl server listens there, so
+   * while dictation doesn't use it either, nobody has set a server up. */
+  const UNSET_SERVER = "http://localhost:8000/v1";
+  const noServer = $derived.by(() => {
+    if (!cfg.agent.on_server) return false;
+    const endpoint = cfg.engine?.remote_openai?.endpoint?.trim() ?? "";
+    return !endpoint || (endpoint === UNSET_SERVER && cfg.engine?.backend !== "remote-openai");
+  });
+
+  /** Vox AI needs the account: offer to sign in, or to switch it on once signed in. */
+  const canTurnOn = $derived(!!access?.signed_in && !!access.account?.subscriber);
+  const offerVoxAi = $derived(!!access && !access.hosted_mode && (!access.signed_in || canTurnOn));
+  let turningOn = $state(false);
+  let turnOnError = $state<string | null>(null);
+  async function turnOnVoxAi() {
+    turningOn = true;
+    turnOnError = null;
+    try {
+      access = await invoke<AccountAccess>("account_set_hosted", { on: true, agentCommands: true });
+      check = null;
+    } catch (e: any) {
+      turnOnError = e.toString();
+    } finally {
+      turningOn = false;
+    }
+  }
 
   async function testConnection() {
     testing = true;
@@ -314,6 +339,30 @@
       </span>
       {#if onOpenAccount}
         <button type="button" class="vx-btn" onclick={onOpenAccount} data-testid="agent-open-account">Account</button>
+      {/if}
+    </div>
+  {/if}
+
+  {#if offerVoxAi}
+    <div class="vx-banner cyan" role="status" data-testid="agent-vox-ai-offer">
+      <VxIcon name="lock" size={15} />
+      <span>
+        {#if canTurnOn}
+          <strong>You're signed in, but Vox AI is off.</strong> Turning it on switches on agent commands with
+          your account's agent, and its dictation if your account includes it. Your own settings come back if you turn
+          it off under Account.
+        {:else}
+          <strong>Sign in to use Vox AI.</strong> Your account sets it up, so there is nothing to fill in below. The
+          settings below are for your own agent, which needs no account.
+        {/if}
+        {#if turnOnError}<br />{turnOnError}{/if}
+      </span>
+      {#if canTurnOn}
+        <button type="button" class="vx-btn vx-primary" onclick={turnOnVoxAi} disabled={turningOn} data-testid="agent-turn-on">
+          {#if turningOn}<span class="vx-spinner"></span>{/if} Turn on Vox AI
+        </button>
+      {:else if onOpenAccount}
+        <button type="button" class="vx-btn vx-primary" onclick={onOpenAccount} data-testid="agent-sign-in">Sign in</button>
       {/if}
     </div>
   {/if}
@@ -393,7 +442,11 @@
       {#if noServer}
         <div class="vx-banner warn" role="alert">
           <VxIcon name="alert" size={15} />
-          <span>No VoxCtrl server is set under <strong>Engine</strong>. Set one there, or turn this off to connect directly.</span>
+          <span>
+            No VoxCtrl server of your own is set up, so there is nothing to connect to yet. {#if offerVoxAi}For Vox AI, use
+            the button at the top of this page.{/if} For your own server, set it under <strong>Engine</strong>. To connect to your own
+            agent directly, turn this off.
+          </span>
         </div>
       {/if}
       {/if}
