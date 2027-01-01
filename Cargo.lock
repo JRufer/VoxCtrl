@@ -7995,6 +7995,7 @@ dependencies = [
  "chrono",
  "crossbeam-channel",
  "dirs 5.0.1",
+ "gdkx11",
  "gtk",
  "libc",
  "reqwest 0.12.28",

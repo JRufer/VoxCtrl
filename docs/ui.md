@@ -39,9 +39,10 @@ for its hotkey with nothing on screen.
 Because a closed window no longer exists, every entry point rebuilds one on
 demand: the tray menu and its left click, a second launch of the binary, the
 startup auto-open, and the wizard's hand-off to Settings. Raising an existing
-window pins it above others briefly before focusing it — Linux desktops
-routinely ignore a bare focus request from a process that does not already own
-the focused window — and does not move it.
+window does not move it, and never pins it above other windows. Linux desktops
+ignore a focus request that carries no time, so `window::raise_window` sends
+one with the X server's current time. Only the overlay and the VoxCtrl Setup
+window stay on top.
 
 ---
 
