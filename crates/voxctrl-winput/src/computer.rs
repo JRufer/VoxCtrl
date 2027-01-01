@@ -75,3 +75,37 @@ pub fn light_taskbar() -> bool {
     };
     error == 0 && value == 1
 }
+
+/// The name Windows files VoxCtrl's notifications under, the same one the
+/// installer gives the Start menu shortcut.
+const APP_ID: &str = "ai.voxctrl.app";
+
+/// Tell Windows who [`APP_ID`] is, and return it. A notification sent under a
+/// name Windows doesn't know is dropped without an error, and the shortcut that
+/// would introduce it can be missing or deleted.
+pub fn notification_app_id() -> Option<&'static str> {
+    use windows_sys::Win32::System::Registry::{RegSetKeyValueW, REG_SZ};
+
+    static KNOWN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let known = *KNOWN.get_or_init(|| {
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let key = wide(&format!(r"Software\Classes\AppUserModelId\{APP_ID}"));
+        let (name, value) = (wide("DisplayName"), wide("VoxCtrl"));
+        // SAFETY: the strings end in a zero, and the size is that of `value` in bytes.
+        let error = unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                name.as_ptr(),
+                REG_SZ,
+                value.as_ptr().cast(),
+                (value.len() * 2) as u32,
+            )
+        };
+        if error != 0 {
+            tracing::warn!("Windows would not register VoxCtrl for notifications (error {error})");
+        }
+        error == 0
+    });
+    known.then_some(APP_ID)
+}

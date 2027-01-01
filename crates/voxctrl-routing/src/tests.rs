@@ -2721,6 +2721,10 @@ fn a_command_that_matches_nothing_gets_a_suggestion() {
     assert!(notice("I use Vox Control every day").is_none());
     assert!(notice("the Vox Control panel is broken").is_none());
     assert!(notice("An ordinary sentence about images.").is_none());
+    let other = notice("Hey Capri, find pictures of cats").unwrap();
+    assert!(other.contains("“Hey Capri”") && other.contains("“Hey Vox”"), "{other}");
+    assert!(notice("Hey Mary Ann, find pictures of cats").unwrap().contains("“Hey Mary Ann”"));
+    assert!(notice("Hi Sam, thanks for the pictures of the cats").is_none());
     assert!(notice("I told everyone at work about it and then hey Vox came up").is_none());
 }
 

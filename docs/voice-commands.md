@@ -57,7 +57,9 @@ A dictation that opens with the wake phrase, names no output command and isn't
 for the agent is delivered as text, as it always was. A notification says what
 was heard and suggests the command whose name is closest ("find pictures of" for
 "find images of cats", `closest_target`), or points to "What you can say" when
-none is close.
+none is close. "Hey Capri, find pictures of cats" on a machine whose agent isn't
+called Capri gets a notification with the name it does answer to. "Hey Vox"
+runs output commands whatever the agent is called.
 
 ### Your commands come before the agent
 

@@ -1301,7 +1301,12 @@ pub fn wake_words() -> WakeWords {
 /// a command. The rules are `voxctrl-commands`, shared with VoxCtrl Keys.
 pub fn parse_voice_command(text: &str, targets: &[OutputTarget]) -> Option<VoiceCommandParseResult> {
     let names = target_names(targets);
-    let command = voxctrl_commands::parse_target_command(text, &wake_words(), &names)?;
+    // "Hey Vox" still runs a command on a machine whose agent has another name:
+    // it is what the app and its library say everywhere.
+    let command = voxctrl_commands::parse_target_command(text, &wake_words(), &names).or_else(|| {
+        let woken = voxctrl_commands::after_wake_word(text, &WakeWords::default()).filter(|w| w.opens)?;
+        voxctrl_commands::match_target_exactly(woken.rest, &names)
+    })?;
     Some(VoiceCommandParseResult { matched_target_id: command.target_id, payload: command.payload })
 }
 
@@ -1310,7 +1315,17 @@ pub fn parse_voice_command(text: &str, targets: &[OutputTarget]) -> Option<Voice
 /// [`parse_voice_command`] and the agent both left alone.
 pub fn unmatched_command_notice(text: &str, targets: &[OutputTarget]) -> Option<String> {
     let wake = wake_words();
-    let woken = voxctrl_commands::after_wake_word(text, &wake).filter(|w| w.opens)?;
+    let Some(woken) = voxctrl_commands::after_wake_word(text, &wake) else {
+        // Single words are left out: "Hi Sam, notes are attached" is a letter.
+        let names: Vec<TargetName> =
+            target_names(targets).into_iter().filter(|t| t.label.split_whitespace().count() > 1).collect();
+        let (called, _) = voxctrl_commands::after_any_name(text)
+            .find(|(_, rest)| voxctrl_commands::match_target_exactly(rest, &names).is_some())?;
+        return Some(format!("Heard “{called}”, but this computer answers to “Hey {}”.", wake.name()));
+    };
+    if !woken.opens {
+        return None;
+    }
     let said = woken.rest.trim_matches(|c: char| !c.is_alphanumeric());
     if said.is_empty() {
         return None;

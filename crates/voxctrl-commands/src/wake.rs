@@ -250,6 +250,29 @@ pub fn after_wake_word<'a>(text: &'a str, wake: &WakeWords) -> Option<Woken<'a>>
     None
 }
 
+/// What may be a command said to another name than the one in force ("Hey
+/// Capri, …" where the agent is called Vox): the greeting with the name, and
+/// what follows, for a name of one word and of two. Most of what opens this way
+/// is a greeting to a person, so a caller has to see a command in the rest.
+pub fn after_any_name(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    let folded = fold_case(text);
+    let words = words_with_offsets(&folded);
+    let greeted = words
+        .iter()
+        .take(MAX_LEAD_IN_WORDS + 1)
+        .position(|(_, w)| GREETINGS.contains(&bare(w).as_str()))
+        .filter(|i| words[..*i].iter().all(|(_, w)| LEAD_INS.contains(&bare(w).as_str())));
+    let ends: Vec<(usize, usize)> = greeted
+        .into_iter()
+        .flat_map(|i| [i + 1, i + 2].map(|last| (i, last)))
+        .filter_map(|(i, last)| {
+            let (at, word) = words.get(last)?;
+            Some((words[i].0, at + word.trim_end_matches(|c: char| c.is_ascii_punctuation()).len()))
+        })
+        .collect();
+    ends.into_iter().filter_map(move |(start, end)| Some((text.get(start..end)?, text.get(end..)?)))
+}
+
 /// "Hey Carl" in the opening words: a greeting, then the name (or one of the
 /// spellings it is also heard as).
 fn hey_name(words: &[(usize, &str)], starts: usize, wake: &WakeWords) -> Option<(usize, usize)> {
@@ -304,6 +327,18 @@ mod tests {
         assert_eq!(opens("so um okay hey Mary Ann, notes", &WakeWords::named("Mary Ann")), Some(true));
         assert_eq!(opens("I use Vox Control every day", &vox()), Some(false));
         assert_eq!(opens("the box control panel is broken", &vox()), Some(false));
+    }
+
+    #[test]
+    fn a_command_to_another_name_is_split_after_it() {
+        let split = |text| after_any_name(text).collect::<Vec<_>>();
+        assert_eq!(
+            split("Hey Capri, find pictures"),
+            [("Hey Capri", ", find pictures"), ("Hey Capri, find", " pictures")]
+        );
+        assert_eq!(split("so hey Mary Ann, notes")[1], ("hey Mary Ann", ", notes"));
+        assert!(split("I said hey Capri, notes").is_empty());
+        assert!(split("hey").is_empty());
     }
 
     #[test]

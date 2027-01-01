@@ -31,4 +31,4 @@ pub use target::{
     closest_target, match_target, match_target_exactly, parse_target_command, TargetCommand, TargetName, TargetWords,
 };
 pub use text::{fold_case, levenshtein_distance};
-pub use wake::{after_wake_word, WakeWords, Woken, DEFAULT_NAME, LEGACY_DEFAULT_NAME};
+pub use wake::{after_any_name, after_wake_word, WakeWords, Woken, DEFAULT_NAME, LEGACY_DEFAULT_NAME};
