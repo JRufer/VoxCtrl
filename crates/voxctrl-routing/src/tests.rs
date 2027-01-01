@@ -2723,3 +2723,42 @@ fn a_command_that_matches_nothing_gets_a_suggestion() {
     assert!(notice("An ordinary sentence about images.").is_none());
     assert!(notice("I told everyone at work about it and then hey Vox came up").is_none());
 }
+
+/// A spoken command, from its words to Windows starting what it opens: a
+/// scheme of the test's own, whose program leaves a file behind.
+#[cfg(target_os = "windows")]
+#[tokio::test]
+async fn a_spoken_command_opens_its_address_on_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let mark = dir.path().join("opened.txt");
+    let key = r"HKCU\Software\Classes\voxctrl-open-test";
+    let reg = |args: &[&str]| {
+        assert!(std::process::Command::new("reg").args(args).status().unwrap().success(), "reg {args:?}");
+    };
+    reg(&["add", key, "/v", "URL Protocol", "/d", "", "/f"]);
+    let run = format!("cmd.exe /c copy /y nul \"{}\"", mark.display());
+    reg(&["add", &format!(r"{key}\shell\open\command"), "/ve", "/d", &run, "/f"]);
+
+    let target = OutputTarget {
+        id: "opens".into(),
+        label: "open the test page".into(),
+        delivery: DeliveryType::Open,
+        words: SpokenWords::None,
+        open: Some("voxctrl-open-test:page".into()),
+        ..OutputTarget::default_inject()
+    };
+    let said = parse_voice_command("Hey Vox, open the test page.", std::slice::from_ref(&target)).unwrap();
+    let router = crate::OutputTargetRouter::new(vec![target]);
+    let result = router.deliver_direct(&said.matched_target_id, &said.payload).await;
+    let mut opened = false;
+    for _ in 0..100 {
+        opened = mark.exists();
+        if opened {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    reg(&["delete", key, "/f"]);
+    assert!(result.success, "{:?}", result.error);
+    assert!(opened, "Windows reported success but started nothing");
+}

@@ -1,0 +1,39 @@
+name: open probe (temporary)
+on:
+  push:
+    branches: [claude/project-thread-azy79j]
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - run: cargo build -p voxctrl-winput --example open_probe
+      - shell: pwsh
+        run: |
+          Add-Type @'
+          using System; using System.Text; using System.Runtime.InteropServices;
+          public class W {
+            [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+            public static string Front() { var s = new StringBuilder(300); GetWindowText(GetForegroundWindow(), s, 300); return s.ToString(); }
+          }
+          '@
+          function State($what) {
+            "== $what"; "front: " + [W]::Front()
+            Get-Process | Where-Object MainWindowTitle | ForEach-Object { "  window: $($_.ProcessName) | $($_.MainWindowTitle)" }
+          }
+          (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice' -ErrorAction SilentlyContinue).ProgId
+          $exe = (Resolve-Path target\debug\examples\open_probe.exe).Path
+          foreach ($way in 'old','new') {
+            Get-Process msedge,chrome,firefox,notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep 2
+            foreach ($round in 'browser closed','browser already open') {
+              Start-Process notepad; Start-Sleep 3
+              State "$way, $round, before"
+              Start-Process $exe -ArgumentList $way,"https://example.com/?$way" -WindowStyle Hidden -Wait -RedirectStandardOutput out.txt
+              Get-Content out.txt
+              State "$way, $round, after"
+            }
+          }
