@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use voxctrl_agent::LocalTarget;
+use voxctrl_agent::{hosted, LocalTarget};
 
 use crate::state::AppState;
 
@@ -80,6 +80,8 @@ enum Failure {
     NotAnnounced,
     /// 401: the session is gone; the account's own renewal signs out.
     SignedOut,
+    /// 400 or 413: refused for what was sent, such as too many targets.
+    Refused(u16, String),
     Other(String),
 }
 
@@ -120,12 +122,39 @@ async fn call(
         401 => Err(Failure::SignedOut),
         409 => Err(Failure::NotAnnounced),
         404 => Err(Failure::Other("The account server doesn't offer remote agent commands yet.".into())),
-        code => Err(Failure::Other(
-            v.pointer("/error/message")
+        code => {
+            let message = v
+                .pointer("/error/message")
                 .and_then(|m| m.as_str())
                 .map(str::to_owned)
-                .unwrap_or_else(|| format!("The account server answered HTTP {code}.")),
-        )),
+                .unwrap_or_else(|| format!("The account server answered HTTP {code}."));
+            Err(if matches!(code, 400 | 413) { Failure::Refused(code, message) } else { Failure::Other(message) })
+        }
+    }
+}
+
+/// Tell the account server which targets the phone may use here. One from
+/// before long lists refuses them whole, so it gets the first ones instead.
+/// Returns how many it took.
+async fn announce(
+    http: &reqwest::Client,
+    server: &str,
+    token: &str,
+    targets: &[LocalTarget],
+) -> Result<usize, Failure> {
+    let put = |some: &[LocalTarget]| {
+        let body = serde_json::json!({"targets": some});
+        call(http, reqwest::Method::PUT, server, token, "/pc", Some(body))
+    };
+    let all = hosted::clean_targets(targets);
+    match put(&all).await {
+        Ok(_) => Ok(all.len()),
+        Err(Failure::Refused(status, _)) if hosted::may_be_too_many(status, all.len()) => {
+            put(&all[..hosted::OLD_MAX_TARGETS]).await?;
+            tracing::info!("Remote agent commands: the account server takes {} targets", hosted::OLD_MAX_TARGETS);
+            Ok(hosted::OLD_MAX_TARGETS)
+        }
+        Err(f) => Err(f),
     }
 }
 
@@ -138,6 +167,8 @@ pub fn spawn(state: Arc<AppState>) {
         };
         // (server, token, targets) the server was last told about.
         let mut announced: Option<(String, String, Vec<LocalTarget>)> = None;
+        // How many of those it took.
+        let mut taken = 0;
         let mut backoff = BACKOFF;
         loop {
             let cfg = state.config.lock().await.data.agent.clone();
@@ -156,18 +187,10 @@ pub fn spawn(state: Arc<AppState>) {
             let current =
                 announced.as_ref().is_some_and(|(s, t, offered)| *s == server && *t == token && *offered == targets);
             if !current {
-                match call(
-                    &http,
-                    reqwest::Method::PUT,
-                    &server,
-                    &token,
-                    "/pc",
-                    Some(serde_json::json!({"targets": targets})),
-                )
-                .await
-                {
-                    Ok(_) => {
-                        tracing::info!("Remote agent commands: taking commands for {} target(s)", targets.len());
+                match announce(&http, &server, &token, &targets).await {
+                    Ok(n) => {
+                        tracing::info!("Remote agent commands: taking commands for {n} target(s)");
+                        taken = n;
                         announced = Some((server.clone(), token.clone(), targets.clone()));
                     }
                     Err(f) => {
@@ -176,7 +199,7 @@ pub fn spawn(state: Arc<AppState>) {
                     }
                 }
             }
-            set_status("connected", targets.len(), None);
+            set_status("connected", taken, None);
             match call(&http, reqwest::Method::GET, &server, &token, &format!("/pc/commands?wait={WAIT_SECS}"), None)
                 .await
             {
@@ -187,7 +210,7 @@ pub fn spawn(state: Arc<AppState>) {
                         let (ok, output) = crate::agent::run_for_phone(&state, &c.target, &c.text, &c.from).await;
                         let body = serde_json::json!({"ok": ok, "output": output});
                         let path = format!("/pc/commands/{}/result", c.id);
-                        if let Err(Failure::Other(m)) =
+                        if let Err(Failure::Other(m) | Failure::Refused(_, m)) =
                             call(&http, reqwest::Method::POST, &server, &token, &path, Some(body)).await
                         {
                             tracing::warn!("Remote agent commands: the outcome did not reach the phone: {m}");
@@ -210,11 +233,69 @@ async fn fail(f: Failure, announced: &mut Option<(String, String, Vec<LocalTarge
             *announced = None;
             set_status("problem", 0, Some("You were signed out. Sign in again under Account.".into()));
         }
-        Failure::Other(m) => {
+        Failure::Other(m) | Failure::Refused(_, m) => {
             tracing::warn!("Remote agent commands: {m}");
             set_status("problem", 0, Some(m));
         }
     }
     tokio::time::sleep(*backoff).await;
     *backoff = (*backoff * 2).min(MAX_BACKOFF);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::extract::State;
+    use axum::http::StatusCode;
+    use axum::routing::put;
+    use axum::{Json, Router};
+
+    type Seen = Arc<std::sync::Mutex<Vec<usize>>>;
+
+    /// An account server that refuses more than `max` targets, as voxops does.
+    async fn account_server(max: usize) -> (String, Seen) {
+        let seen = Seen::default();
+        let app = Router::new()
+            .route(
+                "/account/v1/me/remote/pc",
+                put(move |State(seen): State<Seen>, Json(body): Json<serde_json::Value>| async move {
+                    let n = body["targets"].as_array().unwrap().len();
+                    seen.lock().unwrap().push(n);
+                    if n > max {
+                        let message = format!("At most {max} targets can be offered.");
+                        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": {"message": message}})));
+                    }
+                    (StatusCode::OK, Json(serde_json::json!({"targets": n})))
+                }),
+            )
+            .with_state(seen.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (url, seen)
+    }
+
+    fn targets(n: usize) -> Vec<LocalTarget> {
+        (0..n).map(|i| LocalTarget { name: format!("t{i}"), description: String::new() }).collect()
+    }
+
+    #[tokio::test]
+    async fn an_older_account_server_gets_the_first_targets_instead_of_none() {
+        let http = client().unwrap();
+        for (max, ticked, sent, taken) in
+            [(512, 300, vec![300], 300), (32, 300, vec![300, 32], 32), (32, 5, vec![5], 5)]
+        {
+            let (url, seen) = account_server(max).await;
+            assert_eq!(announce(&http, &url, "token", &targets(ticked)).await.ok(), Some(taken));
+            assert_eq!(*seen.lock().unwrap(), sent);
+        }
+    }
+
+    #[tokio::test]
+    async fn another_refusal_is_not_asked_again() {
+        let (url, seen) = account_server(3).await;
+        let refused = announce(&client().unwrap(), &url, "token", &targets(5)).await;
+        assert!(matches!(refused, Err(Failure::Refused(400, _))));
+        assert_eq!(*seen.lock().unwrap(), [5]);
+    }
 }

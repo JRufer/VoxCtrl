@@ -118,6 +118,8 @@ inflect-micro = ["voxctrl-tts/inflect-micro"]
 voice-isolation = ["dep:voxctrl-isolate", "voxctrl-server/voice-isolation"]
 
 [dev-dependencies]
+# The stand-in account server.
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 # The stand-in agent.
 voxctrl-agent = { workspace = true, features = ["testing"] }
 tempfile = { workspace = true }
