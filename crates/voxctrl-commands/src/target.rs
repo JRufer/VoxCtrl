@@ -186,10 +186,13 @@ fn spoken_words(text: &str) -> Vec<(usize, usize, String)> {
     words
 }
 
-/// Names speech recognition often writes as an everyday word, and those words.
-/// Without them "ask Claude …" heard as "ask cloud …" misses the user's command
-/// and goes to the agent.
-const MISHEARD: &[(&str, &[&str])] = &[("claude", &["cloud", "claud", "clawed", "clod", "klaud", "klaude"])];
+/// Words of command names that speech recognition often writes as another
+/// word, and those words. Without them "ask Claude …" heard as "asked cloud …"
+/// misses the user's command and goes to the agent.
+const MISHEARD: &[(&str, &[&str])] = &[
+    ("claude", &["cloud", "clouds", "claud", "claudes", "clawed", "clawd", "clod", "clyde", "klaud", "klaude"]),
+    ("ask", &["asked", "asks"]),
+];
 
 /// Where a run of whole words starting at `from` spells `name`, however the
 /// words were spaced and punctuated: "you tube" is "YouTube", "to do list" is
@@ -331,6 +334,8 @@ mod tests {
         let id = |text: &str, targets: &[TargetName]| match_target_exactly(text, targets).map(|c| c.target_id);
         assert_eq!(id("ask cloud what time it is", &[claude]), Some("claude".into()));
         assert_eq!(id("ask Claud, what time is it?", &[claude]), Some("claude".into()));
+        assert_eq!(id("Asked Claude what time it is", &[claude]), Some("claude".into()));
+        assert_eq!(id("asked cloud what time it is", &[claude]), Some("claude".into()));
         assert_eq!(id("ask cloud what time it is", &[claude, cloud]), Some("cloud".into()));
         assert_eq!(id("ask about the cloud", &[claude]), None);
     }
