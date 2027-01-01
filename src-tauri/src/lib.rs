@@ -552,14 +552,18 @@ pub fn run() {
                 WIZARD_ERROR_TEST.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             if wants_setup_wizard(&argv) || wants_wizard_error_test(&argv) {
-                if let Err(e) = crate::window::open_wizard_window(app) {
-                    tracing::error!("Could not open the setup wizard: {e}");
-                }
+                crate::window::open_from_main_thread(app, |app| {
+                    if let Err(e) = crate::window::open_wizard_window(app) {
+                        tracing::error!("Could not open the setup wizard: {e}");
+                    }
+                });
                 return;
             }
-            if let Err(e) = crate::window::open_settings_window(app) {
-                tracing::error!("Could not open Settings: {e}");
-            }
+            crate::window::open_from_main_thread(app, |app| {
+                if let Err(e) = crate::window::open_settings_window(app) {
+                    tracing::error!("Could not open Settings: {e}");
+                }
+            });
         }))
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_notification::init())

@@ -36,6 +36,12 @@ end the process — the app refuses the resulting exit request (an explicit quit
 from the tray carries an exit code, and is honoured) and carries on listening
 for its hotkey with nothing on screen.
 
+On Windows a window must never be built on the main thread, or the app hangs
+with a white window: commands that open one are `async`, and tray, menu and
+other main-thread code goes through `window::open_from_main_thread`. The tray
+icon's artwork is white; on a light Windows taskbar `tray::for_taskbar` turns
+it dark, and it follows a change of theme.
+
 Because a closed window no longer exists, every entry point rebuilds one on
 demand: the tray menu and its left click, a second launch of the binary, the
 startup auto-open, and the wizard's hand-off to Settings. Raising an existing

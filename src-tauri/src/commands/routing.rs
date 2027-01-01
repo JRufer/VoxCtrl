@@ -163,7 +163,7 @@ pub async fn try_output_command(
 
 /// Open the list of what can be said ("What can I say?").
 #[tauri::command]
-pub fn open_commands(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn open_commands(app: tauri::AppHandle) -> Result<(), String> {
     crate::window::open_commands_window(&app)
 }
 

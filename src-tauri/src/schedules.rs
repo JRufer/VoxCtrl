@@ -141,11 +141,13 @@ fn show(state: &Arc<AppState>, title: &str, session_id: String, agent: String, r
         if let Some(app) = crate::window::get_app_handle() {
             let handle = app.clone();
             let _ = app.run_on_main_thread(move || {
-                if let Err(e) = crate::window::open_notes_window(&handle) {
-                    tracing::error!("Could not open Notes: {e}");
-                }
-                // For a window that was open already.
-                let _ = handle.emit("show-conversation", ());
+                crate::window::open_from_main_thread(&handle, |app| {
+                    if let Err(e) = crate::window::open_notes_window(app) {
+                        tracing::error!("Could not open Notes: {e}");
+                    }
+                    // For a window that was open already.
+                    let _ = app.emit("show-conversation", ());
+                });
             });
         }
         rt.spawn(async move {
