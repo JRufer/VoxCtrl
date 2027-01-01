@@ -553,7 +553,7 @@ async fn type_text(_text: &str) -> Result<()> {
 // ── Desktop notifications ─────────────────────────────────────────────────────
 
 /// Show a notification as VoxCtrl. Without a name of its own it would be sent
-/// as Windows PowerShell's, which newer Windows drops without an error.
+/// as Windows PowerShell's, and depend on that app's shortcut and settings.
 #[cfg(target_os = "windows")]
 fn notify_windows(summary: &str, body: &str) {
     let mut notification = notify_rust::Notification::new();

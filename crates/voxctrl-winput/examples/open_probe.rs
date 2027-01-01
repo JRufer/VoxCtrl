@@ -4,6 +4,9 @@ fn main() {
     let way = std::env::args().nth(1).unwrap();
     let url = std::env::args().nth(2).unwrap();
     std::thread::spawn(move || {
+        if way == "com" {
+            unsafe { windows_sys::Win32::System::Com::CoInitializeEx(std::ptr::null(), 6) };
+        }
         if way == "new" {
             println!("new open: {:?}", voxctrl_winput::open(&url));
         } else {
@@ -13,7 +16,7 @@ fn main() {
             let code = unsafe {
                 windows_sys::Win32::UI::Shell::ShellExecuteW(std::ptr::null_mut(), v.as_ptr(), u.as_ptr(), n, n, 1)
             };
-            println!("old open: code {}", code as usize);
+            println!("{way} open: code {}", code as usize);
         }
     })
     .join()

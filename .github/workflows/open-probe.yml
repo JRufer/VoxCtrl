@@ -10,21 +10,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.99.1
       - run: cargo build -p voxctrl-winput --example open_probe
-      - run: cargo build -p voxctrl-inject --example toast_probe
-      - name: notifications
-        shell: powershell
-        timeout-minutes: 3
-        run: |
-          [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
-          Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu","$env:ProgramData\Microsoft\Windows\Start Menu" -Recurse -Filter *owerShell*.lnk | ForEach-Object { "shortcut: " + $_.FullName }
-          target\debug\examples\toast_probe.exe
-          Start-Sleep 3
-          foreach ($id in 'ai.voxctrl.app','{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe') {
-            try { $n = [Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($id); "kept for ${id}: " + @($n).Count; $n | ForEach-Object { $_.Content.GetXml() }
-              "setting: " + [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Setting } catch { "history ${id}: $_" }
-          }
       - shell: pwsh
-        timeout-minutes: 5
+        timeout-minutes: 9
         run: |
           Add-Type @'
           using System; using System.Text; using System.Runtime.InteropServices;
@@ -40,15 +27,15 @@ jobs:
           }
           (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice' -ErrorAction SilentlyContinue).ProgId
           $exe = (Resolve-Path target\debug\examples\open_probe.exe).Path
-          foreach ($way in 'old','new') {
+          foreach ($way in 'new','com','old','com','new') {
             Get-Process msedge,chrome,firefox,notepad -ErrorAction SilentlyContinue | Stop-Process -Force
             Start-Sleep 2
             foreach ($round in 'browser closed','browser already open') {
               Start-Process notepad; Start-Sleep 3
               State "$way, $round, before"
               Start-Process $exe -ArgumentList $way,"https://example.com/?$way" -WindowStyle Hidden -RedirectStandardOutput out.txt
-              Start-Sleep 14
+              Start-Sleep 12
               Get-Content out.txt
-              State "$way, $round, after"
+              State "$way, $round, after"; "edge processes: " + @(Get-Process msedge -ErrorAction SilentlyContinue).Count
             }
           }
