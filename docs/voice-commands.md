@@ -68,6 +68,8 @@ However many output commands there are, one of them always wins over the agent:
 - After the wake phrase, filler may come before the name ("go ahead and lock my
   screen, please"). Spacing, hyphens, apostrophes and punctuation don't matter:
   "you tube" is "YouTube" and "to do list" is "to-do list".
+  "Claude" in a command's name is also recognised in its usual mishearings ("ask
+  cloud …"), unless another command has that very name.
 - In the reply window, while an approval waits and in a hands-free conversation,
   plain speech is for the agent, but a sentence that opens with a command's name
   runs that command without the wake phrase. So a reply that happens to start

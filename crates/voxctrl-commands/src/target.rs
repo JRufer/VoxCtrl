@@ -186,13 +186,19 @@ fn spoken_words(text: &str) -> Vec<(usize, usize, String)> {
     words
 }
 
+/// Names speech recognition often writes as an everyday word, and those words.
+/// Without them "ask Claude …" heard as "ask cloud …" misses the user's command
+/// and goes to the agent.
+const MISHEARD: &[(&str, &[&str])] = &[("claude", &["cloud", "claud", "clawed", "clod", "klaud", "klaude"])];
+
 /// Where a run of whole words starting at `from` spells `name`, however the
 /// words were spaced and punctuated: "you tube" is "YouTube", "to do list" is
 /// "to-do list". The answer is the last word's index.
-fn spells(words: &[(usize, usize, String)], from: usize, name: &str) -> Option<usize> {
+fn spells(words: &[(usize, usize, String)], from: usize, name: &str, misheard: bool) -> Option<usize> {
     let mut left = name;
     for (i, (_, _, word)) in words.iter().enumerate().skip(from) {
-        left = left.strip_prefix(word.as_str())?;
+        let meant = MISHEARD.iter().find(|(_, heard)| misheard && heard.contains(&word.as_str()));
+        left = meant.and_then(|(name, _)| left.strip_prefix(name)).or_else(|| left.strip_prefix(word.as_str()))?;
         if left.is_empty() {
             return Some(i);
         }
@@ -214,11 +220,14 @@ fn find_target(text: &str, targets: &[TargetName], lead_ok: impl Fn(&str) -> boo
     let words = spoken_words(text);
     // How far in a name may start.
     let starts = words.iter().take_while(|(start, _, _)| lead_ok(&text[..*start])).count();
-    for (target, said) in &candidates {
-        for from in 0..starts {
-            let Some(last) = spells(&words, from, said) else { continue };
-            if let Some(payload) = payload_for(target.words, &text[words[last].1..]) {
-                return Some(TargetCommand { target_id: target.id.to_string(), payload });
+    // What was written counts first: "ask cloud" may be a name of its own.
+    for misheard in [false, true] {
+        for (target, said) in &candidates {
+            for from in 0..starts {
+                let Some(last) = spells(&words, from, said, misheard) else { continue };
+                if let Some(payload) = payload_for(target.words, &text[words[last].1..]) {
+                    return Some(TargetCommand { target_id: target.id.to_string(), payload });
+                }
             }
         }
     }
@@ -313,6 +322,17 @@ mod tests {
         assert_eq!(parse("Box control, speak, hello there", &vox), hit("say", "hello there"));
         assert_eq!(parse("Hey Vox, I emailed the notes", &vox), None);
         assert_eq!(parse("notes buy milk", &vox), None);
+    }
+
+    #[test]
+    fn a_misheard_name_still_runs_its_command() {
+        let claude = TargetName::new("claude", "ask Claude");
+        let cloud = TargetName::new("cloud", "ask cloud");
+        let id = |text: &str, targets: &[TargetName]| match_target_exactly(text, targets).map(|c| c.target_id);
+        assert_eq!(id("ask cloud what time it is", &[claude]), Some("claude".into()));
+        assert_eq!(id("ask Claud, what time is it?", &[claude]), Some("claude".into()));
+        assert_eq!(id("ask cloud what time it is", &[claude, cloud]), Some("cloud".into()));
+        assert_eq!(id("ask about the cloud", &[claude]), None);
     }
 
     #[test]
