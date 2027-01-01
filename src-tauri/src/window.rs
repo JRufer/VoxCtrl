@@ -950,35 +950,65 @@ pub fn show_and_focus_window(window: &tauri::WebviewWindow) {
 /// Bring a window to the front and give it keyboard focus.
 ///
 /// `set_focus` on its own is not enough on Linux. Every mainstream desktop
-/// implements focus-stealing prevention: a process that does not already own
-/// the focused window has its focus requests demoted to "urgent" — the taskbar
-/// entry blinks and the window stays exactly where it was, behind whatever the
-/// user is looking at. A tray click is precisely that case, since the tray is
-/// not the app's own window.
+/// implements focus-stealing prevention, and a focus request without a time on
+/// it is demoted to "urgent": the taskbar entry blinks and the window stays
+/// behind whatever the user is looking at. tao always sends it without one, so
+/// on Linux it is sent from here, see [`present_now`].
 ///
-/// Pinning the window above others is honoured where a bare focus request is
-/// not, so the raise is done by pinning, focusing, then unpinning a moment
-/// later — long enough for the compositor to restack, short enough that the
-/// window does not linger above everything else.
+/// An ordinary window must never be pinned above others to get it forward, not
+/// even briefly. That was done here once, with an unpin 250 ms later, and on
+/// KDE Settings was found still pinned hours afterwards.
 ///
-/// `keep_on_top` leaves the pin in place, for windows that are meant to stay
-/// above other applications.
+/// `keep_on_top` is for windows that are meant to stay above other
+/// applications.
 pub fn raise_window(window: &tauri::WebviewWindow, keep_on_top: bool) {
     // Deliberately no `center()`: this is also the path for a window that is
     // already open, and moving a window the user has placed is not what
     // "bring it to the front" means.
     let _ = window.unminimize();
     let _ = window.show();
-    let _ = window.set_always_on_top(true);
-    let _ = window.set_focus();
-
-    if !keep_on_top {
-        let w = window.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            let _ = w.set_always_on_top(false);
-        });
+    if keep_on_top {
+        let _ = window.set_always_on_top(true);
     }
+
+    #[cfg(target_os = "linux")]
+    present_now(window);
+    #[cfg(not(target_os = "linux"))]
+    {
+        // Windows moves a window in front when it stops being topmost, so the
+        // pin is undone at once rather than after a delay.
+        if !keep_on_top {
+            let _ = window.set_always_on_top(true);
+            let _ = window.set_always_on_top(false);
+        }
+        let _ = window.set_focus();
+    }
+}
+
+/// Ask the window manager to activate the window, as of now.
+///
+/// The X server's own clock goes with the request. The desktop compares it
+/// with the last time the user typed or clicked, and lets it through because
+/// it is newer.
+#[cfg(target_os = "linux")]
+fn present_now(window: &tauri::WebviewWindow) {
+    let w = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        // tao queues `show()` and any resize before it. Idle runs after them,
+        // so the window is not presented at its old size.
+        gtk::glib::idle_add_local_once(move || {
+            use gtk::prelude::*;
+            let Ok(gtk_window) = w.gtk_window() else { return };
+            let time = gtk_window.window().and_then(|gdk_window| {
+                // Reading the clock waits for a property event: without this
+                // mask it would wait for ever.
+                gdk_window.set_events(gdk_window.events() | gtk::gdk::EventMask::PROPERTY_CHANGE_MASK);
+                gdk_window.downcast::<gdkx11::X11Window>().ok().map(|x11| gdkx11::functions::x11_get_server_time(&x11))
+            });
+            // No X11 window: the user set GDK_BACKEND to Wayland themselves.
+            gtk_window.present_with_time(time.unwrap_or(gtk::gdk::ffi::GDK_CURRENT_TIME as u32));
+        });
+    });
 }
 
 #[cfg(test)]

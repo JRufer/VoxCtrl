@@ -69,6 +69,8 @@ voxctrl-server = { workspace = true }
 libc = "0.2"
 zbus = { workspace = true }
 gtk = { version = "0.18", features = ["v3_24"] }
+# The X server's clock, for bringing a window forward (window::present_now).
+gdkx11 = "0.18"
 
 [features]
 # Both ONNX-backed engines ship by default: selecting them in Settings should
