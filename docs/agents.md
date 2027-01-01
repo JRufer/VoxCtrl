@@ -568,7 +568,9 @@ What the hosted agent adds, and what VoxCtrl does with it:
   VoxCtrl send the text to that target, here, and tell the agent whether it
   worked (`POST /v1/runs/{id}/tool_result`, at most 4 KB). A target you have
   not ticked is refused whatever the agent asks. Hermes is never told of your
-  targets.
+  targets. You can tick up to 512. An agent says how many it takes on a turn
+  (`features.local_targets_max`); one that doesn't say takes 32, so it gets
+  the first 32.
 - **Developer mode.** A test deployment says so in its capabilities, and
   **Test connection** warns that what you say there is not end-to-end
   encrypted.
@@ -595,7 +597,8 @@ the journal here, as if you had said it at this computer (1.0.34).
   may use on this computer**, by id and label; what they run never leaves this
   computer. Only output commands go to the computer: plain dictation on the
   phone is typed on the phone, and the phone's agent answers everything else
-  itself.
+  itself. An account server that refuses a long list gets the first 32, and
+  the switch says how many it took.
 - **You approve on the phone.** Its usual approval prompt shows the target and
   the exact text; only on your yes is it sent here. This computer then checks
   again that the switch is on and the target is still ticked, runs it the way

@@ -7991,6 +7991,7 @@ name = "voxctrl-app"
 version = "1.0.76"
 dependencies = [
  "anyhow",
+ "axum",
  "chrono",
  "crossbeam-channel",
  "dirs 5.0.1",
