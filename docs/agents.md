@@ -51,7 +51,9 @@ agent settings you had before.
 
 While the service is off, **Settings → Vox AI Agent** has a note at the top: a
 **Sign in** button that opens Account when you are signed out, or **Turn on Vox
-AI** when you are signed in as a subscriber.
+AI** when you are signed in as a subscriber. If you switched on **Agent
+commands** but set up no agent, "Hey Vox, …" answers that Vox AI isn't on yet and
+where to sign in.
 
 If the service is on but the account is not a subscriber (for a moment, say,
 before the app's next account check notices a paused account and switches the

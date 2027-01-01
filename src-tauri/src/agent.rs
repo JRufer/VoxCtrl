@@ -313,6 +313,9 @@ impl AgentService {
         if !unlocked() {
             return Err(LOCKED.to_string());
         }
+        if cfg.agent.on_server && cfg.engine.server_unset() {
+            return Err(NOT_SET_UP.to_string());
+        }
         let server = &cfg.engine.remote_openai;
         let key = if cfg.agent.on_server {
             format!("server|{}|{:?}|{:?}", server.endpoint, server.api_key, server.tls_fingerprint)
@@ -364,6 +367,12 @@ impl AgentService {
 /// What the agent says, and Settings shows, while Vox AI is locked.
 pub const LOCKED: &str =
     "Vox AI is part of Vox Services. Sign in under Settings → Account and switch on Use the VoxCtrl service to use it.";
+
+/// What the agent says while there is none to talk to: Vox AI is off, and no
+/// server or agent of the person's own is set up (a new install, signed out).
+pub const NOT_SET_UP: &str =
+    "Vox AI isn't on yet. Sign in under Settings → Account and switch on Use the VoxCtrl service. To use your own \
+     agent instead, set it up under Settings → Vox AI Agent.";
 
 /// Whether the agent may be used. Your own agent (Hermes, your own VoxCtrl
 /// server's, any address you entered) always may; Vox AI, the agent hosted
@@ -1528,6 +1537,17 @@ mod tests {
     }
     fn send(text: &str) -> Option<Action> {
         Some(Action::Send { text: text.into(), new_conversation: false })
+    }
+
+    #[tokio::test]
+    async fn a_new_install_is_told_to_sign_in_not_that_a_server_is_unreachable() {
+        let mut cfg = voxctrl_config::AppConfig { agent: on(), ..Default::default() };
+        let error = AgentService::default().link(&cfg).await.err();
+        assert_eq!(error.as_deref(), Some(NOT_SET_UP));
+        // A server of your own is still asked.
+        cfg.engine.remote_openai.endpoint = "http://127.0.0.1:9/v1".into();
+        let error = AgentService::default().link(&cfg).await.err();
+        assert_ne!(error.as_deref(), Some(NOT_SET_UP));
     }
 
     #[test]

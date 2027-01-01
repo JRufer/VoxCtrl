@@ -257,13 +257,16 @@
   });
 
   const ttsOff = $derived(cfg.agent.speak_replies && !cfg.tts.enabled);
-  /** The address `engine.remote_openai` starts with. No VoxCtrl server listens there, so
-   * while dictation doesn't use it either, nobody has set a server up. */
+  /** The address `engine.remote_openai` starts with. No VoxCtrl server listens there, so with no
+   * key or pairing and no dictation going there, nobody has set a server up. Mirrors
+   * crates/voxctrl-config/src/engine.rs `server_unset`. */
   const UNSET_SERVER = "http://localhost:8000/v1";
   const noServer = $derived.by(() => {
     if (!cfg.agent.on_server) return false;
-    const endpoint = cfg.engine?.remote_openai?.endpoint?.trim() ?? "";
-    return !endpoint || (endpoint === UNSET_SERVER && cfg.engine?.backend !== "remote-openai");
+    const server = cfg.engine?.remote_openai;
+    const endpoint = server?.endpoint?.trim() ?? "";
+    const paired = !!server?.api_key?.trim() || !!server?.tls_fingerprint?.trim();
+    return !endpoint || (endpoint === UNSET_SERVER && cfg.engine?.backend !== "remote-openai" && !paired);
   });
 
   /** Vox AI needs the account: offer to sign in, or to switch it on once signed in. */
