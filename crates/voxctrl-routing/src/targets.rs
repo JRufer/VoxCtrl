@@ -1300,10 +1300,18 @@ pub fn wake_words() -> WakeWords {
 /// wake phrase nothing matches, so normal dictation is never misclassified as
 /// a command. The rules are `voxctrl-commands`, shared with VoxCtrl Keys.
 pub fn parse_voice_command(text: &str, targets: &[OutputTarget]) -> Option<VoiceCommandParseResult> {
+    parse_voice_command_for(text, &wake_words(), targets)
+}
+
+pub(crate) fn parse_voice_command_for(
+    text: &str,
+    wake: &WakeWords,
+    targets: &[OutputTarget],
+) -> Option<VoiceCommandParseResult> {
     let names = target_names(targets);
     // "Hey Vox" still runs a command on a machine whose agent has another name:
     // it is what the app and its library say everywhere.
-    let command = voxctrl_commands::parse_target_command(text, &wake_words(), &names).or_else(|| {
+    let command = voxctrl_commands::parse_target_command(text, wake, &names).or_else(|| {
         let woken = voxctrl_commands::after_wake_word(text, &WakeWords::default()).filter(|w| w.opens)?;
         voxctrl_commands::match_target_exactly(woken.rest, &names)
     })?;
@@ -1314,8 +1322,15 @@ pub fn parse_voice_command(text: &str, targets: &[OutputTarget]) -> Option<Voice
 /// names no target, or `None` when `text` isn't one. Only for text that
 /// [`parse_voice_command`] and the agent both left alone.
 pub fn unmatched_command_notice(text: &str, targets: &[OutputTarget]) -> Option<String> {
-    let wake = wake_words();
-    let Some(woken) = voxctrl_commands::after_wake_word(text, &wake) else {
+    unmatched_command_notice_for(text, &wake_words(), targets)
+}
+
+pub(crate) fn unmatched_command_notice_for(text: &str, wake: &WakeWords, targets: &[OutputTarget]) -> Option<String> {
+    let Some(woken) = voxctrl_commands::after_wake_word(text, wake) else {
+        // "Hey Vox" to an agent with another name runs commands and nothing else.
+        if voxctrl_commands::after_wake_word(text, &WakeWords::default()).is_some_and(|w| w.opens && w.by_name) {
+            return Some(format!("No command matches, and your agent answers to “Hey {}”.", wake.name()));
+        }
         // Single words are left out: "Hi Sam, notes are attached" is a letter.
         let names: Vec<TargetName> =
             target_names(targets).into_iter().filter(|t| t.label.split_whitespace().count() > 1).collect();

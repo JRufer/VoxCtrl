@@ -2766,3 +2766,20 @@ async fn a_spoken_command_opens_its_address_on_windows() {
     assert!(result.success, "{:?}", result.error);
     assert!(opened, "Windows reported success but started nothing");
 }
+
+/// Giving the agent a name must not switch off "Hey Vox" for the user's own
+/// commands: the library says "Hey Vox" everywhere.
+#[test]
+fn hey_vox_runs_commands_whatever_the_agent_is_called() {
+    use crate::targets::{parse_voice_command_for, unmatched_command_notice_for};
+    let capri = crate::WakeWords::named("Capri");
+    let claude = [OutputTarget { id: "claude".into(), label: "ask Claude".into(), ..OutputTarget::default_inject() }];
+    for said in ["hey Vox, ask Claude what time it is", "Hey Capri, ask Claude what time it is"] {
+        let parsed = parse_voice_command_for(said, &capri, &claude).unwrap_or_else(|| panic!("{said}"));
+        assert_eq!((parsed.matched_target_id.as_str(), parsed.payload.as_str()), ("claude", "what time it is"));
+    }
+    let other = "hey vox, what time is it";
+    assert!(parse_voice_command_for(other, &capri, &claude).is_none());
+    assert!(unmatched_command_notice_for(other, &capri, &claude).unwrap().contains("“Hey Capri”"));
+    assert!(parse_voice_command_for("I said hey Vox, ask Claude", &capri, &claude).is_none());
+}

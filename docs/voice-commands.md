@@ -21,7 +21,7 @@ for any target.
 |---|---|
 | "Vox Control" (also "VoxCtrl", "vox ctrl", and mishearings such as "box control") | Always |
 | "Hey Vox" (also "hey box", "hey fox") | When the agent has no name, or is off |
-| "Hey" and the agent's name ("Hey Carl"; also "Hi Carl", "Okay Carl") | When the agent is on and named; it replaces "Hey Vox" |
+| "Hey" and the agent's name ("Hey Carl"; also "Hi Carl", "Okay Carl") | When the agent is on and named; "Hey Vox" then only runs output commands |
 
 "Vox Control" and "Hey Vox" are found anywhere in a dictation; their
 mishearings only in the opening few words. "Hey Carl" counts only at the very
