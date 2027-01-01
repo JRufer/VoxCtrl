@@ -145,6 +145,9 @@ pub struct Woken<'a> {
     /// The phrase was "Hey" and the agent's name ("Hey Carl"), so what
     /// follows is said to the agent unless it is another command.
     pub by_name: bool,
+    /// Nothing but a lead-in ("okay, um, …") came before the phrase, so the
+    /// dictation was addressed to the app. False for "I use VoxCtrl daily".
+    pub opens: bool,
 }
 
 /// Where the first of `phrases` occurs in `folded` as whole words.
@@ -173,7 +176,14 @@ pub fn after_wake_word<'a>(text: &'a str, wake: &WakeWords) -> Option<Woken<'a>>
     let folded = fold_case(text);
     let words = words_with_offsets(&folded);
     let starts = words.len().min(MAX_LEAD_IN_WORDS + 1);
-    let woken = |end: usize, by_name: bool| Woken { rest: &text[end..], by_name };
+    let woken = |at: usize, end: usize, by_name: bool| {
+        let opens = words
+            .iter()
+            .take_while(|(start, _)| *start < at)
+            .map(|(_, w)| bare(w))
+            .all(|w| w.is_empty() || LEAD_INS.contains(&w.as_str()));
+        Woken { rest: &text[end..], by_name, opens }
+    };
 
     // 1. The exact phrases, anywhere. "Hey <name>" is held to the opening
     //    words below: "I said hey Carl" is a sentence, not a command.
@@ -188,8 +198,8 @@ pub fn after_wake_word<'a>(text: &'a str, wake: &WakeWords) -> Option<Woken<'a>>
             }
         }
     }
-    if let Some((_, end, named)) = found {
-        return Some(woken(end, named));
+    if let Some((at, end, named)) = found {
+        return Some(woken(at, end, named));
     }
 
     // Steps 2 and 3 recognise a *misheard* phrase, which cannot be searched
@@ -200,13 +210,13 @@ pub fn after_wake_word<'a>(text: &'a str, wake: &WakeWords) -> Option<Woken<'a>>
     //    word must sound like "vox", so "take control" or "I lost control" is
     //    ordinary dictation.
     for skip in 0..starts {
-        let Some([(_, first_w), (second_at, second_w)]) = words.get(skip..skip + 2) else {
+        let Some([(first_at, first_w), (second_at, second_w)]) = words.get(skip..skip + 2) else {
             break;
         };
         let first = first_w.trim_matches(|c: char| c.is_ascii_punctuation());
         let second = second_w.trim_matches(|c: char| c.is_ascii_punctuation());
         if sounds_like_vox(first) && matches!(second, "control" | "ctrl" | "ctl" | "kontrol") {
-            return Some(woken(second_at + second_w.len(), false));
+            return Some(woken(*first_at, second_at + second_w.len(), false));
         }
     }
 
@@ -233,7 +243,7 @@ pub fn after_wake_word<'a>(text: &'a str, wake: &WakeWords) -> Option<Woken<'a>>
             let hey_vox = wake.is_vox() && levenshtein_distance(&joined, "hey vox") <= 1;
             if close || hey_vox {
                 let (last_at, last_w) = span[len - 1];
-                return Some(woken(last_at + last_w.len(), hey_vox && !close));
+                return Some(woken(span[0].0, last_at + last_w.len(), hey_vox && !close));
             }
         }
     }
@@ -284,6 +294,16 @@ mod tests {
         assert_eq!(rest("Hey box, notes", &vox()), Some((" notes", true)));
         assert_eq!(rest("They voxelize notes and models", &vox()), None);
         assert_eq!(rest("an ordinary sentence", &vox()), None);
+    }
+
+    #[test]
+    fn only_a_lead_in_before_the_phrase_opens_a_command() {
+        let opens = |text: &str, wake: &WakeWords| after_wake_word(text, wake).map(|w| w.opens);
+        assert_eq!(opens("Hey Vox, notes", &vox()), Some(true));
+        assert_eq!(opens("So, um, okay, hey box, notes", &vox()), Some(true));
+        assert_eq!(opens("so um okay hey Mary Ann, notes", &WakeWords::named("Mary Ann")), Some(true));
+        assert_eq!(opens("I use Vox Control every day", &vox()), Some(false));
+        assert_eq!(opens("the box control panel is broken", &vox()), Some(false));
     }
 
     #[test]

@@ -2715,6 +2715,11 @@ fn a_command_that_matches_nothing_gets_a_suggestion() {
     assert!(close.contains("“find images of red pandas”") && close.contains("find pictures of”?"), "{close}");
     assert!(notice("Hey Vox, sing me a song").unwrap().contains("What you can say"));
     assert!(notice("Hey Vox.").is_none());
+    assert!(notice("Hey Vox…").is_none());
+    assert!(notice("Vox Control, find images of cats").is_some());
+    assert!(notice("VoxCtrl is a voice app.").is_none());
+    assert!(notice("I use Vox Control every day").is_none());
+    assert!(notice("the Vox Control panel is broken").is_none());
     assert!(notice("An ordinary sentence about images.").is_none());
     assert!(notice("I told everyone at work about it and then hey Vox came up").is_none());
 }

@@ -1305,28 +1305,24 @@ pub fn parse_voice_command(text: &str, targets: &[OutputTarget]) -> Option<Voice
     Some(VoiceCommandParseResult { matched_target_id: command.target_id, payload: command.payload })
 }
 
-/// How many words may come before the wake phrase in a dictation that was
-/// meant as a command ("okay, um, hey Vox, …").
-const MAX_WORDS_BEFORE_COMMAND: usize = 3;
-
 /// What to tell the user about a dictation that opens with the wake phrase and
 /// names no target, or `None` when `text` isn't one. Only for text that
 /// [`parse_voice_command`] and the agent both left alone.
 pub fn unmatched_command_notice(text: &str, targets: &[OutputTarget]) -> Option<String> {
     let wake = wake_words();
-    let said = voxctrl_commands::after_wake_word(text, &wake)?.rest;
-    let before = text[..text.len() - said.len()].split_whitespace().count();
-    let said = said.trim_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
-    // The wake phrase itself is two words.
-    if said.is_empty() || before > MAX_WORDS_BEFORE_COMMAND + 2 {
+    let woken = voxctrl_commands::after_wake_word(text, &wake).filter(|w| w.opens)?;
+    let said = woken.rest.trim_matches(|c: char| !c.is_alphanumeric());
+    if said.is_empty() {
         return None;
     }
     let short: String =
         if said.chars().count() > 60 { said.chars().take(60).chain(['…']).collect() } else { said.to_string() };
-    Some(match voxctrl_commands::closest_target(said, &target_names(targets)) {
-        Some(name) => format!("Heard “{short}”. Did you mean “Hey {}, {name}”?", wake.name()),
-        None => format!("Heard “{short}”. “What you can say” in the tray menu lists your commands."),
-    })
+    match voxctrl_commands::closest_target(said, &target_names(targets)) {
+        Some(name) => Some(format!("Heard “{short}”. Did you mean “Hey {}, {name}”?", wake.name())),
+        // "VoxCtrl is a voice app" is a sentence about it, not to it.
+        None if !woken.by_name => None,
+        None => Some(format!("Heard “{short}”. “What you can say” in the tray menu lists your commands.")),
+    }
 }
 
 /// The targets that can be named in a voice command: every one but the
