@@ -1,0 +1,18 @@
+{
+  "title": "How much memory is in use?",
+  "about": "Says how much of this computer's memory is in use.",
+  "say": [
+    "how much memory is in use",
+    "memory usage"
+  ],
+  "tags": [
+    "ram",
+    "slow"
+  ],
+  "target": {
+    "delivery": "answer",
+    "question": "memory",
+    "answer_mode": "both",
+    "words": "none"
+  }
+}

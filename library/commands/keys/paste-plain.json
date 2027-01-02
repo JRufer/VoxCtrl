@@ -1,0 +1,17 @@
+{
+  "title": "Paste without the formatting",
+  "about": "Pastes just the text, in most apps.",
+  "say": [
+    "paste as plain text",
+    "paste without formatting"
+  ],
+  "tags": [
+    "clipboard",
+    "unformatted"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+shift+v",
+    "words": "none"
+  }
+}

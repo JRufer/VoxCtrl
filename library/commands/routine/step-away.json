@@ -1,0 +1,26 @@
+{
+  "title": "Step away from the computer",
+  "about": "Mutes the sound and locks the screen.",
+  "say": [
+    "I'm stepping away",
+    "I am stepping away"
+  ],
+  "tags": [
+    "break",
+    "lunch",
+    "leave",
+    "lock"
+  ],
+  "target": {
+    "delivery": "routine",
+    "steps": [
+      {
+        "target": "mute-sound"
+      },
+      {
+        "target": "lock-screen"
+      }
+    ],
+    "words": "none"
+  }
+}

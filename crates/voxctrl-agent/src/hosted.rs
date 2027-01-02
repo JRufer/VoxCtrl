@@ -14,8 +14,12 @@ pub const KIND: &str = "voxagent";
 
 /// Longest output of a local action sent back to the agent, in bytes.
 pub const MAX_TOOL_OUTPUT_BYTES: usize = 4096;
-/// Most targets offered on one turn.
-const MAX_TARGETS: usize = 32;
+/// Most targets offered at once. An agent says how many it takes
+/// (`features.local_targets_max`).
+pub const MAX_TARGETS: usize = 512;
+/// What an agent or account server that doesn't say takes; a longer list is
+/// refused whole.
+pub const OLD_MAX_TARGETS: usize = 32;
 /// Longest target name and description passed on, in characters.
 const MAX_NAME_CHARS: usize = 64;
 const MAX_DESCRIPTION_CHARS: usize = 200;
@@ -29,8 +33,23 @@ pub struct LocalTarget {
     pub description: String,
 }
 
+/// How many targets the agent with these capabilities takes on a turn.
+pub(crate) fn target_limit(capabilities: &Value) -> usize {
+    capabilities
+        .pointer("/features/local_targets_max")
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
+        .map_or(OLD_MAX_TARGETS, |n| n.min(MAX_TARGETS))
+}
+
+/// Whether an answer with this status may mean that the list was too long:
+/// refused for its length (400), or for the size of the request (413).
+pub fn may_be_too_many(status: u16, targets: usize) -> bool {
+    targets > OLD_MAX_TARGETS && matches!(status, 400 | 413)
+}
+
 /// Targets fit to send: named, deduplicated, trimmed and capped.
-pub(crate) fn clean_targets(targets: &[LocalTarget]) -> Vec<LocalTarget> {
+pub fn clean_targets(targets: &[LocalTarget]) -> Vec<LocalTarget> {
     let mut clean: Vec<LocalTarget> = Vec::new();
     for t in targets {
         let name = t.name.trim();
@@ -520,7 +539,7 @@ mod tests {
 
     #[test]
     fn targets_are_names_and_descriptions_only_and_capped() {
-        let many: Vec<LocalTarget> = (0..40)
+        let many: Vec<LocalTarget> = (0..MAX_TARGETS + 8)
             .map(|i| LocalTarget { name: format!("t{i}"), description: "  my   journal ".into() })
             .chain([LocalTarget { name: "t1".into(), description: "duplicate".into() }])
             .chain([LocalTarget { name: " ".into(), description: "nameless".into() }])

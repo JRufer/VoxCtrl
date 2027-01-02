@@ -141,3 +141,34 @@ pub async fn test_chat_target(target: OutputTarget) -> Result<OpenAiTestResult, 
 pub async fn preview_timestamp_format(format: String) -> Result<String, String> {
     voxctrl_routing::render_timestamp(&format, chrono::Utc::now())
 }
+
+/// Run an output command once with `text`, saved or not, so the command
+/// library and the editor can show that it works on this computer. A routine
+/// comes with the commands in it, as they need not be saved yet either.
+#[tauri::command]
+pub async fn try_output_command(
+    target: OutputTarget,
+    text: String,
+    parts: Option<Vec<OutputTarget>>,
+) -> Result<(), String> {
+    info!("Trying output command '{}'", target.id);
+    let id = target.id.clone();
+    let targets = parts.into_iter().flatten().chain([target]).collect();
+    let result = voxctrl_routing::OutputTargetRouter::new(targets).deliver_direct(&id, &text).await;
+    match result.error {
+        Some(e) if !result.success => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Open the list of what can be said ("What can I say?").
+#[tauri::command]
+pub async fn open_commands(app: tauri::AppHandle) -> Result<(), String> {
+    crate::window::open_commands_window(&app)
+}
+
+/// Which of `programs` are not installed here.
+#[tauri::command]
+pub fn missing_programs(programs: Vec<String>) -> Vec<String> {
+    programs.into_iter().filter(|p| voxctrl_config::find_in_path(p).is_none()).collect()
+}

@@ -1,0 +1,17 @@
+{
+  "title": "Close this window",
+  "about": "Closes the window in front. Programs ask first if something is unsaved.",
+  "say": [
+    "close this window",
+    "close the window"
+  ],
+  "tags": [
+    "quit",
+    "exit"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "alt+f4",
+    "words": "none"
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "title": "Run an IFTTT applet",
+  "about": "Runs an applet that waits for a web request, with what you say as its first value.",
+  "say": [
+    "run my applet",
+    "send to IFTTT"
+  ],
+  "sample": "water the plants",
+  "tags": [
+    "automation",
+    "smart home"
+  ],
+  "settings": [
+    {
+      "key": "event",
+      "label": "Event name",
+      "example": "voice_note",
+      "kind": "name"
+    },
+    {
+      "key": "key",
+      "label": "Your Webhooks key",
+      "example": "abc123",
+      "hint": "From ifttt.com/maker_webhooks, Documentation. Keep it to yourself",
+      "kind": "name"
+    }
+  ],
+  "target": {
+    "delivery": "http",
+    "http_url": "https://maker.ifttt.com/trigger/{{event}}/with/key/{{key}}",
+    "http_method": "POST",
+    "http_json_template": {
+      "value1": "{text}"
+    },
+    "words": "required"
+  }
+}

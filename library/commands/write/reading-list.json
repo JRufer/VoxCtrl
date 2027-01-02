@@ -1,0 +1,31 @@
+{
+  "title": "Add to my reading list",
+  "about": "Adds a line to a list of things to read.",
+  "say": [
+    "reading list",
+    "I want to read"
+  ],
+  "sample": "The Left Hand of Darkness",
+  "tags": [
+    "book",
+    "article",
+    "read"
+  ],
+  "settings": [
+    {
+      "key": "file",
+      "label": "File",
+      "value": "~/VoxCtrl/Reading list.md",
+      "hint": "Created the first time. ~ is your home folder"
+    }
+  ],
+  "target": {
+    "delivery": "file",
+    "file_path": "{{file}}",
+    "file_mode": "append",
+    "file_prefix": "- ",
+    "file_timestamp": true,
+    "file_timestamp_format": "%Y-%m-%d",
+    "words": "required"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "title": "Open notification settings",
+  "about": "Chooses which apps may notify you.",
+  "say": [
+    "notification settings",
+    "open notification settings"
+  ],
+  "tags": [
+    "do not disturb",
+    "quiet"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "ms-settings:notifications",
+    "words": "none"
+  }
+}

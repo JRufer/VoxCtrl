@@ -1,0 +1,18 @@
+{
+  "title": "Start a bullet list",
+  "about": "Turns the lines into a bullet list in Google Docs and Gmail.",
+  "say": [
+    "start a bullet list",
+    "make this a bullet list"
+  ],
+  "tags": [
+    "format",
+    "google docs",
+    "gmail"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+shift+8",
+    "words": "none"
+  }
+}

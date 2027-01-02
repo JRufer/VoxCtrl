@@ -1,0 +1,35 @@
+{
+  "title": "Make a new folder",
+  "about": "Creates a folder in your file manager.",
+  "say": [
+    "make a new folder",
+    "new folder"
+  ],
+  "tags": [
+    "files",
+    "explorer",
+    "directory"
+  ],
+  "settings": [
+    {
+      "key": "keys",
+      "label": "File manager",
+      "value": "ctrl+shift+n",
+      "options": [
+        {
+          "value": "ctrl+shift+n",
+          "label": "Windows Explorer or GNOME Files"
+        },
+        {
+          "value": "f10",
+          "label": "KDE Dolphin"
+        }
+      ]
+    }
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "{{keys}}",
+    "words": "none"
+  }
+}

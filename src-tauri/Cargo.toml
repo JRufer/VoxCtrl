@@ -38,6 +38,7 @@ voxctrl-inference = { workspace = true }
 voxctrl-tts       = { workspace = true, features = ["playback", "phonon"] }
 voxctrl-pairing   = { workspace = true }
 voxctrl-inject    = { workspace = true }
+voxctrl-winput    = { workspace = true }
 voxctrl-dbus      = { workspace = true }
 voxctrl-mcp       = { workspace = true }
 voxctrl-llm       = { workspace = true }
@@ -69,6 +70,8 @@ voxctrl-server = { workspace = true }
 libc = "0.2"
 zbus = { workspace = true }
 gtk = { version = "0.18", features = ["v3_24"] }
+# The X server's clock, for bringing a window forward (window::present_now).
+gdkx11 = "0.18"
 
 [features]
 # Both ONNX-backed engines ship by default: selecting them in Settings should
@@ -118,6 +121,8 @@ inflect-micro = ["voxctrl-tts/inflect-micro"]
 voice-isolation = ["dep:voxctrl-isolate", "voxctrl-server/voice-isolation"]
 
 [dev-dependencies]
+# The stand-in account server.
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 # The stand-in agent.
 voxctrl-agent = { workspace = true, features = ["testing"] }
 tempfile = { workspace = true }

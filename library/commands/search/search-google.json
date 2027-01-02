@@ -1,0 +1,19 @@
+{
+  "title": "Search Google",
+  "about": "Opens Google with what you said.",
+  "say": [
+    "search Google for",
+    "search Google",
+    "Google"
+  ],
+  "sample": "how tall is Mount Rainier",
+  "tags": [
+    "web",
+    "look up"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://www.google.com/search?q={text}",
+    "words": "required"
+  }
+}

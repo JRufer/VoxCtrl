@@ -1,0 +1,17 @@
+{
+  "title": "Show my clipboard history",
+  "about": "Opens the clipboard history of Windows or KDE Plasma.",
+  "say": [
+    "clipboard history",
+    "show my clipboard history"
+  ],
+  "tags": [
+    "copy",
+    "paste"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "super+v",
+    "words": "none"
+  }
+}

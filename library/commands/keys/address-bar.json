@@ -1,0 +1,17 @@
+{
+  "title": "Go to the address bar",
+  "about": "Puts the cursor in the browser address bar.",
+  "say": [
+    "address bar",
+    "go to the address bar"
+  ],
+  "tags": [
+    "browser",
+    "url"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+l",
+    "words": "none"
+  }
+}

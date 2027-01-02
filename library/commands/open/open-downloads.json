@@ -1,0 +1,25 @@
+{
+  "title": "Open my downloads",
+  "about": "Opens your Downloads folder.",
+  "say": [
+    "open my downloads",
+    "show my downloads"
+  ],
+  "tags": [
+    "folder",
+    "files"
+  ],
+  "settings": [
+    {
+      "key": "folder",
+      "label": "Folder",
+      "value": "~/Downloads",
+      "hint": "~ is your home folder"
+    }
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "{{folder}}",
+    "words": "none"
+  }
+}

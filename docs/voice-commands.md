@@ -21,7 +21,7 @@ for any target.
 |---|---|
 | "Vox Control" (also "VoxCtrl", "vox ctrl", and mishearings such as "box control") | Always |
 | "Hey Vox" (also "hey box", "hey fox") | When the agent has no name, or is off |
-| "Hey" and the agent's name ("Hey Carl"; also "Hi Carl", "Okay Carl") | When the agent is on and named; it replaces "Hey Vox" |
+| "Hey" and the agent's name ("Hey Carl"; also "Hi Carl", "Okay Carl") | When the agent is on and named; "Hey Vox" then only runs output commands |
 
 "Vox Control" and "Hey Vox" are found anywhere in a dictation; their
 mishearings only in the opening few words. "Hey Carl" counts only at the very
@@ -36,8 +36,11 @@ The name matches as written, with a possessive ("Carl's"), the spellings in
 
 In order:
 
-1. "stop", "be quiet" and the like: stop the reply (and, said again, the run).
-2. An output command's name: "Hey Carl, notes, buy milk" goes to **notes**.
+1. An output command's name, or another phrase set for it: "Hey Carl, notes, buy
+   milk" goes to **notes**. A command set to need no words runs on its name
+   alone ("Hey Carl, lock my screen"); see
+   [Commands without words](routing.md#commands-without-words).
+2. "stop", "be quiet" and the like: stop the reply (and, said again, the run).
 3. "type that" and the like: the last reply is typed at the cursor.
 4. An ending ("we're done", "goodbye", "end the conversation"): the
    conversation ends.
@@ -47,6 +50,35 @@ In order:
 After "Vox Control" the long forms work for any name: "tell Carl …", "reply
 to Carl …", "new Carl conversation …", "done with Carl". There the name must
 follow the command words, so "Vox Control, notes I emailed Carl" is a note.
+
+### When no command matches
+
+A dictation that opens with the wake phrase, names no output command and isn't
+for the agent is delivered as text, as it always was. A notification says what
+was heard and suggests the command whose name is closest ("find pictures of" for
+"find images of cats", `closest_target`), or points to "What you can say" when
+none is close. "Hey Capri, find pictures of cats" on a machine whose agent isn't
+called Capri gets a notification with the name it does answer to. "Hey Vox"
+runs output commands whatever the agent is called.
+
+### Your commands come before the agent
+
+However many output commands there are, one of them always wins over the agent:
+
+- After the wake phrase, filler may come before the name ("go ahead and lock my
+  screen, please"). Spacing, hyphens, apostrophes and punctuation don't matter:
+  "you tube" is "YouTube" and "to do list" is "to-do list".
+  "Claude" in a command's name is also recognised in its usual mishearings ("ask
+  cloud …"), unless another command has that very name.
+- In the reply window, while an approval waits and in a hands-free conversation,
+  plain speech is for the agent, but a sentence that opens with a command's name
+  runs that command without the wake phrase. So a reply that happens to start
+  with the name of a command that takes words ("Notes look good") goes to that
+  command. "Hey Vox" also works there when the agent has another name.
+- More said after the name of a command that takes no words makes it a different
+  sentence: "take a screenshot and explain it" is for the agent.
+- A yes or no still answers a waiting approval first, and "write …" is typed
+  unless a command's name opens the sentence.
 
 ## "Scratch that"
 
@@ -73,7 +105,7 @@ stays in History, and what was typed is remembered in memory only.
 
 ## Hands-free mode: "send"
 
-With **Keep listening after "send"** on (Settings → Commands, beta; off by
+With **Keep listening after "send"** on (Settings → Text Delivery, beta; off by
 default), a tap or toggle recording doesn't end when you've finished a
 message: say "send" on its own after a finished thought, then pause, and what
 you said so far is delivered while the microphone stays on. Hold gestures are
@@ -174,7 +206,7 @@ that reply is not spoken; what you are saying is your next turn. The first
 second of each reply stays muted even so, while the canceller learns it, so
 the reply's own opening words can't pass for you talking over it.
 
-- **Desktop:** **Let me talk over Carl** (Settings → Commands, on by
+- **Desktop:** **Let me talk over Carl** (Settings → Text Delivery, on by
   default) runs PipeWire's echo canceller for the length of the conversation:
   VoxCtrl starts its own PipeWire client (`pipewire -c` with a config that
   loads `libpipewire-module-echo-cancel` in monitor mode, so whatever the

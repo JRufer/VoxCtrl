@@ -1,0 +1,20 @@
+{
+  "title": "Open Paint",
+  "about": "Starts Paint.",
+  "say": [
+    "open Paint"
+  ],
+  "tags": [
+    "draw",
+    "app",
+    "image"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "mspaint.exe",
+    "words": "none"
+  }
+}

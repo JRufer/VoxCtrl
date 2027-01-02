@@ -1,0 +1,20 @@
+{
+  "title": "Set the volume",
+  "about": "Sets the volume to the number you say, from 0 to 100.",
+  "say": [
+    "set the volume to",
+    "set volume to",
+    "volume"
+  ],
+  "sample": "40 percent",
+  "tags": [
+    "sound",
+    "loud",
+    "quiet"
+  ],
+  "target": {
+    "delivery": "system",
+    "system_action": "set_volume",
+    "words": "required"
+  }
+}

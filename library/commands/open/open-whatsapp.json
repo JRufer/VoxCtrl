@@ -1,0 +1,16 @@
+{
+  "title": "Open WhatsApp",
+  "about": "Opens your WhatsApp chats in the browser.",
+  "say": [
+    "open WhatsApp"
+  ],
+  "tags": [
+    "chat",
+    "messages"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://web.whatsapp.com/",
+    "words": "none"
+  }
+}

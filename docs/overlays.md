@@ -172,6 +172,7 @@ slides up under the overlay, in every style, built in or custom
 | `reply` | The reply, "Your next words go to Hermes", and a line that drains over the reply window | Green |
 | `done` | A reply kept on screen (**Keep the reply on screen**) until the next dictation | Blue |
 | `remote` | "FROM YOUR PHONE", the text your phone's agent sent to one of this computer's targets, and the outcome ([Remote agent commands](./agents.md#remote-agent-commands)) | Blue |
+| `answer` | What an [`answer` command](./routing.md#answer--answer-a-question) found out, under the command's name | Blue |
 | `error` | What went wrong and what to fix | Red |
 
 The card replaces the SYSTEM RESPONDING pill while it is up, since it already

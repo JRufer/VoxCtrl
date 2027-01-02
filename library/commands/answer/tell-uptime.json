@@ -1,0 +1,19 @@
+{
+  "title": "How long has this computer been on?",
+  "about": "Says how long it has been since the last restart.",
+  "say": [
+    "how long have you been on",
+    "when did I last restart",
+    "uptime"
+  ],
+  "tags": [
+    "restart",
+    "reboot"
+  ],
+  "target": {
+    "delivery": "answer",
+    "question": "uptime",
+    "answer_mode": "both",
+    "words": "none"
+  }
+}

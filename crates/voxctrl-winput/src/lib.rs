@@ -20,6 +20,12 @@
 //! The chunking logic below is deliberately outside the platform gate so its
 //! tests run on the Linux lane, where the suite actually runs.
 
+mod chord;
+#[cfg(target_os = "windows")]
+pub mod computer;
+
+pub use chord::{Chord, ChordKey};
+
 /// Marker stamped into the `dwExtraInfo` of every keystroke VoxCtrl
 /// synthesises, so its own keyboard hook can tell the app's output from the
 /// user typing.
@@ -309,7 +315,7 @@ mod imp {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow};
 
-    use super::{chunk_boundaries, windows_class_wants_shift_insert, Key, Shortcut, CHUNK_UNITS, INJECTED_TAG};
+    use super::{chunk_boundaries, windows_class_wants_shift_insert, Chord, Key, Shortcut, CHUNK_UNITS, INJECTED_TAG};
 
     /// Type `text` into whatever currently has focus, character by character.
     pub fn type_text(text: &str) -> Result<()> {
@@ -461,6 +467,72 @@ mod imp {
         submit(&inputs)
     }
 
+    /// Press a shortcut in the focused window.
+    pub fn press_chord(chord: &Chord) -> Result<()> {
+        release_held_modifiers()?;
+        let inputs: Vec<INPUT> = chord
+            .events()
+            .into_iter()
+            .map(|(key, down)| {
+                let extended = if key.vk.1 { KEYEVENTF_EXTENDEDKEY } else { 0 };
+                key_event(key.vk.0, 0, if down { extended } else { extended | KEYEVENTF_KEYUP })
+            })
+            .collect();
+        submit(&inputs)
+    }
+
+    /// Open a web address, folder or file with the program Windows uses for it.
+    pub fn open(what: &str) -> Result<()> {
+        use windows_sys::Win32::System::Com::{
+            CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+        };
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let (verb, what) = (wide("open"), wide(what));
+        let none = std::ptr::null();
+        // Some programs are started through COM, which ShellExecute leaves to
+        // its caller to set up. A thread already set up another way is used as
+        // it is, and isn't this function's to undo.
+        let flags = (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32;
+        let_it_come_forward();
+        let com_ready = unsafe { CoInitializeEx(std::ptr::null(), flags) } >= 0;
+        let code =
+            unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), what.as_ptr(), none, none, SW_SHOWNORMAL) }
+                as usize;
+        if com_ready {
+            unsafe { CoUninitialize() };
+        }
+        // Documented: anything above 32 is success.
+        if code <= 32 {
+            bail!("Windows could not open it (error {code})");
+        }
+        Ok(())
+    }
+
+    /// Let the program opened next show its window in front. Windows lets only
+    /// the app that had the last input do that, and VoxCtrl, which runs in the
+    /// background, is not it: a browser that is already running would open the
+    /// page behind the window in use, which looks like nothing happened. An
+    /// empty mouse movement makes this the app with the last input. Best effort.
+    fn let_it_come_forward() {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{INPUT_MOUSE, MOUSEINPUT};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+
+        let still = MOUSEINPUT { dx: 0, dy: 0, mouseData: 0, dwFlags: 0, time: 0, dwExtraInfo: INJECTED_TAG };
+        let _ = submit(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: still } }]);
+        unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    }
+
+    /// Lock the computer.
+    pub fn lock_screen() -> Result<()> {
+        if unsafe { windows_sys::Win32::System::Shutdown::LockWorkStation() } == 0 {
+            bail!("Windows refused to lock the screen: {}", std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
     /// Press the paste shortcut in the focused window.
     ///
     /// The clipboard handling around it (backup, restore) lives in
@@ -496,7 +568,9 @@ mod imp {
 }
 
 #[cfg(target_os = "windows")]
-pub use imp::{auto_shortcut, foreground_app, foreground_class, press_keys, press_paste, type_text};
+pub use imp::{
+    auto_shortcut, foreground_app, foreground_class, lock_screen, open, press_chord, press_keys, press_paste, type_text,
+};
 
 /// A program's name from its full path: the file name without its extension,
 /// lowercased (`C:\\...\\Slack.exe` → `slack`).

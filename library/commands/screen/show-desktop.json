@@ -1,0 +1,19 @@
+{
+  "title": "Show the desktop",
+  "about": "Hides every window. Say it again to bring them back.",
+  "say": [
+    "show the desktop",
+    "show my desktop",
+    "hide everything"
+  ],
+  "tags": [
+    "minimize",
+    "windows",
+    "boss"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "super+d",
+    "words": "none"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "title": "Next song",
+  "about": "Skips to the next song.",
+  "say": [
+    "next song",
+    "skip this song",
+    "next track"
+  ],
+  "tags": [
+    "music",
+    "media",
+    "skip"
+  ],
+  "target": {
+    "delivery": "system",
+    "system_action": "next_track",
+    "words": "none"
+  }
+}

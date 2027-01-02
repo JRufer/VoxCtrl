@@ -396,6 +396,8 @@ impl Deliver {
 
 /// How long the agent gets to accept a connection.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long an agent's word on how many targets it takes is good for.
+const TARGET_LIMIT_FRESH: Duration = Duration::from_secs(60 * 60);
 /// How long the quick calls (start a run, stop, approve, check) may take.
 const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 /// Longest input passed on, in characters: a few minutes of speech.
@@ -511,6 +513,8 @@ pub struct Agent {
     key_dir: Option<std::path::PathBuf>,
     /// How requests reach the agent, decided on first use.
     transport: tokio::sync::Mutex<Option<Transport>>,
+    /// How many targets a hosted agent takes on a turn, and when it said so.
+    target_limit: Mutex<Option<(usize, Instant)>>,
 }
 
 /// How an [`Agent`]'s requests travel.
@@ -576,6 +580,7 @@ impl Agent {
             allow_test_attestation: config.allow_test_attestation,
             key_dir: config.key_dir.clone(),
             transport: tokio::sync::Mutex::new(None),
+            target_limit: Mutex::new(None),
         };
         if let Some(warning) = plain_http_warning(&agent.base) {
             warn!("{warning}");
@@ -1080,6 +1085,28 @@ impl Agent {
         }
     }
 
+    /// The `targets` to send: all of them only to an agent that says it takes
+    /// so many, since one that takes fewer refuses the turn.
+    async fn targets_for_turn<'a>(&self, targets: &'a [LocalTarget]) -> &'a [LocalTarget] {
+        if targets.len() <= hosted::OLD_MAX_TARGETS {
+            return targets;
+        }
+        let known = *self.target_limit.lock().unwrap();
+        let limit = match known {
+            Some((limit, asked)) if asked.elapsed() < TARGET_LIMIT_FRESH => limit,
+            _ => match self.api(reqwest::Method::GET, "/v1/capabilities", &[], None).await {
+                Ok((status, body)) if (200..300).contains(&status) => {
+                    let limit = hosted::target_limit(&body);
+                    *self.target_limit.lock().unwrap() = Some((limit, Instant::now()));
+                    limit
+                }
+                // The turn itself says what is wrong.
+                _ => hosted::OLD_MAX_TARGETS,
+            },
+        };
+        &targets[..targets.len().min(limit)]
+    }
+
     /// `POST /v1/runs`; the run's id.
     async fn submit(
         &self,
@@ -1099,6 +1126,7 @@ impl Agent {
         };
         let instructions = turn_instructions(&self.name, &self.instructions, extra.as_deref());
         let mut body = json!({ "input": input, "session_id": session_id, "instructions": instructions });
+        let mut targets = self.targets_for_turn(targets).await;
         // Names and descriptions only: what a target runs never leaves this device.
         if !targets.is_empty() {
             body["local_targets"] = json!(targets);
@@ -1109,9 +1137,19 @@ impl Agent {
             }
         }
         // A retry after a dropped connection must never run a command twice.
-        let idempotency = format!("voxctrl-{}", random_hex(16));
-        let (status, answer) =
-            self.api(reqwest::Method::POST, "/v1/runs", &[("Idempotency-Key", &idempotency)], Some(&body)).await?;
+        let (status, answer) = loop {
+            let idempotency = format!("voxctrl-{}", random_hex(16));
+            let (status, answer) =
+                self.api(reqwest::Method::POST, "/v1/runs", &[("Idempotency-Key", &idempotency)], Some(&body)).await?;
+            if !hosted::may_be_too_many(status, targets.len()) {
+                break (status, answer);
+            }
+            // It takes fewer than it said (it went back to an older version).
+            // Nothing was started, so ask again with what every version takes.
+            *self.target_limit.lock().unwrap() = Some((hosted::OLD_MAX_TARGETS, Instant::now()));
+            targets = &targets[..hosted::OLD_MAX_TARGETS];
+            body["local_targets"] = json!(targets);
+        };
         let status = reqwest::StatusCode::from_u16(status).unwrap_or(reqwest::StatusCode::BAD_GATEWAY);
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             return Err(format!("{} did not accept the agent key.", self.name));
@@ -2517,6 +2555,8 @@ pub mod testing {
     #[derive(Default)]
     pub struct Seen {
         pub runs: Mutex<Vec<Value>>,
+        /// Refuse a run with more local targets than this.
+        pub max_targets: Mutex<Option<usize>>,
         pub controls: Mutex<Vec<(String, Value)>>,
         pub idempotency_keys: Mutex<Vec<String>>,
         /// Wrapped data keys stored through `/v1/keys`: holder, version, value.
@@ -2578,6 +2618,20 @@ pub mod testing {
                 "words_api": true}}),
         )
         .await
+    }
+
+    /// [`fake_voxagent`] that says it takes `says` targets on a turn, and
+    /// refuses a turn with more than `takes`.
+    pub async fn fake_voxagent_taking(says: Option<usize>, takes: usize) -> (String, Arc<Seen>) {
+        let mut capabilities = json!({"platform": "voxagent", "privacy_mode": "dev",
+            "features": {"run_submission": true, "run_events_sse": true, "run_stop": true,
+            "run_approval": true, "local_actions": true}});
+        if let Some(says) = says {
+            capabilities["features"]["local_targets_max"] = json!(says);
+        }
+        let (url, seen) = fake(SIMPLE_REPLY, capabilities).await;
+        *seen.max_targets.lock().unwrap() = Some(takes);
+        (url, seen)
     }
 
     /// A stand-in production hosted agent: its `/v1` API only inside sealed
@@ -2924,7 +2978,13 @@ pub mod testing {
                         let refusal = json!({"error": {"message": OVER_LIMIT_MESSAGE, "type": "plan_limit"}});
                         return (StatusCode::TOO_MANY_REQUESTS, Json(refusal)).into_response();
                     }
+                    let sent = body["local_targets"].as_array().map_or(0, Vec::len);
                     seen.runs.lock().unwrap().push(body);
+                    if let Some(max) = seen.max_targets.lock().unwrap().filter(|max| sent > *max) {
+                        let message = format!("At most {max} `local_targets` per run.");
+                        let refusal = json!({"error": {"message": message, "type": "invalid_request"}});
+                        return (StatusCode::BAD_REQUEST, Json(refusal)).into_response();
+                    }
                     (StatusCode::ACCEPTED, Json(json!({"run_id": "run_abc123", "status": "started"}))).into_response()
                 }),
             )
@@ -3551,6 +3611,37 @@ mod tests {
             seen.controls.lock().unwrap().last().unwrap(),
             &("tool_result".to_string(), json!({"request_id": "la_1", "ok": true, "output": "appended"}))
         );
+    }
+
+    fn many_targets(n: usize) -> Vec<LocalTarget> {
+        (0..n).map(|i| LocalTarget { name: format!("t{i}"), description: String::new() }).collect()
+    }
+
+    /// How many targets each run was sent with, over two turns with `n`.
+    async fn targets_sent(says: Option<usize>, takes: usize, n: usize) -> Vec<usize> {
+        let (url, seen) = testing::fake_voxagent_taking(says, takes).await;
+        let agent = Arc::new(Agent::prepare(&hosted(&url)).await.unwrap());
+        for _ in 0..2 {
+            let access = FieldAccess::default();
+            let rx = agent.start_turn_offering("hi".into(), false, Deliver::Speak, access, None, many_targets(n));
+            let events = collect(rx).await;
+            assert!(
+                matches!(events.last(), Some(TurnEvent::Done { status, .. }) if status == "completed"),
+                "{events:?}"
+            );
+        }
+        let runs = seen.runs.lock().unwrap();
+        runs.iter().map(|r| r["local_targets"].as_array().unwrap().len()).collect()
+    }
+
+    #[tokio::test]
+    async fn a_long_list_goes_whole_only_to_an_agent_that_takes_it() {
+        assert_eq!(targets_sent(Some(512), 512, 300).await, [300, 300]);
+        assert_eq!(targets_sent(Some(512), 512, 600).await, [512, 512]);
+        // An agent from before `local_targets_max` refuses more than 32.
+        assert_eq!(targets_sent(None, 32, 300).await, [32, 32]);
+        // Went back to an older version since it said so: asked again, once.
+        assert_eq!(targets_sent(Some(512), 32, 300).await, [300, 32, 32]);
     }
 
     #[tokio::test]

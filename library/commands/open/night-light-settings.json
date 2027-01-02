@@ -1,0 +1,21 @@
+{
+  "title": "Open night light settings",
+  "about": "Sets the warmer screen colors for the evening.",
+  "say": [
+    "night light settings",
+    "open night light settings"
+  ],
+  "tags": [
+    "blue light",
+    "evening",
+    "screen"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "ms-settings:nightlight",
+    "words": "none"
+  }
+}

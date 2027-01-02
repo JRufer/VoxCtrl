@@ -1,0 +1,18 @@
+{
+  "title": "Previous slide",
+  "about": "Goes back a slide or page.",
+  "say": [
+    "previous slide",
+    "go back a slide"
+  ],
+  "tags": [
+    "presentation",
+    "powerpoint",
+    "google slides"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "left",
+    "words": "none"
+  }
+}

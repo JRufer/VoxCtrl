@@ -1,0 +1,20 @@
+{
+  "title": "Find a recipe",
+  "about": "Searches Google for a recipe.",
+  "say": [
+    "find a recipe for",
+    "recipe for",
+    "how do I cook"
+  ],
+  "sample": "banana bread",
+  "tags": [
+    "food",
+    "cooking",
+    "dinner"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://www.google.com/search?q=recipe%20{text}",
+    "words": "required"
+  }
+}

@@ -4,9 +4,12 @@ use tokio::sync::RwLock;
 use tracing::{error, info};
 
 use crate::{
-    models::{DeliveryResult, DeliveryType, OutputTarget},
+    models::{DeliveryResult, DeliveryType, OutputTarget, SpokenWords},
     targets::{build_target, notify_command_trigger, parse_voice_command, DeliveryTarget, InjectTarget},
 };
+
+/// Between a routine's commands, so that each has begun before the next.
+const STEP_PAUSE: std::time::Duration = std::time::Duration::from_millis(400);
 
 pub struct OutputTargetRouter {
     targets: Arc<RwLock<HashMap<String, Box<dyn DeliveryTarget>>>>,
@@ -26,6 +29,10 @@ impl OutputTargetRouter {
         let configs_guard = self.configs.read().await;
         let target_config = configs_guard.iter().find(|t| t.id == target_id).cloned();
 
+        if let Some(cfg) = target_config.as_ref().filter(|t| t.delivery == DeliveryType::Routine) {
+            drop(configs_guard);
+            return self.run_routine(cfg).await;
+        }
         if let Some(ref cfg) = target_config {
             if cfg.delivery == DeliveryType::Command {
                 info!(
@@ -117,8 +124,50 @@ impl OutputTargetRouter {
                 let inject_target = InjectTarget(cfg);
                 return inject_target.deliver(text).await;
             }
+            if cfg.delivery == DeliveryType::Routine {
+                return self.run_routine(&cfg).await;
+            }
         }
+        self.deliver_to(target_id, text).await
+    }
 
+    /// Run a routine's commands in order. One that fails doesn't stop the
+    /// rest; the result says which did.
+    async fn run_routine(&self, routine: &OutputTarget) -> DeliveryResult {
+        if routine.steps.is_empty() {
+            return DeliveryResult::err("This routine has no commands in it yet.");
+        }
+        let mut problems = Vec::new();
+        for (i, step) in routine.steps.iter().enumerate() {
+            if i > 0 {
+                tokio::time::sleep(STEP_PAUSE).await;
+            }
+            let found = self.configs.read().await.iter().find(|t| t.id == step.target).cloned();
+            let problem = match found {
+                None => Some(format!("the command “{}” no longer exists", step.target)),
+                Some(t) if matches!(t.delivery, DeliveryType::Routine | DeliveryType::Command) => {
+                    Some(format!("“{}” can't be part of a routine", t.label))
+                }
+                Some(t) if t.words == SpokenWords::Required && step.text.trim().is_empty() => {
+                    Some(format!("“{}” needs words, and the routine gives it none", t.label))
+                }
+                Some(t) => {
+                    let result = self.deliver_to(&t.id, &step.text).await;
+                    (!result.success)
+                        .then(|| format!("{}: {}", t.label, result.error.as_deref().unwrap_or("it gave no reason")))
+                }
+            };
+            problems.extend(problem);
+        }
+        if problems.is_empty() {
+            DeliveryResult::ok(String::new())
+        } else {
+            DeliveryResult::err(problems.join("; "))
+        }
+    }
+
+    /// Hand `text` to a target as it is.
+    async fn deliver_to(&self, target_id: &str, text: &str) -> DeliveryResult {
         let guard = self.targets.read().await;
         match guard.get(target_id) {
             Some(target) => {

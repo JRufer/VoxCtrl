@@ -1,0 +1,37 @@
+{
+  "title": "Turn the lights on",
+  "about": "Runs the Home Assistant automation that turns your lights on.",
+  "say": [
+    "turn the lights on",
+    "lights on",
+    "turn on the lights"
+  ],
+  "tags": [
+    "smart home",
+    "home assistant",
+    "lamp"
+  ],
+  "settings": [
+    {
+      "key": "server",
+      "label": "Home Assistant address",
+      "value": "http://homeassistant.local:8123"
+    },
+    {
+      "key": "webhook",
+      "label": "Webhook ID",
+      "example": "lights-on-5f2c",
+      "hint": "From the automation's Webhook trigger",
+      "kind": "name"
+    }
+  ],
+  "target": {
+    "delivery": "http",
+    "http_url": "{{server}}/api/webhook/{{webhook}}",
+    "http_method": "POST",
+    "http_json_template": {
+      "source": "voxctrl"
+    },
+    "words": "none"
+  }
+}

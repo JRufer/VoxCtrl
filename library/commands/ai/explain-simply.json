@@ -1,0 +1,40 @@
+{
+  "title": "Explain it simply",
+  "about": "Explains something in plain words, out loud.",
+  "say": [
+    "explain simply",
+    "explain in simple words"
+  ],
+  "sample": "how a heat pump works",
+  "tags": [
+    "learn",
+    "eli5",
+    "understand"
+  ],
+  "settings": [
+    {
+      "key": "server",
+      "label": "AI server",
+      "value": "http://localhost:11434",
+      "hint": "Ollama, LM Studio or any OpenAI-compatible server. If it needs a key, add the key with Edit afterwards",
+      "from": "ai_server"
+    },
+    {
+      "key": "model",
+      "label": "Model",
+      "value": "llama3.2",
+      "hint": "A model your server has",
+      "from": "ai_model"
+    }
+  ],
+  "target": {
+    "delivery": "chat",
+    "chat_provider": "openai",
+    "chat_url": "{{server}}",
+    "chat_model": "{{model}}",
+    "chat_system_prompt": "Explain what the user asks about as you would to a curious twelve-year-old. Your reply is read aloud, so answer in one to three short sentences without lists or formatting.",
+    "chat_reply_mode": "speak",
+    "chat_max_history": 1,
+    "words": "required"
+  }
+}

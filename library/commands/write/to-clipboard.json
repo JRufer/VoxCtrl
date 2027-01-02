@@ -1,0 +1,18 @@
+{
+  "title": "Copy my words",
+  "about": "Puts what you said on the clipboard, ready to paste.",
+  "say": [
+    "clipboard",
+    "copy to clipboard",
+    "put on the clipboard"
+  ],
+  "sample": "my order number is 48213",
+  "tags": [
+    "copy",
+    "paste"
+  ],
+  "target": {
+    "delivery": "clipboard",
+    "words": "required"
+  }
+}

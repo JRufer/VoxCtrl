@@ -146,6 +146,15 @@ try {
 }
 ```
 
+#### `try_output_command(target: OutputTarget, text: string, parts?: OutputTarget[]) → void`
+Delivers `text` to a target once, saved or not. A routine needs the commands it runs, in `parts`. Rejects with the reason when it fails.
+
+#### `open_commands() → void`
+Opens the "What can I say?" window, the list of everything that can be said.
+
+#### `missing_programs(programs: string[]) → string[]`
+Which of these programs are not installed on this computer.
+
 ---
 
 ### Setup & First Run
@@ -172,7 +181,7 @@ await invoke('finish_setup_wizard', { openSettings: false });
 
 #### `echo_cancel_support() → { supported: boolean, reason: string | null }`
 Whether hands-free echo cancellation (PipeWire 0.3.60+, pipewire-pulse,
-`parec`) can run here; `reason` is the sentence Settings → Commands shows under
+`parec`) can run here; `reason` is the sentence Settings → Text Delivery shows under
 **Let me talk over …**. See [Voice commands](./voice-commands.md#talking-with-the-agent-hands-free).
 
 #### `get_setup_status() → SetupStatusPayload`

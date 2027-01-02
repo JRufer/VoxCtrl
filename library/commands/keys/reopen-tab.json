@@ -1,0 +1,19 @@
+{
+  "title": "Bring back a closed tab",
+  "about": "Reopens the browser tab you closed last.",
+  "say": [
+    "bring back that tab",
+    "reopen tab",
+    "reopen the last tab"
+  ],
+  "tags": [
+    "browser",
+    "undo",
+    "restore"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+shift+t",
+    "words": "none"
+  }
+}

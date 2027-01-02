@@ -1,0 +1,21 @@
+{
+  "title": "Search MDN",
+  "about": "Finds web development docs.",
+  "say": [
+    "search MDN for",
+    "search MDN"
+  ],
+  "sample": "flexbox",
+  "tags": [
+    "code",
+    "developer",
+    "css",
+    "javascript",
+    "html"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://developer.mozilla.org/en-US/search?q={text}",
+    "words": "required"
+  }
+}

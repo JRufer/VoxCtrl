@@ -183,13 +183,14 @@ App.svelte  (route switcher)
   │     ├── OpenAiTab  (labeled "OpenAI API")
   │     └── AboutTab
   │
-  ├── /wizard    → SetupWizard component (first-run setup, 7 steps)
+  ├── /wizard    → SetupWizard component (first-run setup, 8 steps)
   │     ├── WelcomeStep
   │     ├── EngineStep     (engine + model, downloads before continuing)
   │     ├── HotkeyStep     (gesture + key capture, desktop registration)
   │     ├── OverlayStep    (style + position, bundled webm previews)
   │     ├── TestStep       (live end-to-end dictation)
   │     ├── VoiceStep      (optional TTS engine, per-card download)
+  │     ├── CommandsStep   (optional starter commands from the library)
   │     └── DoneStep       (summary + anything that failed)
   │
   ├── /overlay   → Overlay component (the on-screen recording HUD, loaded into

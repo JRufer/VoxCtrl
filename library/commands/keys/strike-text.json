@@ -1,0 +1,18 @@
+{
+  "title": "Strike it through",
+  "about": "Crosses out the selected text in Google Docs and Gmail.",
+  "say": [
+    "strike this through",
+    "cross this out"
+  ],
+  "tags": [
+    "format",
+    "text",
+    "strikethrough"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "alt+shift+5",
+    "words": "none"
+  }
+}

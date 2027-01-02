@@ -1,0 +1,20 @@
+{
+  "title": "Maximize this window",
+  "about": "Makes the window fill the screen.",
+  "say": [
+    "maximize this window",
+    "maximize the window"
+  ],
+  "tags": [
+    "bigger",
+    "full"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "super+up",
+    "words": "none"
+  }
+}

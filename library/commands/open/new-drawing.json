@@ -1,0 +1,17 @@
+{
+  "title": "Start a drawing",
+  "about": "Opens a blank whiteboard in Excalidraw.",
+  "say": [
+    "start a drawing",
+    "open a whiteboard"
+  ],
+  "tags": [
+    "sketch",
+    "diagram"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://excalidraw.com/",
+    "words": "none"
+  }
+}

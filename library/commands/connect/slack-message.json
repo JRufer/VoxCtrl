@@ -1,0 +1,32 @@
+{
+  "title": "Post in Slack",
+  "about": "Posts what you say in one Slack channel.",
+  "say": [
+    "post in Slack",
+    "tell the team",
+    "Slack message"
+  ],
+  "sample": "standup is moving to ten",
+  "tags": [
+    "chat",
+    "channel",
+    "work"
+  ],
+  "settings": [
+    {
+      "key": "address",
+      "label": "Slack webhook address",
+      "example": "https://hooks.slack.com/services/T000/B000/XXXX",
+      "hint": "From api.slack.com/apps, Incoming Webhooks. Anyone who has it can post there, so keep it to yourself"
+    }
+  ],
+  "target": {
+    "delivery": "http",
+    "http_url": "{{address}}",
+    "http_method": "POST",
+    "http_json_template": {
+      "text": "{text}"
+    },
+    "words": "required"
+  }
+}

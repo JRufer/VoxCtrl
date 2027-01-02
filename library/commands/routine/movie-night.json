@@ -1,0 +1,26 @@
+{
+  "title": "Movie mode",
+  "about": "Sets the volume to 60 percent and makes the window fill the screen.",
+  "say": [
+    "movie mode",
+    "start movie mode"
+  ],
+  "tags": [
+    "film",
+    "watch",
+    "tv"
+  ],
+  "target": {
+    "delivery": "routine",
+    "steps": [
+      {
+        "target": "set-volume",
+        "text": "60"
+      },
+      {
+        "target": "full-screen"
+      }
+    ],
+    "words": "none"
+  }
+}

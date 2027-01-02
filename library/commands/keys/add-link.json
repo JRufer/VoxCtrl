@@ -1,0 +1,18 @@
+{
+  "title": "Add a link",
+  "about": "Opens the link box in most editors and mail programs.",
+  "say": [
+    "add a link here",
+    "link the selection"
+  ],
+  "tags": [
+    "format",
+    "url",
+    "document"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+k",
+    "words": "none"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "title": "Ask a math or science question",
+  "about": "Asks Wolfram Alpha to work something out.",
+  "say": [
+    "calculate",
+    "work out",
+    "ask Wolfram"
+  ],
+  "sample": "15 percent of 84",
+  "tags": [
+    "math",
+    "convert",
+    "units",
+    "calculator"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://www.wolframalpha.com/input?i={text}",
+    "words": "required"
+  }
+}

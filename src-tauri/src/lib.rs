@@ -20,7 +20,7 @@ mod custom_overlays;
 mod echo_cancel;
 mod hands_free;
 mod history;
-mod host_env;
+use voxctrl_config::host_env;
 mod installer;
 mod live_text;
 mod mint_shortcuts;
@@ -39,6 +39,7 @@ mod startup_log;
 mod state;
 mod stop_key;
 mod tray;
+mod tray_icon;
 mod updater;
 mod voice_isolation;
 mod window;
@@ -552,14 +553,18 @@ pub fn run() {
                 WIZARD_ERROR_TEST.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             if wants_setup_wizard(&argv) || wants_wizard_error_test(&argv) {
-                if let Err(e) = crate::window::open_wizard_window(app) {
-                    tracing::error!("Could not open the setup wizard: {e}");
-                }
+                crate::window::open_from_main_thread(app, |app| {
+                    if let Err(e) = crate::window::open_wizard_window(app) {
+                        tracing::error!("Could not open the setup wizard: {e}");
+                    }
+                });
                 return;
             }
-            if let Err(e) = crate::window::open_settings_window(app) {
-                tracing::error!("Could not open Settings: {e}");
-            }
+            crate::window::open_from_main_thread(app, |app| {
+                if let Err(e) = crate::window::open_settings_window(app) {
+                    tracing::error!("Could not open Settings: {e}");
+                }
+            });
         }))
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_notification::init())
@@ -591,6 +596,7 @@ pub fn run() {
             // Register Speak target callback
             services::register_speak_target(app.handle());
             services::register_vox_ai_target(app.handle());
+            services::register_answers(app.handle());
 
             // Register Command trigger target callback
             services::register_command_trigger_target(app.handle());
@@ -646,28 +652,6 @@ pub fn run() {
             tray::sync_tts_memory_item(app.handle().clone(), app_state.clone());
             updater::init(app.handle());
 
-            let record_on_icon = tauri::image::Image::from_bytes(include_bytes!("../../assets/record_on.png"))
-                .expect("Failed to load record_on icon");
-            let record_off_icon = tauri::image::Image::from_bytes(include_bytes!("../../assets/record_off.png"))
-                .expect("Failed to load record_off icon");
-            let record_offline_icon =
-                tauri::image::Image::from_bytes(include_bytes!("../../assets/record_offline.png"))
-                    .expect("Failed to load record_offline icon");
-            let processing_frames = [
-                tauri::image::Image::from_bytes(include_bytes!("../../assets/processing_1.png"))
-                    .expect("Failed to load processing_1 icon"),
-                tauri::image::Image::from_bytes(include_bytes!("../../assets/processing_2.png"))
-                    .expect("Failed to load processing_2 icon"),
-                tauri::image::Image::from_bytes(include_bytes!("../../assets/processing_3.png"))
-                    .expect("Failed to load processing_3 icon"),
-                tauri::image::Image::from_bytes(include_bytes!("../../assets/processing_4.png"))
-                    .expect("Failed to load processing_4 icon"),
-                tauri::image::Image::from_bytes(include_bytes!("../../assets/processing_5.png"))
-                    .expect("Failed to load processing_5 icon"),
-                tauri::image::Image::from_bytes(include_bytes!("../../assets/processing_6.png"))
-                    .expect("Failed to load processing_6 icon"),
-            ];
-
             // ── Dictation overlay ────────────────────────────────────────────────
             // window::open_overlay_window builds the transparent,
             // click-through, always-on-top WebviewWindow that renders the
@@ -715,14 +699,7 @@ pub fn run() {
             }
 
             // Emit periodic status updates to all windows and animate tray
-            tray::spawn_status_ticker(
-                app.handle().clone(),
-                app_state.clone(),
-                record_on_icon,
-                record_off_icon,
-                record_offline_icon,
-                processing_frames,
-            );
+            tray::spawn_status_ticker(app.handle().clone(), app_state.clone());
 
             remote_monitor::spawn(app.handle().clone(), app_state.clone());
             agent::spawn_other_turns_sync(app_state.clone());
@@ -829,6 +806,7 @@ pub fn run() {
             send_history_entry,
             speak_history_entry,
             open_history,
+            open_commands,
             get_custom_overlays,
             get_custom_overlay,
             detect_focused_app,
@@ -921,6 +899,8 @@ pub fn run() {
             stop_tts,
             reset_chat_conversation,
             test_chat_target,
+            try_output_command,
+            missing_programs,
             set_hotkeys_inhibited,
             add_custom_voice,
             account::account_status,

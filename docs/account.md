@@ -11,7 +11,10 @@ service is **invite only**.
    your name and email. The operator approves requests by hand.
 2. Once you're approved you get a link. It works once, for 7 days. Open it and
    pick a **username** and **password** (at least 10 characters).
-3. In VoxCtrl, open **Settings → Account** and sign in.
+3. In VoxCtrl, open **Settings → Account** and sign in (the **Sign in** button
+   on Settings → Vox AI Agent goes there too). Then press **Turn on Vox AI** on
+   that page, which switches on Agent commands as well, or tick **Use the
+   VoxCtrl service** under Account.
 
 The account server is the same address as the hosted agent. If Settings → AI
 Agent already has the VoxCtrl hosted agent set up, the address is filled in

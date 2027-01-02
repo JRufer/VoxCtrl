@@ -87,6 +87,6 @@ pub async fn speak_history_entry(state: State<'_, Arc<AppState>>, id: u64) -> Re
 
 /// Open the History window (tray → History).
 #[tauri::command]
-pub fn open_history(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn open_history(app: tauri::AppHandle) -> Result<(), String> {
     crate::window::open_history_window(&app)
 }

@@ -1,0 +1,20 @@
+{
+  "title": "Choose my default apps",
+  "about": "Sets which app opens links, mail and files.",
+  "say": [
+    "default apps",
+    "change my default apps"
+  ],
+  "tags": [
+    "browser",
+    "open with"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "ms-settings:defaultapps",
+    "words": "none"
+  }
+}

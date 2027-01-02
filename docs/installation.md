@@ -21,7 +21,7 @@
 
 ### Windows
 - **OS:** Windows 10 (1903+) or Windows 11
-- **Runtime:** WebView2 (pre-installed on Win11; auto-downloadable on Win10)
+- **Runtime:** WebView2 (pre-installed on Win11; auto-downloadable on Win10) and the Microsoft Visual C++ runtime (the installer adds it when missing)
 
 ---
 
@@ -114,6 +114,13 @@ Windows builds are distributed as self-contained NSIS setup installers:
    - **[VoxCtrl-windows-x86_64-webgpu.exe](https://github.com/JRufer/VoxCtrl/releases/latest/download/VoxCtrl-windows-x86_64-webgpu.exe)** — For all modern Windows systems; accelerates Moonshine speech recognition via Direct3D 12 when a usable GPU is present, and falls back to the CPU otherwise.
 2. Run the installer (if prompted by SmartScreen, click **More info** → **Run anyway**).
 3. Complete the installer and launch VoxCtrl. See **[Windows Testing Guide](./windows_testing.md)** for a detailed walkthrough.
+
+VoxCtrl needs Microsoft's Visual C++ runtime, which a fresh Windows does not
+have. If it is missing, the installer downloads it from Microsoft and Windows
+asks for permission to install it. Without an internet connection the installer
+says so and gives the address: <https://aka.ms/vc14/vc_redist.x64.exe>.
+(Installers up to 1.0.76 did not do this. If VoxCtrl stops with "MSVCP140_1.dll
+was not found", install it from that address.)
 
 The installer places two GPU runtime libraries next to `voxctrl.exe`:
 `webgpu_dawn.dll` (Dawn) and `dxcompiler.dll` (DirectX Shader Compiler). Both
@@ -257,7 +264,7 @@ On a machine with no `~/.config/voxctrl/config.json`, VoxCtrl will:
 2. Create `~/.local/share/voxctrl/` for model and voice storage
 3. Open the **setup wizard**, and nothing else
 
-The wizard covers everything needed to dictate, in seven steps:
+The wizard covers everything needed to dictate, in eight steps:
 
 1. **Welcome** — what the remaining steps will ask
 2. **Engine** — a speech engine (on this computer, or your own server) and a model size. Continuing downloads
@@ -267,7 +274,9 @@ The wizard covers everything needed to dictate, in seven steps:
 4. **Overlay** — which on-screen indicator to show while the mic is live, or none
 5. **Test** — a real dictation into a box on screen, using the hotkey you just bound
 6. **Voice** — optionally enable speech output and download an engine
-7. **Done** — a summary, plus anything that failed and the error behind it
+7. **Commands** — optionally add a few ready-made voice commands from the
+   [library](./routing.md#the-command-library)
+8. **Done** — a summary, plus anything that failed and the error behind it
 
 Every choice is written to the config as it is made, so quitting the wizard
 halfway keeps what you picked. If something fails — a model that will not

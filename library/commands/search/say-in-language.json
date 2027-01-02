@@ -1,0 +1,72 @@
+{
+  "title": "Translate a phrase",
+  "about": "Opens Google Translate with what you said, in the language you choose here.",
+  "say": [
+    "how do you say",
+    "say in another language",
+    "what is the translation of"
+  ],
+  "sample": "where is the train station",
+  "tags": [
+    "translate",
+    "language"
+  ],
+  "settings": [
+    {
+      "key": "language",
+      "label": "Translate into",
+      "value": "es",
+      "options": [
+        {
+          "value": "es",
+          "label": "Spanish"
+        },
+        {
+          "value": "fr",
+          "label": "French"
+        },
+        {
+          "value": "de",
+          "label": "German"
+        },
+        {
+          "value": "it",
+          "label": "Italian"
+        },
+        {
+          "value": "pt",
+          "label": "Portuguese"
+        },
+        {
+          "value": "nl",
+          "label": "Dutch"
+        },
+        {
+          "value": "pl",
+          "label": "Polish"
+        },
+        {
+          "value": "ja",
+          "label": "Japanese"
+        },
+        {
+          "value": "ko",
+          "label": "Korean"
+        },
+        {
+          "value": "zh-CN",
+          "label": "Chinese (Simplified)"
+        },
+        {
+          "value": "en",
+          "label": "English"
+        }
+      ]
+    }
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://translate.google.com/?sl=auto&tl={{language}}&op=translate&text={text}",
+    "words": "required"
+  }
+}

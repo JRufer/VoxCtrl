@@ -189,6 +189,14 @@ async fn test_sequential_multi_target_delivery() {
         id: "target_a".into(),
         label: "Target A".into(),
         delivery: DeliveryType::File,
+        also_say: Vec::new(),
+        words: voxctrl_routing::SpokenWords::default(),
+        open: None,
+        keys: None,
+        system_action: None,
+        question: None,
+        answer_mode: "both".into(),
+        steps: Vec::new(),
         command: None,
         pipe_path: None,
         socket_host: None,
@@ -229,6 +237,14 @@ async fn test_sequential_multi_target_delivery() {
         id: "target_b".into(),
         label: "Target B".into(),
         delivery: DeliveryType::File,
+        also_say: Vec::new(),
+        words: voxctrl_routing::SpokenWords::default(),
+        open: None,
+        keys: None,
+        system_action: None,
+        question: None,
+        answer_mode: "both".into(),
+        steps: Vec::new(),
         command: None,
         pipe_path: None,
         socket_host: None,
@@ -942,11 +958,12 @@ fn the_tray_tooltip_reports_whatever_is_wrong() {
 
 #[test]
 fn the_resting_tray_icon_shows_offline_unless_recording() {
-    use crate::tray::{idle_icon, IdleIcon};
-    assert_eq!(idle_icon(false, false), IdleIcon::Ready);
-    assert_eq!(idle_icon(false, true), IdleIcon::Offline);
-    assert_eq!(idle_icon(true, false), IdleIcon::Recording);
-    assert_eq!(idle_icon(true, true), IdleIcon::Recording);
+    use crate::tray::idle_icon;
+    use crate::tray_icon::Look;
+    assert_eq!(idle_icon(false, false), Look::Ready);
+    assert_eq!(idle_icon(false, true), Look::Offline);
+    assert_eq!(idle_icon(true, false), Look::Recording);
+    assert_eq!(idle_icon(true, true), Look::Recording);
 }
 
 #[test]

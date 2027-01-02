@@ -1,0 +1,19 @@
+{
+  "title": "Make it a smaller heading",
+  "about": "Turns the line into a second-level heading in Google Docs and Word.",
+  "say": [
+    "make this a subheading",
+    "heading two"
+  ],
+  "tags": [
+    "format",
+    "title",
+    "google docs",
+    "word"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+alt+2",
+    "words": "none"
+  }
+}

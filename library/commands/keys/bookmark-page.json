@@ -1,0 +1,18 @@
+{
+  "title": "Bookmark this page",
+  "about": "Opens the bookmark box for the page.",
+  "say": [
+    "bookmark this page",
+    "bookmark this"
+  ],
+  "tags": [
+    "browser",
+    "favorite",
+    "save"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+d",
+    "words": "none"
+  }
+}

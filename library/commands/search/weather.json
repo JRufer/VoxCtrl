@@ -1,0 +1,21 @@
+{
+  "title": "Check the weather",
+  "about": "Shows the forecast for a place.",
+  "say": [
+    "weather in",
+    "weather for",
+    "what's the weather in",
+    "what is the weather in"
+  ],
+  "sample": "Seattle",
+  "tags": [
+    "forecast",
+    "rain",
+    "temperature"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://www.google.com/search?q=weather%20{text}",
+    "words": "required"
+  }
+}

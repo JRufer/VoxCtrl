@@ -633,8 +633,14 @@ pub async fn account_sign_out(app: tauri::AppHandle) -> Result<AccountStatus, St
 }
 
 /// Turn hosted mode on (fetching fresh credentials) or off (restoring).
+/// `agent_commands`: also switch Agent commands on, for "Turn on Vox AI" under
+/// Settings → Vox AI Agent. Turning hosted mode off puts that back too.
 #[tauri::command]
-pub async fn account_set_hosted(app: tauri::AppHandle, on: bool) -> Result<AccountStatus, String> {
+pub async fn account_set_hosted(
+    app: tauri::AppHandle,
+    on: bool,
+    agent_commands: Option<bool>,
+) -> Result<AccountStatus, String> {
     let mut session = load_session().ok_or("Sign in first.")?;
     if on {
         let v = call(reqwest::Method::GET, &session.server, "/v1/me", Some(&session.token), None)
@@ -653,6 +659,7 @@ pub async fn account_set_hosted(app: tauri::AppHandle, on: bool) -> Result<Accou
             session.backup = Some(HostedBackup::of(&cfg));
             save_session(&session)?;
             cfg.account.hosted_mode = true;
+            cfg.agent.enabled |= agent_commands.unwrap_or(false);
             save(&app, cfg).await?;
         }
         set_problem(None, reply.hosted.as_ref().and_then(|h| h.speech_error.clone()));

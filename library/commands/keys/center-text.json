@@ -1,0 +1,18 @@
+{
+  "title": "Center this",
+  "about": "Centers the line in Google Docs.",
+  "say": [
+    "center this",
+    "center this line"
+  ],
+  "tags": [
+    "format",
+    "align",
+    "google docs"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+shift+e",
+    "words": "none"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "title": "Get directions",
+  "about": "Opens Google Maps with a route to where you name.",
+  "say": [
+    "directions to",
+    "navigate to",
+    "how do I get to"
+  ],
+  "sample": "the airport",
+  "tags": [
+    "maps",
+    "route",
+    "drive",
+    "travel"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://www.google.com/maps/dir/?api=1&destination={text}",
+    "words": "required"
+  }
+}

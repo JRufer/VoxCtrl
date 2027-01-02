@@ -1,0 +1,21 @@
+{
+  "title": "Open sound settings",
+  "about": "Shows your speakers and microphones.",
+  "say": [
+    "sound settings",
+    "open sound settings"
+  ],
+  "tags": [
+    "speaker",
+    "microphone",
+    "audio"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "ms-settings:sound",
+    "words": "none"
+  }
+}

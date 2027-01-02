@@ -849,8 +849,10 @@ pub fn spawn_text_delivery_worker(
                             voxctrl_routing::targets::notify_command_trigger(&matched_label, &parsed.payload);
 
                             let leads_to_speech = matched_target.is_some_and(|t| {
-                                t.delivery == voxctrl_routing::DeliveryType::Speak
-                                    || t.response_pipe.as_deref().is_some_and(|p| !p.trim().is_empty())
+                                matches!(
+                                    t.delivery,
+                                    voxctrl_routing::DeliveryType::Speak | voxctrl_routing::DeliveryType::Answer
+                                ) || t.response_pipe.as_deref().is_some_and(|p| !p.trim().is_empty())
                             });
                             if leads_to_speech {
                                 let state_c = state.clone();
@@ -970,9 +972,15 @@ pub fn spawn_text_delivery_worker(
                 }
                 // "Write …" (said to the agent): the rest is typed as a
                 // dictation, exactly as said, and never reaches the agent.
-                let (action, written) = match action {
-                    Some(crate::agent::Action::Write { text }) => (None, Some(text)),
-                    other => (other, None),
+                // One of the user's own commands, said without the wake phrase in
+                // the middle of talking to the agent, runs as it would with it.
+                let (action, written, named) = match action {
+                    Some(crate::agent::Action::Write { text }) => (None, Some(text), None),
+                    Some(crate::agent::Action::Command { target_id, payload }) => {
+                        let named = voxctrl_routing::VoiceCommandParseResult { matched_target_id: target_id, payload };
+                        (None, None, Some(named))
+                    }
+                    other => (other, None, None),
                 };
                 if let Some(action) = action {
                     withdraw_early_command();
@@ -1004,6 +1012,7 @@ pub fn spawn_text_delivery_worker(
                 // last dictation comes back out. Anywhere else (a file, a chat)
                 // there is nothing to take back, and it is text like any other.
                 if written.is_none()
+                    && named.is_none()
                     && voxctrl_commands::is_scratch_that(&output.text)
                     && types_into_window(&targets, &output.target_id)
                 {
@@ -1025,15 +1034,34 @@ pub fn spawn_text_delivery_worker(
                     continue;
                 }
 
+                // A command said by name alone ("Hey Vox, lock my screen").
+                let mut runs_on_name = false;
                 let (target_id, raw_text) = if let Some(text) = written {
                     withdraw_early_command();
                     (output.target_id.clone(), text)
-                } else if let Some(parsed) = voxctrl_routing::targets::parse_voice_command(&output.text, &targets) {
+                } else if let Some(parsed) =
+                    named.or_else(|| voxctrl_routing::targets::parse_voice_command(&output.text, &targets))
+                {
                     let matched_label = voxctrl_routing::targets_display_label(&parsed.matched_target_id, &targets);
+                    if parsed.payload.trim().is_empty() && needs_words(&targets, &parsed.matched_target_id) {
+                        withdraw_early_command();
+                        voxctrl_inject::show_notification(
+                            "VoxCtrl: nothing was sent",
+                            &format!("Say what to send after “{matched_label}”."),
+                        );
+                        continue;
+                    }
+                    runs_on_name = parsed.payload.trim().is_empty();
                     voxctrl_routing::targets::notify_command_trigger(&matched_label, &parsed.payload);
                     (parsed.matched_target_id, parsed.payload)
                 } else {
                     withdraw_early_command();
+                    // Meant as a command, but it names none. It is still
+                    // delivered as text, which shows nothing where there is no
+                    // text field.
+                    if let Some(notice) = voxctrl_routing::targets::unmatched_command_notice(&output.text, &targets) {
+                        voxctrl_inject::show_notification("VoxCtrl: no command matches", &notice);
+                    }
                     (output.target_id.clone(), output.text.clone())
                 };
 
@@ -1087,7 +1115,7 @@ pub fn spawn_text_delivery_worker(
                     "dictation timing after key release"
                 );
 
-                if text.trim().is_empty() {
+                if text.trim().is_empty() && !runs_on_name {
                     continue;
                 }
 
@@ -1110,8 +1138,9 @@ pub fn spawn_text_delivery_worker(
                 let text_lt = text.clone();
                 let text_to_deliver = text.clone();
                 let target_to_deliver = target_id.clone();
+                let targets_lt = targets.clone();
                 rt_handle.spawn(async move {
-                {
+                if !runs_on_name {
                     let mut lt = state_lt.last_text.lock().await;
                     *lt = text_lt;
                     state_lt
@@ -1124,19 +1153,45 @@ pub fn spawn_text_delivery_worker(
                     .filter(|s| !s.is_empty())
                     .collect();
                 for tid in target_ids {
-                    router.deliver_direct(&tid, &text_to_deliver).await;
+                    let result = router.deliver_direct(&tid, &text_to_deliver).await;
+                    if let Some(problem) = delivery_problem(&targets_lt, &tid, &result) {
+                        voxctrl_inject::show_notification("VoxCtrl: a command didn't work", &problem);
+                    }
                 }
                 tracing::info!(delivered_ms = ?state_lt.ms_since_release(), "dictation delivered after key release (includes putting the clipboard back, which happens after the paste)");
             });
 
-                record_history(&state, &targets, &target_id, &text);
+                if !runs_on_name {
+                    record_history(&state, &targets, &target_id, &text);
+                }
 
-                if show_notif {
+                if show_notif && !runs_on_name {
                     voxctrl_inject::show_notification("VoxCtrl", &text);
                 }
             }
         }
     });
+}
+
+/// Whether `id` is a target that does nothing until something is said after
+/// its name.
+fn needs_words(targets: &[voxctrl_routing::OutputTarget], id: &str) -> bool {
+    targets.iter().find(|t| t.id == id).is_none_or(|t| t.words == voxctrl_routing::SpokenWords::Required)
+}
+
+/// What to tell the user about a delivery that failed. Typing into the
+/// focused window is left out: a paste that fails is typed instead.
+fn delivery_problem(
+    targets: &[voxctrl_routing::OutputTarget],
+    id: &str,
+    result: &voxctrl_routing::DeliveryResult,
+) -> Option<String> {
+    use voxctrl_routing::DeliveryType::{Command, Inject};
+    if result.success || targets.iter().any(|t| t.id == id && matches!(t.delivery, Command | Inject)) {
+        return None;
+    }
+    let label = voxctrl_routing::targets_display_label(id, targets);
+    Some(format!("{label}: {}", result.error.as_deref().unwrap_or("it gave no reason")))
 }
 
 /// Add a delivered dictation to the history, unless every target it went to

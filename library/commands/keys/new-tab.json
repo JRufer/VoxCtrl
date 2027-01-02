@@ -1,0 +1,16 @@
+{
+  "title": "New tab",
+  "about": "Opens a tab in your browser.",
+  "say": [
+    "new tab",
+    "open a new tab"
+  ],
+  "tags": [
+    "browser"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+t",
+    "words": "none"
+  }
+}

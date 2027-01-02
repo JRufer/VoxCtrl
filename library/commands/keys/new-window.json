@@ -1,0 +1,16 @@
+{
+  "title": "New window",
+  "about": "Opens another window of the program you are using.",
+  "say": [
+    "new window",
+    "open a new window"
+  ],
+  "tags": [
+    "browser"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+n",
+    "words": "none"
+  }
+}

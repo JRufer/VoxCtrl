@@ -1,0 +1,17 @@
+{
+  "title": "Open Google Drive",
+  "about": "Opens your files in Google Drive.",
+  "say": [
+    "open my drive",
+    "open Google Drive"
+  ],
+  "tags": [
+    "files",
+    "docs"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://drive.google.com/",
+    "words": "none"
+  }
+}

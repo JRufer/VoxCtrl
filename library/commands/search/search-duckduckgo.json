@@ -1,0 +1,20 @@
+{
+  "title": "Search DuckDuckGo",
+  "about": "Opens DuckDuckGo with what you said.",
+  "say": [
+    "search DuckDuckGo for",
+    "search DuckDuckGo",
+    "search the web for"
+  ],
+  "sample": "best way to clean a keyboard",
+  "tags": [
+    "web",
+    "private",
+    "look up"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://duckduckgo.com/?q={text}",
+    "words": "required"
+  }
+}

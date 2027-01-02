@@ -1,0 +1,19 @@
+{
+  "title": "Search Docker Hub",
+  "about": "Finds container images.",
+  "say": [
+    "search Docker Hub for",
+    "find a container for"
+  ],
+  "sample": "postgres",
+  "tags": [
+    "code",
+    "developer",
+    "image"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://hub.docker.com/search?q={text}",
+    "words": "required"
+  }
+}

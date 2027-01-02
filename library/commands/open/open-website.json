@@ -1,0 +1,26 @@
+{
+  "title": "Open a favorite website",
+  "about": "Opens one website of your choice. Add it again for each site you want.",
+  "say": [
+    "open my website",
+    "open my favorite site"
+  ],
+  "tags": [
+    "web",
+    "bookmark",
+    "page"
+  ],
+  "settings": [
+    {
+      "key": "address",
+      "label": "Web address",
+      "example": "https://voxctrl.com/",
+      "hint": "Starting with https://"
+    }
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "{{address}}",
+    "words": "none"
+  }
+}

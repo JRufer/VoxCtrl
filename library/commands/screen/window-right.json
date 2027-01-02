@@ -1,0 +1,18 @@
+{
+  "title": "Put this window on the right",
+  "about": "Fits the window to the right half of the screen.",
+  "say": [
+    "window right",
+    "put this window on the right"
+  ],
+  "tags": [
+    "snap",
+    "tile",
+    "split"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "super+right",
+    "words": "none"
+  }
+}

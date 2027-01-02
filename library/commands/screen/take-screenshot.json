@@ -1,0 +1,27 @@
+{
+  "title": "Take a screenshot",
+  "about": "Starts your screenshot tool so you can pick what to capture.",
+  "say": [
+    "take a screenshot",
+    "screenshot"
+  ],
+  "tags": [
+    "capture",
+    "picture",
+    "snip"
+  ],
+  "needs": {
+    "linux": [
+      [
+        "spectacle",
+        "gnome-screenshot",
+        "flameshot"
+      ]
+    ]
+  },
+  "target": {
+    "delivery": "system",
+    "system_action": "screenshot",
+    "words": "none"
+  }
+}

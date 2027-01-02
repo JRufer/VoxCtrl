@@ -1,0 +1,18 @@
+{
+  "title": "Undo",
+  "about": "Takes back the last change in the window you are using.",
+  "say": [
+    "undo that",
+    "undo"
+  ],
+  "tags": [
+    "mistake",
+    "edit",
+    "revert"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+z",
+    "words": "none"
+  }
+}

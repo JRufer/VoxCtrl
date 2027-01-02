@@ -378,6 +378,28 @@ pub fn register_vox_ai_target(app_handle: &tauri::AppHandle) {
     }));
 }
 
+/// `answer` commands say their answer and show it on the overlay's card.
+pub fn register_answers(app_handle: &tauri::AppHandle) {
+    use voxctrl_routing::answers::{set_answer_callback, Answered};
+    let app = app_handle.clone();
+    let state = app_handle.state::<Arc<AppState>>().inner().clone();
+    set_answer_callback(std::sync::Arc::new(move |answered| match answered {
+        Answered::ShowCommands => {
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                crate::window::open_from_main_thread(&handle, |app| {
+                    if let Err(e) = crate::window::open_commands_window(app) {
+                        tracing::error!("{e}");
+                    }
+                });
+            });
+        }
+        Answered::Say { label, text, speak, show } => {
+            tauri::async_runtime::spawn(crate::agent::answer(state.clone(), label, text, speak, show));
+        }
+    }));
+}
+
 pub fn register_speak_target(app_handle: &tauri::AppHandle) {
     let state = app_handle.state::<Arc<AppState>>().inner().clone();
     voxctrl_routing::targets::set_speak_callback(std::sync::Arc::new(move |text| {

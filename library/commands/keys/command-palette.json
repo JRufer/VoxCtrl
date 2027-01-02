@@ -1,0 +1,18 @@
+{
+  "title": "Open the command palette",
+  "about": "Opens the command palette in VS Code and similar editors.",
+  "say": [
+    "command palette",
+    "open the command palette"
+  ],
+  "tags": [
+    "vs code",
+    "developer",
+    "code"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+shift+p",
+    "words": "none"
+  }
+}

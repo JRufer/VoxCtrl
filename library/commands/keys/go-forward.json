@@ -1,0 +1,17 @@
+{
+  "title": "Go forward a page",
+  "about": "Goes forward again after going back.",
+  "say": [
+    "go forward a page",
+    "go forward"
+  ],
+  "tags": [
+    "browser",
+    "history"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "alt+right",
+    "words": "none"
+  }
+}

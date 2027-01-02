@@ -1,0 +1,18 @@
+{
+  "title": "Search Reddit",
+  "about": "Finds posts on Reddit.",
+  "say": [
+    "search Reddit for",
+    "search Reddit"
+  ],
+  "sample": "best budget headphones",
+  "tags": [
+    "forum",
+    "posts"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://www.reddit.com/search/?q={text}",
+    "words": "required"
+  }
+}

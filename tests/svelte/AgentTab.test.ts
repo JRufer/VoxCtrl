@@ -522,4 +522,51 @@ describe("Only Vox AI needs a subscription", () => {
     expect(screen.queryByTestId("agent-locked")).toBeNull();
     expect((screen.getByTestId("agent-body") as HTMLFieldSetElement).disabled).toBe(false);
   });
+
+  test("signed out on a new install: offers to sign in, and doesn't test a server nobody set up", async () => {
+    accountStatus = { signed_in: false, account: null, hosted_mode: false };
+    const onOpenAccount = vi.fn();
+    try {
+      const { container } = render(AgentTab, { cfg: structuredClone(defaults), onOpenAccount });
+      await fireEvent.click(await screen.findByTestId("agent-sign-in"));
+      expect(onOpenAccount).toHaveBeenCalled();
+      expect(container.textContent).toContain("No VoxCtrl server of your own is set up");
+      expect((screen.getByRole("button", { name: /Test connection/ }) as HTMLButtonElement).disabled).toBe(true);
+      expect(invoke.mock.calls.map((c) => c[0])).not.toContain("agent_soul");
+    } finally {
+      accountStatus = subscriber;
+    }
+  });
+
+  test("a server that is set up can be tested, also at the starting address when dictation uses it", async () => {
+    const test = () => screen.getByRole("button", { name: /Test connection/ }) as HTMLButtonElement;
+    const own = agentCfg({ on_server: true });
+    own.engine.remote_openai.endpoint = "http://home:8765/v1";
+    const first = render(AgentTab, { cfg: own });
+    await vi.waitFor(() => expect(test().disabled).toBe(false));
+    first.unmount();
+    const local = agentCfg({ on_server: true });
+    local.engine.backend = "remote-openai";
+    render(AgentTab, { cfg: local });
+    await vi.waitFor(() => expect(test().disabled).toBe(false));
+  });
+
+  test("signed in with Vox AI off: one button turns it on, and a refusal is shown", async () => {
+    accountStatus = { ...subscriber, hosted_mode: false };
+    try {
+      invoke.mockImplementation(async (cmd: string) => {
+        if (cmd === "account_set_hosted") throw "Try again later.";
+        return [];
+      });
+      render(AgentTab, { cfg: agentCfg({}) });
+      await fireEvent.click(await screen.findByTestId("agent-turn-on"));
+      await vi.waitFor(() => expect(screen.getByTestId("agent-vox-ai-offer").textContent).toContain("Try again later."));
+      invoke.mockImplementation(async (cmd: string) => (cmd === "account_set_hosted" ? subscriber : []));
+      await fireEvent.click(screen.getByTestId("agent-turn-on"));
+      expect(invoke).toHaveBeenCalledWith("account_set_hosted", { on: true, agentCommands: true });
+      await vi.waitFor(() => expect(screen.queryByTestId("agent-vox-ai-offer")).toBeNull());
+    } finally {
+      accountStatus = subscriber;
+    }
+  });
 });

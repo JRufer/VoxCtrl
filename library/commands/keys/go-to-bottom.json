@@ -1,0 +1,17 @@
+{
+  "title": "Go to the bottom",
+  "about": "Jumps to the end of the page or document.",
+  "say": [
+    "go to the bottom",
+    "scroll to the bottom"
+  ],
+  "tags": [
+    "scroll",
+    "page"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+end",
+    "words": "none"
+  }
+}

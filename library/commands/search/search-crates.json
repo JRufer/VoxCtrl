@@ -1,0 +1,20 @@
+{
+  "title": "Search Rust crates",
+  "about": "Finds packages on crates.io.",
+  "say": [
+    "search crates for",
+    "find a crate for"
+  ],
+  "sample": "audio resampling",
+  "tags": [
+    "code",
+    "developer",
+    "rust",
+    "package"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://crates.io/search?q={text}",
+    "words": "required"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "title": "Open my calendar",
+  "about": "Opens your calendar in the browser.",
+  "say": [
+    "open my calendar",
+    "show my calendar",
+    "what's on my calendar"
+  ],
+  "tags": [
+    "schedule",
+    "agenda",
+    "meetings"
+  ],
+  "settings": [
+    {
+      "key": "address",
+      "label": "Your calendar site",
+      "value": "https://calendar.google.com/",
+      "hint": "For Outlook: https://outlook.live.com/calendar/"
+    }
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "{{address}}",
+    "words": "none"
+  }
+}

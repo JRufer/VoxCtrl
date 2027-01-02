@@ -1,0 +1,19 @@
+{
+  "title": "Search Hugging Face",
+  "about": "Finds AI models on Hugging Face.",
+  "say": [
+    "search Hugging Face for",
+    "find a model for"
+  ],
+  "sample": "whisper",
+  "tags": [
+    "ai",
+    "model",
+    "developer"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://huggingface.co/models?search={text}",
+    "words": "required"
+  }
+}

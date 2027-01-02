@@ -1,0 +1,42 @@
+{
+  "title": "Mute me in the meeting",
+  "about": "Turns your microphone off in the call, or on again. The meeting window has to be in front.",
+  "say": [
+    "mute me in the meeting",
+    "mute my microphone",
+    "unmute my microphone"
+  ],
+  "tags": [
+    "zoom",
+    "teams",
+    "google meet",
+    "mic",
+    "call"
+  ],
+  "settings": [
+    {
+      "key": "keys",
+      "label": "Meeting app",
+      "value": "ctrl+d",
+      "options": [
+        {
+          "value": "ctrl+d",
+          "label": "Google Meet"
+        },
+        {
+          "value": "alt+a",
+          "label": "Zoom"
+        },
+        {
+          "value": "ctrl+shift+m",
+          "label": "Microsoft Teams"
+        }
+      ]
+    }
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "{{keys}}",
+    "words": "none"
+  }
+}

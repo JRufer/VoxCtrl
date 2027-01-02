@@ -1,0 +1,20 @@
+{
+  "title": "Open Windows Settings",
+  "about": "Opens the Settings app.",
+  "say": [
+    "open Windows settings",
+    "Windows settings"
+  ],
+  "tags": [
+    "preferences",
+    "control panel"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "ms-settings:",
+    "words": "none"
+  }
+}

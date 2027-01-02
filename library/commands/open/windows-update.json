@@ -1,0 +1,20 @@
+{
+  "title": "Check for Windows updates",
+  "about": "Opens the Windows Update page.",
+  "say": [
+    "check for updates",
+    "Windows update"
+  ],
+  "tags": [
+    "upgrade",
+    "settings"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "ms-settings:windowsupdate",
+    "words": "none"
+  }
+}

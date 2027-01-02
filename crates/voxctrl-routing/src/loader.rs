@@ -3,7 +3,11 @@ use std::path::{Path, PathBuf};
 use chrono::Utc;
 use thiserror::Error;
 
-use crate::models::{DeliveryType, GestureType, HotkeyBinding, OutputTarget, TargetProcessingConfig};
+use crate::answers::Question;
+use crate::models::{
+    DeliveryType, GestureType, HotkeyBinding, OutputTarget, RoutineStep, SpokenWords, TargetProcessingConfig,
+};
+use crate::system_control::SystemAction;
 
 const FORMAT_VERSION: &str = "1.1";
 const KEEP_BACKUPS: usize = 20;
@@ -45,7 +49,20 @@ struct RawTarget {
     id: String,
     label: String,
     delivery: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    also_say: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    words: Option<String>,
     command: Option<String>,
+    open: Option<String>,
+    keys: Option<String>,
+    system_action: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    question: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    answer_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    steps: Vec<RoutineStep>,
     pipe_path: Option<String>,
     socket_host: Option<String>,
     socket_port: Option<u16>,
@@ -142,7 +159,8 @@ fn default_file_mode() -> String {
     "append".into()
 }
 use crate::models::{
-    default_chat_max_history, default_chat_provider, default_chat_reply_mode, default_chat_timeout_secs,
+    default_answer_mode, default_chat_max_history, default_chat_provider, default_chat_reply_mode,
+    default_chat_timeout_secs,
 };
 fn default_tap_ms() -> u32 {
     // Keep in sync with models::default_tap_ms.
@@ -170,6 +188,11 @@ fn raw_to_target(r: RawTarget) -> OutputTarget {
         "speak" => DeliveryType::Speak,
         "chat" => DeliveryType::Chat,
         "command" => DeliveryType::Command,
+        "open" => DeliveryType::Open,
+        "keys" => DeliveryType::Keys,
+        "system" => DeliveryType::System,
+        "answer" => DeliveryType::Answer,
+        "routine" => DeliveryType::Routine,
         _ => DeliveryType::Inject,
     };
 
@@ -199,7 +222,19 @@ fn raw_to_target(r: RawTarget) -> OutputTarget {
         id: r.id,
         label: r.label,
         delivery,
+        also_say: r.also_say,
+        words: match r.words.as_deref() {
+            Some("optional") => SpokenWords::Optional,
+            Some("none") => SpokenWords::None,
+            _ => SpokenWords::Required,
+        },
         command: r.command,
+        open: r.open,
+        keys: r.keys,
+        system_action: r.system_action.as_deref().and_then(SystemAction::from_name),
+        question: r.question.as_deref().and_then(Question::from_name),
+        answer_mode: r.answer_mode.unwrap_or_else(default_answer_mode),
+        steps: r.steps,
         pipe_path: r.pipe_path,
         socket_host: r.socket_host,
         socket_port: r.socket_port,
@@ -272,7 +307,19 @@ fn target_to_raw(t: &OutputTarget) -> RawTarget {
         id: t.id.clone(),
         label: t.label.clone(),
         delivery: format!("{:?}", t.delivery).to_lowercase(),
+        also_say: t.also_say.clone(),
+        words: match t.words {
+            SpokenWords::Required => None,
+            SpokenWords::Optional => Some("optional".into()),
+            SpokenWords::None => Some("none".into()),
+        },
         command: t.command.clone(),
+        open: t.open.clone(),
+        keys: t.keys.clone(),
+        system_action: t.system_action.map(|a| a.name().into()),
+        question: t.question.map(|q| q.name().into()),
+        answer_mode: (t.delivery == DeliveryType::Answer).then(|| t.answer_mode.clone()),
+        steps: t.steps.clone(),
         pipe_path: t.pipe_path.clone(),
         socket_host: t.socket_host.clone(),
         socket_port: t.socket_port,

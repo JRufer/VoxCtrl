@@ -1,0 +1,21 @@
+{
+  "title": "Read the selected text aloud",
+  "about": "Reads out the text you have selected, in most windows. Terminals are the exception.",
+  "say": [
+    "read this to me",
+    "read the selection",
+    "read this aloud"
+  ],
+  "tags": [
+    "speak",
+    "listen",
+    "proofread",
+    "accessibility"
+  ],
+  "target": {
+    "delivery": "answer",
+    "question": "selection",
+    "answer_mode": "speak",
+    "words": "none"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "title": "Print this",
+  "about": "Opens the print window.",
+  "say": [
+    "print this",
+    "print the page"
+  ],
+  "tags": [
+    "printer",
+    "document",
+    "pdf"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+p",
+    "words": "none"
+  }
+}

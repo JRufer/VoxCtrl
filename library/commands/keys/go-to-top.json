@@ -1,0 +1,17 @@
+{
+  "title": "Go to the top",
+  "about": "Jumps to the start of the page or document.",
+  "say": [
+    "go to the top",
+    "scroll to the top"
+  ],
+  "tags": [
+    "scroll",
+    "page"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+home",
+    "words": "none"
+  }
+}

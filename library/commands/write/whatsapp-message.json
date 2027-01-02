@@ -1,0 +1,19 @@
+{
+  "title": "Write a WhatsApp message",
+  "about": "Opens WhatsApp with your words. You choose who gets it and send it.",
+  "say": [
+    "new WhatsApp message",
+    "send on WhatsApp"
+  ],
+  "sample": "running ten minutes late",
+  "tags": [
+    "chat",
+    "text",
+    "message"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://wa.me/?text={text}",
+    "words": "required"
+  }
+}

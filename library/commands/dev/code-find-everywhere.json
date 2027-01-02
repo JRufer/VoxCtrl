@@ -1,0 +1,18 @@
+{
+  "title": "Search the whole project",
+  "about": "Opens the search across all files.",
+  "say": [
+    "search the whole project",
+    "search all files"
+  ],
+  "tags": [
+    "vs code",
+    "code",
+    "find"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+shift+f",
+    "words": "none"
+  }
+}

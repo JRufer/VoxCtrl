@@ -1,0 +1,17 @@
+{
+  "title": "Select everything",
+  "about": "Selects all the text in the window you are using.",
+  "say": [
+    "select everything",
+    "select all"
+  ],
+  "tags": [
+    "text",
+    "edit"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+a",
+    "words": "none"
+  }
+}

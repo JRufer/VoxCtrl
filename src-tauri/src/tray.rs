@@ -1,4 +1,5 @@
 use crate::state::AppState;
+use crate::tray_icon::{draw, Look, FRAMES};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tauri::{
@@ -190,13 +191,34 @@ pub fn update_tray_notes(app: &tauri::AppHandle, window: bool, record: bool, rec
     });
 }
 
-pub fn create_tray(app: &tauri::App) -> Result<tauri::tray::TrayIcon, tauri::Error> {
-    let record_off_icon = tauri::image::Image::from_bytes(include_bytes!("../../assets/record_off.png"))
-        .expect("Failed to load record_off icon");
-    let tray_icon = record_off_icon.clone();
+/// What the tray icon is drawn for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Taskbar {
+    light: bool,
+    icon_size: u32,
+}
 
+/// Windows says what its taskbar looks like. Other desktops don't, and scale
+/// the icon smoothly themselves, so they get a white one with room to spare.
+fn taskbar() -> Taskbar {
+    #[cfg(target_os = "windows")]
+    return Taskbar {
+        light: voxctrl_winput::computer::light_taskbar(),
+        icon_size: voxctrl_winput::computer::tray_icon_size(),
+    };
+    #[cfg(not(target_os = "windows"))]
+    Taskbar { light: false, icon_size: 64 }
+}
+
+fn icon_for(look: Look, taskbar: Taskbar) -> tauri::image::Image<'static> {
+    let size = taskbar.icon_size;
+    tauri::image::Image::new_owned(draw(look, size, taskbar.light), size, size)
+}
+
+pub fn create_tray(app: &tauri::App) -> Result<tauri::tray::TrayIcon, tauri::Error> {
     let settings_i = tauri::menu::MenuItem::with_id(app, "settings", "⚙  Settings", true, None::<&str>)?;
     let history_i = tauri::menu::MenuItem::with_id(app, "history", "🕘  History", true, None::<&str>)?;
+    let commands_i = tauri::menu::MenuItem::with_id(app, "commands", "💬  What you can say", true, None::<&str>)?;
     let setup_i = tauri::menu::MenuItem::with_id(app, "setup", TRAY_SETUP_OK, true, None::<&str>)?;
     let update_i = tauri::menu::MenuItem::with_id(app, "update", TRAY_CHECK_FOR_UPDATES, true, None::<&str>)?;
     let tts_memory_i = tauri::menu::CheckMenuItem::with_id(
@@ -213,7 +235,7 @@ pub fn create_tray(app: &tauri::App) -> Result<tauri::tray::TrayIcon, tauri::Err
     let quit_i = tauri::menu::MenuItem::with_id(app, "quit", "Quit VoxCtrl", true, None::<&str>)?;
     let menu = tauri::menu::Menu::with_items(
         app,
-        &[&settings_i, &history_i, &setup_i, &tts_memory_i, &update_i, &separator, &quit_i],
+        &[&settings_i, &history_i, &commands_i, &setup_i, &tts_memory_i, &update_i, &separator, &quit_i],
     )?;
     let _ = NOTES_ITEMS.set(NotesItems {
         menu: menu.clone(),
@@ -226,32 +248,45 @@ pub fn create_tray(app: &tauri::App) -> Result<tauri::tray::TrayIcon, tauri::Err
     let _ = TTS_MEMORY_MENU_ITEM.set(tts_memory_i);
 
     TrayIconBuilder::with_id("main-tray")
-        .icon(tray_icon)
+        .icon(icon_for(Look::Ready, taskbar()))
         .tooltip("VoxCtrl")
         .menu(&menu)
         .on_menu_event(|app, event| {
             match event.id().as_ref() {
                 "settings" => {
-                    if let Err(e) = crate::window::open_settings_window(app) {
-                        tracing::error!("Could not open Settings: {e}");
-                    }
+                    crate::window::open_from_main_thread(app, |app| {
+                        if let Err(e) = crate::window::open_settings_window(app) {
+                            tracing::error!("Could not open Settings: {e}");
+                        }
+                    });
                 }
                 "history" => {
-                    if let Err(e) = crate::window::open_history_window(app) {
-                        tracing::error!("Could not open History: {e}");
-                    }
+                    crate::window::open_from_main_thread(app, |app| {
+                        if let Err(e) = crate::window::open_history_window(app) {
+                            tracing::error!("Could not open History: {e}");
+                        }
+                    });
+                }
+                "commands" => {
+                    crate::window::open_from_main_thread(app, |app| {
+                        if let Err(e) = crate::window::open_commands_window(app) {
+                            tracing::error!("{e}");
+                        }
+                    });
                 }
                 "notes" => {
-                    if let Err(e) = crate::window::open_notes_window(app) {
-                        tracing::error!("Could not open Notes: {e}");
-                    }
+                    crate::window::open_from_main_thread(app, |app| {
+                        if let Err(e) = crate::window::open_notes_window(app) {
+                            tracing::error!("Could not open Notes: {e}");
+                        }
+                    });
                 }
                 "record_notes" => {
                     let state = app.state::<Arc<AppState>>().inner().clone();
                     tauri::async_runtime::spawn(async move { crate::notes::toggle(&state).await });
                 }
                 "setup" => {
-                    crate::window::show_setup_window();
+                    crate::window::open_from_main_thread(app, |_| crate::window::show_setup_window());
                 }
                 "tts_memory" => {
                     toggle_tts_memory_mode(app);
@@ -260,9 +295,11 @@ pub fn create_tray(app: &tauri::App) -> Result<tauri::tray::TrayIcon, tauri::Err
                     // The window shows what the last check found, or asks
                     // GitHub itself when nothing has been found yet — so this
                     // is also the tray's "Check for updates".
-                    if let Err(e) = crate::window::open_update_window(app) {
-                        tracing::error!("Could not open the update window: {e}");
-                    }
+                    crate::window::open_from_main_thread(app, |app| {
+                        if let Err(e) = crate::window::open_update_window(app) {
+                            tracing::error!("Could not open the update window: {e}");
+                        }
+                    });
                 }
                 "quit" => {
                     // Best-effort: lets the TTS worker stop playback and shut
@@ -284,9 +321,11 @@ pub fn create_tray(app: &tauri::App) -> Result<tauri::tray::TrayIcon, tauri::Err
         })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click { button: MouseButton::Left, .. } = event {
-                if let Err(e) = crate::window::open_settings_window(tray.app_handle()) {
-                    tracing::error!("Could not open Settings: {e}");
-                }
+                crate::window::open_from_main_thread(tray.app_handle(), |app| {
+                    if let Err(e) = crate::window::open_settings_window(app) {
+                        tracing::error!("Could not open Settings: {e}");
+                    }
+                });
             }
         })
         .build(app)
@@ -298,6 +337,18 @@ pub fn sync_tts_memory_item(app: tauri::AppHandle, state: Arc<AppState>) {
         let on_demand = state.config.lock().await.data.tts.unloads_when_idle();
         update_tray_tts_memory(&app, on_demand);
     });
+}
+
+/// The icon while nothing is being processed. Recording wins over the offline
+/// badge: while the key is held, the icon's job is to say the microphone is live.
+pub fn idle_icon(is_recording: bool, is_offline: bool) -> Look {
+    if is_recording {
+        Look::Recording
+    } else if is_offline {
+        Look::Offline
+    } else {
+        Look::Ready
+    }
 }
 
 /// Emits `status-tick`, animates the tray icon, and builds the dictation
@@ -333,34 +384,7 @@ pub fn sync_tts_memory_item(app: tauri::AppHandle, state: Arc<AppState>) {
 /// `status-tick`, and it is a plain sequential loop, so it can own the
 /// window without any locking of its own: it is the only thing that ever
 /// creates the overlay window, by construction.
-/// Which still icon the tray shows when nothing is being processed.
-#[derive(Debug, PartialEq, Eq)]
-pub enum IdleIcon {
-    Recording,
-    Offline,
-    Ready,
-}
-
-/// Recording wins over the offline badge: while the key is held, the icon's
-/// job is to say the microphone is live.
-pub fn idle_icon(is_recording: bool, is_offline: bool) -> IdleIcon {
-    if is_recording {
-        IdleIcon::Recording
-    } else if is_offline {
-        IdleIcon::Offline
-    } else {
-        IdleIcon::Ready
-    }
-}
-
-pub fn spawn_status_ticker(
-    handle: tauri::AppHandle,
-    state_for_ticker: Arc<AppState>,
-    record_on_icon: tauri::image::Image<'static>,
-    record_off_icon: tauri::image::Image<'static>,
-    record_offline_icon: tauri::image::Image<'static>,
-    processing_frames: [tauri::image::Image<'static>; 6],
-) {
+pub fn spawn_status_ticker(handle: tauri::AppHandle, state_for_ticker: Arc<AppState>) {
     tokio::spawn(async move {
         // The tray animation frame rate, and the ceiling on how quickly a
         // state change reaches the UI.
@@ -371,6 +395,8 @@ pub fn spawn_status_ticker(
 
         let mut last_mic_live = false;
         let mut last_offline = false;
+        // As `create_tray` left it; a change of theme or scaling redraws the icon.
+        let mut last_taskbar = taskbar();
         let mut was_animating = false;
         let mut frame_idx = 0;
         let mut last_pos: Option<(String, String, String)> = None;
@@ -425,23 +451,25 @@ pub fn spawn_status_ticker(
             // the animated icon flickers or disappears entirely on
             // appindicator-based desktops (e.g. GNOME). `run_on_main_thread`
             // marshals the update onto the loop that owns the tray.
-            let next_icon: Option<tauri::image::Image<'static>> = if is_processing {
-                let icon = processing_frames[frame_idx].clone();
-                frame_idx = (frame_idx + 1) % 6;
+            let taskbar = taskbar();
+            let next_look = if is_processing {
+                let frame = frame_idx;
+                frame_idx = (frame_idx + 1) % FRAMES;
                 was_animating = true;
-                Some(icon)
-            } else if was_animating || mic_live != last_mic_live || is_offline != last_offline {
+                Some(Look::Processing(frame))
+            } else if was_animating
+                || mic_live != last_mic_live
+                || is_offline != last_offline
+                || taskbar != last_taskbar
+            {
                 was_animating = false;
-                Some(match idle_icon(mic_live, is_offline) {
-                    IdleIcon::Recording => record_on_icon.clone(),
-                    IdleIcon::Offline => record_offline_icon.clone(),
-                    IdleIcon::Ready => record_off_icon.clone(),
-                })
+                Some(idle_icon(mic_live, is_offline))
             } else {
                 None
             };
 
-            if let Some(icon) = next_icon {
+            if let Some(look) = next_look {
+                let icon = icon_for(look, taskbar);
                 let handle_for_icon = handle.clone();
                 let _ = handle.run_on_main_thread(move || {
                     if let Some(tray) = handle_for_icon.tray_by_id("main-tray") {
@@ -452,6 +480,7 @@ pub fn spawn_status_ticker(
 
             last_mic_live = mic_live;
             last_offline = is_offline;
+            last_taskbar = taskbar;
 
             // Overlay placement follows the user's config, which is compared
             // under the lock so an unchanged setting costs no allocation.

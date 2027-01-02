@@ -1,0 +1,20 @@
+{
+  "title": "Search Netflix",
+  "about": "Finds something to watch on Netflix.",
+  "say": [
+    "search Netflix for",
+    "search Netflix"
+  ],
+  "sample": "space documentaries",
+  "tags": [
+    "movie",
+    "show",
+    "watch",
+    "tv"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://www.netflix.com/search?q={text}",
+    "words": "required"
+  }
+}

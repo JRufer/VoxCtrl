@@ -1,0 +1,18 @@
+{
+  "title": "Add these up",
+  "about": "Puts a sum in the cell in Excel and LibreOffice.",
+  "say": [
+    "add these up",
+    "auto sum"
+  ],
+  "tags": [
+    "spreadsheet",
+    "excel",
+    "total"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "alt+=",
+    "words": "none"
+  }
+}

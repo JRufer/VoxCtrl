@@ -1,0 +1,41 @@
+{
+  "title": "Look up a shell command",
+  "about": "Copies a command to the clipboard. It is never run: read it, then paste it yourself.",
+  "say": [
+    "shell command to",
+    "terminal command to"
+  ],
+  "sample": "find files bigger than one gigabyte",
+  "tags": [
+    "terminal",
+    "bash",
+    "linux",
+    "developer"
+  ],
+  "settings": [
+    {
+      "key": "server",
+      "label": "AI server",
+      "value": "http://localhost:11434",
+      "hint": "Ollama, LM Studio or any OpenAI-compatible server. If it needs a key, add the key with Edit afterwards",
+      "from": "ai_server"
+    },
+    {
+      "key": "model",
+      "label": "Model",
+      "value": "llama3.2",
+      "hint": "A model your server has",
+      "from": "ai_model"
+    }
+  ],
+  "target": {
+    "delivery": "chat",
+    "chat_provider": "openai",
+    "chat_url": "{{server}}",
+    "chat_model": "{{model}}",
+    "chat_system_prompt": "Write one shell command for what the user describes. Prefer commands that only read. Reply with the text only: no introduction, no quotes, no explanation.",
+    "chat_reply_mode": "clipboard",
+    "chat_max_history": 1,
+    "words": "required"
+  }
+}

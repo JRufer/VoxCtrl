@@ -1,0 +1,31 @@
+{
+  "title": "Post in Mattermost",
+  "about": "Posts what you say in one Mattermost channel.",
+  "say": [
+    "post in Mattermost",
+    "Mattermost message"
+  ],
+  "sample": "the build is green again",
+  "tags": [
+    "chat",
+    "channel",
+    "self-hosted"
+  ],
+  "settings": [
+    {
+      "key": "address",
+      "label": "Mattermost webhook address",
+      "example": "https://chat.example.com/hooks/XXXX",
+      "hint": "Integrations, Incoming Webhooks. Keep it to yourself"
+    }
+  ],
+  "target": {
+    "delivery": "http",
+    "http_url": "{{address}}",
+    "http_method": "POST",
+    "http_json_template": {
+      "text": "{text}"
+    },
+    "words": "required"
+  }
+}

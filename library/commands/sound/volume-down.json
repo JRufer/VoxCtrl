@@ -1,0 +1,18 @@
+{
+  "title": "Turn it down",
+  "about": "Lowers the volume a little.",
+  "say": [
+    "turn it down",
+    "volume down",
+    "quieter"
+  ],
+  "tags": [
+    "sound",
+    "quiet"
+  ],
+  "target": {
+    "delivery": "system",
+    "system_action": "volume_down",
+    "words": "none"
+  }
+}

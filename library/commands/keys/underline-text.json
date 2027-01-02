@@ -1,0 +1,17 @@
+{
+  "title": "Underline",
+  "about": "Underlines the selected text.",
+  "say": [
+    "underline this",
+    "underline that"
+  ],
+  "tags": [
+    "format",
+    "text"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+u",
+    "words": "none"
+  }
+}

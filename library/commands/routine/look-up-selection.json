@@ -1,0 +1,31 @@
+{
+  "title": "Look up what I selected",
+  "about": "Copies the selected text, opens a new browser tab and searches for it. Use it in a browser.",
+  "say": [
+    "look up what I selected",
+    "search for the selection"
+  ],
+  "tags": [
+    "browser",
+    "search",
+    "highlight"
+  ],
+  "target": {
+    "delivery": "routine",
+    "steps": [
+      {
+        "target": "copy-selection"
+      },
+      {
+        "target": "new-tab"
+      },
+      {
+        "target": "paste-clipboard"
+      },
+      {
+        "target": "press-enter"
+      }
+    ],
+    "words": "none"
+  }
+}

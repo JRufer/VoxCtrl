@@ -49,6 +49,12 @@ signed in to a VoxCtrl account whose access is active (every approved tester,
 during the beta). Turning the service off, or signing out, gives you back the
 agent settings you had before.
 
+While the service is off, **Settings → Vox AI Agent** has a note at the top: a
+**Sign in** button that opens Account when you are signed out, or **Turn on Vox
+AI** when you are signed in as a subscriber. If you switched on **Agent
+commands** but set up no agent, "Hey Vox, …" answers that Vox AI isn't on yet and
+where to sign in.
+
 If the service is on but the account is not a subscriber (for a moment, say,
 before the app's next account check notices a paused account and switches the
 service off):
@@ -100,7 +106,7 @@ window, which the overlay shows. The examples use an agent named Carl.
 | "Hey Carl, we're done" (also "goodbye", "end the conversation") | Closes the reply window and ends the conversation |
 | "Vox Control, tell Carl …" (also "ask Carl", "reply to Carl …", "new Carl conversation …", "done with Carl") | The long form. "Vox Control" always works, whatever the agent is called |
 
-**Hands-free.** With **Keep listening after "send"** on (Settings → Commands),
+**Hands-free.** With **Keep listening after "send"** on (Settings → Text Delivery),
 one toggle or double-tap recording can hold a whole conversation: once a part
 of it goes to Carl, everything else you say in it goes to Carl without "Hey
 Carl", you hear each reply with the microphone still on, a pause can end your
@@ -307,7 +313,8 @@ see [paste.md](paste.md#reading-and-replacing-the-selection).
 | Keep the reply on screen | Off | Leaves the reply on the overlay until your next dictation |
 
 **Test connection** says which part is wrong: the address, the key, or a
-Hermes too old for voice conversations.
+Hermes too old for voice conversations. It is off while **Use the VoxCtrl
+server** is on and no server has been set under **Engine**.
 
 **The overlay** shows an agent card under whichever overlay style you use,
 built in or custom: sent, working (with the tool in use), the reply as it
@@ -568,7 +575,9 @@ What the hosted agent adds, and what VoxCtrl does with it:
   VoxCtrl send the text to that target, here, and tell the agent whether it
   worked (`POST /v1/runs/{id}/tool_result`, at most 4 KB). A target you have
   not ticked is refused whatever the agent asks. Hermes is never told of your
-  targets.
+  targets. You can tick up to 512. An agent says how many it takes on a turn
+  (`features.local_targets_max`); one that doesn't say takes 32, so it gets
+  the first 32.
 - **Developer mode.** A test deployment says so in its capabilities, and
   **Test connection** warns that what you say there is not end-to-end
   encrypted.
@@ -595,7 +604,8 @@ the journal here, as if you had said it at this computer (1.0.34).
   may use on this computer**, by id and label; what they run never leaves this
   computer. Only output commands go to the computer: plain dictation on the
   phone is typed on the phone, and the phone's agent answers everything else
-  itself.
+  itself. An account server that refuses a long list gets the first 32, and
+  the switch says how many it took.
 - **You approve on the phone.** Its usual approval prompt shows the target and
   the exact text; only on your yes is it sent here. This computer then checks
   again that the switch is on and the target is still ticked, runs it the way

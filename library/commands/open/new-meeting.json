@@ -1,0 +1,17 @@
+{
+  "title": "Start a video call",
+  "about": "Starts a new Google Meet call.",
+  "say": [
+    "start a video call",
+    "start a new meeting"
+  ],
+  "tags": [
+    "google meet",
+    "conference"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://meet.new/",
+    "words": "none"
+  }
+}

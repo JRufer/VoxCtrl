@@ -17,6 +17,7 @@ mod audio;
 mod engine;
 mod features;
 mod history;
+pub mod host_env;
 mod mcp;
 mod migrate;
 mod notes;

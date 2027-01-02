@@ -1,0 +1,18 @@
+{
+  "title": "Start a slide deck",
+  "about": "Opens a blank Google Slides presentation.",
+  "say": [
+    "new presentation",
+    "start a new presentation",
+    "new slide deck"
+  ],
+  "tags": [
+    "powerpoint",
+    "deck"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://slides.new/",
+    "words": "none"
+  }
+}

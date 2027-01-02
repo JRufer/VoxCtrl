@@ -1,0 +1,38 @@
+{
+  "title": "Run a Home Assistant automation",
+  "about": "Triggers an automation in Home Assistant through its webhook. Add it again for each automation.",
+  "say": [
+    "movie time",
+    "goodnight",
+    "good night"
+  ],
+  "tags": [
+    "smart home",
+    "lights",
+    "scene",
+    "webhook"
+  ],
+  "settings": [
+    {
+      "key": "server",
+      "label": "Home Assistant address",
+      "value": "http://homeassistant.local:8123"
+    },
+    {
+      "key": "webhook",
+      "label": "Webhook ID",
+      "example": "movie-time-5f2c",
+      "hint": "From the automation's Webhook trigger",
+      "kind": "name"
+    }
+  ],
+  "target": {
+    "delivery": "http",
+    "http_url": "{{server}}/api/webhook/{{webhook}}",
+    "http_method": "POST",
+    "http_json_template": {
+      "source": "voxctrl"
+    },
+    "words": "none"
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "title": "Log my work",
+  "about": "Adds a line with the time to a work log, handy for timesheets and stand-ups.",
+  "say": [
+    "work log",
+    "log my work"
+  ],
+  "sample": "finished the invoice template",
+  "tags": [
+    "timesheet",
+    "standup",
+    "done"
+  ],
+  "settings": [
+    {
+      "key": "file",
+      "label": "File",
+      "value": "~/VoxCtrl/Work log.md",
+      "hint": "Created the first time. ~ is your home folder"
+    }
+  ],
+  "target": {
+    "delivery": "file",
+    "file_path": "{{file}}",
+    "file_mode": "append",
+    "file_prefix": "- ",
+    "file_timestamp": true,
+    "file_timestamp_format": "%Y-%m-%d %H:%M",
+    "words": "required"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "title": "Turn the LED strip on",
+  "about": "Turns lights that run WLED on, directly over your network.",
+  "say": [
+    "turn the LED strip on",
+    "LEDs on"
+  ],
+  "tags": [
+    "smart home",
+    "wled",
+    "lamp"
+  ],
+  "settings": [
+    {
+      "key": "address",
+      "label": "WLED address",
+      "value": "http://wled.local"
+    }
+  ],
+  "target": {
+    "delivery": "http",
+    "http_url": "{{address}}/json/state",
+    "http_method": "POST",
+    "http_json_template": {
+      "on": true
+    },
+    "words": "none"
+  }
+}

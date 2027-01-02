@@ -1,0 +1,18 @@
+{
+  "title": "Move this window to the other screen",
+  "about": "Sends the window to the next monitor.",
+  "say": [
+    "other screen",
+    "move this window to the other screen",
+    "next monitor"
+  ],
+  "tags": [
+    "monitor",
+    "display"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "super+shift+right",
+    "words": "none"
+  }
+}

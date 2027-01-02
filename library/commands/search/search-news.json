@@ -1,0 +1,19 @@
+{
+  "title": "Search the news",
+  "about": "Finds recent stories on Google News.",
+  "say": [
+    "news about",
+    "search the news for",
+    "what's the news on"
+  ],
+  "sample": "electric cars",
+  "tags": [
+    "headlines",
+    "stories"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://news.google.com/search?q={text}",
+    "words": "required"
+  }
+}

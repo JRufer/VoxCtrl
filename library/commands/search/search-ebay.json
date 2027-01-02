@@ -1,0 +1,19 @@
+{
+  "title": "Search eBay",
+  "about": "Finds things for sale on eBay.",
+  "say": [
+    "search eBay for",
+    "search eBay"
+  ],
+  "sample": "vintage camera",
+  "tags": [
+    "shopping",
+    "buy",
+    "used"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://www.ebay.com/sch/i.html?_nkw={text}",
+    "words": "required"
+  }
+}

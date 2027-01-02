@@ -1,0 +1,32 @@
+{
+  "title": "Log an expense",
+  "about": "Adds a dated line to an expenses file.",
+  "say": [
+    "I spent",
+    "log an expense",
+    "expense log"
+  ],
+  "sample": "14 dollars on lunch",
+  "tags": [
+    "money",
+    "budget",
+    "receipt"
+  ],
+  "settings": [
+    {
+      "key": "file",
+      "label": "File",
+      "value": "~/VoxCtrl/Expenses.md",
+      "hint": "Created the first time. ~ is your home folder"
+    }
+  ],
+  "target": {
+    "delivery": "file",
+    "file_path": "{{file}}",
+    "file_mode": "append",
+    "file_prefix": "- ",
+    "file_timestamp": true,
+    "file_timestamp_format": "%Y-%m-%d",
+    "words": "required"
+  }
+}

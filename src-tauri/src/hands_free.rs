@@ -1,4 +1,4 @@
-//! Hands-free mode on the desktop (Settings → Commands, "Keep listening after
+//! Hands-free mode on the desktop (Settings → Text Delivery, "Keep listening after
 //! \"send\""): during a toggle or double-tap recording, saying "send" on its
 //! own after a finished thought delivers what was said so far while the
 //! microphone stays on. Issue #191; docs/voice-commands.md "Hands-free mode".

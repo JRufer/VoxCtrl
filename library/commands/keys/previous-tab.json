@@ -1,0 +1,16 @@
+{
+  "title": "Previous tab",
+  "about": "Goes to the browser tab before this one.",
+  "say": [
+    "previous tab"
+  ],
+  "tags": [
+    "browser",
+    "switch"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+shift+tab",
+    "words": "none"
+  }
+}

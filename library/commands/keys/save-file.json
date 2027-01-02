@@ -1,0 +1,18 @@
+{
+  "title": "Save my work",
+  "about": "Saves the document in front of you.",
+  "say": [
+    "save my work",
+    "save this file",
+    "save the file"
+  ],
+  "tags": [
+    "document",
+    "file"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+s",
+    "words": "none"
+  }
+}

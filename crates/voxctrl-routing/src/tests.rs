@@ -1,6 +1,6 @@
 use crate::loader::{load_targets, save_targets};
-use crate::models::{DeliveryType, OutputTarget};
-use crate::targets::build_target;
+use crate::models::{DeliveryType, OutputTarget, SpokenWords};
+use crate::targets::{build_target, parse_voice_command};
 
 #[test]
 fn test_mcp_config_roundtrip() {
@@ -11,6 +11,14 @@ fn test_mcp_config_roundtrip() {
         id: "mcp_test".into(),
         label: "Test MCP".into(),
         delivery: DeliveryType::Mcp,
+        also_say: Vec::new(),
+        words: SpokenWords::default(),
+        open: None,
+        keys: None,
+        system_action: None,
+        question: None,
+        answer_mode: "both".into(),
+        steps: Vec::new(),
         command: None,
         pipe_path: None,
         socket_host: None,
@@ -123,6 +131,14 @@ async fn test_mcp_delivery_handshake() {
         id: "mcp_test".into(),
         label: "Test MCP".into(),
         delivery: DeliveryType::Mcp,
+        also_say: Vec::new(),
+        words: SpokenWords::default(),
+        open: None,
+        keys: None,
+        system_action: None,
+        question: None,
+        answer_mode: "both".into(),
+        steps: Vec::new(),
         command: None,
         pipe_path: None,
         socket_host: None,
@@ -534,6 +550,101 @@ async fn test_exec_target_failure_nonexistent_binary() {
     assert!(!res.success);
     println!("NONEXISTENT BINARY ERROR: {:?}", res.error);
     assert!(!res.error.as_ref().unwrap().is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_exec_command_that_fails_is_not_delivered() {
+    let mut config = OutputTarget::default_inject();
+    config.delivery = DeliveryType::Exec;
+    config.command = Some("false {text}".into());
+    let res = build_target(config.clone()).deliver("Hello").await;
+    assert!(!res.success);
+    assert!(res.error.unwrap().starts_with("false failed"));
+
+    // One that is still running after the wait counts as delivered.
+    config.command = Some("sleep {text}".into());
+    assert!(build_target(config).deliver("3").await.success);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_exec_command_without_words_runs_as_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("two words");
+    let mut config = OutputTarget::default_inject();
+    config.delivery = DeliveryType::Exec;
+    config.words = SpokenWords::None;
+    config.command = Some(format!("touch \"{}\"", out.display()));
+    // Bound straight to a hotkey, whatever is said is ignored.
+    assert!(build_target(config).deliver("extra").await.success);
+    assert!(out.exists());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[tokio::test]
+async fn an_exec_command_never_pastes_words_into_a_script() {
+    let mut config = OutputTarget::default_inject();
+    config.delivery = DeliveryType::Exec;
+    config.command = Some("sh -c \"echo {text}\"".into());
+    let res = build_target(config).deliver("hi").await;
+    assert!(!res.success);
+    assert!(res.error.unwrap().contains("as code"));
+}
+
+#[test]
+fn other_phrases_and_words_are_saved_and_heard() {
+    let mut lock = OutputTarget::default_inject();
+    lock.id = "lock".into();
+    lock.label = "Lock My Screen".into();
+    lock.delivery = DeliveryType::Exec;
+    lock.also_say = vec!["goodnight".into(), "good night".into(), " ".into()];
+    lock.words = SpokenWords::None;
+    let dir = tempfile::tempdir().unwrap();
+    save_targets(&[OutputTarget::default_inject(), lock], dir.path()).unwrap();
+    let saved = std::fs::read_to_string(dir.path().join("targets.toml")).unwrap();
+    assert_eq!(saved.matches("also_say").count(), 1, "the defaults are not written: {saved}");
+
+    let targets = load_targets(dir.path()).unwrap();
+    for said in ["Hey Vox, goodnight.", "Hey Vox, good night", "Hey Vox, lock my screen please"] {
+        let parsed = parse_voice_command(said, &targets).unwrap_or_else(|| panic!("{said}"));
+        assert_eq!((parsed.matched_target_id.as_str(), parsed.payload.as_str()), ("lock", ""));
+    }
+    assert!(parse_voice_command("Hey Vox, good night everyone", &targets).is_none());
+}
+
+#[tokio::test]
+async fn open_keys_and_system_targets_are_saved_and_checked() {
+    use crate::system_control::SystemAction;
+    let target = |id: &str, delivery| OutputTarget { id: id.into(), delivery, ..OutputTarget::default_inject() };
+    let mut open = target("web", DeliveryType::Open);
+    open.open = Some("https://x.test/?q={text}".into());
+    let mut keys = target("tab", DeliveryType::Keys);
+    keys.keys = Some("ctrl+shift+t".into());
+    let mut mute = target("hush", DeliveryType::System);
+    mute.system_action = Some(SystemAction::Mute);
+
+    let dir = tempfile::tempdir().unwrap();
+    save_targets(&[open, keys, mute], dir.path()).unwrap();
+    let loaded = load_targets(dir.path()).unwrap();
+    assert_eq!(loaded[0].delivery, DeliveryType::Open);
+    assert_eq!(loaded[1].keys.as_deref(), Some("ctrl+shift+t"));
+    assert_eq!(loaded[2].system_action, Some(SystemAction::Mute));
+    for t in loaded.clone() {
+        assert!(build_target(t).test().await.reachable);
+    }
+
+    let mut bad = loaded;
+    bad[0].open = Some("~/{text}".into());
+    bad[1].keys = Some("ctrl+banana".into());
+    bad[2].system_action = None;
+    for t in bad {
+        assert!(!build_target(t).deliver("anything").await.success);
+    }
+    let mut volume = target("volume", DeliveryType::System);
+    volume.system_action = Some(SystemAction::SetVolume);
+    let res = build_target(volume).deliver("a bit louder").await;
+    assert_eq!(res.error.as_deref(), Some("Say a volume from 0 to 100."));
 }
 
 // 4. Pipe Target
@@ -1240,6 +1351,14 @@ async fn test_mcp_delivery_failure_server_error() {
         id: "mcp_fail_test".into(),
         label: "Test MCP".into(),
         delivery: DeliveryType::Mcp,
+        also_say: Vec::new(),
+        words: SpokenWords::default(),
+        open: None,
+        keys: None,
+        system_action: None,
+        question: None,
+        answer_mode: "both".into(),
+        steps: Vec::new(),
         command: None,
         pipe_path: None,
         socket_host: None,
@@ -1296,6 +1415,14 @@ fn test_strip_newlines_config_roundtrip() {
         id: "strip_test".into(),
         label: "Test Strip Newlines".into(),
         delivery: DeliveryType::Inject,
+        also_say: Vec::new(),
+        words: SpokenWords::default(),
+        open: None,
+        keys: None,
+        system_action: None,
+        question: None,
+        answer_mode: "both".into(),
+        steps: Vec::new(),
         command: None,
         pipe_path: None,
         socket_host: None,
@@ -1710,6 +1837,14 @@ fn test_parse_voice_command_no_keyword() {
         id: "notes".into(),
         label: "Notes".into(),
         delivery: DeliveryType::File,
+        also_say: Vec::new(),
+        words: SpokenWords::default(),
+        open: None,
+        keys: None,
+        system_action: None,
+        question: None,
+        answer_mode: "both".into(),
+        steps: Vec::new(),
         file_path: Some("/tmp/notes.txt".into()),
         file_prefix: "".into(),
         file_timestamp_format: crate::timestamp::default_file_timestamp_format(),
@@ -1763,6 +1898,14 @@ fn test_parse_voice_command_matched_target() {
         id: "notes".into(),
         label: "Notes".into(),
         delivery: DeliveryType::File,
+        also_say: Vec::new(),
+        words: SpokenWords::default(),
+        open: None,
+        keys: None,
+        system_action: None,
+        question: None,
+        answer_mode: "both".into(),
+        steps: Vec::new(),
         file_path: Some("/tmp/notes.txt".into()),
         file_prefix: "".into(),
         file_timestamp_format: crate::timestamp::default_file_timestamp_format(),
@@ -1915,6 +2058,14 @@ fn test_parse_voice_command_disambiguates_longest_target_name() {
             id: "notes".into(),
             label: "Notes".into(),
             delivery: DeliveryType::File,
+            also_say: Vec::new(),
+            words: SpokenWords::default(),
+            open: None,
+            keys: None,
+            system_action: None,
+            question: None,
+            answer_mode: "both".into(),
+            steps: Vec::new(),
             file_path: Some("/tmp/notes.txt".into()),
             file_prefix: "".into(),
             file_timestamp_format: crate::timestamp::default_file_timestamp_format(),
@@ -1954,6 +2105,14 @@ fn test_parse_voice_command_disambiguates_longest_target_name() {
             id: "personal_notes".into(),
             label: "Personal Notes".into(),
             delivery: DeliveryType::File,
+            also_say: Vec::new(),
+            words: SpokenWords::default(),
+            open: None,
+            keys: None,
+            system_action: None,
+            question: None,
+            answer_mode: "both".into(),
+            steps: Vec::new(),
             file_path: Some("/tmp/personal.txt".into()),
             file_prefix: "".into(),
             file_timestamp_format: crate::timestamp::default_file_timestamp_format(),
@@ -2010,6 +2169,14 @@ async fn test_voice_command_router_integration() {
             id: "cmd".into(),
             label: "Voice Command Router".into(),
             delivery: DeliveryType::Command,
+            also_say: Vec::new(),
+            words: SpokenWords::default(),
+            open: None,
+            keys: None,
+            system_action: None,
+            question: None,
+            answer_mode: "both".into(),
+            steps: Vec::new(),
             file_prefix: "".into(),
             file_timestamp_format: crate::timestamp::default_file_timestamp_format(),
             file_timestamp: false,
@@ -2049,6 +2216,14 @@ async fn test_voice_command_router_integration() {
             id: "notes".into(),
             label: "Notes File".into(),
             delivery: DeliveryType::File,
+            also_say: Vec::new(),
+            words: SpokenWords::default(),
+            open: None,
+            keys: None,
+            system_action: None,
+            question: None,
+            answer_mode: "both".into(),
+            steps: Vec::new(),
             file_path: Some(temp_path.clone()),
             file_prefix: "".into(),
             file_timestamp_format: crate::timestamp::default_file_timestamp_format(),
@@ -2115,6 +2290,14 @@ async fn test_command_trigger_callback_notification() {
             id: "cmd".into(),
             label: "Voice Command Router".into(),
             delivery: DeliveryType::Command,
+            also_say: Vec::new(),
+            words: SpokenWords::default(),
+            open: None,
+            keys: None,
+            system_action: None,
+            question: None,
+            answer_mode: "both".into(),
+            steps: Vec::new(),
             command: None,
             pipe_path: None,
             socket_host: None,
@@ -2154,6 +2337,14 @@ async fn test_command_trigger_callback_notification() {
             id: "notes".into(),
             label: "Notes Target".into(),
             delivery: DeliveryType::File,
+            also_say: Vec::new(),
+            words: SpokenWords::default(),
+            open: None,
+            keys: None,
+            system_action: None,
+            question: None,
+            answer_mode: "both".into(),
+            steps: Vec::new(),
             file_path: Some(temp_path.to_string_lossy().into()),
             file_prefix: String::new(),
             file_timestamp_format: crate::timestamp::default_file_timestamp_format(),
@@ -2458,4 +2649,137 @@ fn a_lead_in_does_not_make_ordinary_speech_a_command() {
     ] {
         assert!(parse_voice_command(text, &targets).is_none(), "should not match: {text:?}");
     }
+}
+
+#[tokio::test]
+async fn a_routine_runs_its_commands_in_order_and_says_what_failed() {
+    use crate::models::{RoutineStep, SpokenWords};
+    use crate::OutputTargetRouter;
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log.txt");
+    let file = |id: &str| OutputTarget {
+        id: id.into(),
+        label: id.into(),
+        delivery: DeliveryType::File,
+        file_path: Some(log.to_str().unwrap().into()),
+        file_timestamp: false,
+        ..OutputTarget::default_inject()
+    };
+    let step = |target: &str, text: &str| RoutineStep { target: target.into(), text: text.into() };
+    let routine = |id: &str, steps| OutputTarget {
+        id: id.into(),
+        label: id.into(),
+        words: SpokenWords::None,
+        delivery: DeliveryType::Routine,
+        steps,
+        ..OutputTarget::default_inject()
+    };
+    let good = routine("morning", vec![step("one", "first"), step("two", "second")]);
+    // A step that can't run doesn't stop the ones after it, and a routine
+    // can't hold itself.
+    let bad = routine("bad", vec![step("gone", ""), step("bad", ""), step("one", ""), step("two", "third")]);
+
+    save_targets(&[file("one"), file("two"), good, bad], dir.path()).unwrap();
+    let router = OutputTargetRouter::new(load_targets(dir.path()).unwrap());
+    assert!(router.deliver_direct("morning", "").await.success);
+    let problem = router.deliver("bad", "").await.error.unwrap();
+    assert!(problem.contains("“gone” no longer exists") && problem.contains("“one” needs words"), "{problem}");
+    assert!(problem.contains("“bad” can't be part of a routine"), "{problem}");
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "first\nsecond\nthird\n");
+}
+
+#[test]
+fn an_answer_command_is_saved_and_loaded() {
+    use crate::answers::Question;
+    let dir = tempfile::tempdir().unwrap();
+    let ask = OutputTarget {
+        delivery: DeliveryType::Answer,
+        question: Some(Question::DiskSpace),
+        answer_mode: "show".into(),
+        ..OutputTarget::default_inject()
+    };
+    save_targets(&[ask], dir.path()).unwrap();
+    let loaded = load_targets(dir.path()).unwrap().remove(0);
+    assert_eq!((loaded.question, loaded.answer_mode.as_str()), (Some(Question::DiskSpace), "show"));
+    assert_eq!(loaded.delivery, DeliveryType::Answer);
+}
+
+#[test]
+fn a_command_that_matches_nothing_gets_a_suggestion() {
+    use crate::targets::unmatched_command_notice;
+    let pictures =
+        OutputTarget { id: "pics".into(), label: "find pictures of".into(), ..OutputTarget::default_inject() };
+    let targets = [pictures];
+    let notice = |text: &str| unmatched_command_notice(text, &targets);
+    let close = notice("Hey Vox, find images of red pandas.").unwrap();
+    assert!(close.contains("“find images of red pandas”") && close.contains("find pictures of”?"), "{close}");
+    assert!(notice("Hey Vox, sing me a song").unwrap().contains("What you can say"));
+    assert!(notice("Hey Vox.").is_none());
+    assert!(notice("Hey Vox…").is_none());
+    assert!(notice("Vox Control, find images of cats").is_some());
+    assert!(notice("VoxCtrl is a voice app.").is_none());
+    assert!(notice("I use Vox Control every day").is_none());
+    assert!(notice("the Vox Control panel is broken").is_none());
+    assert!(notice("An ordinary sentence about images.").is_none());
+    let other = notice("Hey Capri, find pictures of cats").unwrap();
+    assert!(other.contains("“Hey Capri”") && other.contains("“Hey Vox”"), "{other}");
+    assert!(notice("Hey Mary Ann, find pictures of cats").unwrap().contains("“Hey Mary Ann”"));
+    assert!(notice("Hi Sam, thanks for the pictures of the cats").is_none());
+    assert!(notice("I told everyone at work about it and then hey Vox came up").is_none());
+}
+
+/// A spoken command, from its words to Windows starting what it opens: a
+/// scheme of the test's own, whose program leaves a file behind.
+#[cfg(target_os = "windows")]
+#[tokio::test]
+async fn a_spoken_command_opens_its_address_on_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let mark = dir.path().join("opened.txt");
+    let key = r"HKCU\Software\Classes\voxctrl-open-test";
+    let reg = |args: &[&str]| {
+        assert!(std::process::Command::new("reg").args(args).status().unwrap().success(), "reg {args:?}");
+    };
+    reg(&["add", key, "/v", "URL Protocol", "/d", "", "/f"]);
+    let run = format!("cmd.exe /c copy /y nul \"{}\"", mark.display());
+    reg(&["add", &format!(r"{key}\shell\open\command"), "/ve", "/d", &run, "/f"]);
+
+    let target = OutputTarget {
+        id: "opens".into(),
+        label: "open the test page".into(),
+        delivery: DeliveryType::Open,
+        words: SpokenWords::None,
+        open: Some("voxctrl-open-test:page".into()),
+        ..OutputTarget::default_inject()
+    };
+    let said = parse_voice_command("Hey Vox, open the test page.", std::slice::from_ref(&target)).unwrap();
+    let router = crate::OutputTargetRouter::new(vec![target]);
+    let result = router.deliver_direct(&said.matched_target_id, &said.payload).await;
+    let mut opened = false;
+    for _ in 0..100 {
+        opened = mark.exists();
+        if opened {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    reg(&["delete", key, "/f"]);
+    assert!(result.success, "{:?}", result.error);
+    assert!(opened, "Windows reported success but started nothing");
+}
+
+/// Giving the agent a name must not switch off "Hey Vox" for the user's own
+/// commands: the library says "Hey Vox" everywhere.
+#[test]
+fn hey_vox_runs_commands_whatever_the_agent_is_called() {
+    use crate::targets::{parse_voice_command_for, unmatched_command_notice_for};
+    let capri = crate::WakeWords::named("Capri");
+    let claude = [OutputTarget { id: "claude".into(), label: "ask Claude".into(), ..OutputTarget::default_inject() }];
+    for said in ["hey Vox, ask Claude what time it is", "Hey Capri, ask Claude what time it is"] {
+        let parsed = parse_voice_command_for(said, &capri, &claude).unwrap_or_else(|| panic!("{said}"));
+        assert_eq!((parsed.matched_target_id.as_str(), parsed.payload.as_str()), ("claude", "what time it is"));
+    }
+    let other = "hey vox, what time is it";
+    assert!(parse_voice_command_for(other, &capri, &claude).is_none());
+    assert!(unmatched_command_notice_for(other, &capri, &claude).unwrap().contains("“Hey Capri”"));
+    assert!(parse_voice_command_for("I said hey Vox, ask Claude", &capri, &claude).is_none());
 }

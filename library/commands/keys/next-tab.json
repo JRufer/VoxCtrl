@@ -1,0 +1,16 @@
+{
+  "title": "Next tab",
+  "about": "Goes to the next browser tab.",
+  "say": [
+    "next tab"
+  ],
+  "tags": [
+    "browser",
+    "switch"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "ctrl+tab",
+    "words": "none"
+  }
+}

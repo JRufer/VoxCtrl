@@ -1,0 +1,31 @@
+{
+  "title": "Send to Zapier",
+  "about": "Starts a Zap with what you say, for any app Zapier knows.",
+  "say": [
+    "send to Zapier",
+    "start my Zap"
+  ],
+  "sample": "new lead, call Dana on Monday",
+  "tags": [
+    "automation",
+    "apps",
+    "workflow"
+  ],
+  "settings": [
+    {
+      "key": "address",
+      "label": "Catch Hook address",
+      "example": "https://hooks.zapier.com/hooks/catch/000/XXXX",
+      "hint": "From a \"Webhooks by Zapier\" trigger"
+    }
+  ],
+  "target": {
+    "delivery": "http",
+    "http_url": "{{address}}",
+    "http_method": "POST",
+    "http_json_template": {
+      "text": "{text}"
+    },
+    "words": "required"
+  }
+}

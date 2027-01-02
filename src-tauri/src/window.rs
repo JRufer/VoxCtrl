@@ -18,6 +18,8 @@ pub const WIZARD_WINDOW: &str = "wizard";
 pub const UPDATE_WINDOW: &str = "update";
 /// Label of the dictation history window (tray → History).
 pub const HISTORY_WINDOW: &str = "history";
+/// Label of the list of voice commands (tray → What you can say).
+pub const COMMANDS_WINDOW: &str = "commands";
 /// Label of the window with recorded notes (tray → Notes).
 pub const NOTES_WINDOW: &str = "notes";
 
@@ -171,6 +173,23 @@ pub fn set_app_handle(handle: tauri::AppHandle) {
 
 pub fn get_app_handle() -> Option<tauri::AppHandle> {
     APP_HANDLE.get().cloned()
+}
+
+/// Run `open`, which may build a window, from code on the main thread: a tray
+/// or menu handler, a second launch, a `run_on_main_thread` closure.
+///
+/// On Windows, building a window there deadlocks: WebView2 needs the main
+/// thread's event loop to finish, and the event loop is waiting for the window.
+/// The window stays white, cannot be closed, and the whole app hangs. So it is
+/// built from a thread of its own. Commands get the same by being `async`.
+pub fn open_from_main_thread(app: &tauri::AppHandle, open: impl FnOnce(&tauri::AppHandle) + Send + 'static) {
+    #[cfg(target_os = "windows")]
+    {
+        let app = app.clone();
+        std::thread::spawn(move || open(&app));
+    }
+    #[cfg(not(target_os = "windows"))]
+    open(app);
 }
 
 /// Show the Settings window, building it if the user has closed it.
@@ -826,6 +845,28 @@ pub fn open_history_window(app: &tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Show what can be said ("What can I say?"), building the window if it has been closed.
+pub fn open_commands_window(app: &tauri::AppHandle) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window(COMMANDS_WINDOW) {
+        show_and_focus_window(&existing);
+        return Ok(());
+    }
+
+    let window = tauri::WebviewWindowBuilder::new(app, COMMANDS_WINDOW, tauri::WebviewUrl::App("/commands".into()))
+        .title("VoxCtrl: what you can say")
+        .inner_size(620.0, 720.0)
+        .min_inner_size(420.0, 380.0)
+        .center()
+        .resizable(true)
+        .decorations(true)
+        .build()
+        .map_err(|e| format!("Could not open the list of commands: {e}"))?;
+
+    fit_to_display(&window, (620.0, 720.0), (420.0, 380.0));
+    show_and_focus_window(&window);
+    Ok(())
+}
+
 /// Show the window with recorded notes, building it if it has been closed.
 pub fn open_notes_window(app: &tauri::AppHandle) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window(NOTES_WINDOW) {
@@ -926,40 +967,103 @@ pub fn show_and_focus_window(window: &tauri::WebviewWindow) {
 /// Bring a window to the front and give it keyboard focus.
 ///
 /// `set_focus` on its own is not enough on Linux. Every mainstream desktop
-/// implements focus-stealing prevention: a process that does not already own
-/// the focused window has its focus requests demoted to "urgent" — the taskbar
-/// entry blinks and the window stays exactly where it was, behind whatever the
-/// user is looking at. A tray click is precisely that case, since the tray is
-/// not the app's own window.
+/// implements focus-stealing prevention, and a focus request without a time on
+/// it is demoted to "urgent": the taskbar entry blinks and the window stays
+/// behind whatever the user is looking at. tao always sends it without one, so
+/// on Linux it is sent from here, see [`present_now`].
 ///
-/// Pinning the window above others is honoured where a bare focus request is
-/// not, so the raise is done by pinning, focusing, then unpinning a moment
-/// later — long enough for the compositor to restack, short enough that the
-/// window does not linger above everything else.
+/// An ordinary window must never be pinned above others to get it forward, not
+/// even briefly. That was done here once, with an unpin 250 ms later, and on
+/// KDE Settings was found still pinned hours afterwards.
 ///
-/// `keep_on_top` leaves the pin in place, for windows that are meant to stay
-/// above other applications.
+/// `keep_on_top` is for windows that are meant to stay above other
+/// applications.
 pub fn raise_window(window: &tauri::WebviewWindow, keep_on_top: bool) {
     // Deliberately no `center()`: this is also the path for a window that is
     // already open, and moving a window the user has placed is not what
     // "bring it to the front" means.
     let _ = window.unminimize();
     let _ = window.show();
-    let _ = window.set_always_on_top(true);
-    let _ = window.set_focus();
-
-    if !keep_on_top {
-        let w = window.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            let _ = w.set_always_on_top(false);
-        });
+    if keep_on_top {
+        let _ = window.set_always_on_top(true);
     }
+
+    #[cfg(target_os = "linux")]
+    present_now(window);
+    #[cfg(not(target_os = "linux"))]
+    {
+        // Windows moves a window in front when it stops being topmost, so the
+        // pin is undone at once rather than after a delay.
+        if !keep_on_top {
+            let _ = window.set_always_on_top(true);
+            let _ = window.set_always_on_top(false);
+        }
+        let _ = window.set_focus();
+    }
+}
+
+/// Ask the window manager to activate the window, as of now.
+///
+/// The X server's own clock goes with the request. The desktop compares it
+/// with the last time the user typed or clicked, and lets it through because
+/// it is newer.
+#[cfg(target_os = "linux")]
+fn present_now(window: &tauri::WebviewWindow) {
+    let w = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        // tao queues `show()` and any resize before it. Idle runs after them,
+        // so the window is not presented at its old size.
+        gtk::glib::idle_add_local_once(move || {
+            use gtk::prelude::*;
+            let Ok(gtk_window) = w.gtk_window() else { return };
+            let time = gtk_window.window().and_then(|gdk_window| {
+                // Reading the clock waits for a property event: without this
+                // mask it would wait for ever.
+                gdk_window.set_events(gdk_window.events() | gtk::gdk::EventMask::PROPERTY_CHANGE_MASK);
+                gdk_window.downcast::<gdkx11::X11Window>().ok().map(|x11| gdkx11::functions::x11_get_server_time(&x11))
+            });
+            // No X11 window: the user set GDK_BACKEND to Wayland themselves.
+            gtk_window.present_with_time(time.unwrap_or(gtk::gdk::ffi::GDK_CURRENT_TIME as u32));
+        });
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// On Windows a command that is not `async` runs on the main thread, where
+    /// building a window hangs the app (see `open_from_main_thread`).
+    #[test]
+    fn commands_that_open_windows_are_async() {
+        fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    sources(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let marker = concat!("#[tauri::", "command]");
+        let mut opening = 0;
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap().replace("\r\n", "\n");
+            for command in text.split(marker).skip(1) {
+                // Up to the end of the function: the first brace at the start of a line.
+                let body = command.split("\n}").next().unwrap();
+                if body.contains("_window(&app)") || body.contains("show_setup_window()") {
+                    opening += 1;
+                    let name = body.lines().find(|l| l.contains("fn ")).unwrap_or_default();
+                    assert!(name.contains("async fn"), "{}: make this command async: {name}", file.display());
+                }
+            }
+        }
+        assert!(opening >= 5, "found only {opening} commands that open windows: has this check gone stale?");
+    }
 
     /// With a compositor the overlay is kept mapped whatever is happening,
     /// exactly as before #181.

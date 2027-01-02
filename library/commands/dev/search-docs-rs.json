@@ -1,0 +1,19 @@
+{
+  "title": "Search Rust docs",
+  "about": "Finds the documentation of a crate on docs.rs.",
+  "say": [
+    "search docs dot RS for",
+    "Rust docs for"
+  ],
+  "sample": "tokio",
+  "tags": [
+    "code",
+    "developer",
+    "crate"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://docs.rs/releases/search?query={text}",
+    "words": "required"
+  }
+}

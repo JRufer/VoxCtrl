@@ -1,0 +1,30 @@
+{
+  "title": "Log a book I finished",
+  "about": "Adds a line to the list of books you have read.",
+  "say": [
+    "I finished reading",
+    "I just finished the book"
+  ],
+  "sample": "Project Hail Mary",
+  "tags": [
+    "reading",
+    "log"
+  ],
+  "settings": [
+    {
+      "key": "file",
+      "label": "File",
+      "value": "~/VoxCtrl/Books.md",
+      "hint": "Created the first time. ~ is your home folder"
+    }
+  ],
+  "target": {
+    "delivery": "file",
+    "file_path": "{{file}}",
+    "file_mode": "append",
+    "file_prefix": "- ",
+    "file_timestamp": true,
+    "file_timestamp_format": "%Y-%m-%d",
+    "words": "required"
+  }
+}

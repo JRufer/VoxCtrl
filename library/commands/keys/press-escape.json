@@ -1,0 +1,18 @@
+{
+  "title": "Press Escape",
+  "about": "Presses the Escape key.",
+  "say": [
+    "press escape",
+    "hit escape"
+  ],
+  "tags": [
+    "cancel",
+    "close",
+    "hands free"
+  ],
+  "target": {
+    "delivery": "keys",
+    "keys": "escape",
+    "words": "none"
+  }
+}

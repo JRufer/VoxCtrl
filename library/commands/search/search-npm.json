@@ -1,0 +1,20 @@
+{
+  "title": "Search npm",
+  "about": "Finds JavaScript packages.",
+  "say": [
+    "search NPM for",
+    "search NPM"
+  ],
+  "sample": "date picker",
+  "tags": [
+    "code",
+    "developer",
+    "javascript",
+    "package"
+  ],
+  "target": {
+    "delivery": "open",
+    "open": "https://www.npmjs.com/search?q={text}",
+    "words": "required"
+  }
+}

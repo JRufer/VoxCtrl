@@ -1,0 +1,33 @@
+{
+  "title": "Write down something good",
+  "about": "Adds a dated line to a gratitude journal.",
+  "say": [
+    "I'm grateful for",
+    "I am grateful for",
+    "something good happened"
+  ],
+  "sample": "the walk by the lake",
+  "tags": [
+    "journal",
+    "diary",
+    "thankful",
+    "wellbeing"
+  ],
+  "settings": [
+    {
+      "key": "file",
+      "label": "File",
+      "value": "~/VoxCtrl/Gratitude.md",
+      "hint": "Created the first time. ~ is your home folder"
+    }
+  ],
+  "target": {
+    "delivery": "file",
+    "file_path": "{{file}}",
+    "file_mode": "append",
+    "file_prefix": "- ",
+    "file_timestamp": true,
+    "file_timestamp_format": "%Y-%m-%d",
+    "words": "required"
+  }
+}
