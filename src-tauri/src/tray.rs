@@ -1,4 +1,5 @@
 use crate::state::AppState;
+use crate::tray_icon::{draw, Look, FRAMES};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tauri::{
@@ -190,14 +191,15 @@ pub fn update_tray_notes(app: &tauri::AppHandle, window: bool, record: bool, rec
     });
 }
 
-/// What the tray icon is drawn for. Windows alone says: whether its taskbar is
-/// light, and how many pixels an icon gets. Elsewhere this never changes.
+/// What the tray icon is drawn for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Taskbar {
     light: bool,
     icon_size: u32,
 }
 
+/// Windows says what its taskbar looks like. Other desktops don't, and scale
+/// the icon smoothly themselves, so they get a white one with room to spare.
 fn taskbar() -> Taskbar {
     #[cfg(target_os = "windows")]
     return Taskbar {
@@ -205,45 +207,15 @@ fn taskbar() -> Taskbar {
         icon_size: voxctrl_winput::computer::tray_icon_size(),
     };
     #[cfg(not(target_os = "windows"))]
-    Taskbar { light: false, icon_size: 0 }
+    Taskbar { light: false, icon_size: 64 }
 }
 
-/// The icon for one state: drawn for this taskbar on Windows, and the artwork
-/// everywhere else.
-#[cfg(target_os = "windows")]
-fn icon_for(look: TrayLook, _artwork: &tauri::image::Image<'static>, taskbar: Taskbar) -> tauri::image::Image<'static> {
-    use crate::tray_icon::{draw, Look};
-    let look = match look {
-        TrayLook::Idle(IdleIcon::Recording) => Look::Recording,
-        TrayLook::Idle(IdleIcon::Offline) => Look::Offline,
-        TrayLook::Idle(IdleIcon::Ready) => Look::Ready,
-        TrayLook::Processing(frame) => Look::Processing(frame),
-    };
+fn icon_for(look: Look, taskbar: Taskbar) -> tauri::image::Image<'static> {
     let size = taskbar.icon_size;
     tauri::image::Image::new_owned(draw(look, size, taskbar.light), size, size)
 }
 
-#[cfg(not(target_os = "windows"))]
-fn icon_for(
-    _look: TrayLook,
-    artwork: &tauri::image::Image<'static>,
-    _taskbar: Taskbar,
-) -> tauri::image::Image<'static> {
-    artwork.clone()
-}
-
-/// What the tray icon shows.
-#[derive(Debug, Clone, Copy)]
-enum TrayLook {
-    Idle(IdleIcon),
-    Processing(usize),
-}
-
 pub fn create_tray(app: &tauri::App) -> Result<tauri::tray::TrayIcon, tauri::Error> {
-    let record_off_icon = tauri::image::Image::from_bytes(include_bytes!("../../assets/record_off.png"))
-        .expect("Failed to load record_off icon");
-    let tray_icon = icon_for(TrayLook::Idle(IdleIcon::Ready), &record_off_icon, taskbar());
-
     let settings_i = tauri::menu::MenuItem::with_id(app, "settings", "⚙  Settings", true, None::<&str>)?;
     let history_i = tauri::menu::MenuItem::with_id(app, "history", "🕘  History", true, None::<&str>)?;
     let commands_i = tauri::menu::MenuItem::with_id(app, "commands", "💬  What you can say", true, None::<&str>)?;
@@ -276,7 +248,7 @@ pub fn create_tray(app: &tauri::App) -> Result<tauri::tray::TrayIcon, tauri::Err
     let _ = TTS_MEMORY_MENU_ITEM.set(tts_memory_i);
 
     TrayIconBuilder::with_id("main-tray")
-        .icon(tray_icon)
+        .icon(icon_for(Look::Ready, taskbar()))
         .tooltip("VoxCtrl")
         .menu(&menu)
         .on_menu_event(|app, event| {
@@ -367,6 +339,18 @@ pub fn sync_tts_memory_item(app: tauri::AppHandle, state: Arc<AppState>) {
     });
 }
 
+/// The icon while nothing is being processed. Recording wins over the offline
+/// badge: while the key is held, the icon's job is to say the microphone is live.
+pub fn idle_icon(is_recording: bool, is_offline: bool) -> Look {
+    if is_recording {
+        Look::Recording
+    } else if is_offline {
+        Look::Offline
+    } else {
+        Look::Ready
+    }
+}
+
 /// Emits `status-tick`, animates the tray icon, and builds the dictation
 /// overlay window.
 ///
@@ -400,34 +384,7 @@ pub fn sync_tts_memory_item(app: tauri::AppHandle, state: Arc<AppState>) {
 /// `status-tick`, and it is a plain sequential loop, so it can own the
 /// window without any locking of its own: it is the only thing that ever
 /// creates the overlay window, by construction.
-/// Which still icon the tray shows when nothing is being processed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IdleIcon {
-    Recording,
-    Offline,
-    Ready,
-}
-
-/// Recording wins over the offline badge: while the key is held, the icon's
-/// job is to say the microphone is live.
-pub fn idle_icon(is_recording: bool, is_offline: bool) -> IdleIcon {
-    if is_recording {
-        IdleIcon::Recording
-    } else if is_offline {
-        IdleIcon::Offline
-    } else {
-        IdleIcon::Ready
-    }
-}
-
-pub fn spawn_status_ticker(
-    handle: tauri::AppHandle,
-    state_for_ticker: Arc<AppState>,
-    record_on_icon: tauri::image::Image<'static>,
-    record_off_icon: tauri::image::Image<'static>,
-    record_offline_icon: tauri::image::Image<'static>,
-    processing_frames: [tauri::image::Image<'static>; 6],
-) {
+pub fn spawn_status_ticker(handle: tauri::AppHandle, state_for_ticker: Arc<AppState>) {
     tokio::spawn(async move {
         // The tray animation frame rate, and the ceiling on how quickly a
         // state change reaches the UI.
@@ -497,28 +454,22 @@ pub fn spawn_status_ticker(
             let taskbar = taskbar();
             let next_look = if is_processing {
                 let frame = frame_idx;
-                frame_idx = (frame_idx + 1) % processing_frames.len();
+                frame_idx = (frame_idx + 1) % FRAMES;
                 was_animating = true;
-                Some(TrayLook::Processing(frame))
+                Some(Look::Processing(frame))
             } else if was_animating
                 || mic_live != last_mic_live
                 || is_offline != last_offline
                 || taskbar != last_taskbar
             {
                 was_animating = false;
-                Some(TrayLook::Idle(idle_icon(mic_live, is_offline)))
+                Some(idle_icon(mic_live, is_offline))
             } else {
                 None
             };
 
             if let Some(look) = next_look {
-                let artwork = match look {
-                    TrayLook::Processing(frame) => &processing_frames[frame],
-                    TrayLook::Idle(IdleIcon::Recording) => &record_on_icon,
-                    TrayLook::Idle(IdleIcon::Offline) => &record_offline_icon,
-                    TrayLook::Idle(IdleIcon::Ready) => &record_off_icon,
-                };
-                let icon = icon_for(look, artwork, taskbar);
+                let icon = icon_for(look, taskbar);
                 let handle_for_icon = handle.clone();
                 let _ = handle.run_on_main_thread(move || {
                     if let Some(tray) = handle_for_icon.tray_by_id("main-tray") {

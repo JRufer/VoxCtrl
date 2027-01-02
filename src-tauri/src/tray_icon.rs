@@ -1,6 +1,5 @@
-//! The Windows tray icon, drawn at the size it is shown. The artwork the other
-//! desktops get is a detailed 640-pixel picture, which Windows squeezes into 16
-//! to 32 pixels: its ring, wave and network blur together.
+//! The tray icon, drawn at the size it is shown. A detailed picture shrunk to
+//! the 16 to 32 pixels a tray has blurs together, so this is a plain microphone.
 
 /// What the icon shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

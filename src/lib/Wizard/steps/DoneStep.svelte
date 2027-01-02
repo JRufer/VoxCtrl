@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import trayIcon from "../../../assets/record_off.png";
+  import trayIcon from "../../../assets/tray.png";
   import { config } from "../../../stores/config";
   import { wizard, type WizardIssue } from "../wizard-state.svelte";
   import { OVERLAY_STYLES, STEP_LABELS, TTS_ENGINES, keycapLabel } from "../wizard-data";
