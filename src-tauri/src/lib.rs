@@ -39,6 +39,8 @@ mod startup_log;
 mod state;
 mod stop_key;
 mod tray;
+#[cfg(any(target_os = "windows", test))]
+mod tray_icon;
 mod updater;
 mod voice_isolation;
 mod window;

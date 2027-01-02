@@ -190,41 +190,59 @@ pub fn update_tray_notes(app: &tauri::AppHandle, window: bool, record: bool, rec
     });
 }
 
-/// Whether the tray icon sits on a light taskbar. Only Windows says so.
-fn light_taskbar() -> bool {
+/// What the tray icon is drawn for. Windows alone says: whether its taskbar is
+/// light, and how many pixels an icon gets. Elsewhere this never changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Taskbar {
+    light: bool,
+    icon_size: u32,
+}
+
+fn taskbar() -> Taskbar {
     #[cfg(target_os = "windows")]
-    return voxctrl_winput::computer::light_taskbar();
+    return Taskbar {
+        light: voxctrl_winput::computer::light_taskbar(),
+        icon_size: voxctrl_winput::computer::tray_icon_size(),
+    };
     #[cfg(not(target_os = "windows"))]
-    false
+    Taskbar { light: false, icon_size: 0 }
 }
 
-/// The icon as it should look on this taskbar. The artwork is white, for a dark
-/// one, and all but disappears on a light one.
-fn for_taskbar(icon: tauri::image::Image<'static>, light: bool) -> tauri::image::Image<'static> {
-    if !light {
-        return icon;
-    }
-    let (width, height) = (icon.width(), icon.height());
-    let mut rgba = icon.rgba().to_vec();
-    for pixel in rgba.chunks_exact_mut(4) {
-        let dark = dark_on_light([pixel[0], pixel[1], pixel[2]]);
-        pixel[..3].copy_from_slice(&dark);
-    }
-    tauri::image::Image::new_owned(rgba, width, height)
+/// The icon for one state: drawn for this taskbar on Windows, and the artwork
+/// everywhere else.
+#[cfg(target_os = "windows")]
+fn icon_for(look: TrayLook, _artwork: &tauri::image::Image<'static>, taskbar: Taskbar) -> tauri::image::Image<'static> {
+    use crate::tray_icon::{draw, Look};
+    let look = match look {
+        TrayLook::Idle(IdleIcon::Recording) => Look::Recording,
+        TrayLook::Idle(IdleIcon::Offline) => Look::Offline,
+        TrayLook::Idle(IdleIcon::Ready) => Look::Ready,
+        TrayLook::Processing(frame) => Look::Processing(frame),
+    };
+    let size = taskbar.icon_size;
+    tauri::image::Image::new_owned(draw(look, size, taskbar.light), size, size)
 }
 
-/// Flips a colour's lightness and keeps its hue: white becomes black, red stays
-/// red. A little darker overall, or the cyan would be faint on light grey.
-fn dark_on_light(rgb: [u8; 3]) -> [u8; 3] {
-    let (max, min) = (rgb.iter().max().copied().unwrap_or(0), rgb.iter().min().copied().unwrap_or(0));
-    let shift = 255 - i32::from(max) - i32::from(min);
-    rgb.map(|c| ((i32::from(c) + shift) * 4 / 5) as u8)
+#[cfg(not(target_os = "windows"))]
+fn icon_for(
+    _look: TrayLook,
+    artwork: &tauri::image::Image<'static>,
+    _taskbar: Taskbar,
+) -> tauri::image::Image<'static> {
+    artwork.clone()
+}
+
+/// What the tray icon shows.
+#[derive(Debug, Clone, Copy)]
+enum TrayLook {
+    Idle(IdleIcon),
+    Processing(usize),
 }
 
 pub fn create_tray(app: &tauri::App) -> Result<tauri::tray::TrayIcon, tauri::Error> {
     let record_off_icon = tauri::image::Image::from_bytes(include_bytes!("../../assets/record_off.png"))
         .expect("Failed to load record_off icon");
-    let tray_icon = for_taskbar(record_off_icon, light_taskbar());
+    let tray_icon = icon_for(TrayLook::Idle(IdleIcon::Ready), &record_off_icon, taskbar());
 
     let settings_i = tauri::menu::MenuItem::with_id(app, "settings", "⚙  Settings", true, None::<&str>)?;
     let history_i = tauri::menu::MenuItem::with_id(app, "history", "🕘  History", true, None::<&str>)?;
@@ -383,7 +401,7 @@ pub fn sync_tts_memory_item(app: tauri::AppHandle, state: Arc<AppState>) {
 /// window without any locking of its own: it is the only thing that ever
 /// creates the overlay window, by construction.
 /// Which still icon the tray shows when nothing is being processed.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IdleIcon {
     Recording,
     Offline,
@@ -420,8 +438,8 @@ pub fn spawn_status_ticker(
 
         let mut last_mic_live = false;
         let mut last_offline = false;
-        // As `create_tray` left it; a change of theme changes the icon.
-        let mut last_light = light_taskbar();
+        // As `create_tray` left it; a change of theme or scaling redraws the icon.
+        let mut last_taskbar = taskbar();
         let mut was_animating = false;
         let mut frame_idx = 0;
         let mut last_pos: Option<(String, String, String)> = None;
@@ -476,24 +494,31 @@ pub fn spawn_status_ticker(
             // the animated icon flickers or disappears entirely on
             // appindicator-based desktops (e.g. GNOME). `run_on_main_thread`
             // marshals the update onto the loop that owns the tray.
-            let light = light_taskbar();
-            let next_icon: Option<tauri::image::Image<'static>> = if is_processing {
-                let icon = processing_frames[frame_idx].clone();
-                frame_idx = (frame_idx + 1) % 6;
+            let taskbar = taskbar();
+            let next_look = if is_processing {
+                let frame = frame_idx;
+                frame_idx = (frame_idx + 1) % processing_frames.len();
                 was_animating = true;
-                Some(icon)
-            } else if was_animating || mic_live != last_mic_live || is_offline != last_offline || light != last_light {
+                Some(TrayLook::Processing(frame))
+            } else if was_animating
+                || mic_live != last_mic_live
+                || is_offline != last_offline
+                || taskbar != last_taskbar
+            {
                 was_animating = false;
-                Some(match idle_icon(mic_live, is_offline) {
-                    IdleIcon::Recording => record_on_icon.clone(),
-                    IdleIcon::Offline => record_offline_icon.clone(),
-                    IdleIcon::Ready => record_off_icon.clone(),
-                })
+                Some(TrayLook::Idle(idle_icon(mic_live, is_offline)))
             } else {
                 None
             };
 
-            if let Some(icon) = next_icon.map(|icon| for_taskbar(icon, light)) {
+            if let Some(look) = next_look {
+                let artwork = match look {
+                    TrayLook::Processing(frame) => &processing_frames[frame],
+                    TrayLook::Idle(IdleIcon::Recording) => &record_on_icon,
+                    TrayLook::Idle(IdleIcon::Offline) => &record_offline_icon,
+                    TrayLook::Idle(IdleIcon::Ready) => &record_off_icon,
+                };
+                let icon = icon_for(look, artwork, taskbar);
                 let handle_for_icon = handle.clone();
                 let _ = handle.run_on_main_thread(move || {
                     if let Some(tray) = handle_for_icon.tray_by_id("main-tray") {
@@ -504,7 +529,7 @@ pub fn spawn_status_ticker(
 
             last_mic_live = mic_live;
             last_offline = is_offline;
-            last_light = light;
+            last_taskbar = taskbar;
 
             // Overlay placement follows the user's config, which is compared
             // under the lock so an unchanged setting costs no allocation.
@@ -715,21 +740,4 @@ pub fn spawn_status_ticker(
             let _ = handle.emit("status-tick", &payload);
         }
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_light_taskbar_gets_dark_icons_that_keep_their_colours() {
-        assert_eq!(dark_on_light([255, 255, 255]), [0, 0, 0]);
-        assert_eq!(dark_on_light([0, 0, 0]), [204, 204, 204]);
-        let [r, g, b] = dark_on_light([224, 0, 0]);
-        assert!(r > 180 && g < 40 && b < 40, "recording must still be red");
-
-        let icon = || tauri::image::Image::new_owned(vec![255, 255, 255, 128], 1, 1);
-        assert_eq!(for_taskbar(icon(), true).rgba(), [0, 0, 0, 128]);
-        assert_eq!(for_taskbar(icon(), false).rgba(), [255, 255, 255, 128]);
-    }
 }

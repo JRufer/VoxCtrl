@@ -76,6 +76,21 @@ pub fn light_taskbar() -> bool {
     error == 0 && value == 1
 }
 
+/// How many pixels across Windows shows a tray icon on the main taskbar: 16, or
+/// more on a screen with scaling.
+pub fn tray_icon_size() -> u32 {
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, SM_CXSMICON};
+
+    let class: Vec<u16> = "Shell_TrayWnd".encode_utf16().chain([0]).collect();
+    // SAFETY: `class` ends in a zero; a window that isn't there gives a DPI of 0.
+    let size = unsafe {
+        let dpi = GetDpiForWindow(FindWindowW(class.as_ptr(), std::ptr::null()));
+        GetSystemMetricsForDpi(SM_CXSMICON, if dpi == 0 { 96 } else { dpi })
+    };
+    u32::try_from(size).unwrap_or(0).clamp(16, 64)
+}
+
 /// The name Windows files VoxCtrl's notifications under, the same one the
 /// installer gives the Start menu shortcut.
 const APP_ID: &str = "ai.voxctrl.app";
