@@ -199,8 +199,8 @@
       <span class="vx-eyebrow">// system · account</span>
       <h2 class="vx-page-title">Account <span class="vx-pill warn beta-pill" data-testid="account-beta">Beta</span></h2>
       <p class="vx-page-sub">
-        Sign in to your VoxCtrl account. Subscribers can switch on hosted mode, where the agent, and dictation if
-        your account includes it, run on the VoxCtrl service.
+        Sign in to your VoxCtrl account to use Vox AI. Once signed in, subscribers switch on
+        <strong>Use the VoxCtrl service</strong>: the agent, and dictation if your account includes it, then run on it.
       </p>
     </div>
   </div>

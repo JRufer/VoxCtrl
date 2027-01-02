@@ -306,6 +306,42 @@ impl EngineConfig {
         (self.backend == BackendChoice::RemoteOpenAi && self.remote_openai.cleanup_on_server)
             .then_some(&self.remote_openai)
     }
+
+    /// Nobody has set up a server of their own: there is no address, or it is
+    /// still the one VoxCtrl starts with, with no key or pairing and no
+    /// dictation going there. No VoxCtrl server listens at that address by
+    /// default. Settings → Vox AI Agent mirrors this (AgentTab.svelte `noServer`).
+    pub fn server_unset(&self) -> bool {
+        let server = &self.remote_openai;
+        let set = |s: &Option<String>| s.as_deref().is_some_and(|s| !s.trim().is_empty());
+        server.endpoint.trim().is_empty()
+            || (server.endpoint.trim() == RemoteOpenAiConfig::default().endpoint
+                && self.backend != BackendChoice::RemoteOpenAi
+                && !set(&server.api_key)
+                && !set(&server.tls_fingerprint))
+    }
+}
+
+#[cfg(test)]
+mod server_unset_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_untouched_starting_address_counts_as_no_server() {
+        let fresh = EngineConfig::default();
+        assert!(fresh.server_unset());
+        let with = |change: fn(&mut EngineConfig)| {
+            let mut c = EngineConfig::default();
+            change(&mut c);
+            c.server_unset()
+        };
+        assert!(with(|c| c.remote_openai.endpoint = " ".into()));
+        assert!(with(|c| c.remote_openai.api_key = Some(String::new())));
+        assert!(!with(|c| c.remote_openai.endpoint = "http://home:8765/v1".into()));
+        assert!(!with(|c| c.backend = BackendChoice::RemoteOpenAi));
+        assert!(!with(|c| c.remote_openai.api_key = Some("key".into())));
+        assert!(!with(|c| c.remote_openai.tls_fingerprint = Some("ab".into())));
+    }
 }
 
 #[cfg(test)]

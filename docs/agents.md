@@ -49,6 +49,12 @@ signed in to a VoxCtrl account whose access is active (every approved tester,
 during the beta). Turning the service off, or signing out, gives you back the
 agent settings you had before.
 
+While the service is off, **Settings → Vox AI Agent** has a note at the top: a
+**Sign in** button that opens Account when you are signed out, or **Turn on Vox
+AI** when you are signed in as a subscriber. If you switched on **Agent
+commands** but set up no agent, "Hey Vox, …" answers that Vox AI isn't on yet and
+where to sign in.
+
 If the service is on but the account is not a subscriber (for a moment, say,
 before the app's next account check notices a paused account and switches the
 service off):
@@ -307,7 +313,8 @@ see [paste.md](paste.md#reading-and-replacing-the-selection).
 | Keep the reply on screen | Off | Leaves the reply on the overlay until your next dictation |
 
 **Test connection** says which part is wrong: the address, the key, or a
-Hermes too old for voice conversations.
+Hermes too old for voice conversations. It is off while **Use the VoxCtrl
+server** is on and no server has been set under **Engine**.
 
 **The overlay** shows an agent card under whichever overlay style you use,
 built in or custom: sent, working (with the tool in use), the reply as it
